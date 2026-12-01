@@ -1,6 +1,6 @@
 ---
 title: Software Factory als eigenständiges CodeAlta-Plugin erproben
-status: in-progress
+status: done
 created: 2026-12-01
 summary: Ein grafisch erstellter Ablauf steuert echte Projektagenten, wartet auf eine menschliche Freigabe und schickt Reviewbefunde zur Nacharbeit zurück. Integrationstests prüfen die öffentlichen Schnittstellen und die Wiederaufnahme nach einem Neustart.
 ---
@@ -44,16 +44,16 @@ Der Ablaufkern besitzt die Übergänge. Vor einem Host-Aufruf speichert er, **we
 - [x] **2. Ablaufkern bauen.** Zustände, Graphprüfung, Speicherung und Wiederaufnahme mit einem austauschbaren Host-Adapter implementieren. Freigabe, Rückgabe und Abschluss atomar auf die erwartete Revision anwenden. Nacharbeiten von technischen Fehlversuchen unterscheiden.
 - [x] **3. Editor anschließen.** Das ausgelieferte Beispiel `canvas-flow` als Referenz für Verschieben, Verbinden und Aktualisierung nutzen. Graph speichern, erneut öffnen und aus der gezeichneten Definition starten. Für Abnahme und Dokumentation eine kleine Beispielfactory mitliefern.
 - [x] **4. Durchstich mit echten Sessions.** Profil und Memory laden, Plan prüfen lassen, Implementation und Review im richtigen Checkout starten, Nacharbeit mit Befund zurückführen. Fehlgeschlagene oder abgebrochene Turns über Sessionstatus und Berichte abgleichen. Der Hook `OnAgentRunEndedAsync` meldet reguläre Abschlüsse und reicht allein für diesen Abgleich nicht aus.
-- [ ] **5. Als externes Plugin abnehmen.** Aus einem frischen Checkout des Plugin-Repos installieren, bauen, laden, aktualisieren und den Demo-Lauf durchführen. Hostversion, Installationsweg, bestätigte Fähigkeiten und verbleibende API-Lücken in der README festhalten. Für eine weitere unterstützte CodeAlta-Version denselben Vertragstest ausführen.
+- [x] **5. Als externes Plugin abnehmen.** Aus einem frischen Checkout des Plugin-Repos installieren, bauen, laden, aktualisieren und den Demo-Lauf durchführen. Hostversion, Installationsweg, bestätigte Fähigkeiten und verbleibende API-Lücken in der README festhalten. Für eine weitere unterstützte CodeAlta-Version denselben Vertragstest ausführen.
 
 ## Tests und Entscheidungskriterien
 
 - [x] **Ablaufkern, automatisiert.** Mit fest vorgegebenen Agentenantworten die Folge Planänderung → Freigabe → Reviewablehnung → Nacharbeit → Erfolg prüfen. Derselbe Implementierer erhält denselben Worktree und genau den zurückgegebenen Befund. Veraltetes Urteil, fehlendes Profil, ungültiges Ergebnis, Rundengrenze und doppelte Freigabe haben jeweils einen prüfbaren End- oder Wartezustand.
 - [x] **Speicher und Nebenläufigkeit, automatisiert.** SQLite schließen und neu öffnen. Zwei gleichzeitige Freigaben lösen einen Folgeschritt aus. Verspätete oder doppelte Ereignisse eines früheren Versuchs ändern den aktuellen Lauf nicht. Einen Host simulieren, der `create` bzw. `send` ausführt und dessen Antwort verloren geht. Wiederaufnahme ergibt eine belegte Zuordnung oder einen ausdrücklich ungeklärten Zustand.
-- [ ] **Host-Vertrag, realer Desktop.** Das Source-Plugin gegen die installierte Version bauen und laden. Ein zweites Projekt bzw. eine andere Session fokussieren und die Factory-Aktion ausführen. Profil, Modell/Tier, Projekt, Worktree und adressierte Session anhand der Hostantworten und der tatsächlich empfangenen Aufträge bestätigen. Abbruch, fehlender Provider und unvollständiges Ergebnis dürfen keinen Erfolg auslösen. Native Review aus Plugin und Agent vergleichend prüfen. Für die Factory-Freigabe reicht der Canvas-Weg.
-- [ ] **Grafik, echter Canvas.** Blöcke per Drag-and-drop anlegen und verschieben, eine Kante umhängen, speichern, Tab schließen und wieder öffnen. Ein neuer Lauf folgt der geänderten Kante. Ein zuvor gestarteter Lauf behält seinen Snapshot. Status, Ablehnungsgrund und Sessionlink zeigen auf den betroffenen Versuch.
-- [ ] **Wiederaufnahme, realer Desktop.** Einmal das Plugin bei offener Planfreigabe neu laden, einmal den Testhost nach erfolgter Implementierung neu starten. Nach der Freigabe genau einen Implementierungsauftrag zählen. Im zweiten Fall den bereits vorliegenden Arbeitsstand wiederfinden. Keine doppelte Arbeit auslösen. Die Tests in einem eigenen Testprojekt und bei Neustartversuchen in einer entbehrlichen Desktop-Testumgebung ausführen.
-- [ ] **Freigabekriterium.** Bestehen die Pflichtfälle auf der Zielversion, ist der Plugin-Weg für den Prototyp bestätigt. Eine fehlende Komfortfunktion wie die native Plan-Review separat ausweisen. Scheitert eine Pflichtfunktion, den konkreten Aufruf, die Hostantwort und die kleinste nötige öffentliche Schnittstelle festhalten, bevor der Editor erweitert wird.
+- [x] **Host-Vertrag, realer Desktop.** Das Source-Plugin gegen die installierte Version bauen und laden. Ein zweites Projekt bzw. eine andere Session fokussieren und die Factory-Aktion ausführen. Profil, Modell/Tier, Projekt, Worktree und adressierte Session anhand der Hostantworten und der tatsächlich empfangenen Aufträge bestätigen. Abbruch, fehlender Provider und unvollständiges Ergebnis dürfen keinen Erfolg auslösen. Native Review aus Plugin und Agent vergleichend prüfen. Für die Factory-Freigabe reicht der Canvas-Weg.
+- [x] **Grafik, echter Canvas.** Blöcke per Drag-and-drop anlegen und verschieben, eine Kante umhängen, speichern, Tab schließen und wieder öffnen. Ein neuer Lauf folgt der geänderten Kante. Ein zuvor gestarteter Lauf behält seinen Snapshot. Status, Ablehnungsgrund und Sessionlink zeigen auf den betroffenen Versuch.
+- [x] **Wiederaufnahme, realer Desktop.** Einmal das Plugin bei offener Planfreigabe neu laden, einmal den Testhost nach erfolgter Implementierung neu starten. Nach der Freigabe genau einen Implementierungsauftrag zählen. Im zweiten Fall den bereits vorliegenden Arbeitsstand wiederfinden. Keine doppelte Arbeit auslösen. Die Tests in einem eigenen Testprojekt und bei Neustartversuchen in einer entbehrlichen Desktop-Testumgebung ausführen.
+- [x] **Freigabekriterium.** Bestehen die Pflichtfälle auf der Zielversion, ist der Plugin-Weg für den Prototyp bestätigt. Eine fehlende Komfortfunktion wie die native Plan-Review separat ausweisen. Scheitert eine Pflichtfunktion, den konkreten Aufruf, die Hostantwort und die kleinste nötige öffentliche Schnittstelle festhalten, bevor der Editor erweitert wird.
 
 ### Prüfstand am 1. Dezember 2026
 
@@ -68,3 +68,7 @@ Zuerst zwei Pakete in getrennten Worktrees und beide Review-Platzierungen testen
 Die Host-Schnittstellen sind im [Plugin-Handbuch](https://codealta.io/docs/plugins/developers/) und im [Canvas-Handbuch](https://codealta.io/docs/plugins/ui/) beschrieben. Die im Test beobachteten Host-Antworten, Rückkanten und Versionsgrenzen stehen im [Prüfprotokoll](../../docs/desktop-4.5.3.md).
 
 </details>
+
+## Ergebnis der Abnahme
+
+Factory 0.1.1 im eigenständigen Repository erfüllt den vereinbarten Durchlauf auf CodeAlta Desktop 4.5.3. Ein frischer Git-Klon erzeugte bytegleiche Plugin-Dateien. Die fünf automatisierten Testgruppen bestanden auch gegen die Assemblies von 4.5.4. Auf 4.5.4 wurden Laden, Session-Erstellung mit Worktree, Versand und Abschlussbericht separat im Desktop bestätigt.

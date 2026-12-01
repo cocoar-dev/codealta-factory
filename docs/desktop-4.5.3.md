@@ -40,3 +40,15 @@ In einem dritten Lauf gelangte der Worker bei geschlossenem Canvas zur Planfreig
 Ein abgebrochener zweiter Turn ergab im realen Host eine Besonderheit. `session turns --last 1` lieferte die richtige Run-ID mit `failed`. `session report --include result` lieferte noch die erfolgreiche Antwort des ersten Turns. Der aktuelle Adapter wertet zuerst den eindeutig zugeordneten Turnstatus aus. Der automatisierte Vertragstest prüft diesen Fall.
 
 Die abschließende Prüfung aus einer frischen Quellkopie mit `scripts/verify.sh` baute das Plugin ohne Warnungen und bestand alle fünf Testgruppen. Auch `scripts/prepare-demo.sh` erzeugte ein eigenes Git-Projekt mit einem bytegleichen Plugin, drei versionierbaren Profilen, Memory und Beispielgraph.
+
+## Installation und Update auf 0.1.1
+
+Ein frischer Git-Klon bestand Build und fünf Testgruppen. Sein Demo-Installer erzeugte das Testprojekt. Die beiden erzeugten Paketdateien `factory/plugin.cs` und `factory/ui/factory.js` waren bytegleich mit den im Testhost installierten Dateien.
+
+Während der Abnahme meldete ein ZIP mit auf 1980 normierten Zeitstempeln nach dem Update weiterhin Pluginversion 0.1.0. Der Packer übernimmt jetzt die Zeitstempel der gerade erzeugten Paketdateien. Für die Abnahme lieferte `plugin reload factory --project` ausdrücklich `pluginVersion: 0.1.1`, null Fehler und null Warnungen. Nach dem Öffnen waren auch die beiden älteren Läufe ohne ursprünglich gespeicherten Space wieder im richtigen Projekt sichtbar.
+
+Die explizit als 0.1.1 geladene Version erreichte bei geschlossenem Tab zunächst die Planfreigabe. Nach Freigabe und erneutem Schließen lief sie bis zum neu verbundenen Endblock. Sie endete in Revision 23 nach genau einer Nacharbeitsrunde. Der separat wiederholte Testlauf im entstandenen Worktree bestand mit zwei Tests. Paket-SHA-256 bei der Abnahme: `caada42d2806540952dc33f1d235503b154ef9eb5e982e99d2aa1b53838ee01f`.
+
+## Vergleich mit 4.5.4
+
+Eine temporäre Side-by-Side-Installation von 4.5.4 lud dasselbe Factory-Paket als 0.1.1. Der Host meldete null Compilerfehler und null Warnungen. Das Prüfplugin erzeugte über die öffentliche API eine echte Projekt-Session mit Profil und eigenem Worktree, versandte den Auftrag und erhielt im Abschlussbericht den erwarteten Marker. Ein Build aus dem frischen Git-Klon gegen die 4.5.4-Assemblies und dieselben fünf automatisierten Testgruppen bestanden. Der vollständige grafische Lauf mit Nacharbeit wurde auf 4.5.3 abgenommen.
