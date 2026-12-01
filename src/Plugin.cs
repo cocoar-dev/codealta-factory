@@ -1,7 +1,7 @@
 using CodeAlta.Plugins.Abstractions;
 using System.Text.Json;
 
-[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.1.1")]
+[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.2.0")]
 public sealed class FactoryPlugin : PluginBase
 {
     private readonly Dictionary<(string,string?),PluginTaskHandle> workers = new();

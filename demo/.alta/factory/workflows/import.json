@@ -12,36 +12,36 @@
     {
       "id": "plan",
       "kind": "plan",
-      "x": 250,
+      "x": 270,
       "y": 0,
       "profile": "factory-plan"
     },
     {
       "id": "gate",
       "kind": "gate",
-      "x": 500,
+      "x": 540,
       "y": 0,
       "profile": null
     },
     {
       "id": "implement",
       "kind": "implement",
-      "x": 0,
-      "y": 210,
+      "x": 540,
+      "y": 190,
       "profile": "factory-implement"
     },
     {
       "id": "review",
       "kind": "review",
-      "x": 250,
-      "y": 210,
+      "x": 270,
+      "y": 190,
       "profile": "factory-review"
     },
     {
       "id": "end",
       "kind": "end",
-      "x": 500,
-      "y": 210,
+      "x": 0,
+      "y": 190,
       "profile": null
     }
   ],

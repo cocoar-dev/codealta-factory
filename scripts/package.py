@@ -16,9 +16,11 @@ for path in sorted((root / 'src').glob('*.cs')):
             imports.add(line)
     bodies.append(''.join(lines))
 (package / 'plugin.cs').write_text('// Generated from src/*.cs by scripts/package.py.\n' + ''.join(sorted(imports)) + '\n' + '\n'.join(bodies))
-copyfile(root / 'ui' / 'factory.js', package / 'ui' / 'factory.js')
+assets = sorted((root / 'ui').glob('*.js'))
+for asset in assets:
+    copyfile(asset, package / 'ui' / asset.name)
 with ZipFile(package.with_suffix('.zip'), 'w', compression=ZIP_DEFLATED) as archive:
-    for name in ('plugin.cs', 'ui/factory.js'):
+    for name in ['plugin.cs', *('ui/' + asset.name for asset in assets)]:
         # CodeAlta's incremental plugin build uses extracted source timestamps.
         archive.write(package / name, 'factory/' + name)
 print(package.with_suffix('.zip'))

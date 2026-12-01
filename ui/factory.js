@@ -1,38 +1,90 @@
 import {useEffect, useRef, useState} from "react";
-import {Background, Controls, Handle, Position, ReactFlow, useNodesState} from "@xyflow/react";
-import {html, useAlta, useTheme} from "codealta";
+import {Background, Controls, Handle, MarkerType, Position, ReactFlow, useNodesState, useNodesInitialized, useReactFlow, useUpdateNodeInternals} from "@xyflow/react";
+import {Icon, html, useAlta, useTheme} from "codealta";
+
+import {styles} from "./styles.js";
 
 const ports = {start:["next"],plan:["next"],gate:["approve","revise"],implement:["next"],review:["pass","rework"],end:[]};
 const names = {start:"Start",plan:"Plan-Agent",gate:"Planfreigabe",implement:"Implementierung",review:"Review-Agent",end:"Fertig"};
 const labels = {next:"weiter",approve:"freigeben",revise:"ändern",pass:"bestanden",rework:"Nacharbeit"};
 const states = {active:"In Arbeit",approval:"Plan zur Freigabe",limit:"Rundenlimit erreicht",done:"Abgeschlossen",failed:"Turn fehlgeschlagen",uncertain:"Zuordnung prüfen",invalid:"Ergebnis prüfen"};
 const agent = k => ["plan","implement","review"].includes(k);
-const panel = {display:"flex",flexDirection:"column",gap:9,padding:14,minHeight:0,overflow:"auto"};
-const field = {display:"grid",gap:3};
+const symbols = {start:"play",plan:"list-tree",gate:"user-round-check",implement:"code-xml",review:"scan-eye",end:"flag"};
+const tones = {start:"mint",plan:"violet",gate:"amber",implement:"blue",review:"rose",end:"mint"};
+const descriptions = {start:"Einstieg in den Ablauf",plan:"Arbeitspaket entwerfen",gate:"Plan zur Freigabe vorlegen",implement:"Paket im Worktree umsetzen",review:"Änderungen prüfen",end:"Lauf abschließen"};
 const edgeId = e => JSON.stringify([e.from,e.port]);
-function Block({data,selected}) {
-    const theme = useTheme();
-    return html`<div style=${{position:"relative",background:theme.surface,color:theme.text,border:"2px solid "+(selected || data.active ? theme.series[0] : theme.grid),borderRadius:7,padding:"9px 16px",minWidth:140}}>
-        ${data.kind !== "start" && html`<${Handle} type="target" position=${Position.Left}/>`}
-        <strong>${names[data.kind]}</strong>
-        ${data.profile && html`<div>${data.profile}</div>`}
-        ${ports[data.kind]?.map(p => html`<div key=${p} style=${{position:"relative",textAlign:"right",fontSize:12}}>${labels[p]}
-            <${Handle} id=${p} type="source" position=${Position.Right} style=${{right:-16}}/></div>`)}
+const icon = (name,size=16) => html`<${Icon} name=${name} size=${size}/>`;
+
+function direction(a,b) {
+    if (!b) return Position.Right;
+    if (Math.abs(b.x-a.x) < 70 && Math.abs(b.y-a.y)>60) return b.y>a.y ? Position.Bottom : Position.Top;
+    return b.x<a.x ? Position.Left : Position.Right;
+}
+const opposite = {left:"right",right:"left",top:"bottom",bottom:"top"};
+function pins(n,graph) {
+    const outputs = {};
+    for(const port of ports[n.kind] || []) {
+        const target = graph.nodes.find(v=>v.id===graph.edges.find(e=>e.from===n.id && e.port===port)?.to);
+        outputs[port] = port==="revise" ? Position.Top : port==="rework" ? Position.Bottom : direction(n,target);
+    }
+    return outputs;
+}
+function targetSide(port,side) {
+    return port==="revise" || port==="rework" ? side : opposite[side];
+}
+function pinOffset(side,id,inputs,outputs) {
+    const handles=[...inputs.filter(s=>s===side).map(s=>"in-"+s),...Object.keys(outputs).filter(k=>outputs[k]===side)];
+    if(handles.length<2) return {};
+    return {[side==="top"||side==="bottom"?"left":"top"]:100*(handles.indexOf(id)+1)/(handles.length+1)+"%"};
+}
+function Block({id,data,selected}) {
+    const {kind,profile,outputs,inputs,active} = data;
+    const updateNode = useUpdateNodeInternals();
+    const geometry = JSON.stringify([inputs,outputs]);
+    useEffect(()=>{updateNode(id);},[id,geometry,updateNode]);
+    return html`<div className=${"fx-node fx-"+tones[kind]+(selected?" selected":"")+(active?" current":"")}>
+        <div className="fx-node-row"><span className="fx-symbol">${icon(symbols[kind],18)}</span><div><strong>${names[kind]}</strong>
+        <small>${profile || (kind==="gate"?"Manuelle Freigabe":kind==="start"?"Einstieg":"Abschluss")}</small></div></div>
+        ${Object.keys(outputs).length>1 && html`<div className="fx-ports">${Object.keys(outputs).map(p=>html`<span key=${p}>${icon(p==="revise"||p==="rework"?"corner-up-left":"arrow-right",12)}${labels[p]}</span>`)}</div>`}
+        ${inputs.map(side=>html`<${Handle} key=${"in"+side} type="target" id=${"in-"+side} position=${side} style=${pinOffset(side,"in-"+side,inputs,outputs)}/>`)}
+        ${Object.entries(outputs).map(([port,side])=>html`<${Handle} key=${port} id=${port} type="source" position=${side} title=${labels[port]} style=${pinOffset(side,port,inputs,outputs)}/>`)}
     </div>`;
 }
 const types = {factory:Block};
-function Diagram({graph,setGraph,run,selected,select}) {
+function InitialViewport() {
+    const ready = useNodesInitialized();
+    const flow = useReactFlow();
+    const fitted = useRef(false);
+    useEffect(()=>{
+        if (!ready || fitted.current) return;
+        const frame=requestAnimationFrame(()=>{
+            flow.fitView({padding:0.22,maxZoom:1.2});
+            fitted.current=true;
+        });
+        return ()=>cancelAnimationFrame(frame);
+    },[ready,flow]);
+    return null;
+}
+function Diagram({graph,setGraph,run,selected,select,flow}) {
     const theme = useTheme();
-    const flow = useRef(null);
+
     const [nodes,setNodes,onNodesChange] = useNodesState([]);
     useEffect(() => {
         setNodes(graph.nodes.map(n => ({id:n.id,type:"factory",position:{x:n.x,y:n.y},selected:selected === n.id,
-            data:{...n,active:n.id === run?.node}})));
+            data:{...n,outputs:pins(n,graph),inputs:n.kind==="start" ? [] : [...new Set([Position.Left,...graph.edges.filter(e=>e.to===n.id).map(e=>{
+                const source=graph.nodes.find(v=>v.id===e.from);
+                return source ? targetSide(e.port,pins(source,graph)[e.port]) : Position.Left;
+            })])],active:n.id===run?.node}})));
     },[graph,selected,run?.node]);
     const edges = graph.edges.map(e => {
         const used = run?.history.some(h => h.node === e.from && h.port === e.port);
-        return {id:edgeId(e),source:e.from,sourceHandle:e.port,target:e.to,label:labels[e.port],type:"smoothstep",
-            style:{stroke:used ? theme.series[1] : theme.muted,strokeWidth:used ? 3 : 1}};
+        const source = graph.nodes.find(n=>n.id===e.from);
+        const back = e.port==="revise" || e.port==="rework";
+        const stroke = used ? theme.series[1] : back ? (theme.dark?"#bc9769":"#996328") : (theme.dark?"#71929c":"#667f88");
+        return {id:edgeId(e),source:e.from,sourceHandle:e.port,target:e.to,targetHandle:"in-"+targetSide(e.port,source && pins(source,graph)[e.port]),type:"smoothstep",
+            pathOptions:{borderRadius:12,offset:back?35:18},markerEnd:{type:MarkerType.ArrowClosed,color:stroke,width:15,height:15},
+            style:{stroke,strokeWidth:used?2.6:1.7,strokeDasharray:back?"5 4":undefined}};
+
     });
     function connect(c,old) {
         if (run || !c.sourceHandle) return;
@@ -43,10 +95,9 @@ function Diagram({graph,setGraph,run,selected,select}) {
         e.preventDefault();
         const kind = e.dataTransfer.getData("text/plain");
         if (run || !Object.hasOwn(ports,kind) || !flow.current) return;
-        const id = kind+"-"+crypto.randomUUID().slice(0,8);
+
         const point = flow.current.screenToFlowPosition({x:e.clientX,y:e.clientY});
-        setGraph({...graph,nodes:[...graph.nodes,{id,kind,...point,profile:agent(kind) ? "factory-"+kind : null}]});
-        select(id);
+        addBlock(kind,point,graph,setGraph,select);
     }
     return html`<div style=${{height:"100%",minWidth:0}} onDrop=${drop} onDragOver=${e=>e.preventDefault()}>
         <${ReactFlow} nodes=${nodes} edges=${edges} nodeTypes=${types} fitView minZoom=${0.15} onInit=${instance=>flow.current=instance}
@@ -60,10 +111,25 @@ function Diagram({graph,setGraph,run,selected,select}) {
                 setGraph({...graph,nodes:graph.nodes.filter(n=>!ids.has(n.id)),edges:graph.edges.filter(e=>!ids.has(e.from)&&!ids.has(e.to)&&!links.has(edgeId(e)))});
             }}
             onNodeDragStop=${(_,n)=>setGraph({...graph,nodes:graph.nodes.map(v=>v.id===n.id ? {...v,...n.position} : v)})}>
-            <${Background}/><${Controls}/><//></div>`;
+            <${InitialViewport}/><${Background} gap=${20} size=${1} color=${theme.dark?"#364954":"#beced3"}/><${Controls} showInteractive=${false}/><//></div>`;
+}
+function addBlock(kind,point,graph,setGraph,select) {
+    const id=kind+"-"+crypto.randomUUID().slice(0,8);
+    while(graph.nodes.some(n=>Math.abs(n.x-point.x)<180 && Math.abs(n.y-point.y)<80))
+        point={x:point.x+32,y:point.y+96};
+    setGraph({...graph,nodes:[...graph.nodes,{id,kind,...point,profile:agent(kind)?"factory-"+kind:null}]});
+    select(id);
+}
+function arranged(graph) {
+    const order=["start","plan","gate","implement","review","end"];
+    const sorted=[...graph.nodes].sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind));
+    return {...graph,nodes:sorted.map((n,i)=>{
+        const row=Math.floor(i/3),col=i%3;
+        return {...n,x:270*(row%2?2-col:col),y:190*row};
+    })};
 }
 function CastSelect({label,value,options,change}) {
-    return html`<label style=${field}>${label}<select value=${value || ""} onChange=${e=>change(e.target.value)}>
+    return html`<label className="fx-form">${label}<select value=${value || ""} onChange=${e=>change(e.target.value)}>
         <option value="">Profil wählen</option>
         ${options.map(x=>html`<option key=${x} value=${x}>${x}</option>`)}</select></label>`;
 }
@@ -72,18 +138,52 @@ function Approval({run,profiles,invoke,busy}) {
     const [impl,setImpl] = useState(run.plan.implementProfile);
     const [rev,setRev] = useState(run.plan.reviewProfile);
     const decide = approve=>invoke("decide",{id:run.id,revision:run.revision,approve,reason,implementProfile:impl,reviewProfile:rev});
-    return html`<div style=${field}><${CastSelect} label="Implementierer" options=${profiles} value=${impl} change=${setImpl}/>
+    return html`<div className="fx-form"><${CastSelect} label="Implementierer" options=${profiles} value=${impl} change=${setImpl}/>
         <${CastSelect} label="Reviewer" options=${profiles} value=${rev} change=${setRev}/>
         <button disabled=${busy} onClick=${()=>decide(true)}>Revision ${run.revision} freigeben</button>
         <textarea placeholder="Änderungswunsch" value=${reason} onChange=${e=>setReason(e.target.value)}/>
         <button disabled=${busy || !reason.trim()} onClick=${()=>decide(false)}>Zur Planung zurückgeben</button></div>`;
+}
+function History({run,selected,openSession}) {
+    const entries=run.history.filter(h=>(h.port || h.session) && (!selected || h.node===selected));
+    function describe(entry) {
+        try {
+            const result=JSON.parse(entry.detail);
+            if(result.goal) return result.goal;
+            if(result.summary) return result.summary;
+            if(result.verdict==="pass") return "Prüfung bestanden";
+            if(result.findings?.length) return result.findings.map(f=>f.detail).join("\n");
+        } catch { /* Session events also contain plain text. */ }
+        return entry.detail;
+    }
+    return html`<section className="fx-history"><h3>Verlauf</h3>
+        ${!entries.length && html`<p className="fx-hint">Für diesen Block liegt noch kein Ergebnis vor.</p>`}
+        ${entries.map((h,i)=>{
+            const kind=run.graph.nodes.find(n=>n.id===h.node)?.kind;
+            return html`<details key=${i} className=${"fx-event fx-"+tones[kind]}>
+                <summary><span className="fx-dot"></span>${names[kind] || h.node}<small>${labels[h.port] || "Session"}</small></summary>
+                <div>${describe(h)}</div>
+                ${h.session && html`<button onClick=${()=>openSession(h.session)}>${icon("external-link",13)}Session öffnen</button>`}</details>`;
+        })}
+    </section>`;
 }
 export default function Factory() {
     const alta = useAlta(), theme = useTheme();
     const [draft,setDraft] = useState(null), [profiles,setProfiles] = useState([]), [runs,setRuns] = useState([]);
     const [selected,select] = useState(null), [current,choose] = useState(""), [task,setTask] = useState("");
     const [error,setError] = useState(""), [busy,setBusy] = useState(false);
-    const lock = useRef(false);
+    const lock = useRef(false), flow = useRef(null), surface = useRef(null);
+    const [mode,setMode]=useState("edit"), [drawer,setDrawer]=useState(""), [palette,setPalette]=useState(false);
+    const [saved,setSaved]=useState("");
+    const dirty=draft && JSON.stringify(draft)!==saved;
+    function inspect(id) {select(id);setDrawer(id?"node":"");}
+    function switchMode(next) {
+        setMode(next); select(null); setPalette(false);
+        if(next==="edit") {choose("");setDrawer("");}
+        else {choose(current || runs[0]?.id || "");setDrawer("details");}
+    }
+    function fit() {requestAnimationFrame(()=>requestAnimationFrame(()=>flow.current?.fitView({padding:0.22,duration:200})));}
+
     const [migrationErrors,setMigrationErrors] = useState([]);
     const [workerError,setWorkerError] = useState(null);
     const [validation,setValidation] = useState(null);
@@ -97,7 +197,9 @@ export default function Factory() {
             setMigrationErrors(result.migrationErrors || []);
             setDraft(prev=>prev ?? result.graph); setRuns(result.runs);
             if (result.profiles) setProfiles(result.profiles);
-            if (action==="start" || (action==="state" && result.runs.length)) choose(result.runs[0].id);
+            if (action==="start") { choose(result.runs[0].id); setMode("runs"); setDrawer("details"); }
+            if (action==="save") setSaved(JSON.stringify(result.graph));
+            if (action==="state") setSaved(JSON.stringify(result.graph));
             if (action!=="tick") setError(action==="save" ? (result.errors||[]).join("\n") : "");
         } catch(e) { if(!alta.closed.aborted) setError(e.message); }
         finally {lock.current=false;setBusy(false);}
@@ -124,42 +226,59 @@ export default function Factory() {
     function changeNode(prop,value) {
         setDraft({...draft,nodes:draft.nodes.map(node=>node.id===selected ? {...node,[prop]:value||null} : node)});
     }
-    return html`<div style=${{position:"absolute",inset:0,display:"grid",gridTemplateColumns:"minmax(0, 1fr) minmax(260px, 30%)",color:theme.text}}>
-        ${draft && html`<${Diagram} key=${current} graph=${run?.graph || draft} setGraph=${setDraft} run=${run} selected=${selected} select=${select}/>`}
-        <aside style=${{...panel,borderLeft:"1px solid "+theme.grid}}>
-            <label style=${field}>Ansicht<select value=${current} onChange=${e=>{choose(e.target.value);select(null);}}>
-                <option value="">Workflow bearbeiten</option>
-                ${runs.map(r=>html`<option key=${r.id} value=${r.id}>${r.task.slice(0,40)} · ${states[r.status]}</option>`)}</select></label>
-            <button disabled=${busy} onClick=${()=>invoke("refresh")}>Ansicht aktualisieren</button>
+    const actions = (title,glyph,action,disabled=false,primary=false)=>html`<button type="button" className=${primary?"fx-button primary":"fx-button"} onClick=${action} disabled=${disabled}>${icon(glyph)}${title}</button>`;
+    function tool(title,glyph,action) {return html`<button type="button" className="fx-tool" title=${title} aria-label=${title} onClick=${action}>${icon(glyph)}</button>`;}
+    const pickRun = id=>{select(null);choose(id);setDrawer("details");setPalette(false);};
+    return html`<section className=${"fx-app "+(theme.dark?"fx-dark":"fx-light")} style=${{fontFamily:theme.fontFamily}}>
+        <style>${styles}</style>
+        <header className="fx-header"><div className="fx-brand"><span>${icon("workflow",20)}</span>Factory</div>
+            <nav aria-label="Factory-Ansicht">${[["edit","Workflow","workflow"],["runs","Läufe","history"]].map(([key,title,glyph])=>html`<button key=${key} aria-pressed=${mode===key} onClick=${()=>switchMode(key)}>${icon(glyph)}${title}</button>`)}</nav>
+            <div className="fx-actions">${mode==="edit" && draft && html`${actions(dirty?"Änderungen speichern":"Speichern","save",()=>invoke("save",{graph:draft}),busy||!dirty)}
+                ${actions("Lauf starten","play",()=>{setDrawer("start");setPalette(false);},busy,true)}`}</div>
+        </header>
+        <div className=${"fx-work "+(palette?"show-palette":"")}>
+          <div className="fx-mobiletools">${tool(mode==="edit"?"Bausteine anzeigen":"Läufe anzeigen","panel-left",()=>setPalette(!palette))}</div>
+          <div className="fx-sidebar">${mode==="edit" ? html`<h2>Bausteine</h2><p className="fx-hint">Auf die Fläche ziehen oder anklicken.</p>
+            ${[["Ablauf",["start","gate","end"]],["Agenten",["plan","implement","review"]]].map(([group,kinds])=>html`<section key=${group}><h3>${group}</h3>
+            ${kinds.map(k=>html`<button key=${k} className=${"fx-palette fx-"+tones[k]} draggable disabled=${!draft} onDragStart=${e=>{e.dataTransfer.setData("text/plain",k);e.dataTransfer.effectAllowed="copy";}}
+                onClick=${()=>{const rect=surface.current.getBoundingClientRect();const point=flow.current?.screenToFlowPosition({x:rect.left+rect.width*.38,y:rect.top+rect.height*.42}) || {x:0,y:0};
+                addBlock(k,point,draft,setDraft,inspect);setPalette(false);}}><span className="fx-symbol">${icon(symbols[k])}</span><span>${names[k]}</span>${icon("grip-vertical",13)}</button>`)}</section>`)}
+            <div className="fx-bottom">${actions("Einstellungen","settings-2",()=>{setDrawer("settings");setPalette(false);})}</div>`
+            : html`<h2>Projektläufe</h2>${runs.length===0 && html`<p className="fx-hint">Hier erscheinen gestartete Läufe.</p>`}
+                ${runs.map(r=>html`<button className="fx-run-item" aria-pressed=${current===r.id} key=${r.id} onClick=${()=>pickRun(r.id)}><b>${r.task}</b><small>${states[r.status]}</small></button>`)}
+                <div className="fx-bottom">${actions("Aktualisieren","refresh-cw",()=>invoke("refresh"),busy)}</div>`}</div>
+          <main className="fx-board" ref=${surface}>
+            ${draft && (mode==="edit" || run) && html`<${Diagram} key=${current} graph=${run?.graph || draft} setGraph=${setDraft} flow=${flow} run=${run} selected=${selected} select=${run?id=>{select(id);setDrawer(id?"details":"");}:inspect}/>`}
+            <div className="fx-board-tools">${tool("Gesamten Ablauf anzeigen","scan",fit)}
+            ${mode==="edit" && draft?.nodes.length>0 && tool("Blöcke anordnen","layout-grid",()=>{setDraft(arranged(draft));fit();})}
+            ${run && tool("Laufdetails","panel-right-open",()=>setDrawer("details"))}</div>
+            ${draft && mode==="edit" && !draft.nodes.length && html`<div className="fx-empty">${icon("mouse-pointer-2",24)}<strong>Ersten Baustein hinzufügen</strong><span>Wähle „Start“ in der Palette.</span></div>`}
+            ${(drawer && (mode==="edit" || run) || error || workerError || migrationErrors.length>0 || !draft) && html`<aside className="fx-inspector">
+              <div className="fx-inspect-head"><h2>${drawer==="node"?names[n?.kind]||"Baustein":drawer==="start"?"Neuer Lauf":drawer==="settings"?"Workflow-Einstellungen":run?(selected?names[run.graph.nodes.find(v=>v.id===selected)?.kind]:"Laufdetails"):"Status"}</h2>
+                ${tool("Schließen","x",()=>{setDrawer("");select(null);setError("");})}</div>
             ${migrationErrors.map(msg=>html`<p key=${msg} role="alert">${msg}</p>`)}
             ${workerError && html`<p role="alert">${workerError}</p><button disabled=${busy} onClick=${()=>invoke("restart")}>Worker neu starten</button>`}
             ${error && html`<p role="alert" style=${{whiteSpace:"pre-wrap"}}>${error}</p>`}
             ${!draft && html`<button onClick=${()=>invoke("state")}>Erneut laden</button>`}
-            ${draft && !run && html`<strong>Blöcke auf die Fläche ziehen</strong>
-                <div style=${{display:"flex",gap:5,flexWrap:"wrap"}}>${Object.keys(ports).map(k=>html`<button key=${k} draggable onDragStart=${e=>e.dataTransfer.setData("text/plain",k)}>${names[k]}</button>`)}</div>
-                ${n && agent(n.kind) && html`<strong>${names[n.kind]}</strong>
-                    <${CastSelect} label="Profil" options=${profiles} value=${n.profile} change=${v=>changeNode("profile",v)}/>
-                    <label style=${field}>Modell (provider:model)<input value=${n.model||""} onChange=${e=>changeNode("model",e.target.value)}/></label>
-                    <label style=${field}>Tier<select value=${n.tier||""} onChange=${e=>changeNode("tier",e.target.value)}>
-                        ${["","quick","standard","complex"].map(v=>html`<option key=${v} value=${v}>${v||"Standardauswahl"}</option>`)}</select></label>`}
-                <label style=${field}>Max. Nacharbeitsrunden<input type="number" min="0" value=${draft.maxRework} onChange=${e=>setDraft({...draft,maxRework:Number(e.target.value)})}/></label>
-                <button disabled=${busy} onClick=${()=>invoke("save",{graph:draft})}>Entwurf speichern und prüfen</button>
-                <label style=${field}>Testauftrag<textarea rows="4" value=${task} onChange=${e=>setTask(e.target.value)}/></label>
+            ${draft && mode==="edit" && drawer==="node" && n && html`<p className="fx-hint">${descriptions[n.kind]}</p>
+                ${agent(n.kind) && html`<${CastSelect} label="Agentenprofil" options=${profiles} value=${n.profile} change=${v=>changeNode("profile",v)}/>
+                    <label>Modell<input placeholder="provider:model" value=${n.model||""} onChange=${e=>changeNode("model",e.target.value)}/></label>
+                    <label>Modell-Tier<select value=${n.tier||""} onChange=${e=>changeNode("tier",e.target.value)}>
+                        ${["","quick","standard","complex"].map(v=>html`<option key=${v} value=${v}>${v||"Projekteinstellung"}</option>`)}</select></label>`}
+                ${actions("Baustein entfernen","trash-2",()=>{setDraft({...draft,nodes:draft.nodes.filter(v=>v.id!==n.id),edges:draft.edges.filter(e=>e.from!==n.id&&e.to!==n.id)});inspect(null);})}`}
+            ${draft && mode==="edit" && drawer==="settings" && html`<label>Maximale Nacharbeitsrunden<input type="number" min="0" value=${draft.maxRework} onChange=${e=>setDraft({...draft,maxRework:Number(e.target.value)})}/></label>`}
+            ${draft && mode==="edit" && drawer==="start" && html`<label>Arbeitsauftrag<textarea autoFocus rows="5" placeholder="Was soll das Team umsetzen?" value=${task} onChange=${e=>setTask(e.target.value)}/></label>
                 ${validation?.map((e,i)=>html`<div key=${i} role="alert">${e}</div>`)}
-                <button disabled=${busy||!task.trim()||!validation||validation.length>0} onClick=${()=>invoke("start",{graph:draft,task})}>Lauf starten</button>`}
-            ${run && html`<strong>${states[run.status]}</strong><div>${run.task}</div>
-                <div>Block ${run.node} · Nacharbeitsrunde ${run.round}</div>
-                ${run.plan && html`<h3>${run.plan.goal}</h3><ul>${run.plan.criteria.map((c,i)=>html`<li key=${i}>${c}</li>`)}</ul>`}
-                ${run.approvedRevision>0 && html`<div>Freigegebene Revision ${run.approvedRevision}</div>`}
+                ${actions("Auftrag starten","play",()=>invoke("start",{graph:draft,task}),busy||!task.trim()||!validation||validation.length>0,true)}`}
+            ${run && html`<div className="fx-state"><span></span>${states[run.status]}</div><p>${run.task}</p>
+                <div className="fx-meta"><span>${names[run.graph.nodes.find(v=>v.id===run.node)?.kind] || run.node}</span><span>Nacharbeit · ${run.round}</span></div>
+                ${run.plan && html`<details className="fx-plan" open=${run.status==="approval"}><summary>${run.approvedRevision?"Freigegebener Plan":"Plan prüfen"}</summary><p>${run.plan.goal}</p><ul>${run.plan.criteria.map((c,i)=>html`<li key=${i}>${c}</li>`)}</ul></details>`}
                 ${run.reason && html`<p style=${{whiteSpace:"pre-wrap"}}>${run.reason}</p>`}
                 ${run.status==="approval" && html`<${Approval} key=${run.revision} run=${run} profiles=${profiles} busy=${busy} invoke=${invoke}/>`}
                 ${["limit","failed","invalid"].includes(run.status) && html`<button disabled=${busy} onClick=${()=>invoke("resume",{id:current,revision:run.revision})}>
                     ${run.status==="limit"?"Weitere Nacharbeit freigeben":"Neuen Versuch starten"}</button>`}
                 ${run.status==="uncertain" && html`<button disabled=${busy} onClick=${()=>invoke("tick",{id:current})}>Belege erneut abgleichen</button>
                     ${run.candidates.map(c=>html`<button key=${c.session} disabled=${busy} onClick=${()=>invoke("bind",{id:current,revision:run.revision,session:c.session})}>Session ${c.session} zuordnen</button>`)}`}
-                <details open><summary>Verlauf</summary>
-                    ${run.history.map((h,i)=>html`<details key=${i}><summary>${h.node} ${h.port ? "→ "+labels[h.port] : ""}</summary>
-                        ${h.session && html`<button onClick=${()=>alta.host.openSession(h.session)}>Session öffnen</button>`}
-                        <small>${h.attempt}</small><pre style=${{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>${h.detail}</pre></details>`)}</details>`}
-        </aside></div>`;
+                <${History} run=${run} selected=${selected} openSession=${id=>alta.host.openSession(id)}/>`}
+        </aside>`}</main></div></section>`;
 }

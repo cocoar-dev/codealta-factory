@@ -12,7 +12,7 @@ cp -R "$project/demo/." "$target/"
 python3 "$project/scripts/package.py"
 mkdir -p "$target/.alta/plugins/factory/ui"
 cp "$project/dist/factory/plugin.cs" "$target/.alta/plugins/factory/"
-cp "$project/dist/factory/ui/factory.js" "$target/.alta/plugins/factory/ui/"
+cp "$project/dist/factory/ui/"*.js "$target/.alta/plugins/factory/ui/"
 git init -q "$target"
 echo "Demo eingerichtet: $target"
 echo 'Für git worktree benötigt dieses Repository einen ersten Commit (siehe README).'
