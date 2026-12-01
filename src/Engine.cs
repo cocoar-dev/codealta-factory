@@ -1,0 +1,190 @@
+using System.Text.Json;
+
+public sealed class Engine(Store store, IFactoryHost host)
+{
+    public Run Start(string project, Graph graph, string task, Profile[] profiles, string? space = null)
+    {
+        var errors = graph.Errors(profiles.Select(p => p.Id));
+        if (errors.Length != 0) throw new InvalidDataException(string.Join("\n",errors));
+        if (string.IsNullOrWhiteSpace(task)) throw new InvalidDataException("Auftrag fehlt.");
+        var r = new Run { Project = project, Space = space, Graph = graph, Task = task, Profiles = profiles,
+            Node = graph.Nodes.Single(n => n.Kind == "start").Id };
+        r.Follow("next",task);
+        store.Write(r);
+        return r;
+    }
+    private Run Expect(string id, int revision, params string[] statuses)
+    {
+        var r = store.Read(id);
+        if (r.Revision != revision || !statuses.Contains(r.Status)) throw new InvalidOperationException("Aktion überholt. Ansicht aktualisieren.");
+        return r;
+    }
+    public void Decide(string id, int revision, bool approve, string? reason, string? implement, string? review)
+    {
+        var r = Expect(id, revision,"approval");
+        if (approve)
+        {
+            r.Plan = r.Plan! with { ImplementProfile = implement ?? r.Plan.ImplementProfile, ReviewProfile = review ?? r.Plan.ReviewProfile };
+            ValidatePlan(r,r.Plan);
+            r.ApprovedRevision = revision;
+        }
+        else if (string.IsNullOrWhiteSpace(reason)) throw new InvalidDataException("Änderungswunsch begründen.");
+        r.Feedback = reason;
+        r.Reason = reason;
+        r.Follow(approve ? "approve" : "revise", approve ? JsonSerializer.Serialize(r.Plan, Run.Json) : reason!);
+        store.Write(r);
+    }
+    public void Resume(string id, int revision)
+    {
+        var r = Expect(id,revision,"limit","failed","invalid");
+        if (r.Status == "limit")
+        {
+            r.AllowedExtra++;
+            r.Round++;
+            r.Follow("rework",r.Reason!);
+        }
+        else
+        {
+            r.Log("Person fordert neuen technischen Versuch an.");
+            r.Attempt = Guid.NewGuid().ToString("N");
+            r.Status = "active";
+            r.Phase = "ready";
+            r.Turn = null;
+        }
+        store.Write(r);
+    }
+    private static void AcceptActor(Run r, Created actor)
+    {
+        if (string.IsNullOrWhiteSpace(actor.Session) || (r.Block.Kind == "implement" && string.IsNullOrEmpty(actor.Worktree)) ||
+            (r.Block.Kind == "review" && (actor.Worktree != r.Worktree || actor.Session == r.Sessions["implement"].Session)))
+            throw new InvalidDataException("Session oder Worktree passt nicht zum Auftrag.");
+        r.Sessions[r.RoleKey] = actor;
+        if (r.Block.Kind == "implement") r.Worktree = actor.Worktree;
+        r.Phase = "ready";
+        r.Status = "active";
+        r.Candidates = [];
+        r.Log("Session zugeordnet.");
+    }
+    public async Task Bind(string id, int revision, string session)
+    {
+        var r = Expect(id,revision,"uncertain");
+        if (r.Phase != "creating") throw new InvalidOperationException("Kein ausstehender Start.");
+        var choices = await host.Candidates(r.Cast,r.Title,r.Worktree);
+        AcceptActor(r,choices.Single(c => c.Session == session));
+        store.Write(r);
+    }
+    private static void ValidatePlan(Run r, Plan? p)
+    {
+        if (p == null || string.IsNullOrWhiteSpace(p.Goal) || p.Criteria == null || p.Criteria.Length == 0 ||
+            p.Criteria.Any(string.IsNullOrWhiteSpace) || !r.Profiles.Any(x => x.Id == p.ImplementProfile) ||
+            !r.Profiles.Any(x => x.Id == p.ReviewProfile)) throw new InvalidDataException("Ziel, Kriterien oder Profile im Plan ungültig.");
+    }
+    private static string Prompt(Run r)
+    {
+        var profile = r.Profiles.Single(p => p.Id == r.Cast.Profile);
+        var schema = r.Block.Kind switch
+        {
+            "plan" => """Plane ein Paket. "goal": Text, "criteria": Liste von Texten, "implementProfile": Profil-ID, "reviewProfile": Profil-ID.""",
+            "implement" => """Setze die freigegebene Planrevision im aktuellen Worktree um und prüfe sie. Lass die Änderungen im Worktree. "implemented": true, "summary": Arbeitsnachweis.""",
+            _ => """Prüfe den Arbeitsstand im aktuellen Worktree ohne Änderungen. "verdict": "pass" oder "rework", "findings": Liste von {"criterion": exakter Wortlaut eines Plankriteriums, "detail": konkreter Befund}. Bei pass leer, bei rework mindestens ein Befund."""
+        };
+        var job = new { r.Task, r.Plan, r.ApprovedRevision, r.Findings, r.Feedback, profile.Briefing, profile.Memory,
+            profiles = r.Profiles.Select(p => p.Id), suggested = r.Graph.Nodes.Where(n => n.Kind is "implement" or "review").Select(n => new { n.Kind,n.Profile }) };
+        return $"Factory attempt {r.Attempt}\n{schema}\nAntworte ausschließlich mit einem JSON-Objekt mit attempt = {r.Attempt} und den genannten Feldern.\n{JsonSerializer.Serialize(job,Run.Json)}";
+    }
+    // One irreversible host action per tick. The CAS writes its intent before the call.
+    // Once that intent exists, every other process may look for evidence but never dispatch it.
+    public async Task Tick(string id)
+    {
+        var r = store.Read(id);
+        if (r.Status is not ("active" or "uncertain")) return;
+
+        try
+        {
+            if (r.Phase == "creating")
+            {
+                r.Candidates = await host.Candidates(r.Cast,r.Title,r.Worktree);
+                if (r.Candidates.Length == 1) AcceptActor(r,r.Candidates[0]);
+                else { r.Status = "uncertain"; r.Reason = $"Zuordnung prüfen: {r.Candidates.Length} passende Sessions."; }
+            }
+            else if (r.Phase == "ready" && r.Actor == null)
+            {
+                r.Phase = "creating";
+                store.Write(r);
+                AcceptActor(r,await host.Create(r.Cast,r.Title,r.Worktree));
+            }
+            else if (r.Phase == "ready")
+            {
+                await host.CheckActor(r.Cast,r.Actor!);
+                string prompt = Prompt(r);
+                r.Phase = "sending";
+                store.Write(r);
+                r.Turn = await host.Send(r.Actor!.Session,prompt);
+                r.Phase = "waiting";
+                r.Log("Auftrag gesendet.");
+            }
+            else
+            {
+                var report = await host.Observe(r.Actor!.Session,r.Attempt,r.Turn);
+                r.Turn ??= report.RunId;
+                if (report.Status == "running") return;
+                if (report.Status == "failed" && (r.Phase == "waiting" || report.RunId != null))
+                {
+                    r.Status = "failed";
+                    r.Reason = report.Error ?? "Turn abgebrochen.";
+                    r.Log(r.Reason);
+                }
+                else if (report.Status == "completed" && report.Answer != null)
+                {
+                    try { Apply(r,report.Answer); }
+                    catch (Exception ex) when (ex is JsonException or InvalidDataException or KeyNotFoundException or InvalidOperationException)
+                    {
+                        r.Status = r.Phase == "sending" ? "uncertain" : "invalid";
+                        r.Reason = ex.Message;
+                        r.Log(r.Reason);
+                    }
+                }
+                else { r.Status = "uncertain"; r.Reason = report.Error ?? "Zuordnung prüfen: Kein abgeschlossener Auftrag nachweisbar."; }
+            }
+        }
+        catch (Exception ex) when (ex is not RevisionConflict)
+        {
+            r.Status = r.Phase == "ready" ? "failed" : "uncertain";
+            r.Reason = ex.Message;
+            r.Log(ex.Message);
+        }
+        store.Write(r);
+    }
+    private static void Apply(Run r, string answer)
+    {
+        using var doc = JsonDocument.Parse(answer);
+        var body = doc.RootElement;
+        if (body.GetProperty("attempt").GetString() != r.Attempt) throw new InvalidDataException("Ergebnis gehört zu einem anderen Versuch.");
+        switch (r.Block.Kind)
+        {
+            case "plan":
+                var plan = body.Deserialize<Plan>(Run.Json);
+                ValidatePlan(r,plan);
+                r.Plan = plan;
+                r.Reason = null;
+                r.Follow("next",answer);
+                break;
+            case "implement":
+                if (!body.GetProperty("implemented").GetBoolean() || string.IsNullOrWhiteSpace(body.GetProperty("summary").GetString()))
+                    throw new InvalidDataException("Implementierungsnachweis fehlt.");
+                r.Follow("next",answer);
+                break;
+            case "review":
+                var findings = body.GetProperty("findings").Deserialize<Finding[]>(Run.Json);
+                var verdict = body.GetProperty("verdict").GetString();
+                if (findings == null || findings.Any(f => f == null || !r.Plan!.Criteria.Contains(f.Criterion) || string.IsNullOrWhiteSpace(f.Detail))
+                    || (verdict,findings.Length) is not (("pass",0) or ("rework",>0))) throw new InvalidDataException("Ungültiges Urteil oder Befund.");
+                r.Findings = findings;
+                r.Reason = string.Join("\n",findings.Select(f => $"{f.Criterion}: {f.Detail}"));
+                if (verdict == "rework" && r.Round >= r.Graph.MaxRework + r.AllowedExtra)
+                { r.Status = "limit"; r.Log(r.Reason); }
+                else { if (verdict == "rework") r.Round++; r.Follow(verdict!,answer); }
+                break;
+        }
+    }
+}

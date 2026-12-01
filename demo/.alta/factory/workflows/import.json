@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "maxRework": 2,
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "start",
+      "x": 0,
+      "y": 0,
+      "profile": null
+    },
+    {
+      "id": "plan",
+      "kind": "plan",
+      "x": 250,
+      "y": 0,
+      "profile": "factory-plan"
+    },
+    {
+      "id": "gate",
+      "kind": "gate",
+      "x": 500,
+      "y": 0,
+      "profile": null
+    },
+    {
+      "id": "implement",
+      "kind": "implement",
+      "x": 0,
+      "y": 210,
+      "profile": "factory-implement"
+    },
+    {
+      "id": "review",
+      "kind": "review",
+      "x": 250,
+      "y": 210,
+      "profile": "factory-review"
+    },
+    {
+      "id": "end",
+      "kind": "end",
+      "x": 500,
+      "y": 210,
+      "profile": null
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "port": "next",
+      "to": "plan"
+    },
+    {
+      "from": "plan",
+      "port": "next",
+      "to": "gate"
+    },
+    {
+      "from": "gate",
+      "port": "approve",
+      "to": "implement"
+    },
+    {
+      "from": "gate",
+      "port": "revise",
+      "to": "plan"
+    },
+    {
+      "from": "implement",
+      "port": "next",
+      "to": "review"
+    },
+    {
+      "from": "review",
+      "port": "pass",
+      "to": "end"
+    },
+    {
+      "from": "review",
+      "port": "rework",
+      "to": "implement"
+    }
+  ]
+}

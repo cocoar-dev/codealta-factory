@@ -1,0 +1,133 @@
+using CodeAlta.Plugins.Abstractions;
+using System.Text.Json;
+
+[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.1.1")]
+public sealed class FactoryPlugin : PluginBase
+{
+    private readonly Dictionary<(string,string?),PluginTaskHandle> workers = new();
+    private readonly Dictionary<(string,string?),string> failures = new();
+
+    private string? WorkerError(string project,string? space)
+    {
+        lock (workers) return failures.GetValueOrDefault((project,space));
+    }
+
+    // Only hold the host's default session-retention protection while the worker has
+    // actionable work. Open/resume/approval wake it after the DB transition commits.
+    private void Attach(string project,string? space,Store store)
+    {
+        var key = (project,space);
+        bool Owns(Run r) => r.Project == project && r.Space == space;
+        lock (workers)
+        {
+            if (workers.ContainsKey(key)) return;
+            if (!store.List().Any(r => Owns(r) && r.Status is "active" or "uncertain")) return;
+            failures.Remove(key);
+            workers[key] = Tasks.Run($"factory-{project}-{space}",async token => {
+                try
+                {
+                    var host = new FactoryHost(Services.Alta,project,token,space);
+                    await host.DirectoryPath();
+                    var engine = new Engine(store,host);
+                    var checkedUncertain = new HashSet<(string,string)>();
+                    using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+                    while (true)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        Run[] actionable;
+                        lock (workers)
+                        {
+                            actionable = store.List().Where(r => Owns(r) && (r.Status == "active" ||
+                                r.Status == "uncertain" && checkedUncertain.Add((r.Id,r.Attempt)))).ToArray();
+                            if (actionable.Length == 0) { workers.Remove(key); return; }
+                        }
+                        foreach (var run in actionable)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            try { await engine.Tick(run.Id); }
+                            catch (RevisionConflict) { /* Another instance committed this step. */ }
+                        }
+                        await timer.WaitForNextTickAsync(token);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    lock (workers)
+                    {
+                        workers.Remove(key);
+                        if (!token.IsCancellationRequested)
+                            failures[key] = "Factory-Worker beendet: "+ex.Message;
+                    }
+                    throw;
+                }
+            });
+        }
+    }
+    public record Request(string? Id = null, int Revision = 0, Graph? Graph = null, string? Task = null, bool Approve = false,
+        string? Reason = null, string? ImplementProfile = null, string? ReviewProfile = null, string? Session = null);
+    public override IEnumerable<PluginCanvasContribution> GetCanvases()
+    {
+        yield return new PluginCanvasContribution {
+            Id = "factory", Scope = PluginCanvasScope.Project, Title = "Factory", Icon = "workflow",
+            Open = async (canvas,token) => {
+                var project = canvas.ProjectId ?? throw new InvalidDataException("Projekt-ID fehlt.");
+                var host = new FactoryHost(Services.Alta,project,canvas.Closed,canvas.SpaceId);
+                var root = Path.Combine(await host.DirectoryPath(),".alta","factory");
+                var draft = Path.Combine(root,"workflows","import.json");
+                var store = new Store(Path.Combine(root,"state"));
+                var engine = new Engine(store,host);
+                var migrationErrors = new List<string>();
+                if (canvas.SpaceId != null)
+                {
+                    foreach (var legacy in store.List().Where(r => r.Project == project && r.Space == null))
+                    {
+                        try
+                        {
+                            legacy.Space = await host.LegacySpace(legacy);
+                            store.Write(legacy);
+                        }
+                        catch (RevisionConflict) { /* Another open tab bound the run. */ }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        { migrationErrors.Add($"Lauf {legacy.Id}: Space-Zuordnung prüfen ({ex.Message})."); }
+                    }
+                }
+                Attach(project,canvas.SpaceId,store);
+                canvas.Rpc.Handle<Request,string[]>("factory.validate",async (req,_) =>
+                    req.Graph!.Errors((await host.Profiles(false)).Select(p => p.Id)));
+                async ValueTask<JsonElement> Handle(string action,Request req)
+                {
+                    if (req.Id != null)
+                    {
+                        var target = store.Read(req.Id);
+                        if (target.Project != project || target.Space != canvas.SpaceId) throw new InvalidDataException("Projekt oder Space des Laufs stimmt nicht überein.");
+                    }
+                    var profiles = action is "state" or "start" or "save" ? await host.Profiles(action == "start") : null;
+                    switch (action)
+                    {
+                        case "save":
+                            Directory.CreateDirectory(Path.GetDirectoryName(draft)!);
+                            var temp = draft+"."+Guid.NewGuid().ToString("N")+".tmp";
+                            try { File.WriteAllText(temp,JsonSerializer.Serialize(req.Graph!,Run.Json)); File.Move(temp,draft,true); }
+                            finally { File.Delete(temp); }
+                            break;
+                        case "start": engine.Start(project,req.Graph!,req.Task!,profiles!,canvas.SpaceId); break;
+                        case "tick": await engine.Tick(req.Id!); break;
+                        case "bind": await engine.Bind(req.Id!,req.Revision,req.Session!); break;
+                        case "resume": engine.Resume(req.Id!,req.Revision); break;
+                        case "decide": engine.Decide(req.Id!,req.Revision,req.Approve,req.Reason,req.ImplementProfile,req.ReviewProfile); break;
+                    }
+                    if (action is "start" or "decide" or "resume" or "bind" or "restart" or "tick")
+                        Attach(project,canvas.SpaceId,store);
+                    var graph = File.Exists(draft) ? JsonSerializer.Deserialize<Graph>(File.ReadAllText(draft),Run.Json)! : new Graph(1,2,[],[]);
+                    return JsonSerializer.SerializeToElement(new { graph, migrationErrors, workerError = WorkerError(project,canvas.SpaceId), profiles = profiles?.Select(p => p.Id),
+                        errors = profiles == null ? null : graph.Errors(profiles.Select(p => p.Id)),
+                        runs = store.List().Where(r => r.Project == project && r.Space == canvas.SpaceId).Select(r => new { r.Id,r.Revision,r.Status,r.Phase,r.Node,r.Attempt,r.Plan,r.Reason,r.Round,r.Worktree,
+                            r.Task,r.Candidates,r.Graph,r.History,r.ApprovedRevision,r.Sessions,r.Turn }) },Run.Json);
+                }
+                foreach (var action in new[]{"state","refresh","restart","save","start","tick","decide","resume","bind"})
+                    canvas.Rpc.Handle<Request,JsonElement>("factory."+action,(req,_) => Handle(action,req));
+                return PluginCanvasView.Html("<p>Factory wird geöffnet …</p>") with { Script = PluginScript.File("ui/factory.js") };
+            }
+        };
+    }
+}

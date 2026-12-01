@@ -1,0 +1,6 @@
+bin/
+obj/
+dist/
+.artifacts/
+*.db*
+demo/.alta/plugins/

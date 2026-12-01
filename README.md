@@ -1,0 +1,48 @@
+# Factory für CodeAlta Desktop 4.5.3
+
+Im Projektmenü öffnet **Factory** einen grafischen Ablauf für einen Softwareauftrag. Der Plan-Agent formuliert Ziel, Kriterien und Besetzung. Eine Person gibt die gezeigte Revision frei. Der Implementierer arbeitet in einem eigenen Git-Worktree. Ein Reviewer prüft ihn in einer separaten Session. Ein Befund geht mit dem zugehörigen Kriterium an denselben Implementierer zurück.
+
+## Bauen und prüfen
+
+Voraussetzungen sind ein .NET-SDK mit `net10.0`, die installierten Assemblies von CodeAlta 4.5.3, Python 3 und Node.js. Die Projektdatei findet die macOS-arm64-Installation eines lokalen dotnet-Tools. Bei anderem Installationspfad vor dem Build `CodeAltaHome` auf den Ordner mit `CodeAlta.Plugins.Abstractions.dll` setzen. NuGet benötigt `Microsoft.Data.Sqlite` 10.0.15. Der Desktop stellt dieses Paket Source-Plugins selbst zur Verfügung.
+
+```sh
+dotnet build Factory.csproj
+./scripts/verify.sh
+```
+
+Der zweite Befehl prüft die JavaScript-Syntax, erzeugt **dist/factory.zip** und kompiliert den darin enthaltenen C#-Quelltext gegen die installierte API. Anschließend laufen die Vertragstests und die SQLite-Integrationstests. Zum reinen Paketieren genügt `python3 scripts/package.py`. Das Archiv enthält `factory/plugin.cs` und `factory/ui/factory.js`. Die entpackte Kopie liegt in `dist/factory/`.
+
+## Demo im Testhost installieren
+
+Ein neuer Demo-Checkout braucht einen ersten Git-Commit, damit CodeAlta den Implementierungs-Worktree anlegen kann. Für einen frischen, noch nicht existierenden Zielordner:
+
+```sh
+./scripts/prepare-demo.sh /tmp/factory-demo
+cd /tmp/factory-demo
+git add . && git commit -m "Importformular für den Factory-Test"
+```
+
+Das Skript kopiert die Demo samt versteckter Projektdateien, installiert das Paket unter `.alta/plugins/factory/` und initialisiert das Repository. Den ersten Commit erstellt der separate Git-Befehl. In einer bereits vorbereiteten Testumgebung genügt es, das ZIP in den **projektlokalen** Ordner `.alta/plugins/` zu entpacken. Für den Beispielauftrag müssen auch die drei Profile, die Memory-Dateien, der Workflow und das Importformular aus `demo/` im Testprojekt liegen.
+
+1. Die Desktop-Testinstanz aus dem Demo-Verzeichnis starten. Das Projekt im Katalog des Testhosts registrieren und im gewünschten Space öffnen. Für die drei Agenten wird ein einsatzbereiter Provider benötigt.
+2. Im Host `alta plugin status factory --project` prüfen. Bei laufendem Host lädt `alta plugin refresh` eine neue Installation. Nach einem Update beider Paketdateien `alta plugin reload factory --project` ausführen.
+3. Im Projektmenü **Factory** öffnen. Nach einem Reload unter **4.5.3** kann der offene Tab **„The RPC connection closed“** anzeigen. Den Tab schließen und im selben Projekt und Space erneut öffnen. Die gespeicherten Läufe erscheinen wieder.
+4. Den Testauftrag aus der Demo-README einfügen und **Lauf starten** wählen. Im Plan Ziel, Kriterien und Profile prüfen. Für die Rückgabe einen Änderungswunsch eintragen. **Revision freigeben** startet die Umsetzung dieser Planfassung.
+5. In der Laufansicht zeigen die hervorgehobenen Kanten den durchlaufenen Pfad. Unter **Verlauf** lassen sich Versuche, Ergebnisse und Sessions öffnen. Bei einem negativen Review geht der konkrete Befund mit Kriterium in den bisherigen Worktree. Am Rundenlimit entscheidet die Person über eine weitere Nacharbeit.
+
+## Entwurf, Verlauf und Wiederaufnahme
+
+Die Blöcke der Palette lassen sich auf die Fläche ziehen. Von einem beschrifteten Ausgang zum linken Eingang ziehen, um eine Kante anzulegen. Jeder Ausgang hat genau ein Ziel. Eine neue Verbindung am selben Ausgang ersetzt die vorherige. Der Inspektor eines Agentenblocks nimmt Profil und wahlweise Modellreferenz oder Tier auf. Die Graphprüfung zeigt fehlende Profile, unerreichbare Blöcke und ungültige Verbindungen an. Sie sichert die Reihenfolge von Freigabe, Schreibvorgang und Review. Mehrere Blöcke derselben Rolle sind möglich.
+
+**Entwurf speichern und prüfen** schreibt `.alta/factory/workflows/import.json`. **Lauf starten** friert den gerade gezeichneten Graphen und die aufgelösten Profilbriefings samt `.alta/factory/memory/<profil>.md` ein. Die Planfreigabe speichert die konkrete Besetzung für das eine Paket dieses Laufs. Im Ablauf werden die aktiven Host-Profile mit ihren IDs aufgerufen und die eingefrorenen Texte im Auftrag mitgeschickt.
+
+SQLite hält die Lauf-Snapshots und das Übergangsprotokoll in `.alta/factory/state/runs.db`. Ein bedingtes Update auf die erwartete Revision und der zugehörige Protokolleintrag laufen in einer Transaktion. Vor `session create` und `session send` steht der ausstehende Versuch bereits in der Datenbank. Die Factory korreliert den eindeutigen Sessiontitel mit Projekt, Profil und Checkout. Einen Turn prüft sie über Sessionstatus, letzte Turn-ID bzw. Auftragskennung und Abschlussbericht. Die JSON-Antwort muss die aktuelle Versuchskennung enthalten.
+
+Der Worker läuft als öffentliche Plugin-Task mit Standard-Retention. Er endet, sobald alle Läufe auf eine Entscheidung warten oder abgeschlossen sind. Öffnen des Projekt-Canvas, Freigabe und Wiederaufnahme wecken ihn. Nach einem Desktop-Neustart stellt der wiederhergestellte oder erneut geöffnete Tab die Verbindung zum gespeicherten Zustand her. Eine unerwartet beendete Schleife meldet die Laufansicht mit einem Neustartknopf. Bei **Zuordnung prüfen** kann man die Belege erneut abgleichen und bei mehreren passenden Startbelegen die richtige Session auswählen. Ohne belastbaren Beleg für eine ausgebliebene Ausführung wird der Auftrag nicht nochmals versandt.
+
+## Stand der Prüfung
+
+Die automatisierten Tests decken den Planwechsel, zwei gleichzeitige Freigaben, Reviewbefund und Nacharbeit, technische Fehler, veraltete Ergebnisse, das Rundenlimit und die Wiederaufnahme bei verlorenem Start- bzw. Sendebeleg ab. Der Adaptertest spielt gekürzte, anonymisierte JSONL-Vertragsformen durch und prüft die konkreten Argumente einschließlich Projekt, Modell/Tier und Worktree. Die erzeugte Einzeldatei wurde zusätzlich mit dem SDK und Kopien der Builddateien der installierten 4.5.3 als Source-Plugin gebaut.
+
+Der separate Desktop-Test dokumentiert Paketstand, echte Sessions, Reload und Beobachtungen im Canvas. Die native Datei-Review setzt eine Agenten-Session voraus. Die Factory verwendet die revisionsgebundene Freigabe im Canvas. Paket 0.1.1 korreliert einen abgebrochenen Turn über seine ID oder Auftragskennung. Meldet dieser Turn `failed` oder `cancelled`, bietet die Factory einen neuen technischen Versuch an. Das gilt auch, wenn der Hostbericht noch die vorherige erfolgreiche Antwort liefert. Beim ersten Öffnen nach dem Update ordnet das Plugin ältere Läufe ohne gespeicherten Space über ihre Sessionbelege zu. Der letzte Paketstand mit getracktem Worker benötigt seine eigene Desktop-Abnahme. Eine weitere Hostversion wurde nicht geprüft. [Desktop-Protokoll](docs/desktop-4.5.3.md)

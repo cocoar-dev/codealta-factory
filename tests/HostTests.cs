@@ -1,0 +1,70 @@
+using CodeAlta.Plugins.Abstractions;
+using System.Text.Json;
+
+internal static class HostTests
+{
+    private sealed class Transcript : IPluginAltaService
+    {
+        public readonly Queue<(string[] Args,string[] Rows,string? Input,int Code)> Calls = new();
+        private readonly JsonElement fixture = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText("tests/fixtures/4.5.3.json"));
+        public void Add(string[] args, string[] rows, string? input=null,int code=0) => Calls.Enqueue((args,rows,input,code));
+        public ValueTask<PluginAltaCommandResult> InvokeAsync(IReadOnlyList<string> args,string? stdin=null,
+            PluginAltaInvocationOptions? options=null,CancellationToken cancellationToken=default)
+        {
+            var next=Calls.Dequeue();
+            if (!args.SequenceEqual(next.Args) || next.Input!=stdin || options?.SourceProjectId!="project-1" ||
+                (args[0]!="project" && options.WorkingDirectory!="/demo"))
+                throw new Exception("Abweichender Hostaufruf: "+string.Join(" ",args));
+            var header=JsonSerializer.Serialize(new{type="alta.result",exitCode=next.Code,truncated=false});
+            return ValueTask.FromResult(new PluginAltaCommandResult {
+                ExitCode=next.Code, TranscriptJsonl=string.Join("\n",next.Rows.Select(n=>JsonSerializer.Serialize(fixture.GetProperty(n))).Prepend(header))
+            });
+        }
+    }
+    public static async Task Run()
+    {
+        var api=new Transcript();
+        var host=new FactoryHost(api,"project-1",CancellationToken.None,"space-1");
+        api.Add(["project","show","project-1"],["project"]);
+        if (await host.DirectoryPath()!="/demo") throw new Exception("Projektpfad");
+        api.Add(["prompt","list","--project","project-1","--verbose"],["profile"]);
+        if ((await host.Profiles(true)).Single().Briefing!="Implement the package.") throw new Exception("Briefing");
+        var node=new Node("i","implement",0,0,"expert",Tier:"standard");
+        api.Add(["session","create","--project","project-1","--prompt-id","expert","--title","Factory test","--space","space-1","--worktree","--tier","standard"],["created"]);
+        var actor=await host.Create(node,"Factory test",null);
+        var legacy=new Run {Project="project-1",Task="legacy",Profiles=[],Graph=new(1,1,[],[]),Node="i"};
+        if (await host.LegacySpace(legacy)!="space-1") throw new Exception("Leerer Projektlauf ohne Space");
+        legacy.Sessions["implement"]=actor;
+        api.Add(["session","status","s-1"],["status"]);
+        if (await host.LegacySpace(legacy)!="space-1") throw new Exception("Space des gespeicherten Laufs");
+        api.Add(["session","status","s-1"],["status"]);
+        await host.CheckActor(node,actor);
+        api.Add(["session","send","s-1","--stdin"],["sent"],"Factory attempt abc");
+        var turn=await host.Send(actor.Session,"Factory attempt abc");
+        foreach (var runId in new[]{turn,null,"old"})
+        {
+            api.Add(["session","status","s-1"],["status"]);
+            api.Add(["session","turns","s-1","--last","1"],["turn","turnSummary"]);
+            if (runId!="old") api.Add(["session","report","s-1","--include","result"],["report"]);
+            var report=await host.Observe(actor.Session,"abc",runId);
+            if (report.Status!=(runId=="old"?"unknown":"completed")) throw new Exception("Turn-Zuordnung");
+        }
+        // The last-turn report in the fixture still belongs to r-1. Once turns shows
+        // the failed r-2 (zero assistant messages), reading that report would be wrong.
+        foreach (var terminal in new[]{"failedSecondTurn","cancelledSecondTurn"})
+        foreach (var receipt in new string?[]{"r-2",null})
+        {
+            api.Add(["session","status","s-1"],["status"]);
+            api.Add(["session","turns","s-1","--last","1"],[terminal,"turnSummary"]);
+            var aborted=await host.Observe(actor.Session,"def",receipt);
+            if (aborted.Status!="failed" || aborted.RunId!="r-2" || aborted.Answer!=null)
+                throw new Exception("Abgebrochener zweiter Turn muss einen neuen technischen Versuch erlauben");
+        }
+        api.Add(["session","create","--project","project-1","--prompt-id","expert","--title","Factory test","--space","space-1","--worktree-path","/wt","--model-ref","p:m"],["created"]);
+        await host.Create(node with {Kind="review",Tier=null,Model="p:m"},"Factory test",actor.Worktree);
+        api.Add(["project","show","project-1"],["error"],code:3);
+        try { await host.DirectoryPath(); throw new Exception("Hostfehler erwartet"); }
+        catch(IOException ex) when (ex.Message.Contains("project.notFound")) {}
+        if (api.Calls.Count!=0) throw new Exception("Hostaufruf fehlt");
+    }
+}

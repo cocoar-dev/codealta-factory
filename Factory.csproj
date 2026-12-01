@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <CodeAltaHome Condition="'$(CodeAltaHome)' == ''">$(HOME)/.dotnet/tools/.store/codealta/4.5.3/codealta.osx-arm64/4.5.3/tools/net10.0/osx-arm64</CodeAltaHome>
+    <OutputType Condition="'$(Tests)' == 'true'">Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="src/*.cs" Condition="'$(PackedSource)' == ''" />
+    <Compile Include="$(PackedSource)" Condition="'$(PackedSource)' != ''" />
+    <Compile Include="tests/*.cs" Condition="'$(Tests)' == 'true'" />
+    <Reference Include="CodeAlta.Plugins.Abstractions" HintPath="$(CodeAltaHome)/CodeAlta.Plugins.Abstractions.dll"/>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15"/>
+  </ItemGroup>
+</Project>
