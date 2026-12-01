@@ -49,6 +49,14 @@ internal static class HostTests
             var report=await host.Observe(actor.Session,"abc",runId);
             if (report.Status!=(runId=="old"?"unknown":"completed")) throw new Exception("Turn-Zuordnung");
         }
+        foreach (var (answer,latest,expected) in new[]{("booleanReport","turn","completed"),("booleanReport","failedSecondTurn","unknown"),("truncatedBoolean","turn","unknown")})
+        {
+            api.Add(["session","status","s-1"],["status"]);
+            api.Add(["session","turns","s-1","--last","1"],["turn","turnSummary"]);
+            api.Add(["session","report","s-1","--include","result"],[answer]);
+            if (answer != "truncatedBoolean") api.Add(["session","turns","s-1","--last","1"],[latest,"turnSummary"]);
+            if ((await host.Observe(actor.Session,"abc",turn)).Status != expected) throw new Exception("Bool-Antwort vollständig und korreliert");
+        }
         // The last-turn report in the fixture still belongs to r-1. Once turns shows
         // the failed r-2 (zero assistant messages), reading that report would be wrong.
         foreach (var terminal in new[]{"failedSecondTurn","cancelledSecondTurn"})

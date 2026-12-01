@@ -1,7 +1,7 @@
 using CodeAlta.Plugins.Abstractions;
 using System.Text.Json;
 
-[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.2.0")]
+[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.3.0")]
 public sealed class FactoryPlugin : PluginBase
 {
     private readonly Dictionary<(string,string?),PluginTaskHandle> workers = new();
@@ -64,7 +64,7 @@ public sealed class FactoryPlugin : PluginBase
         }
     }
     public record Request(string? Id = null, int Revision = 0, Graph? Graph = null, string? Task = null, bool Approve = false,
-        string? Reason = null, string? ImplementProfile = null, string? ReviewProfile = null, string? Session = null);
+        string? Reason = null, string? ImplementProfile = null, string? ReviewProfile = null, string? Session = null, string? BaseRef = null, string? HeadRef = null);
     public override IEnumerable<PluginCanvasContribution> GetCanvases()
     {
         yield return new PluginCanvasContribution {
@@ -110,7 +110,7 @@ public sealed class FactoryPlugin : PluginBase
                             try { File.WriteAllText(temp,JsonSerializer.Serialize(req.Graph!,Run.Json)); File.Move(temp,draft,true); }
                             finally { File.Delete(temp); }
                             break;
-                        case "start": engine.Start(project,req.Graph!,req.Task!,profiles!,canvas.SpaceId); break;
+                        case "start": engine.Start(project,req.Graph!,req.Task!,profiles!,canvas.SpaceId,req.BaseRef,req.HeadRef); break;
                         case "tick": await engine.Tick(req.Id!); break;
                         case "bind": await engine.Bind(req.Id!,req.Revision,req.Session!); break;
                         case "resume": engine.Resume(req.Id!,req.Revision); break;

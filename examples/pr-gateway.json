@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "maxRework": 2,
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "start",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "ui",
+      "kind": "decision",
+      "x": 260,
+      "y": 0,
+      "label": "Playwright nötig?",
+      "mode": "agent",
+      "profile": "factory-decision",
+      "prompt": "Kann die Änderung einen im Browser sichtbaren Ablauf beeinflussen? Berücksichtige Berechtigungen, API-Antworten und Feature-Flags."
+    },
+    {
+      "id": "browser",
+      "kind": "check",
+      "x": 530,
+      "y": 0,
+      "label": "Playwright ausführen",
+      "profile": "factory-check",
+      "prompt": "Führe die Playwright-Suite des Projekts aus. Melde den tatsächlichen Exit-Code und die Testzusammenfassung."
+    },
+    {
+      "id": "finish",
+      "kind": "end",
+      "x": 530,
+      "y": 175
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "port": "next",
+      "to": "ui"
+    },
+    {
+      "from": "ui",
+      "port": "true",
+      "to": "browser"
+    },
+    {
+      "from": "ui",
+      "port": "false",
+      "to": "finish"
+    },
+    {
+      "from": "browser",
+      "port": "next",
+      "to": "finish"
+    }
+  ]
+}

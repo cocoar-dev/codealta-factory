@@ -48,7 +48,8 @@
     "turn": 2,
     "runId": "r-1",
     "status": "completed",
-    "prompt": "Factory attempt abc\nSetze die freigegebene Planrevision um."
+    "prompt": "Factory attempt abc\nSetze die freigegebene Planrevision um.",
+    "assistantMessages": 1
   },
   "turnSummary": {
     "type": "alta.session.turns.summary",
@@ -87,5 +88,25 @@
     "status": "cancelled",
     "prompt": "Factory attempt def\nNacharbeit",
     "assistantMessages": 0
+  },
+  "booleanReport": {
+    "type": "alta.session.report.item",
+    "sessionId": "s-1",
+    "scope": "last-turn",
+    "status": "completed",
+    "finalAnswer": {
+      "text": "false",
+      "characters": 5
+    }
+  },
+  "truncatedBoolean": {
+    "type": "alta.session.report.item",
+    "sessionId": "s-1",
+    "scope": "last-turn",
+    "status": "completed",
+    "finalAnswer": {
+      "text": "true",
+      "characters": 28
+    }
   }
 }

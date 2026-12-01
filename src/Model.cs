@@ -1,7 +1,8 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-public record Node(string Id, string Kind, double X, double Y, string? Profile = null, string? Model = null, string? Tier = null);
+public record Node(string Id, string Kind, double X, double Y, string? Profile = null, string? Model = null, string? Tier = null,
+    string? Mode = null, string? Prompt = null, string? Patterns = null, string? Label = null);
 public record Edge(string From, string Port, string To);
 public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges)
 {
@@ -11,6 +12,7 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges)
         ["start"] = new() { ["next"] = "plan" }, ["plan"] = new() { ["next"] = "gate" },
         ["gate"] = new() { ["approve"] = "implement", ["revise"] = "plan" },
         ["implement"] = new() { ["next"] = "review" },
+        ["decision"] = new() { ["true"] = "", ["false"] = "" }, ["check"] = new() { ["next"] = "" },
         ["review"] = new() { ["pass"] = "end", ["rework"] = "implement" }, ["end"] = new()
     };
     public string[] Errors(IEnumerable<string> profiles)
@@ -23,18 +25,25 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges)
         foreach (var n in Nodes)
         {
             if (!Routes.TryGetValue(n.Kind, out var ports)) { errors.Add($"Unbekannter Block {n.Id}"); continue; }
-            if (n.Kind is "plan" or "implement" or "review" && !profiles.Contains(n.Profile))
+            if (n.Kind == "decision" && n.Mode is not ("agent" or "paths"))
+                errors.Add($"{n.Id}: Entscheidungsart fehlt.");
+            if ((n.Kind == "check" || n.Kind == "decision" && n.Mode == "agent") && string.IsNullOrWhiteSpace(n.Prompt))
+                errors.Add($"{n.Id}: Prompt fehlt.");
+            if (n.Kind == "decision" && n.Mode == "paths" && string.IsNullOrWhiteSpace(n.Patterns))
+                errors.Add($"{n.Id}: Mindestens ein Pfadmuster eingeben.");
+            if ((n.Kind is "plan" or "implement" or "review" or "check" || n.Kind == "decision" && n.Mode == "agent") && !profiles.Contains(n.Profile))
                 errors.Add($"{n.Id}: Profil '{n.Profile}' fehlt.");
             if (!string.IsNullOrWhiteSpace(n.Model) && !string.IsNullOrWhiteSpace(n.Tier))
                 errors.Add($"{n.Id}: Modell oder Tier wählen.");
             foreach (var port in ports.Keys)
                 if (Edges.Count(e => e.From == n.Id && e.Port == port) != 1) errors.Add($"{n.Id}.{port}: genau eine Kante erforderlich.");
         }
-        foreach (var e in Edges)
+        foreach (var edge in Edges)
         {
-            var n = Nodes.FirstOrDefault(n => n.Id == e.From);
-            if (n == null || !Routes.TryGetValue(n.Kind, out var ports) || !ports.TryGetValue(e.Port, out var target) ||
-                !Nodes.Any(n => n.Id == e.To && n.Kind == target)) errors.Add($"Ungültige Kante {e.From}.{e.Port} → {e.To}");
+            var source = Nodes.FirstOrDefault(n => n.Id == edge.From);
+            if (source == null || !Routes.TryGetValue(source.Kind, out var ports) || !ports.ContainsKey(edge.Port) ||
+                !Nodes.Any(n => n.Id == edge.To))
+                errors.Add($"Ungültige Kante {edge.From}.{edge.Port} → {edge.To}");
         }
         var reachable = Nodes.Where(n => n.Kind == "start").Select(n => n.Id).ToHashSet();
         while (true)
@@ -44,6 +53,33 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges)
             if (before == reachable.Count) break;
         }
         errors.AddRange(Nodes.Where(n => !reachable.Contains(n.Id)).Select(n => $"Unerreichbarer Block {n.Id}"));
+        if (errors.Count != 0) return errors.ToArray();
+
+        // A decision or a test may be inserted between existing stages. Follow both
+        // arms to check that no path enters implementation without an approved plan.
+        var byId = Nodes.ToDictionary(n => n.Id);
+        var exits = Edges.ToLookup(e => e.From);
+        foreach (var origin in Nodes.Where(n => n.Kind is not ("decision" or "check")))
+        foreach (var edge in exits[origin.Id])
+        {
+            string required = Routes[origin.Kind][edge.Port];
+            var visited = new HashSet<string>();
+            var visiting = new HashSet<string>();
+            bool ValidTarget(string id, bool conditional)
+            {
+                var kind = byId[id].Kind;
+                if (kind is not ("decision" or "check"))
+                    return kind == required || conditional && kind == "end";
+                if (visiting.Contains(id)) return false;
+                if (!visited.Add(id)) return true;
+                visiting.Add(id);
+                bool valid = exits[id].All(next => ValidTarget(next.To,true));
+                visiting.Remove(id);
+                return valid;
+            }
+            if (!ValidTarget(edge.To,false))
+                errors.Add($"Ungültiger Pfad ab {origin.Id}.{edge.Port}: {required} erwartet oder Zyklus im Gateway-Pfad.");
+        }
         return errors.ToArray();
     }
 }
@@ -56,7 +92,8 @@ public record Entry(string Node, string? Port, string Attempt, string? Session, 
 public record Observation(string Status, string? Answer, string? Error, string? RunId = null);
 public interface IFactoryHost
 {
-    Task<Created> Create(Node node, string title, string? worktree);
+    Task<Created> Create(Node node, string title, string? worktree, string? baseCommit = null);
+    Task<GatewayInput> ReadChanges(string baseRef, string headRef, bool includePatch);
     Task<Created[]> Candidates(Node node, string title, string? worktree);
     Task CheckActor(Node node, Created actor);
     Task<string?> Send(string session, string prompt);
@@ -77,6 +114,9 @@ public class Run
     public string Phase { get; set; } = "ready";
     public string Attempt { get; set; } = "";
     public string? Turn { get; set; }
+    public string? BaseRef { get; init; }
+    public string? HeadRef { get; init; }
+    public GatewayInput? Changes { get; set; }
     public string? Feedback { get; set; }
     public string? Reason { get; set; }
     public string? Worktree { get; set; }

@@ -33,6 +33,18 @@ Das Skript kopiert die Demo samt versteckter Projektdateien, installiert das Pak
 4. Den Testauftrag aus der Demo-README einfügen und **Lauf starten** wählen. Im Plan Ziel, Kriterien und Profile prüfen. Für die Rückgabe einen Änderungswunsch eintragen. **Revision freigeben** startet die Umsetzung dieser Planfassung.
 5. Unter **Läufe** den Auftrag auswählen. Die hervorgehobenen Kanten zeigen den durchlaufenen Pfad. Unter **Verlauf** lassen sich Versuche, Ergebnisse und Sessions öffnen. Bei einem negativen Review geht der konkrete Befund mit Kriterium in den bisherigen Worktree. Am Rundenlimit entscheidet die Person über eine weitere Nacharbeit.
 
+## Ja/Nein-Gateways
+
+Ziehe **Ja/Nein-Gateway** auf die Fläche und verbinde die Ausgänge **Ja** und **Nein**. Im Inspektor kannst du dem Block einen Namen wie „Playwright nötig?“ geben und die Entscheidungsart wählen.
+
+- **Agent mit Prompt** bewertet deine Frage anhand der PR-Beschreibung im Arbeitsauftrag, des vollständigen Textdiffs und des gewählten Projektprofils samt Memory. Modell oder Tier kannst du für diesen Block einstellen. Eine erfolgreiche Antwort besteht aus `true` oder `false`. Der Lauf speichert den gewählten Ausgang und die Session. Freitext, ein JSON-Objekt, eine fehlende Antwort oder ein Fehler führen zu einem sichtbaren Halt am Gateway.
+- **Dateipfadregel** prüft die Liste der geänderten Pfade gegen ein Glob-Muster pro Zeile, z. B. `frontend/**` und `**/*.css`. Ein Treffer genügt. Umbenennungen berücksichtigen alten und neuen Pfad. Der Verlauf nennt den ersten Treffer. Dieser Modus benötigt keinen Modellaufruf.
+- **Prüfauftrag** führt hinter dem gewünschten Ausgang einen Test über ein Agentenprofil aus. Der Prompt bezeichnet den Test, beispielsweise „Führe die Playwright-Suite aus und melde Exit-Code und Ergebnis“. Ein fehlgeschlagener Test hält am Prüfblock. Ein eigenständiger PR-Prüfauftrag bekommt einen Worktree am festgehaltenen Head-Commit. In einem Implementierungslauf mit vorhandenem Worktree prüft er den dortigen Arbeitsstand.
+
+Beim Start eines solchen Workflows sind **PR-Basis** und **PR-Head** lokal verfügbare Git-Referenzen. Trage beispielsweise `origin/main` und den ausgecheckten PR-Branch ein. Das Plugin fixiert die beiden Commit-IDs beim ersten Vergleich und verwendet den gemeinsamen Vorfahren bis zum PR-Head. Ein gültiger leerer Diff hat keine geänderten Dateien. Fehlt der Vergleich, bleibt der Lauf mit Fehlermeldung stehen. Für einen Agenten muss ein vollständiger UTF-8-Textdiff vorliegen. Binäränderungen oder Ausgaben über 1 MiB sind mit der Pfadregel auswertbar, sofern die Pfadliste selbst ins Limit passt.
+
+Der [Beispielgraph für Playwright](examples/pr-gateway.json) verwendet die mitgelieferten Profile `factory-decision` und `factory-check`. Für ein neues Demo-Projekt den Beispielgraphen als `.alta/factory/workflows/import.json` verwenden. Der zu prüfende Checkout muss die gewünschte Testsuite enthalten.
+
 ## Entwurf, Verlauf und Wiederaufnahme
 
 Im Tab **Workflow** einen Baustein aus der Palette ziehen oder anklicken. Ein Klick auf einen Block öffnet seine Eigenschaften. Eine Verbindung von einem Ausgang zum Eingang des Zielblocks ziehen. Pfeilspitzen zeigen die Richtung, gestrichelte Verbindungen führen zur Überarbeitung zurück. **Blöcke anordnen** sortiert den Entwurf auf der Fläche. Jeder Ausgang hat genau ein Ziel. Eine neue Verbindung am selben Ausgang ersetzt die vorherige. Der Inspektor eines Agentenblocks nimmt Profil und wahlweise Modellreferenz oder Tier auf. Die Graphprüfung zeigt fehlende Profile, unerreichbare Blöcke und ungültige Verbindungen an. Sie sichert die Reihenfolge von Freigabe, Schreibvorgang und Review. Mehrere Blöcke derselben Rolle sind möglich.

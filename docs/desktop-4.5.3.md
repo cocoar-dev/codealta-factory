@@ -52,3 +52,14 @@ Die explizit als 0.1.1 geladene Version erreichte bei geschlossenem Tab zunächs
 ## Vergleich mit 4.5.4
 
 Eine temporäre Side-by-Side-Installation von 4.5.4 lud dasselbe Factory-Paket als 0.1.1. Der Host meldete null Compilerfehler und null Warnungen. Das Prüfplugin erzeugte über die öffentliche API eine echte Projekt-Session mit Profil und eigenem Worktree, versandte den Auftrag und erhielt im Abschlussbericht den erwarteten Marker. Ein Build aus dem frischen Git-Klon gegen die 4.5.4-Assemblies und dieselben fünf automatisierten Testgruppen bestanden. Der vollständige grafische Lauf mit Nacharbeit wurde auf 4.5.3 abgenommen.
+
+## Gateway-Abnahme mit Factory 0.3.0
+
+Zwei Läufe verglichen dieselben lokalen PR-Commits. Die einzige Änderung schaltete in `backend/access.json` die Sichtbarkeit eines Kaufbuttons frei. Das Frontend las den Wert über eine API.
+
+| Entscheidung | Tatsächlicher Verlauf |
+|---|---|
+| Dateipfadregel `frontend/**` | Nein, kein passender Pfad. Der Lauf endete ohne Agenten-Session und ohne Prüfauftrag. |
+| Agent mit der Frage „Kann die Änderung einen im Browser sichtbaren Ablauf beeinflussen?“ | Ja. Der anschließende Prüfagent führte im Worktree am PR-Head die Playwright-Suite mit headless Chrome aus. Der Test auf den sichtbaren Button „Kaufen“ bestand mit Exit-Code 0. |
+
+Die automatisierten Tests prüfen zusätzlich falsche Antworttypen, unvollständige Antworten, veraltete Turns, fehlende Diffs, leere Vergleiche, Umbenennungen, Binärdateien, Größenlimit und den Halt bei einem fehlgeschlagenen Test.

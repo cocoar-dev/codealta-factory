@@ -51,13 +51,22 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
         if (Field(row,"tier") is string tier && !string.IsNullOrEmpty(n.Tier) && tier != n.Tier) return false;
         var path = Field(row,"worktreeDirectory");
         return n.Kind switch { "implement" => !string.IsNullOrEmpty(path) && path != directory,
-            "review" => worktree != null && path == worktree, _ => true };
+            "review" => worktree != null && path == worktree,
+            "check" => path != null && (worktree == null || path == worktree), _ => true };
     }
-    public async Task<Created> Create(Node n,string title,string? worktree)
+    public async Task<GatewayInput> ReadChanges(string baseRef,string headRef,bool includePatch) =>
+        await GatewayInput.ReadAsync(directory ?? await DirectoryPath(),baseRef,headRef,token,includePatch);
+
+    public async Task<Created> Create(Node n,string title,string? worktree,string? baseCommit = null)
     {
         var args = new List<string> { "session","create","--project",project,"--prompt-id",n.Profile!,"--title",title };
         if (space != null) args.AddRange(["--space",space]);
         if (n.Kind == "implement") args.Add("--worktree");
+        if (n.Kind == "check")
+        {
+            if (worktree != null) args.AddRange(["--worktree-path",worktree]);
+            else args.AddRange(["--worktree","--base",baseCommit ?? throw new InvalidDataException("PR-Head fehlt.")]);
+        }
         if (n.Kind == "review") args.AddRange(["--worktree-path",worktree!]);
         if (!string.IsNullOrWhiteSpace(n.Model)) args.AddRange(["--model-ref",n.Model]);
         if (!string.IsNullOrWhiteSpace(n.Tier)) args.AddRange(["--tier",n.Tier]);
@@ -124,6 +133,18 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
         var answer = row.TryGetProperty("finalAnswer",out var f) && f.ValueKind == JsonValueKind.Object ? Field(f,"text") : null;
         if (state == "completed" && Field(turn,"status") != "completed")
             return new("unknown",null,"Widersprüchliche Turn- und Berichtsstände.");
+        // A bare Boolean carries no attempt id. A second turn lookup brackets the
+        // latest-answer query so a different turn cannot supply the decision.
+        if (state == "completed" && answer?.Trim() is "true" or "false")
+        {
+            if (f.TryGetProperty("truncated",out var truncated) && truncated.ValueKind == JsonValueKind.True ||
+                f.TryGetProperty("characters",out var length) && length.GetInt32() != answer.Length)
+                return new("unknown",null,"Gateway-Antwort wurde unvollständig übertragen.");
+            var latest = (await Call(["session","turns",session,"--last","1"],"alta.session.turn",lastTurn:true)).SingleOrDefault();
+            if (latest.ValueKind != JsonValueKind.Object || Field(latest,"sessionId") != session || Field(latest,"runId") != Field(turn,"runId") ||
+                Field(latest,"status") != "completed" || !latest.TryGetProperty("assistantMessages",out var count) || count.GetInt32() < 1)
+                return new("unknown",null,"Gateway-Antwort keinem abgeschlossenen Turn zugeordnet.");
+        }
         return new(state is "cancelled" or "failed" ? "failed" : state ?? "unknown",answer,Field(row,"finalError") ?? state,Field(turn,"runId"));
     }
 }

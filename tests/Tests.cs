@@ -24,7 +24,16 @@ internal static class Tests
         public string? Lose;
         public bool Ambiguous;
         public TaskCompletionSource? HoldNextReport;
-        public Task<Created> Create(Node n,string title,string? worktree)
+        public GatewayInput? Diff = new("base","head",["src/service.cs"],"+permission changed");
+        public string Decision = "true";
+        public int Reads;
+        public Task<GatewayInput> ReadChanges(string baseRef,string headRef,bool includePatch)
+        {
+            Reads++;
+            var result=Diff ?? throw new IOException("Diff fehlt");
+            return Task.FromResult(includePatch ? result : result with {Diff=null});
+        }
+        public Task<Created> Create(Node n,string title,string? worktree,string? baseCommit = null)
         {
             var a = new Created($"session-{Actors.Count}",n.Kind == "implement" ? "/demo/worktree" : worktree);
             Actors.Add((n,title,a));
@@ -55,6 +64,9 @@ internal static class Tests
                 _ => new { attempt = Response == "stale" ? "alter Versuch" : attempt,verdict = Response == "reject" ? "rework" : "pass",
                     findings = Response == "reject" ? new[]{new Finding(Criterion,Detail)} : Array.Empty<Finding>() }
             };
+            if (kind == "decision" && Response != "failed")
+                return new("completed",Decision,null,Response=="wrongTurn" ? "unrelated" : "turn-"+Messages.Count);
+            if (kind == "check") result = new {attempt,passed=Response!="red",summary="Playwright exit "+(Response=="red"?"1":"0")};
             var report = Response switch {
                 "failed" => new Observation("failed",null,"Provider abgebrochen"),
                 "unknown" => new Observation("unknown",null,"Zuordnung prüfen"),
@@ -74,7 +86,7 @@ internal static class Tests
         public Engine Engine => new(new Store(root),Host);
         public string Id = "";
         public Run Run => new Store(root).Read(Id);
-        public void Start(Graph? graph=null) => Id=Engine.Start("project",graph??Graph,"Importpfad",Profiles).Id;
+        public void Start(Graph? graph=null) => Id=Engine.Start("project",graph??Graph,"Importpfad",Profiles,baseRef:"main",headRef:"HEAD").Id;
         public async Task Until(string status)
         {
             for (int i=0;i<24 && Run.Status!=status;i++) await Engine.Tick(Id);
@@ -168,9 +180,59 @@ internal static class Tests
         f.Start(editable); await f.Until("approval"); f.Approve(); await f.Until("done");
         Check(f.Run.Node=="delivery","Neuer Lauf folgt geänderter Kante");
     }
+    private static async Task Gateways()
+    {
+        var decision = new Node("choice","decision",180,0,"factory-review",Mode:"agent",Prompt:"Browserablauf betroffen?");
+        Graph Build(Node n) => new(1,1,[new("s","start",0,0),n,new("test","check",420,0,"factory-review",Prompt:"Playwright ausführen"),new("e","end",670,0)],
+            [new("s","next","choice"),new("choice","true","test"),new("choice","false","e"),new("test","next","e")]);
+        foreach (var answer in new[]{"true","false","True","null","1","\"false\"","false, weil…","""{"decision":true}""","true false",""})
+        {
+            using var f=new Fixture();
+            f.Host.Decision=answer;
+            f.Start(Build(decision));
+            bool valid=answer is "true" or "false";
+            await f.Until(valid ? "done" : "invalid");
+            var branch=f.Run.History.SingleOrDefault(h=>h.Node=="choice" && h.Port!=null);
+            Check(valid ? branch?.Port==answer : branch==null && f.Run.Node=="choice","Bool-Vertrag: "+answer);
+            Check(f.Host.Actors.Any(a=>a.Node.Kind=="check")==(answer=="true"),"Nur Ja startet Prüfung");
+            var prompt=f.Host.Messages[0].Prompt;
+            Check(f.Host.Reads==2 && prompt.Contains("+permission changed") && prompt.Contains("memory review") && prompt.Contains("Browserablauf betroffen?"),"Diff, Prompt, Memory");
+        }
+        foreach(var pattern in new[]{"src/**","frontend/**"})
+        {
+            using var f=new Fixture();
+            f.Start(Build(decision with {Mode="paths",Profile=null,Patterns=pattern}));
+            await f.Until("done");
+            var branch=f.Run.History.Single(h=>h.Node=="choice" && h.Port!=null);
+            Check(branch.Port==(pattern=="src/**"?"true":"false") && f.Host.Actors.All(a=>a.Node.Kind!="decision"),"Pfadregel");
+            if(pattern=="src/**") Check(branch.Detail.Contains("src/service.cs"),"Beleg mit Pfad");
+        }
+        using (var f=new Fixture())
+        {
+            f.Host.Diff=null;
+            f.Start(Build(decision)); await f.Until("failed");
+            Check(f.Run.Node=="choice" && f.Host.Messages.Count==0,"Fehlender Diff stoppt vor Versand");
+            f.Host.Diff=new("B","H",[],""); f.Host.Response="failed";
+            f.Engine.Resume(f.Id,f.Run.Revision); await f.Until("failed");
+            Check(f.Run.Node=="choice" && f.Run.History.All(h=>h.Port!="false"),"Providerfehler ohne Nein-Kante");
+        }
+        using (var f=new Fixture())
+        {
+            f.Host.Response="wrongTurn"; f.Start(Build(decision)); await f.Until("uncertain");
+            Check(f.Run.Node=="choice","Falscher Turn darf nicht routen");
+        }
+        using (var f=new Fixture())
+        {
+            f.Host.Response="red";f.Start(Build(decision));await f.Until("failed");
+            Check(f.Run.Node=="test" && f.Run.Reason=="Playwright exit 1","Fehlgeschlagener Test bleibt sichtbar");
+        }
+    }
+
     public static async Task Main()
     {
         await HostTests.Run(); Console.WriteLine("PASS 4.5.3-JSONL, Projektbindung, Modell, Tier, Worktree- und Turnbelege");
+        await GatewayInputTests.Run();
+        await Gateways(); Console.WriteLine("PASS Gateway-Regel, striktes Boolean, Turnbindung, Fehlerfälle und Prüfauftrag");
         await Cycle(); Console.WriteLine("PASS Planänderung, konkurrierende Freigaben, Review, Nacharbeit, Abschluss");
         await Errors(); Console.WriteLine("PASS Validierung, Rundenlimit, veraltete/ungültige Ergebnisse, Turnabbruch");
         await VersionAndRace(); Console.WriteLine("PASS verspätetes Ergebnis und geänderte Kante zwischen zwei Läufen");
