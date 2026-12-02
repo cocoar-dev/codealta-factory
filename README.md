@@ -63,6 +63,21 @@ alta factory decide --attempt <Kennung aus dem Factory-Auftrag> --value true
 
 Für den Nein-Pfad verwendet er `--value false`. Die Kennung steht im ursprünglichen Auftrag der Session. Der Host identifiziert die aufrufende Session. Die Factory prüft Projekt, Space, Session und Versuch, protokolliert die explizite Entscheidung und setzt denselben Lauf fort, auch bei geschlossenem Canvas. Eine wiederholte Übermittlung desselben Ergebnisses bestätigt die erste Entscheidung. Ein neuer Versuch, ein bereits genommener Fallback oder eine fremde Session können den alten Schritt nicht nachträglich umleiten.
 
+## Hindernisse in der Agenten-Session klären
+
+Planung, Implementierung, Prüfauftrag, Review und Agenten-Gateway können ihren eigenen Versuch anhalten. Beispiel: Ein Prüfagent findet das benötigte Programm nicht und ruft sein CodeAlta-Tool mit `factory block --attempt <Kennung> --reason "Testwerkzeug fehlt im PATH"` auf. Die Factory hält am Schritt. Über **In Session besprechen** kannst du Rückfragen klären, einen konkreten Pfad nennen oder die Installation im Rahmen deiner üblichen Toolberechtigungen erlauben. Die zugewiesene Session kann dort im bisherigen Worktree weiterarbeiten.
+
+Nach erfolgreicher Klärung meldet der Agent das Ergebnis mit `alta factory complete --attempt <Kennung> --stdin`. Die Standardeingabe enthält das JSON des jeweiligen Schrittformats, für einen Prüfauftrag etwa `{"passed":true,"summary":"Testwerkzeug am angegebenen Pfad ausgeführt, Exit-Code 0."}`. Ein roter Test hält weiter an, ein Plan wartet weiterhin auf die Planfreigabe. Ein Ja/Nein-Gateway verwendet wie bisher `factory decide`. Lauf, Versuch und Session bleiben bei der Fortsetzung erhalten. Wiederholungen eines bestätigten Abschlusses starten den Folgeschritt nur einmal.
+
+## Wissen für künftige Läufe freigeben
+
+Ein geklärter Toolpfad hilft sofort im aktuellen Gespräch. Für die spätere Verwendung kann der Agent über `alta factory propose --attempt <Kennung> --scope step --reason "<Begründung>" --stdin` den vollständigen Ersatztext vorschlagen. Der Workflow-Befehl bietet zwei Ziele:
+
+- **step** gilt für genau den Quellschritt. Bei Prüfauftrag und Agenten-Gateway ist das der konfigurierte Prompt, bei Planung, Implementierung und Review sind es die zusätzlichen Schrittanweisungen.
+- **workflow** gilt als gemeinsamer Kontext für die Agentenschritte dieses Workflows, etwa für einen projektweit genutzten Toolpfad.
+
+Unter **Vorschläge** siehst du Quelle, Begründung, bisherigen und vorgeschlagenen Text. **Für künftige Läufe übernehmen** schreibt die geprüfte Änderung in den Workflow-Entwurf. **Ablehnen** verwirft den Vorschlag. Bei zwischenzeitlich geändertem Zielfeld wird ein veralteter Vorschlag nicht übernommen. Ein gestarteter Lauf verwendet weiterhin seinen gespeicherten Graphen. Workflow-Kontext und Schrittanweisungen kannst du auch selbst im Editor pflegen.
+
 ## Entwurf, Verlauf und Wiederaufnahme
 
 Im Tab **Workflow** einen Baustein aus der Palette ziehen oder anklicken. Ein Klick auf einen Block öffnet seine Eigenschaften. Eine Verbindung von einem Ausgang zum Eingang des Zielblocks ziehen. Pfeilspitzen zeigen die Richtung, gestrichelte Verbindungen führen zur Überarbeitung zurück. **Blöcke anordnen** sortiert den Entwurf auf der Fläche. Jeder Ausgang hat genau ein Ziel. Eine neue Verbindung am selben Ausgang ersetzt die vorherige. Der Inspektor eines Agentenblocks nimmt Profil und wahlweise Modellreferenz oder Tier auf. Die Graphprüfung zeigt fehlende Profile, unerreichbare Blöcke und ungültige Verbindungen an. Sie sichert die Reihenfolge von Freigabe, Schreibvorgang und Review. Mehrere Blöcke derselben Rolle sind möglich.

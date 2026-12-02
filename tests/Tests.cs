@@ -273,6 +273,63 @@ internal static class Tests
         }
     }
 
+    private static async Task BlockedAgentSteps()
+    {
+        using var f=new Fixture();
+        var graph=Graph with {Context="Gemeinsam: eigenes SDK",Nodes=Graph.Nodes.Select(n=>n with {Instructions="Schritthinweis "+n.Id}).ToArray()};
+        f.Start(graph);
+        async Task<Run> WaitForAssignment(string kind)
+        {
+            for(int i=0;i<16;i++)
+            {
+                var run=f.Run;
+                if(run.Block.Kind==kind && run.Phase=="waiting") return run;
+                await f.Engine.Tick(f.Id);
+            }
+            throw new Exception("Keine Session für "+kind);
+        }
+        foreach(var kind in new[]{"plan","implement","review"})
+        {
+            var run=await WaitForAssignment(kind);
+            var prompt=f.Host.Messages.Last().Prompt;
+            Check(prompt.Contains(graph.Context!) && prompt.Contains("Schritthinweis "+run.Node),"Kontext und Anweisung für "+kind);
+            var session=run.Actor!.Session;
+            Reject(()=>SessionStep.Block(f.Store,"project",null,"other",run.Attempt,"Tool fehlt"));
+            SessionStep.Block(f.Store,"project",null,session,run.Attempt,"Tool fehlt");
+            var revision=f.Run.Revision;
+            Check(SessionStep.Block(f.Store,"project",null,session,run.Attempt,"Tool fehlt").Replayed,"Wiederholter Halt");
+            await f.Engine.Tick(f.Id);
+            Check(f.Run.Revision==revision && f.Run.Status=="blocked" && f.Run.Actor!.Session==session,"Halt bleibt erhalten");
+            var payload=kind switch
+            {
+                "plan" => JsonSerializer.Serialize(new{goal="Test",criteria=new[]{Criterion},implementProfile="factory-implement",reviewProfile="factory-review"}),
+                "implement" => """{"implemented":true,"summary":"Reparatur und Test erfolgreich"}""",
+                _ => """{"verdict":"pass","findings":[]}"""
+            };
+            Reject(()=>SessionStep.Complete(f.Store,"project","other",session,run.Attempt,payload));
+            Reject(()=>SessionStep.Complete(f.Store,"project",null,session,run.Attempt,"{\"attempt\":\"old\"}"));
+            Check(f.Run.Revision==revision,"Zurückgewiesener Abschluss bleibt ohne Wirkung");
+            var receipts=await Task.WhenAll(Enumerable.Range(0,2).Select(_=>Task.Run(()=>
+                SessionStep.Complete(f.Store,"project",null,session,run.Attempt,payload))));
+            Check(receipts.Count(r=>r.Replayed)==1 && f.Run.History.Count(e=>e.ViaSessionCommand && e.Attempt==run.Attempt)==1,"Ein Abschluss trotz Wiederholung");
+            if(kind=="plan") { Check(f.Run.Status=="approval","Planfreigabe bleibt erforderlich"); f.Approve(); }
+        }
+        Check(f.Run.Status=="done" && f.Host.Actors.Count==3,"Mehrere geklärte Schritte ohne erneutes Dispatch");
+
+        using var g=new Fixture();
+        var check=new Node("suite","check",100,0,"factory-review",Prompt:"Tests ausführen");
+        var checks=new Graph(1,1,[new("start","start",0,0),check,new("end","end",200,0)],
+            [new("start","next","suite"),new("suite","next","end")]);
+        g.Host.Response="red"; g.Start(checks); await g.Until("failed");
+        var stopped=g.Run;
+        string actor=stopped.Actor!.Session;
+        SessionStep.Block(g.Store,"project",null,actor,stopped.Attempt,"Test-Binary fehlt");
+        SessionStep.Complete(g.Store,"project",null,actor,stopped.Attempt,"""{"passed":false,"summary":"Test rot"}""");
+        Check(g.Run.Node=="suite" && g.Run.Status=="failed","Echter Testfehler hält den Lauf an");
+        SessionStep.Complete(g.Store,"project",null,actor,stopped.Attempt,"""{"passed":true,"summary":"Test erfolgreich im selben Worktree"}""");
+        Check(g.Run.Status=="done" && g.Host.Actors.Count==1,"Erneute Prüfung nach Klärung");
+    }
+
     private static async Task ModelProfileRuns()
     {
         string userDirectory = Path.Combine(Path.GetTempPath(),"factory-models-"+Guid.NewGuid());
@@ -332,6 +389,8 @@ internal static class Tests
 
     public static async Task Main()
     {
+        LearningTests.Run(); Console.WriteLine("PASS Lernvorschläge, Freigabe und Entwurfskonflikte");
+        await BlockedAgentSteps(); Console.WriteLine("PASS Blockieren und Fortsetzen für Planung, Implementierung, Prüfung und Review");
         await ModelProfileRuns(); Console.WriteLine("PASS globale Modellprofile, Umbenennen, Snapshot, Konflikte, Schrittmodell und Altbestände");
         await HostTests.Run(); Console.WriteLine("PASS 4.5.3-JSONL, Projektbindung, Modell, Tier, Worktree- und Turnbelege");
         await GatewayInputTests.Run();

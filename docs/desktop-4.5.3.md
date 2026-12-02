@@ -73,3 +73,9 @@ Ein zweiter Projekt-Canvas zeigte beide Profile. Eine dort vorgenommene Umbenenn
 ## Gateway-Entscheidung aus dem Gespräch mit Factory 0.5.0
 
 Am 2. Dezember 2026 hielt ein Agenten-Gateway beim fehlenden Freigabevermerk in Revision 8. Über **In Session besprechen** wurde die zugewiesene Session geöffnet. Der Agent erklärte auf Rückfrage die Auswirkungen auf den Kaufbutton. Nachdem der Tester die Prüfung ausdrücklich verlangte, rief der Agent über sein CodeAlta-MCP-Tool `factory decide` mit der Versuchskennung und `true` auf. Die gespeicherte Historie wies genau einen ausdrücklich aus der Session gemeldeten Ja-Übergang aus. Der Playwright-Schritt lief anschließend im ursprünglichen Lauf, der in Revision 14 den Endblock erreichte.
+
+## Angehaltener Prüfauftrag und freigegebenes Lernen mit Factory 0.6.0
+
+Am 2. Dezember 2026 fand ein echter Prüfagent im Dev-Host das Testwerkzeug `factory-tool-check` nicht im PATH. Er meldete das Hindernis über `factory block`. Der Lauf blieb in Revision 6 am Prüfschritt. Über **In Session besprechen** erhielt der Agent den Pfad zu einem ausführbaren Testwerkzeug. Er rief es im selben Worktree auf, meldete die Ausgabe `FACTORY_TOOL_CHECK_OK` und Exit-Code 0 und schloss mit `factory complete` denselben Versuch ab. Revision 7 erreichte den Endblock.
+
+Die Session schlug getrennt einen neuen Schritt-Prompt und gemeinsamen Workflow-Kontext vor. Als beide Vorschläge ausstanden, zeigte Git keine Änderung der Workflowdatei. Im Test-Canvas wurde der Prompt mit dem konkreten Werkzeugpfad übernommen und der allgemeinere Kontext abgelehnt. Auf der Platte änderte sich nur der Schritt-Prompt. Der erste Lauf behielt seine ursprünglichen Anweisungen. Ein weiterer Lauf aus dem freigegebenen Entwurf führte dasselbe Werkzeug ohne Rückfrage erfolgreich aus.

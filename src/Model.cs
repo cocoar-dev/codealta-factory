@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 public record Node(string Id, string Kind, double X, double Y, string? Profile = null, string? Model = null, string? Tier = null,
-    string? Mode = null, string? Prompt = null, string? Patterns = null, string? Label = null, string? ModelProfileId = null, bool? FallbackDecision = null)
+    string? Mode = null, string? Prompt = null, string? Patterns = null, string? Label = null, string? ModelProfileId = null, bool? FallbackDecision = null, string? Instructions = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public string? TierReasoning { get; init; }
@@ -10,7 +10,7 @@ public record Node(string Id, string Kind, double X, double Y, string? Profile =
     public bool UsesAgent => Kind is "plan" or "implement" or "review" or "check" || Kind == "decision" && Mode == "agent";
 }
 public record Edge(string From, string Port, string To);
-public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, string? DefaultModelProfileId = null)
+public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, string? DefaultModelProfileId = null, string? Context = null)
 {
     // Legal targets keep human approval and the independent review on every path.
     public static readonly Dictionary<string, Dictionary<string,string>> Routes = new()
@@ -151,6 +151,7 @@ public class Run
     public Finding[] Findings { get; set; } = [];
     public Created[] Candidates { get; set; } = [];
     public List<Entry> History { get; set; } = [];
+    public Dictionary<string,string> SubmittedResults { get; set; } = new();
     public Dictionary<string,Created> Sessions { get; set; } = new();
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     [System.Text.Json.Serialization.JsonIgnore]

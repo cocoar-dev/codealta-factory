@@ -42,7 +42,7 @@ public sealed class Store
         while (rows.Read()) runs.Add(JsonSerializer.Deserialize<Run>(rows.GetString(0), Run.Json)!);
         return runs.ToArray();
     }
-    public Run? FindDecisionAttempt(string attempt,string session)
+    public Run? FindSessionAttempt(string attempt,string session)
     {
         using var db = Open();
         using var cmd = db.CreateCommand();

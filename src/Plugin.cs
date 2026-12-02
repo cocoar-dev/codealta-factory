@@ -1,7 +1,7 @@
 using CodeAlta.Plugins.Abstractions;
 using System.Text.Json;
 
-[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.5.0")]
+[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.6.0")]
 public sealed partial class FactoryPlugin : PluginBase
 {
     private readonly Dictionary<(string,string?),PluginTaskHandle> workers = new();
@@ -64,7 +64,8 @@ public sealed partial class FactoryPlugin : PluginBase
         }
     }
     public record Request(string? Id = null, int Revision = 0, Graph? Graph = null, string? Task = null, bool Approve = false,
-        string? Reason = null, string? ImplementProfile = null, string? ReviewProfile = null, string? Session = null, string? BaseRef = null, string? HeadRef = null, ModelPreset? Preset = null);
+        string? Reason = null, string? ImplementProfile = null, string? ReviewProfile = null, string? Session = null, string? BaseRef = null, string? HeadRef = null, ModelPreset? Preset = null,
+        string? DraftVersion = null, string? ProposalId = null);
     public override IEnumerable<PluginCanvasContribution> GetCanvases()
     {
         yield return new PluginCanvasContribution {
@@ -72,8 +73,9 @@ public sealed partial class FactoryPlugin : PluginBase
             Open = async (canvas,token) => {
                 var project = canvas.ProjectId ?? throw new InvalidDataException("Projekt-ID fehlt.");
                 var host = new FactoryHost(Services.Alta,project,canvas.Closed,canvas.SpaceId);
-                var root = Path.Combine(await host.DirectoryPath(),".alta","factory");
-                var draft = Path.Combine(root,"workflows","import.json");
+                var directory = await host.DirectoryPath();
+                var root = Path.Combine(directory,".alta","factory");
+                var learning = new Learning(directory,project,canvas.SpaceId);
                 var store = new Store(Path.Combine(root,"state"));
                 var engine = new Engine(store,host);
                 var migrationErrors = new List<string>();
@@ -119,12 +121,13 @@ public sealed partial class FactoryPlugin : PluginBase
                     switch (action)
                     {
                         case "save":
-                            Directory.CreateDirectory(Path.GetDirectoryName(draft)!);
-                            var temp = draft+"."+Guid.NewGuid().ToString("N")+".tmp";
-                            try { File.WriteAllText(temp,JsonSerializer.Serialize(req.Graph!,Run.Json)); File.Move(temp,draft,true); }
-                            finally { File.Delete(temp); }
+                            learning.Save(req.Graph!,req.DraftVersion);
                             break;
-                        case "start": engine.Start(project,req.Graph!,req.Task!,profiles!,canvas.SpaceId,req.BaseRef,req.HeadRef,modelProfiles); break;
+                        case "accept-proposal": learning.Review(req.ProposalId!,true); break;
+                        case "reject-proposal": learning.Review(req.ProposalId!,false); break;
+                        case "start":
+                            learning.WithDraft(req.DraftVersion, () => engine.Start(project,req.Graph!,req.Task!,profiles!,canvas.SpaceId,req.BaseRef,req.HeadRef,modelProfiles));
+                            break;
                         case "tick": await engine.Tick(req.Id!); break;
                         case "bind": await engine.Bind(req.Id!,req.Revision,req.Session!); break;
                         case "resume": engine.Resume(req.Id!,req.Revision); break;
@@ -132,13 +135,14 @@ public sealed partial class FactoryPlugin : PluginBase
                     }
                     if (action is "start" or "decide" or "resume" or "bind" or "restart" or "tick")
                         Attach(project,canvas.SpaceId,store);
-                    var graph = File.Exists(draft) ? JsonSerializer.Deserialize<Graph>(File.ReadAllText(draft),Run.Json)! : new Graph(1,2,[],[]);
-                    return JsonSerializer.SerializeToElement(new { graph, migrationErrors, modelProfiles, workerError = WorkerError(project,canvas.SpaceId), profiles = profiles?.Select(p => p.Id),
+                    var snapshot = learning.Read();
+                    var graph = snapshot.Graph;
+                    return JsonSerializer.SerializeToElement(new { graph, draftVersion = snapshot.Version, snapshot.Proposals, migrationErrors, modelProfiles, workerError = WorkerError(project,canvas.SpaceId), profiles = profiles?.Select(p => p.Id),
                         errors = profiles == null ? null : graph.Errors(profiles.Select(p => p.Id),modelProfiles),
                         runs = store.List().Where(r => r.Project == project && r.Space == canvas.SpaceId).Select(r => new { r.Id,r.Revision,r.Status,r.Phase,r.Node,r.Attempt,r.Plan,r.Reason,r.Round,r.Worktree,
-                            r.Task,r.Candidates,r.Graph,r.History,r.ApprovedRevision,r.Sessions,r.Turn }) },Run.Json);
+                            actorSession = r.Actor?.Session,r.Task,r.Candidates,r.Graph,r.History,r.ApprovedRevision,r.Sessions,r.Turn }) },Run.Json);
                 }
-                foreach (var action in new[]{"state","refresh","restart","save","start","tick","decide","resume","bind"})
+                foreach (var action in new[]{"state","refresh","restart","save","start","tick","decide","resume","bind","accept-proposal","reject-proposal"})
                     canvas.Rpc.Handle<Request,JsonElement>("factory."+action,(req,_) => Handle(action,req));
                 return PluginCanvasView.Html("<p>Factory wird geöffnet …</p>") with { Script = PluginScript.File("ui/factory.js") };
             }

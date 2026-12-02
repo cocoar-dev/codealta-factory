@@ -3,12 +3,14 @@ import {Background, Controls, Handle, MarkerType, Position, ReactFlow, useNodesS
 import {Icon, html, useAlta, useTheme} from "codealta";
 
 import {ModelProfileManager, ModelSelection, useModelProfiles} from "./modelProfiles.js";
+import {receiveDraft, resolveDraft} from "./draft.js";
+import {ProposalList} from "./learning.js";
 import {styles} from "./styles.js";
 
 const ports = {start:["next"],plan:["next"],gate:["approve","revise"],implement:["next"],review:["pass","rework"],decision:["true","false"],check:["next"],end:[]};
 const names = {start:"Start",plan:"Plan-Agent",gate:"Planfreigabe",implement:"Implementierung",review:"Review-Agent",decision:"Ja/Nein-Gateway",check:"Prüfauftrag",end:"Fertig"};
 const labels = {true:"Ja",false:"Nein",next:"weiter",approve:"freigeben",revise:"ändern",pass:"bestanden",rework:"Nacharbeit"};
-const states = {active:"In Arbeit",approval:"Plan zur Freigabe",limit:"Rundenlimit erreicht",done:"Abgeschlossen",failed:"Turn fehlgeschlagen",uncertain:"Zuordnung prüfen",invalid:"Ergebnis prüfen"};
+const states = {active:"In Arbeit",blocked:"Blockiert",approval:"Plan zur Freigabe",limit:"Rundenlimit erreicht",done:"Abgeschlossen",failed:"Turn fehlgeschlagen",uncertain:"Zuordnung prüfen",invalid:"Ergebnis prüfen"};
 const agent = k => ["plan","implement","review","check"].includes(k);
 const symbols = {start:"play",plan:"list-tree",gate:"user-round-check",implement:"code-xml",review:"scan-eye",decision:"git-fork",check:"list-checks",end:"flag"};
 const tones = {start:"mint",plan:"violet",gate:"amber",implement:"blue",review:"rose",decision:"amber",check:"blue",end:"mint"};
@@ -173,7 +175,12 @@ function History({run,selected,openSession}) {
 }
 export default function Factory() {
     const alta = useAlta(), theme = useTheme();
-    const [draft,setDraft] = useState(null), [profiles,setProfiles] = useState([]), [runs,setRuns] = useState([]);
+    const [editor,setEditor] = useState(null), [proposals,setProposals] = useState([]);
+    const draft = editor?.graph;
+    function setDraft(change) {
+        setEditor(prev=>({...prev,graph:typeof change==="function"?change(prev.graph):change}));
+    }
+    const [profiles,setProfiles] = useState([]), [runs,setRuns] = useState([]);
     const [selected,select] = useState(null), [current,choose] = useState(""), [task,setTask] = useState("");
     const [error,setError] = useState(""), [busy,setBusy] = useState(false);
     const [baseRef,setBaseRef]=useState(""), [headRef,setHeadRef]=useState("HEAD");
@@ -186,8 +193,8 @@ export default function Factory() {
         setReturnDrawer(drawer==="node"?"node":"settings");
         setDrawer("modelProfiles");
     }
-    const [saved,setSaved]=useState("");
-    const dirty=draft && JSON.stringify(draft)!==saved;
+    const dirty=draft && JSON.stringify(draft)!==JSON.stringify(editor.base);
+    const refreshInFlight=useRef(false), sequence=useRef(0);
     function inspect(id) {select(id);setDrawer(id?"node":"");}
     function switchMode(next) {
         setMode(next); select(null); setPalette(false);
@@ -201,23 +208,28 @@ export default function Factory() {
     const [validation,setValidation] = useState(null);
     const modelIds=JSON.stringify(modelProfiles.items.map(p=>p.id));
     const run = runs.find(r=>r.id===current);
+    const runNode = run?.graph.nodes.find(n=>n.id===(selected || run.node));
     async function invoke(action,input={}) {
-        if (lock.current) return;
-        lock.current=true; setBusy(true);
+        const refresh=action==="refresh";
+        if (lock.current || refresh && refreshInFlight.current) return;
+        const request=++sequence.current;
+        if (refresh) refreshInFlight.current=true;
+        else {lock.current=true; setBusy(true);}
+        if (action==="save" || action==="start") input={...input,draftVersion:editor.version};
         try {
             const modelVersion=modelProfiles.version.current;
             const result = await alta.rpc.invoke("factory."+action,input,{signal:alta.closed});
+            if (request!==sequence.current) return;
             setWorkerError(result.workerError);
             setMigrationErrors(result.migrationErrors || []);
-            setDraft(prev=>prev ?? result.graph); setRuns(result.runs);
+            setEditor(prev=>receiveDraft(prev,result,action==="save"?input.graph:null));
+            setRuns(result.runs); setProposals(result.proposals);
             if (Array.isArray(result.modelProfiles) && modelProfiles.version.current===modelVersion) modelProfiles.replace(result.modelProfiles);
             if (result.profiles) setProfiles(result.profiles);
             if (action==="start") { choose(result.runs[0].id); setMode("runs"); setDrawer("details"); }
-            if (action==="save") setSaved(JSON.stringify(result.graph));
-            if (action==="state") setSaved(JSON.stringify(result.graph));
-            if (action!=="tick") setError(action==="save" ? (result.errors||[]).join("\n") : "");
-        } catch(e) { if(!alta.closed.aborted) setError(e.message); }
-        finally {lock.current=false;setBusy(false);}
+            if (!refresh && action!=="tick") setError(action==="save" ? (result.errors||[]).join("\n") : "");
+        } catch(e) { if(request===sequence.current && !alta.closed.aborted) setError(e.message); }
+        finally {if(refresh) refreshInFlight.current=false; else {lock.current=false;setBusy(false);}}
     }
     useEffect(()=>{void invoke("state");},[]);
     useEffect(()=>{
@@ -233,10 +245,11 @@ export default function Factory() {
         return ()=>{cancel=true;clearTimeout(t);};
     },[draft,!!run,modelIds]);
     useEffect(()=>{
-        if (!runs.some(r=>r.status==="active" || (r.status==="invalid" && r.graph.nodes.some(n=>n.id===r.node && n.kind==="decision" && n.mode==="agent")))) return;
-        const t=setInterval(()=>{if(!lock.current) void invoke("refresh");},2000);
+        if (!editor) return;
+        const waiting=runs.some(r=>["active","blocked","invalid","failed","approval","uncertain","limit"].includes(r.status));
+        const t=setInterval(()=>void invoke("refresh"),waiting?2000:5000);
         return ()=>clearInterval(t);
-    },[runs]);
+    },[!!editor,runs]);
     const n = draft?.nodes.find(n=>n.id===selected);
     function patchNode(fields) {
         setDraft(prev=>({...prev,nodes:prev.nodes.map(node=>node.id===selected ? {...node,...fields} : node)}));
@@ -249,7 +262,7 @@ export default function Factory() {
         <style>${styles}</style>
         <header className="fx-header"><div className="fx-brand"><span>${icon("workflow",20)}</span>Factory</div>
             <nav aria-label="Factory-Ansicht">${[["edit","Workflow","workflow"],["runs","Läufe","history"]].map(([key,title,glyph])=>html`<button key=${key} aria-pressed=${mode===key} onClick=${()=>switchMode(key)}>${icon(glyph)}${title}</button>`)}</nav>
-            <div className="fx-actions">${mode==="edit" && draft && html`${actions(dirty?"Änderungen speichern":"Speichern","save",()=>invoke("save",{graph:draft}),busy||!dirty)}
+            <div className="fx-actions">${proposals.length>0 && actions("Vorschläge ("+proposals.length+")","inbox",()=>setDrawer("proposals"))}${mode==="edit" && draft && html`${actions(dirty?"Änderungen speichern":"Speichern","save",()=>invoke("save",{graph:draft}),busy||!dirty||!!editor.conflicts)}
                 ${actions("Lauf starten","play",()=>{setDrawer("start");setPalette(false);},busy,true)}`}</div>
         </header>
         <div className=${"fx-work "+(palette?"show-palette":"")}>
@@ -269,9 +282,13 @@ export default function Factory() {
             ${mode==="edit" && draft?.nodes.length>0 && tool("Blöcke anordnen","layout-grid",()=>{setDraft(arranged(draft));fit();})}
             ${run && tool("Laufdetails","panel-right-open",()=>setDrawer("details"))}</div>
             ${draft && mode==="edit" && !draft.nodes.length && html`<div className="fx-empty">${icon("mouse-pointer-2",24)}<strong>Ersten Baustein hinzufügen</strong><span>Wähle „Start“ in der Palette.</span></div>`}
-            ${(drawer && (mode==="edit" || run) || error || workerError || migrationErrors.length>0 || !draft) && html`<aside className="fx-inspector">
-              <div className="fx-inspect-head"><h2>${drawer==="node"?names[n?.kind]||"Baustein":drawer==="start"?"Neuer Lauf":drawer==="settings"?"Workflow-Einstellungen":drawer==="modelProfiles"?"Modellprofile":run?(selected?names[run.graph.nodes.find(v=>v.id===selected)?.kind]:"Laufdetails"):"Status"}</h2>
+            ${(drawer && (mode==="edit" || run || drawer==="proposals") || error || editor?.conflicts || workerError || migrationErrors.length>0 || !draft) && html`<aside className="fx-inspector">
+              <div className="fx-inspect-head"><h2>${drawer==="proposals"?"Änderungsvorschläge":drawer==="node"?names[n?.kind]||"Baustein":drawer==="start"?"Neuer Lauf":drawer==="settings"?"Workflow-Einstellungen":drawer==="modelProfiles"?"Modellprofile":run?(selected?names[run.graph.nodes.find(v=>v.id===selected)?.kind]:"Laufdetails"):"Status"}</h2>
                 ${tool("Schließen","x",()=>{setDrawer("");select(null);setError("");})}</div>
+            ${editor?.conflicts && html`<div role="alert">Diese Felder wurden im Editor und im gespeicherten Entwurf geändert: ${editor.conflicts.join(", ")}.</div>
+                <button onClick=${()=>setEditor(prev=>resolveDraft(prev,true))}>Gespeicherte Konfliktwerte übernehmen</button>
+                <button onClick=${()=>setEditor(prev=>resolveDraft(prev,false))}>Eigene Konfliktwerte behalten</button>`}
+            ${drawer==="proposals" && editor && html`<${ProposalList} items=${proposals} editor=${editor} busy=${busy} invoke=${invoke}/>`}
             ${migrationErrors.map(msg=>html`<p key=${msg} role="alert">${msg}</p>`)}
             ${workerError && html`<p role="alert">${workerError}</p><button disabled=${busy} onClick=${()=>invoke("restart")}>Worker neu starten</button>`}
             ${error && html`<p role="alert" style=${{whiteSpace:"pre-wrap"}}>${error}</p>`}
@@ -285,11 +302,13 @@ export default function Factory() {
                 ${n.kind==="decision" && n.mode==="agent" && html`<label>Bei unklarer Antwort<select value=${n.fallbackDecision==null?"stop":String(n.fallbackDecision)}
                     onChange=${e=>patchNode({fallbackDecision:e.target.value==="stop"?null:e.target.value==="true"})}>
                     <option value="stop">Lauf anhalten</option><option value="true">Ja-Pfad nehmen</option><option value="false">Nein-Pfad nehmen</option></select></label>`}
-                ${(agent(n.kind) || n.kind==="decision" && n.mode==="agent") && html`<${CastSelect} label="Agentenprofil (Prompt)" options=${profiles} value=${n.profile} change=${v=>changeNode("profile",v)}/>
+                ${(agent(n.kind) || n.kind==="decision" && n.mode==="agent") && html`<label>Schrittanweisungen<textarea rows="4" value=${n.instructions||""} onChange=${e=>changeNode("instructions",e.target.value)}/></label>
+                    <${CastSelect} label="Agentenprofil (Prompt)" options=${profiles} value=${n.profile} change=${v=>changeNode("profile",v)}/>
                     <${ModelSelection} key=${n.id} store=${modelProfiles} node=${n} defaultId=${draft.defaultModelProfileId}
                         change=${patchNode} manage=${manageModels}/>`}
                 ${actions("Baustein entfernen","trash-2",()=>{setDraft({...draft,nodes:draft.nodes.filter(v=>v.id!==n.id),edges:draft.edges.filter(e=>e.from!==n.id&&e.to!==n.id)});inspect(null);})}`}
-            ${draft && mode==="edit" && drawer==="settings" && html`<label>Maximale Nacharbeitsrunden<input type="number" min="0" value=${draft.maxRework} onChange=${e=>setDraft({...draft,maxRework:Number(e.target.value)})}/></label>
+            ${draft && mode==="edit" && drawer==="settings" && html`<label>Workflow-Kontext<textarea rows="5" value=${draft.context||""} onChange=${e=>setDraft({...draft,context:e.target.value||null})}/></label>
+                <label>Maximale Nacharbeitsrunden<input type="number" min="0" value=${draft.maxRework} onChange=${e=>setDraft({...draft,maxRework:Number(e.target.value)})}/></label>
                 <${ModelSelection} store=${modelProfiles} defaultId=${draft.defaultModelProfileId}
                     change=${fields=>setDraft(prev=>({...prev,...fields}))} manage=${manageModels}/>`}
             ${mode==="edit" && drawer==="modelProfiles" && html`<${ModelProfileManager} store=${modelProfiles} back=${()=>setDrawer(returnDrawer)}/>`}
@@ -297,17 +316,24 @@ export default function Factory() {
                 ${needsChanges && html`<label>PR-Basis (lokale Git-Referenz)<input placeholder="origin/main" value=${baseRef} onChange=${e=>setBaseRef(e.target.value)}/></label>
                     <label>PR-Head (lokale Git-Referenz)<input value=${headRef} onChange=${e=>setHeadRef(e.target.value)}/></label>`}
                 ${validation?.map((e,i)=>html`<div key=${i} role="alert">${e}</div>`)}
-                ${actions("Auftrag starten","play",()=>invoke("start",{graph:draft,task,baseRef,headRef}),busy||!task.trim()||needsChanges&&(!baseRef.trim()||!headRef.trim())||!validation||validation.length>0,true)}`}
-            ${run && html`<div className="fx-state"><span></span>${states[run.status]}</div><p>${run.task}</p>
+                ${actions("Auftrag starten","play",()=>invoke("start",{graph:draft,task,baseRef,headRef}),busy||!!editor.conflicts||!task.trim()||needsChanges&&(!baseRef.trim()||!headRef.trim())||!validation||validation.length>0,true)}`}
+            ${run && drawer!=="proposals" && html`<div className="fx-state"><span></span>${states[run.status]}</div><p>${run.task}</p>
                 <div className="fx-meta"><span>${names[run.graph.nodes.find(v=>v.id===run.node)?.kind] || run.node}</span><span>Nacharbeit · ${run.round}</span></div>
+                ${(run.graph.context || runNode?.instructions || runNode?.prompt) && html`<details className="fx-briefing"><summary>Anweisungen dieses Laufs</summary>
+                    ${run.graph.context && html`<h3>Workflow-Kontext</h3><p>${run.graph.context}</p>`}
+                    ${runNode?.instructions && html`<h3>Schrittanweisungen · ${runNode.id}</h3><p>${runNode.instructions}</p>`}
+                    ${runNode?.prompt && html`<h3>Prompt · ${runNode.id}</h3><p>${runNode.prompt}</p>`}</details>`}
                 ${run.plan && html`<details className="fx-plan" open=${run.status==="approval"}><summary>${run.approvedRevision?"Freigegebener Plan":"Plan prüfen"}</summary><p>${run.plan.goal}</p><ul>${run.plan.criteria.map((c,i)=>html`<li key=${i}>${c}</li>`)}</ul></details>`}
                 ${run.reason && html`<p style=${{whiteSpace:"pre-wrap"}}>${run.reason}</p>`}
                 ${run.status==="approval" && html`<${Approval} key=${run.revision} run=${run} profiles=${profiles} busy=${busy} invoke=${invoke}/>`}
-                ${run.status==="invalid" && run.graph.nodes.some(n=>n.id===run.node && n.kind==="decision" && n.mode==="agent") && run.sessions[run.node] &&
-                    html`<button onClick=${()=>alta.host.openSession(run.sessions[run.node].session)}>${icon("messages-square",15)}In Session besprechen</button>
-                    <p className="fx-hint">Besprich offene Fragen mit dem Agenten. Er kann die Entscheidung direkt an diesen Lauf senden.</p><details><summary>Befehl für diesen Versuch</summary>
-                    <code>alta factory decide --attempt ${run.attempt} --value true</code><p>Für den Nein-Pfad false einsetzen.</p></details>`}
-                ${["limit","failed","invalid"].includes(run.status) && html`<button disabled=${busy} onClick=${()=>invoke("resume",{id:current,revision:run.revision})}>
+                ${["blocked","invalid","failed"].includes(run.status) && run.actorSession &&
+                    html`<button onClick=${()=>alta.host.openSession(run.actorSession)}>${icon("messages-square",15)}In Session besprechen</button>
+                    <p className="fx-hint">Kläre die offene Frage in der zugewiesenen Session. Der Agent kann das Ergebnis für diesen Versuch senden.</p>
+                    <details><summary>Befehl für diesen Versuch</summary>
+                    ${run.graph.nodes.some(n=>n.id===run.node && n.kind==="decision") ?
+                        html`<code>alta factory decide --attempt ${run.attempt} --value true</code><p>Für den Nein-Pfad false einsetzen.</p>` :
+                        html`<code>alta factory complete --attempt ${run.attempt} --stdin</code><p>Das Ergebnis als JSON für diesen Schritt übergeben.</p>`}</details>`}
+                ${["limit","blocked","failed","invalid"].includes(run.status) && html`<button disabled=${busy} onClick=${()=>invoke("resume",{id:current,revision:run.revision})}>
                     ${run.status==="limit"?"Weitere Nacharbeit freigeben":"Neuen Versuch starten"}</button>`}
                 ${run.status==="uncertain" && html`<button disabled=${busy} onClick=${()=>invoke("tick",{id:current})}>Belege erneut abgleichen</button>
                     ${run.candidates.map(c=>html`<button key=${c.session} disabled=${busy} onClick=${()=>invoke("bind",{id:current,revision:run.revision,session:c.session})}>Session ${c.session} zuordnen</button>`)}`}

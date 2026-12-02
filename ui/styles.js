@@ -64,6 +64,10 @@ export const styles = `
 .fx-palette>span:nth-child(2) {flex:1}
 .fx-palette>.fx-symbol {width:25px;height:25px}
 .fx-inspector .fx-preset-fields {display:grid;gap:12px;border:0;margin:0;padding:0;min-width:0}
+.fx-briefing p {white-space:pre-wrap;margin:4px 0 8px}
+.fx-proposals,.fx-proposals article {display:grid;gap:12px}
+.fx-proposals article+article {border-top:1px solid var(--line);padding-top:14px}
+.fx-proposals pre {white-space:pre-wrap;overflow-wrap:anywhere;background:var(--board);padding:8px;margin:4px 0;font:inherit}
 .fx-inspector .fx-form {display:grid;gap:8px}
 .fx-state {align-self:flex-start;border-radius:20px;background:var(--soft);color:var(--ink);font-size:11px;font-weight:650;display:inline-flex;align-items:center;gap:6px;padding:4px 9px}
 .fx-state>span,.fx-dot {display:inline-block;width:7px;height:7px;background:var(--accent);border-radius:100%}
