@@ -48,8 +48,17 @@ internal static class HostTests
         if (await host.LegacySpace(legacy)!="space-1") throw new Exception("Space des gespeicherten Laufs");
         api.Add(["session","status","s-1"],["status"]);
         await host.CheckActor(node,actor);
-        api.Add(["session","send","s-1","--stdin"],["sent"],"Factory attempt abc");
+        api.Add(["session","send","s-1","--stdin","--no-wait"],["sent"],"Factory attempt abc");
         var turn=await host.Send(actor.Session,"Factory attempt abc");
+        api.Add(["session","send","s-1","--stdin","--no-wait"],["detached"],"Factory attempt next");
+        if (await host.Send(actor.Session,"Factory attempt next") != null) throw new Exception("Abgekoppelte Übergabe ohne Turn-ID");
+        foreach (var (last,expectedId) in new[]{("runningTurn","r-2"),("quotedMarker",(string?)null)})
+        {
+            api.Add(["session","status","s-1"],["busyStatus"]);
+            api.Add(["session","turns","s-1","--last","1"],[last,"turnSummary"]);
+            var observed=await host.Observe(actor.Session,"next",null);
+            if(observed.Status!="running" || observed.RunId!=expectedId) throw new Exception("Zuordnung eines laufenden Turns");
+        }
         foreach (var runId in new[]{turn,null,"old"})
         {
             api.Add(["session","status","s-1"],["status"]);

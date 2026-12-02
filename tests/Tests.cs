@@ -71,6 +71,7 @@ internal static class Tests
                 "failed" => new Observation("failed",null,"Provider abgebrochen"),
                 "unknown" => new Observation("unknown",null,"Zuordnung prüfen"),
                 "running" => new Observation("running",null,null),
+                "identified" => new Observation("running",null,null,"turn-"+Messages.Count),
                 _ => new Observation("completed",Response == "invalid" ? "{}" : JsonSerializer.Serialize(result,Run.Json),null,"turn-"+Messages.Count)
             };
             var barrier = Interlocked.Exchange(ref HoldNextReport,null);
@@ -149,6 +150,13 @@ internal static class Tests
         await f.Engine.Bind(f.Id,f.Run.Revision,f.Run.Candidates[0].Session);
         f.Host.Lose="send"; await f.Until("uncertain"); f.Host.Response="unknown";
         await f.Engine.Tick(f.Id); Check(f.Run.Status=="uncertain","Unklarer Sendebeleg");
+        f.Host.Response="running"; await f.Engine.Tick(f.Id);
+        Check(f.Run.Status=="active" && f.Run.Phase=="sending" && f.Run.Turn==null,"Unbelegten Versand weiter beobachten");
+        f.Host.Response="identified"; await f.Engine.Tick(f.Id);
+        Check(f.Run.Phase=="waiting" && f.Run.Turn=="turn-1" && f.Run.Reason==null,"Abgleich des laufenden Turns gespeichert");
+        var revision=f.Run.Revision;
+        await f.Engine.Tick(f.Id);
+        Check(f.Run.Revision==revision && f.Host.Messages.Count==1,"Kein doppelter Versand während des Turns");
         f.Host.Response="normal"; await f.Until("approval");
         Check(f.Host.Actors.Count==1 && f.Host.Messages.Count==1 && f.Run.Turn==null,"Keine Doppelarbeit");
         f.Approve(); f.Host.Lose="create"; f.Host.Ambiguous=false;

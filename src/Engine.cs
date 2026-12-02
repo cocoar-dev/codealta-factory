@@ -172,8 +172,23 @@ public sealed class Engine(Store store, IFactoryHost host)
                 if (r.Block.Kind == "decision" && report.Status == "completed" &&
                     (report.RunId == null || r.Turn != null && r.Turn != report.RunId))
                     throw new InvalidDataException("Gateway-Antwort gehört nicht nachweislich zum aktuellen Turn.");
+                if (report.Status == "running")
+                {
+                    if (r.Status == "active" && (r.Turn != null || report.RunId == null)) return;
+                    // Continue observing after a lost receipt. The sending phase
+                    // never resubmits; a matching turn ID proves the handoff.
+                    r.Status = "active";
+                    if (report.RunId != null)
+                    {
+                        r.Turn = report.RunId;
+                        r.Phase = "waiting";
+                        r.Reason = null;
+                        r.Log("Laufenden Turn zugeordnet.");
+                    }
+                    store.Write(r);
+                    return;
+                }
                 r.Turn ??= report.RunId;
-                if (report.Status == "running") return;
                 if (report.Status == "failed" && (r.Phase == "waiting" || report.RunId != null))
                 {
                     r.Status = "failed";

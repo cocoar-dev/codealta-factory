@@ -79,3 +79,9 @@ Am 2. Dezember 2026 hielt ein Agenten-Gateway beim fehlenden Freigabevermerk in 
 Am 2. Dezember 2026 fand ein echter Prüfagent im Dev-Host das Testwerkzeug `factory-tool-check` nicht im PATH. Er meldete das Hindernis über `factory block`. Der Lauf blieb in Revision 6 am Prüfschritt. Über **In Session besprechen** erhielt der Agent den Pfad zu einem ausführbaren Testwerkzeug. Er rief es im selben Worktree auf, meldete die Ausgabe `FACTORY_TOOL_CHECK_OK` und Exit-Code 0 und schloss mit `factory complete` denselben Versuch ab. Revision 7 erreichte den Endblock.
 
 Die Session schlug getrennt einen neuen Schritt-Prompt und gemeinsamen Workflow-Kontext vor. Als beide Vorschläge ausstanden, zeigte Git keine Änderung der Workflowdatei. Im Test-Canvas wurde der Prompt mit dem konkreten Werkzeugpfad übernommen und der allgemeinere Kontext abgelehnt. Auf der Platte änderte sich nur der Schritt-Prompt. Der erste Lauf behielt seine ursprünglichen Anweisungen. Ein weiterer Lauf aus dem freigegebenen Entwurf führte dasselbe Werkzeug ohne Rückfrage erfolgreich aus.
+
+## Langer Agententurn mit Factory 0.6.1
+
+Für Task `7st3` führte ein Prüfagent am 2. Dezember 2026 im Desktop-Testhost einen lokalen Testbefehl mit eingebauter Verzögerung aus. Der Versand mit `--no-wait` lieferte eine Bestätigung ohne Turn-ID. Die Factory ordnete die ID anhand der Versuchskennung zu, während der Turn noch lief, und speicherte sie in SQLite. Der Testbefehl brauchte 55,047 Sekunden. Der Host meldete einen abgeschlossenen Turn mit 59,266 Sekunden Dauer und genau einem Toolaufruf. Der Workflow erreichte den Endblock mit demselben Versuch und ohne erneuten Versand.
+
+Der automatisierte Adaptertest deckt Bestätigungen mit und ohne Turn-ID ab. Der Wiederaufnahmetest simuliert eine verlorene Antwort auf den Versand und verfolgt die bereits laufende Bearbeitung bis zum Ergebnis.

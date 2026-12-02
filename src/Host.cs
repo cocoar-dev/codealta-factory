@@ -142,7 +142,7 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
     }
     public async Task<string?> Send(string session,string prompt)
     {
-        var row = (await Call(["session","send",session,"--stdin"],"alta.session.submitted",prompt)).Single();
+        var row = (await Call(["session","send",session,"--stdin","--no-wait"],"alta.session.submitted",prompt)).Single();
         if (Field(row,"sessionId") != session) throw new InvalidDataException("Unerwarteter Sendebeleg.");
         return Field(row,"runId");
     }
@@ -150,10 +150,16 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
     {
         var status = (await Call(["session","status",session],"alta.session.status")).Single();
         if (Field(status,"projectId") != project || Field(status,"sessionId") != session) throw new InvalidDataException("Unpassende Session.");
-        if (status.GetProperty("isRunning").GetBoolean() || status.GetProperty("queuedPromptCount").GetInt32() > 0) return new("running",null,null);
+        bool busy = status.GetProperty("isRunning").GetBoolean() || status.GetProperty("queuedPromptCount").GetInt32() > 0;
+        if (busy && runId != null) return new("running",null,null);
+
+        // A detached handoff can succeed without returning a run ID. Bind it only
+        // to our prompt's first line, never to an unrelated turn quoting the marker.
         var turn = (await Call(["session","turns",session,"--last","1"],"alta.session.turn",lastTurn:true)).SingleOrDefault();
-        if (turn.ValueKind != JsonValueKind.Object || Field(turn,"sessionId") != session ||
-            !(runId != null ? Field(turn,"runId") == runId : Field(turn,"prompt")?.Contains("Factory attempt "+attempt,StringComparison.Ordinal) == true))
+        bool matches = turn.ValueKind == JsonValueKind.Object && Field(turn,"sessionId") == session &&
+            (runId != null ? Field(turn,"runId") == runId : Field(turn,"prompt")?.StartsWith("Factory attempt "+attempt+"\n",StringComparison.Ordinal) == true);
+        if (busy) return new("running",null,null,matches ? Field(turn,"runId") : null);
+        if (!matches)
             return new("unknown",null,"Zuordnung prüfen: letzter Turn gehört nicht nachweislich zu diesem Auftrag.");
         // 4.5.3 may still report the previous successful answer after an immediate
         // abort with zero assistant messages. The matched turn owns this decision.

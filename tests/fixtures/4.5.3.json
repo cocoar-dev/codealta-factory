@@ -131,5 +131,42 @@
       "reasoningEffort": "high"
     },
     "tier": "standard"
+  },
+  "detached": {
+    "type": "alta.session.submitted",
+    "sessionId": "s-1",
+    "queued": false,
+    "detached": true
+  },
+  "busyStatus": {
+    "type": "alta.session.status",
+    "sessionId": "s-1",
+    "projectId": "project-1",
+    "spaceId": "space-1",
+    "isRunning": true,
+    "queuedPromptCount": 0,
+    "worktreeDirectory": "/wt",
+    "modelSelection": {
+      "modelRef": "p:m",
+      "promptId": "expert"
+    }
+  },
+  "runningTurn": {
+    "type": "alta.session.turn",
+    "sessionId": "s-1",
+    "turn": 2,
+    "runId": "r-2",
+    "status": "running",
+    "prompt": "Factory attempt next\nWeiterarbeiten",
+    "assistantMessages": 1
+  },
+  "quotedMarker": {
+    "type": "alta.session.turn",
+    "sessionId": "s-1",
+    "turn": 2,
+    "runId": "r-2",
+    "status": "running",
+    "prompt": "Besprechen wir „Factory attempt next“ noch einmal.",
+    "assistantMessages": 1
   }
 }
