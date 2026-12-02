@@ -64,7 +64,7 @@ internal static class HostTests
             api.Add(["session","turns","s-1","--last","1"],["turn","turnSummary"]);
             api.Add(["session","report","s-1","--include","result"],[answer]);
             if (answer != "truncatedBoolean") api.Add(["session","turns","s-1","--last","1"],[latest,"turnSummary"]);
-            if ((await host.Observe(actor.Session,"abc",turn)).Status != expected) throw new Exception("Bool-Antwort vollständig und korreliert");
+            if ((await host.Observe(actor.Session,"abc",turn,decision:true)).Status != expected) throw new Exception("Bool-Antwort vollständig und korreliert");
         }
         // The last-turn report in the fixture still belongs to r-1. Once turns shows
         // the failed r-2 (zero assistant messages), reading that report would be wrong.

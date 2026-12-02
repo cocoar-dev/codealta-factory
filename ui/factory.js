@@ -282,6 +282,9 @@ export default function Factory() {
                     <option value="agent">Agent mit Prompt</option><option value="paths">Dateipfadregel</option></select></label>`}
                 ${n.kind==="decision" && n.mode==="paths" && html`<label>Pfadmuster · eines pro Zeile<textarea rows="3" placeholder=${"frontend/**\n**/*.css"} value=${n.patterns||""} onChange=${e=>changeNode("patterns",e.target.value)}/></label>`}
                 ${(n.kind==="check" || n.kind==="decision" && n.mode==="agent") && html`<label>${n.kind==="check"?"Prüfauftrag":"Entscheidungsfrage"}<textarea rows="4" placeholder=${n.kind==="check"?"Führe die Playwright-Suite aus.":"Beeinflusst der PR einen im Browser sichtbaren Ablauf?"} value=${n.prompt||""} onChange=${e=>changeNode("prompt",e.target.value)}/></label>`}
+                ${n.kind==="decision" && n.mode==="agent" && html`<label>Bei unklarer Antwort<select value=${n.fallbackDecision==null?"stop":String(n.fallbackDecision)}
+                    onChange=${e=>patchNode({fallbackDecision:e.target.value==="stop"?null:e.target.value==="true"})}>
+                    <option value="stop">Lauf anhalten</option><option value="true">Ja-Pfad nehmen</option><option value="false">Nein-Pfad nehmen</option></select></label>`}
                 ${(agent(n.kind) || n.kind==="decision" && n.mode==="agent") && html`<${CastSelect} label="Agentenprofil (Prompt)" options=${profiles} value=${n.profile} change=${v=>changeNode("profile",v)}/>
                     <${ModelSelection} key=${n.id} store=${modelProfiles} node=${n} defaultId=${draft.defaultModelProfileId}
                         change=${patchNode} manage=${manageModels}/>`}

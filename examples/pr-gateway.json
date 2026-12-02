@@ -15,6 +15,7 @@
       "y": 0,
       "label": "Playwright nötig?",
       "mode": "agent",
+      "fallbackDecision": true,
       "profile": "factory-decision",
       "prompt": "Kann die Änderung einen im Browser sichtbaren Ablauf beeinflussen? Berücksichtige Berechtigungen, API-Antworten und Feature-Flags."
     },

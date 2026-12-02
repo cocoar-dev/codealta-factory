@@ -53,7 +53,7 @@ internal static class Tests
             if (Lose == "send") { Lose = null; throw new IOException("Sendebeleg verloren"); }
             return Task.FromResult<string?>("turn-"+Messages.Count);
         }
-        public async Task<Observation> Observe(string session,string requested,string? turn)
+        public async Task<Observation> Observe(string session,string requested,string? turn,bool decision = false)
         {
             var message = Messages.Last(m => m.Session == session);
             var attempt = message.Prompt.Split('\n')[0].Split(' ')[^1];
@@ -201,6 +201,19 @@ internal static class Tests
                 "Antwortformat steht nach den PR-Daten");
             Check(f.Host.Reads==2 && prompt.Contains("+permission changed") && prompt.Contains("memory review") && prompt.Contains("Browserablauf betroffen?"),"Diff, Prompt, Memory");
         }
+        foreach (bool fallback in new[]{true,false})
+        foreach (string answer in new[]{"Unsicher","true","false",""})
+        {
+            using var f=new Fixture();
+            f.Host.Decision=answer;
+            f.Start(Build(decision with {FallbackDecision=fallback}));
+            await f.Until("done");
+            var branch=f.Run.History.Single(h=>h.Node=="choice" && h.Port!=null);
+            bool valid=answer is "true" or "false";
+            Check(branch.Port==(valid ? answer : fallback ? "true" : "false"),"Standardroute oder explizite Entscheidung");
+            Check(branch.Detail.Contains("Standardroute")==!valid,"Standardroute im Verlauf");
+            Check(f.Host.Actors.Any(a=>a.Node.Kind=="check")==(branch.Port=="true"),"Playwright nur auf Ja-Pfad");
+        }
         foreach(var pattern in new[]{"src/**","frontend/**"})
         {
             using var f=new Fixture();
@@ -213,7 +226,7 @@ internal static class Tests
         using (var f=new Fixture())
         {
             f.Host.Diff=null;
-            f.Start(Build(decision)); await f.Until("failed");
+            f.Start(Build(decision with {FallbackDecision=true})); await f.Until("failed");
             Check(f.Run.Node=="choice" && f.Host.Messages.Count==0,"Fehlender Diff stoppt vor Versand");
             f.Host.Diff=new("B","H",[],""); f.Host.Response="failed";
             f.Engine.Resume(f.Id,f.Run.Revision); await f.Until("failed");
@@ -221,7 +234,7 @@ internal static class Tests
         }
         using (var f=new Fixture())
         {
-            f.Host.Response="wrongTurn"; f.Start(Build(decision)); await f.Until("uncertain");
+            f.Host.Response="wrongTurn"; f.Start(Build(decision with {FallbackDecision=true})); await f.Until("uncertain");
             Check(f.Run.Node=="choice","Falscher Turn darf nicht routen");
         }
         using (var f=new Fixture())

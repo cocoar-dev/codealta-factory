@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 public record Node(string Id, string Kind, double X, double Y, string? Profile = null, string? Model = null, string? Tier = null,
-    string? Mode = null, string? Prompt = null, string? Patterns = null, string? Label = null, string? ModelProfileId = null)
+    string? Mode = null, string? Prompt = null, string? Patterns = null, string? Label = null, string? ModelProfileId = null, bool? FallbackDecision = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public string? TierReasoning { get; init; }
@@ -119,7 +119,7 @@ public interface IFactoryHost
     Task<Created[]> Candidates(Node node, string title, string? worktree);
     Task CheckActor(Node node, Created actor);
     Task<string?> Send(string session, string prompt);
-    Task<Observation> Observe(string session,string attempt,string? runId);
+    Task<Observation> Observe(string session,string attempt,string? runId,bool decision = false);
 }
 
 public class Run

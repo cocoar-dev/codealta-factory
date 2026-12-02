@@ -146,7 +146,7 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
         if (Field(row,"sessionId") != session) throw new InvalidDataException("Unerwarteter Sendebeleg.");
         return Field(row,"runId");
     }
-    public async Task<Observation> Observe(string session,string attempt,string? runId)
+    public async Task<Observation> Observe(string session,string attempt,string? runId,bool decision = false)
     {
         var status = (await Call(["session","status",session],"alta.session.status")).Single();
         if (Field(status,"projectId") != project || Field(status,"sessionId") != session) throw new InvalidDataException("Unpassende Session.");
@@ -165,11 +165,12 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
         var answer = row.TryGetProperty("finalAnswer",out var f) && f.ValueKind == JsonValueKind.Object ? Field(f,"text") : null;
         if (state == "completed" && Field(turn,"status") != "completed")
             return new("unknown",null,"Widersprüchliche Turn- und Berichtsstände.");
-        // A bare Boolean carries no attempt id. A second turn lookup brackets the
+        // Gateway answers (including abstentions) carry no attempt id. Bracket the
         // latest-answer query so a different turn cannot supply the decision.
-        if (state == "completed" && answer?.Trim() is "true" or "false")
+        if (state == "completed" && decision)
         {
-            if (f.TryGetProperty("truncated",out var truncated) && truncated.ValueKind == JsonValueKind.True ||
+            if (f.ValueKind != JsonValueKind.Object || answer == null ||
+                f.TryGetProperty("truncated",out var truncated) && truncated.ValueKind == JsonValueKind.True ||
                 f.TryGetProperty("characters",out var length) && length.GetInt32() != answer.Length)
                 return new("unknown",null,"Gateway-Antwort wurde unvollständig übertragen.");
             var latest = (await Call(["session","turns",session,"--last","1"],"alta.session.turn",lastTurn:true)).SingleOrDefault();

@@ -159,7 +159,7 @@ public sealed class Engine(Store store, IFactoryHost host)
             }
             else
             {
-                var report = await host.Observe(r.Actor!.Session,r.Attempt,r.Turn);
+                var report = await host.Observe(r.Actor!.Session,r.Attempt,r.Turn,r.Block.Kind == "decision");
                 if (r.Block.Kind == "decision" && report.Status == "completed" &&
                     (report.RunId == null || r.Turn != null && r.Turn != report.RunId))
                     throw new InvalidDataException("Gateway-Antwort gehört nicht nachweislich zum aktuellen Turn.");
@@ -171,12 +171,8 @@ public sealed class Engine(Store store, IFactoryHost host)
                     r.Reason = report.Error ?? "Turn abgebrochen.";
                     r.Log(r.Reason);
                 }
-                else if (report.Status == "completed" && r.Block.Kind == "decision" && report.Answer == null)
-                {
-                    r.Status = "invalid";
-                    r.Reason = "Der Gateway-Agent hat keinen booleschen Wert geliefert.";
-                    r.Log(r.Reason);
-                }
+                else if (report.Status == "completed" && r.Block.Kind == "decision")
+                    ApplyDecision(r,report.Answer);
                 else if (report.Status == "completed" && report.Answer != null)
                 {
                     try { Apply(r,report.Answer); }
@@ -198,17 +194,30 @@ public sealed class Engine(Store store, IFactoryHost host)
         }
         store.Write(r);
     }
-    private static void Apply(Run r, string answer)
+    private static void ApplyDecision(Run r,string? answer)
     {
-        if (r.Block.Kind == "decision")
+        var decision = answer?.Trim();
+        if (decision is "true" or "false")
         {
-            string decision = answer.Trim();
-            if (decision is not ("true" or "false"))
-                throw new InvalidDataException("Gateway erwartet ausschließlich true oder false. Antwort: " + answer[..Math.Min(answer.Length,200)]);
             r.Reason = null;
             r.Follow(decision,$"{r.Block.Prompt} → {decision}");
             return;
         }
+
+        string detail = string.IsNullOrEmpty(decision) ? "Leere Antwort." : "Agentenantwort: " + decision[..Math.Min(decision.Length,200)];
+        if (r.Block.FallbackDecision is bool fallback)
+        {
+            r.Reason = null;
+            r.Follow(fallback ? "true" : "false",$"Standardroute {(fallback ? "Ja" : "Nein")} wegen unklarer Antwort. {detail}");
+            return;
+        }
+        r.Status = "invalid";
+        r.Reason = "Gateway erwartet ausschließlich true oder false. " + detail;
+        r.Log(r.Reason);
+    }
+
+    private static void Apply(Run r, string answer)
+    {
         using var doc = JsonDocument.Parse(answer);
         var body = doc.RootElement;
         if (body.GetProperty("attempt").GetString() != r.Attempt) throw new InvalidDataException("Ergebnis gehört zu einem anderen Versuch.");
