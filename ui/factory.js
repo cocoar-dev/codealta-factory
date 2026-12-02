@@ -160,7 +160,7 @@ function Approval({run,profiles,invoke,busy}) {
     return html`<div className="fx-form"><${CastSelect} label="Implementierer" options=${profiles} value=${impl} change=${setImpl}/>
         <${CastSelect} label="Reviewer" options=${profiles} value=${rev} change=${setRev}/>
         <button disabled=${busy} onClick=${()=>decide(true)}>Revision ${run.revision} freigeben</button>
-        <textarea placeholder="Änderungswunsch" value=${reason} onChange=${e=>setReason(e.target.value)}/>
+        <label>Änderungswunsch<textarea rows="3" value=${reason} onChange=${e=>setReason(e.target.value)}/></label>
         <button disabled=${busy || !reason.trim()} onClick=${()=>decide(false)}>Zur Planung zurückgeben</button></div>`;
 }
 function History({run,selected,openSession}) {

@@ -20,7 +20,7 @@ export function ProposalList({items,editor,busy,invoke}) {
                 <div><b>Vorschlag</b><pre>${p.after || "—"}</pre></div>
                 ${!savedMatches ? html`<p className="fx-hint">Das Zielfeld im gespeicherten Entwurf stimmt nicht mehr mit dem Lauf überein.</p>` :
                     !editorMatches && html`<p className="fx-hint">Im Editor liegen Änderungen am Zielfeld vor. Gleiche sie vor der Übernahme ab.</p>`}
-                <div><button disabled=${busy || !savedMatches || !editorMatches || !!editor.conflicts} onClick=${()=>invoke("accept-proposal",{proposalId:p.id})}>Für künftige Läufe übernehmen</button>
+                <div className="fx-proposal-actions"><button disabled=${busy || !savedMatches || !editorMatches || !!editor.conflicts} onClick=${()=>invoke("accept-proposal",{proposalId:p.id})}>Für künftige Läufe übernehmen</button>
                 <button disabled=${busy} onClick=${()=>invoke("reject-proposal",{proposalId:p.id})}>Ablehnen</button></div>
             </article>`;
         })}
