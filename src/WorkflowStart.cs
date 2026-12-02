@@ -138,9 +138,10 @@ public sealed partial class FactoryPlugin
         var snapshot=learning.Read();
         var graph=req.Graph??snapshot.Graph;
         if (graph.Nodes.Length==0) throw new InvalidDataException($"Workflow '{workflow}' enthält keinen gespeicherten Ablauf.");
+        if (graph.ToolsOnly && string.IsNullOrWhiteSpace(task)) task=workflow;
         if (string.IsNullOrWhiteSpace(task)) throw new InvalidDataException("Arbeitsauftrag über --stdin oder ein Issue angeben.");
         if (!string.IsNullOrWhiteSpace(target)) commit=await TargetRepository.FetchCommit(directory,target,token);
-        var profiles=await host.Profiles(true);
+        var profiles=graph.ToolsOnly?[]:await host.Profiles(true);
         var presets=new ModelPresetStore(Services.State.GetDirectory(PluginStateScope.User)).List();
         var engine=new Engine(store,host);
         StartReceipt? receipt=null;

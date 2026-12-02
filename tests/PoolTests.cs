@@ -58,6 +58,7 @@ internal static class PoolTests
         public Task<Created[]> Candidates(Node node, string title, string? tree) =>
             Task.FromResult(Actors.Where(a => a.Title == title && a.Node.Kind == node.Kind && a.Node.Profile == node.Profile).Select(a => a.Actor).ToArray());
         public bool TurnStillOpen;
+        public Task<string> GateDirectory(Run run,CancellationToken token) => Task.FromResult(run.Worktree ?? Environment.CurrentDirectory);
         public Task<bool> IsWorking(string session) => Task.FromResult(TurnStillOpen);
         public Task CheckActor(Node n, Created a)
         {

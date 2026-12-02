@@ -99,3 +99,11 @@ Am 2. Dezember 2026 lief im isolierten Desktop-Testprojekt ein manuell gestartet
 Nach beiden Leseergebnissen erzeugte ein temporärer Spezialist im gemeinsamen Worktree die Datei `joined.txt` mit `ImportDialog:42`. Die adaptive Poolregel verlangte für dieses Schreibpaket ein Review. Die getrennte Reviewer-Session bestätigte den Inhalt. Erst nach Ende ihres Turns startete das Quality Gate. Es führte `python3 verify.py` erfolgreich aus und der Lauf erreichte den Endblock. Die temporäre Rolle erzeugte keine Projektprofildatei.
 
 Die automatisierten Tests decken unter anderem leere Paketlisten, verbotene Profile, Zyklen, parallele Lesepakete, exklusives Schreiben, Abhängigkeiten, Review/Nacharbeit samt Rundenlimit, die Wiederaufnahme nach verlorenen Hostbelegen und das Warten auf das Ende eines Turns nach dessen expliziter Ergebnismeldung ab.
+
+## Deterministisches Quality Gate mit Factory 0.9.0
+
+Am 2. Dezember 2026 startete im Dev-Canvas ein isoliertes .NET-Projekt einen Workflow aus Start, Quality Gate und Ende, ohne Arbeitsauftrag oder Modellprofil. Das konfigurierte Programm war `dotnet` mit den Argumenten `format`, `whitespace`, `GateDemo.csproj`, `--no-restore` und `--verify-no-changes`.
+
+Ein absichtlicher Formatierungsfehler in `Demo.cs` führte zu Exit-Code **2**. Der Lauf blieb am Gate stehen und zeigte die WHITESPACE-Diagnosen aus stderr. Nach der Formatkorrektur wurde derselbe Lauf mit **Neuen Versuch starten** fortgesetzt. Der zweite Aufruf lieferte Exit-Code **0** und erreichte den Endblock. Die persistierten Ergebnisse und der Canvas zeigten beide Exit-Codes, die Sessionliste des Laufs blieb leer.
+
+Die automatisierten Tests prüfen zusätzlich das Verhalten bei fehlendem Programm, Timeout und Abbruch, begrenzte Prozessausgaben, wörtliche Argumente, den festgehaltenen Git-Stand, alternative Fehlerkanten, Rundenlimit und Schutz vor doppelter Ausführung.

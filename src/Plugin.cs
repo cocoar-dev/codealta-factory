@@ -1,66 +1,65 @@
 using CodeAlta.Plugins.Abstractions;
 using System.Text.Json;
 
-[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.8.0")]
+[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.9.0")]
 public sealed partial class FactoryPlugin : PluginBase
 {
-    private readonly Dictionary<(string,string?),PluginTaskHandle> workers = new();
-    private readonly Dictionary<(string,string?),string> failures = new();
+    private readonly Dictionary<(string Project,string? Space,string Run),PluginTaskHandle> workers = new();
+    private readonly Dictionary<(string Project,string? Space,string Run),string> failures = new();
 
     private string? WorkerError(string project,string? space)
     {
-        lock (workers) return failures.GetValueOrDefault((project,space));
+        lock (workers)
+            return failures.FirstOrDefault(e=>e.Key.Project==project && e.Key.Space==space).Value;
     }
 
-    // Only hold the host's default session-retention protection while the worker has
-    // actionable work. Open/resume/approval wake it after the DB transition commits.
+    // A long-running deterministic tool holds its own run, while other runs can
+    // still receive session results and advance on their respective worktrees.
     private void Attach(string project,string? space,Store store)
     {
-        var key = (project,space);
-        bool Owns(Run r) => r.Project == project && r.Space == space;
         lock (workers)
         {
-            if (workers.ContainsKey(key)) return;
-            if (!store.List().Any(r => Owns(r) && r.Status is "active" or "uncertain")) return;
-            failures.Remove(key);
-            workers[key] = Tasks.Run($"factory-{project}-{space}",async token => {
-                try
-                {
-                    var host = new FactoryHost(Services.Alta,project,token,space);
-                    await host.DirectoryPath();
-                    var engine = new Engine(store,host);
-                    var checkedUncertain = new HashSet<(string,string)>();
-                    using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
-                    while (true)
+            foreach (var run in store.List().Where(r=>r.Project==project && r.Space==space && r.Status is "active" or "uncertain"))
+            {
+                var key=(project,space,run.Id);
+                if (workers.ContainsKey(key)) continue;
+                failures.Remove(key);
+                workers[key]=Tasks.Run($"factory-{run.Id}",async token=>{
+                    try
                     {
-                        token.ThrowIfCancellationRequested();
-                        Run[] actionable;
-                        lock (workers)
-                        {
-                            actionable = store.List().Where(r => Owns(r) && (r.Status == "active" ||
-                                r.Status == "uncertain" && checkedUncertain.Add((r.Id,r.Attempt)))).ToArray();
-                            if (actionable.Length == 0) { workers.Remove(key); return; }
-                        }
-                        foreach (var run in actionable)
+                        var host=new FactoryHost(Services.Alta,project,token,space);
+                        await host.DirectoryPath();
+                        var engine=new Engine(store,host);
+                        var checkedUncertain=new HashSet<string>();
+                        using var timer=new PeriodicTimer(TimeSpan.FromSeconds(2));
+                        while (true)
                         {
                             token.ThrowIfCancellationRequested();
-                            try { await engine.Tick(run.Id); }
-                            catch (RevisionConflict) { /* Another instance committed this step. */ }
+                            lock(workers)
+                            {
+                                var current=store.Read(run.Id);
+                                if(current.Status!="active" && !(current.Status=="uncertain" && checkedUncertain.Add(current.Attempt)))
+                                {
+                                    workers.Remove(key);
+                                    return;
+                                }
+                            }
+                            try { await engine.Tick(run.Id,token); }
+                            catch(RevisionConflict) { /* Another instance committed this step. */ }
+                            await timer.WaitForNextTickAsync(token);
                         }
-                        await timer.WaitForNextTickAsync(token);
                     }
-                }
-                catch (Exception ex)
-                {
-                    lock (workers)
+                    catch(Exception ex)
                     {
-                        workers.Remove(key);
-                        if (!token.IsCancellationRequested)
-                            failures[key] = "Factory-Worker beendet: "+ex.Message;
+                        lock(workers)
+                        {
+                            workers.Remove(key);
+                            if(!token.IsCancellationRequested) failures[key]="Factory-Worker beendet: "+ex.Message;
+                        }
+                        throw;
                     }
-                    throw;
-                }
-            });
+                });
+            }
         }
     }
     public record Request(string? Id = null, int Revision = 0, Graph? Graph = null, string? Task = null, bool Approve = false,
@@ -143,7 +142,7 @@ public sealed partial class FactoryPlugin : PluginBase
                     return JsonSerializer.SerializeToElement(new { graph, workflow,workflows=WorkflowFiles.Names(directory),startedRunId,draftVersion = snapshot.Version, snapshot.Proposals, migrationErrors, modelProfiles, workerError = WorkerError(project,canvas.SpaceId), profiles = profiles?.Select(p => p.Id),
                         errors = profiles == null ? null : graph.Errors(profiles.Select(p => p.Id),modelProfiles),
                         runs = store.List().Where(r => r.Project == project && r.Space == canvas.SpaceId).Select(r => new { r.Workflow,issue=r.Issue==null?null:new {r.Issue.Number,r.Issue.Url,r.Issue.Title},r.TargetBranch,r.TargetCommit,r.Id,r.Revision,r.Status,r.Phase,r.Node,r.Attempt,r.Plan,r.Reason,r.Round,r.Worktree,
-                            actorSession = r.Actor?.Session,r.AnalysisSummary,r.Packages,r.Pool,r.PoolResults,r.Task,r.Candidates,r.Graph,r.History,r.ApprovedRevision,r.Sessions,r.Turn }) },Run.Json);
+                            actorSession = r.Actor?.Session,r.AnalysisSummary,r.Packages,r.Pool,r.PoolResults,r.GateExecutions,r.Task,r.Candidates,r.Graph,r.History,r.ApprovedRevision,r.Sessions,r.Turn }) },Run.Json);
                 }
                 foreach (var action in new[]{"state","refresh","restart","save","start","tick","decide","resume","bind","accept-proposal","reject-proposal"})
                     canvas.Rpc.Handle<Request,JsonElement>("factory."+action,(req,_) => Handle(action,req));

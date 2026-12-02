@@ -50,6 +50,20 @@
       "kind": "end",
       "x": 270,
       "y": 190
+    },
+    {
+      "id": "syntax",
+      "kind": "quality",
+      "label": "Python-Syntax",
+      "x": 810,
+      "y": 0,
+      "program": "python3",
+      "arguments": [
+        "-m",
+        "py_compile",
+        "importer.py"
+      ],
+      "timeoutSeconds": 60
     }
   ],
   "edges": [
@@ -66,12 +80,17 @@
     {
       "from": "team",
       "port": "next",
-      "to": "qualitaet"
+      "to": "syntax"
     },
     {
       "from": "qualitaet",
       "port": "next",
       "to": "e"
+    },
+    {
+      "from": "syntax",
+      "port": "pass",
+      "to": "qualitaet"
     }
   ]
 }

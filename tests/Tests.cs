@@ -48,6 +48,8 @@ internal static class Tests
             if (Ambiguous) matches.Add(new("ambiguous",tree));
             return Task.FromResult(matches.ToArray());
         }
+        public string GateFolder = Environment.CurrentDirectory;
+        public Task<string> GateDirectory(Run run,CancellationToken token) => Task.FromResult(run.Worktree ?? GateFolder);
         public Task<bool> IsWorking(string session) => Task.FromResult(false);
         public Task CheckActor(Node n, Created a) => Task.CompletedTask;
         public Task<string?> Send(string session,string prompt)
@@ -430,8 +432,52 @@ internal static class Tests
             "Unterschiedliche Workflows und Repositorys sind unabhängige Aufträge");
     }
 
+    private static async Task DeterministicGate()
+    {
+        var dir=Directory.CreateTempSubdirectory("factory-gate-");
+        try
+        {
+            using var f=new Fixture();
+            f.Host.GateFolder=dir.FullName;
+            string tool=OperatingSystem.IsWindows()?"python":"python3";
+            var gate=new Node("q","quality",0,0,Program:tool,Arguments:["-c",
+                "import os,sys,time;open('calls','a').write('x');time.sleep(.15);print('check');sys.exit(0 if os.path.exists('ok') else 23)"]);
+            var graph=new Graph(1,1,[new("s","start",0,0),gate,new("e","end",0,0)],
+                [new("s","next","q"),new("q","pass","e")]);
+            f.Id=f.Engine.Start("p",graph,"Werkzeugtest",[]).Id;
+            using(var lease=f.Store.TryCheckoutLease(dir.FullName))
+            {
+                Check(lease!=null,"Test benötigt Checkout-Sperre");
+                await f.Engine.Tick(f.Id);
+                Check(f.Run.Phase=="ready" && f.Run.GateExecutions.Count==0,"Belegter Checkout wartet ohne Start");
+            }
+            await f.Until("failed");
+            Check(f.Run.Node=="q" && f.Run.GateExecutions.Single().Result?.ExitCode==23 && f.Run.GateExecutions[0].Directory==dir.FullName,
+                "Exit-Code und Checkout bei Fehler");
+            File.WriteAllText(Path.Combine(dir.FullName,"ok"),"");
+            f.Engine.Resume(f.Id,f.Run.Revision);
+            await Task.WhenAll(f.Engine.Tick(f.Id),f.Engine.Tick(f.Id));
+            Check(f.Run.Status=="done" && f.Run.GateExecutions.Count==2 && f.Run.GateExecutions[1].Result?.Stdout.Trim()=="check" &&
+                File.ReadAllText(Path.Combine(dir.FullName,"calls"))=="xx" && f.Host.Actors.Count==0,"Erfolg und konkurrierender Tick");
+            File.Delete(Path.Combine(dir.FullName,"ok"));
+            f.Start(graph with {Edges=[..graph.Edges,new("q","fail","q")]});
+            await f.Until("limit"); Check(f.Run.Round==1 && f.Run.GateExecutions.Count==2,"Begrenzte Fehlerkante");
+            File.WriteAllText(Path.Combine(dir.FullName,"ok"),"");
+            f.Engine.Resume(f.Id,f.Run.Revision); await f.Until("done");
+            Check(f.Run.GateExecutions.Last().Result?.ExitCode==0,"Fortsetzung am Rundenlimit");
+            f.Start(graph);
+            var interrupted=f.Run; interrupted.Phase="executing"; f.Store.Write(interrupted);
+            await f.Until("failed"); Check(f.Run.GateExecutions.Count==0,"Unbelegten Aufruf nicht wiederholen");
+            f.Start(graph with {Nodes=[graph.Nodes[0],gate with {Program=Path.Combine(dir.FullName,"missing-tool")},graph.Nodes[2]],
+                Edges=[..graph.Edges,new("q","fail","e")]});
+            await f.Until("failed"); Check(f.Run.Node=="q" && f.Run.GateExecutions.Single().Error!=null,"Startfehler ist kein Toolurteil");
+        }
+        finally {dir.Delete(true);}
+    }
+
     public static async Task Main()
     {
+        await QualityToolTests.Run(); await DeterministicGate(); Console.WriteLine("PASS deterministische Quality Gates, Fehlerkanten, Wiederaufnahme und Prozessausgaben");
         AnalysisTests.Run(); await PoolTests.Run(); Console.WriteLine("PASS Analyse, Poolauswahl, Paketabhängigkeiten und Reviews");
         await IssueStarts(); Console.WriteLine("PASS parallele Issue-Starts, Wiederzustellung, Ziel-SHA und Projektscope");
         LearningTests.Run(); Console.WriteLine("PASS Lernvorschläge, Freigabe und Entwurfskonflikte");

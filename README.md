@@ -64,9 +64,25 @@ Bereite Lesepakete dürfen gleichzeitig laufen. Schreibpakete bearbeiten den gem
 
 **Paket-Review** kennt drei Einstellungen: **Ohne Review**, **Jedes Paket prüfen** und **Adaptiv nach Paket**. Im adaptiven Modus prüft eine eigene Reviewer-Session jedes Schreibpaket sowie ausdrücklich markierte Lesepakete. Das ist eine Richtlinie dieses Plugins. Sie verwendet das im Pool gewählte Reviewprofil. Bei Nacharbeit bekommt der Spezialist den konkreten Befund. Das Rundenlimit gilt je Paket. Fehler, offene Reviews und blockierte Pakete halten den Pool-Ausgang geschlossen.
 
-Der Pool folgt seiner **weiter**-Kante erst, wenn alle Pakete einschließlich erforderlicher Reviews erledigt sind. Eine leere Paketliste geht sofort weiter. Der nächste Block erhält die Arbeitsergebnisse. Ein Prüfauftrag kann im gemeinsamen Worktree das integrierte Verhalten testen. Eine weitere Analyse kann mit einem anderen Prompt neue Pakete für einen weiteren Pool vorbereiten oder mit einer Ergebniszusammenfassung enden.
+Der Pool folgt seiner **weiter**-Kante erst, wenn alle Pakete einschließlich erforderlicher Reviews erledigt sind. Eine leere Paketliste geht sofort weiter. Der nächste Block erhält die Arbeitsergebnisse. Ein deterministisches Quality Gate kann anschließend im gemeinsamen Worktree das integrierte Verhalten testen. Eine weitere Analyse kann mit einem anderen Prompt neue Pakete für einen weiteren Pool vorbereiten oder mit einer Ergebniszusammenfassung enden.
 
-Im [Demo-Workflow Teamarbeit](demo/.alta/factory/workflows/teamarbeit.json) folgen auf die erste Analyse ein Pool mit UI- und Datenspezialist sowie eine abschließende Analyse. Das Demo-Setup kopiert den Workflow und die zugehörigen Agentenprofile ins neue Testprojekt.
+Im [Demo-Workflow Teamarbeit](demo/.alta/factory/workflows/teamarbeit.json) folgen auf die erste Analyse ein Pool mit UI- und Datenspezialist sowie eine Syntaxprüfung und eine abschließende Analyse. Das Demo-Setup kopiert den Workflow und die zugehörigen Agentenprofile ins neue Testprojekt.
+
+## Deterministische Quality Gates
+
+Unter **Ablauf → Quality Gate** konfigurierst du ein ausführbares Programm, die Argumente (eines je Zeile) und das Zeitlimit. Die Factory startet den Prozess direkt. Das Gate hat weder Agentenprofil noch Modell. Beispiele:
+
+| Prüfung | Programm | Argumente in Reihenfolge |
+|---|---|---|
+| .NET-Formatierung prüfen | `dotnet` | `format`, `--verify-no-changes` |
+| Architekturtests ausführen | `dotnet` | `test`, `tests/ArchitectureTests/ArchitectureTests.csproj` |
+| Playwright-Suite ausführen | `node` | `node_modules/@playwright/test/cli.js`, `test` |
+
+Pfade mit Leerzeichen gehören als einzelnes Argument in eine Zeile. Programme werden über den PATH des Desktop-Hosts oder einen expliziten Pfad gefunden. Bei einem Tool wie ReSharper InspectCode, das seine Bewertung als Bericht ausgibt, kann ein projektspezifisches Prüfskript die vereinbarten Befunde in einen Exit-Code übersetzen. Abhängigkeiten und benötigte SDKs müssen im Prüf-Checkout verfügbar sein. Der Exit-Code gehört zum gestarteten Vordergrundprozess. Ein Tool sollte die eigentliche Prüfung vor dem Beenden abschließen; bereits abgekoppelte Hintergrundprozesse können weiterlaufen.
+
+Exit-Code 0 führt über **bestanden** weiter. Bei einem anderen Exit-Code hält der Lauf am Gate, sofern die optionale Kante **fehlgeschlagen** kein Ziel hat. Eine verbundene Fehlerkante nutzt das Nacharbeitsbudget des Laufs. Startfehler, Timeout und Abbruch halten zur Klärung an. Nach der Korrektur startet **Neuen Versuch starten** das Gate erneut. Die Laufdetails enthalten Arbeitsverzeichnis, Argumente, Exit-Code und die letzten 32 KiB je Ausgabestrom.
+
+Ein Gate arbeitet im bereits vorhandenen Worktree des Laufs. Bei festgelegtem Ziel- oder PR-Commit und noch fehlendem Worktree legt die Factory eine eigene Git-Arbeitskopie für den Lauf an. Ohne solchen Zielstand oder Worktree prüft sie den aktuellen Projekt-Checkout. Ein unterbrochener Aufruf ohne Ergebnisbeleg erfordert einen bewussten neuen Versuch. Ein vorhandener **Prüfagent** lässt sich im Editor **in ein Quality Gate umwandeln**. Anschließend das gewünschte Programm und seine Argumente eintragen und den Entwurf speichern.
 
 ## Modellprofile für alle Projekte
 
@@ -82,11 +98,11 @@ Ziehe **Ja/Nein-Gateway** auf die Fläche und verbinde die Ausgänge **Ja** und 
 
 - **Agent mit Prompt** bewertet deine Frage anhand der PR-Beschreibung im Arbeitsauftrag, des vollständigen Textdiffs und des gewählten Projektprofils samt Memory. Modell oder Tier kannst du für diesen Block einstellen. Eine erfolgreiche Antwort besteht aus `true` oder `false`. Der Lauf speichert den gewählten Ausgang und die Session. Unter **Bei unklarer Antwort** wählst du **Lauf anhalten** (Standard), **Ja-Pfad nehmen** oder **Nein-Pfad nehmen**. Im Playwright-Beispiel startet eine unklare Agentenantwort vorsichtshalber die Tests. Der Verlauf kennzeichnet die Standardroute und zeigt einen Auszug der Antwort. Ein fehlender Diff, ein Providerfehler oder ein unvollständiger bzw. nicht zuordenbarer Bericht halten den Lauf weiterhin an.
 - **Dateipfadregel** prüft die Liste der geänderten Pfade gegen ein Glob-Muster pro Zeile, z. B. `frontend/**` und `**/*.css`. Ein Treffer genügt. Umbenennungen berücksichtigen alten und neuen Pfad. Der Verlauf nennt den ersten Treffer. Dieser Modus benötigt keinen Modellaufruf.
-- **Prüfauftrag** führt hinter dem gewünschten Ausgang einen Test über ein Agentenprofil aus. Der Prompt bezeichnet den Test, beispielsweise „Führe die Playwright-Suite aus und melde Exit-Code und Ergebnis“. Ein fehlgeschlagener Test hält am Prüfblock. Ein eigenständiger PR-Prüfauftrag bekommt einen Worktree am festgehaltenen Head-Commit. In einem Implementierungslauf mit vorhandenem Worktree prüft er den dortigen Arbeitsstand.
+- **Prüfagent** führt hinter dem gewünschten Ausgang einen Test über ein Agentenprofil aus. Der Prompt bezeichnet den Test, beispielsweise „Führe die Playwright-Suite aus und melde Exit-Code und Ergebnis“. Ein fehlgeschlagener Test hält am Prüfblock. Ein eigenständiger PR-Prüfauftrag bekommt einen Worktree am festgehaltenen Head-Commit. In einem Implementierungslauf mit vorhandenem Worktree prüft er den dortigen Arbeitsstand.
 
 Beim Start eines solchen Workflows sind **PR-Basis** und **PR-Head** lokal verfügbare Git-Referenzen. Trage beispielsweise `origin/main` und den ausgecheckten PR-Branch ein. Das Plugin fixiert die beiden Commit-IDs beim ersten Vergleich und verwendet den gemeinsamen Vorfahren bis zum PR-Head. Ein gültiger leerer Diff hat keine geänderten Dateien. Fehlt der Vergleich, bleibt der Lauf mit Fehlermeldung stehen. Für einen Agenten muss ein vollständiger UTF-8-Textdiff vorliegen. Binäränderungen oder Ausgaben über 1 MiB sind mit der Pfadregel auswertbar, sofern die Pfadliste selbst ins Limit passt.
 
-Der [Beispielgraph für Playwright](examples/pr-gateway.json) verwendet die mitgelieferten Profile `factory-decision` und `factory-check`. Für ein neues Demo-Projekt den Beispielgraphen als `.alta/factory/workflows/import.json` verwenden. Der zu prüfende Checkout muss die gewünschte Testsuite enthalten.
+Der [Beispielgraph für Playwright](examples/pr-gateway.json) verwendet `factory-decision` für die Entscheidung und ein deterministisches Quality Gate für den Testlauf. Für ein neues Demo-Projekt den Beispielgraphen als `.alta/factory/workflows/import.json` verwenden. Der zu prüfende Checkout muss die gewünschte Testsuite enthalten.
 
 ### Eine Entscheidung in der Session besprechen
 

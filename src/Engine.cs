@@ -56,7 +56,7 @@ public sealed class Engine(Store store, IFactoryHost host)
         {
             r.AllowedExtra++;
             r.Round++;
-            r.Follow("rework",r.Reason!);
+            r.Follow(r.Block.Kind=="quality"?"fail":"rework",r.Reason!);
         }
         else
         {
@@ -148,13 +148,18 @@ public sealed class Engine(Store store, IFactoryHost host)
     }
     // One irreversible host action per tick. The CAS writes its intent before the call.
     // Once that intent exists, every other process may look for evidence but never dispatch it.
-    public async Task Tick(string id)
+    public async Task Tick(string id,CancellationToken cancellation = default)
     {
         var r = store.Read(id);
         if (r.Status is not ("active" or "uncertain")) return;
 
         try
         {
+            if (r.Block.Kind=="quality")
+            {
+                await QualityGate.Tick(store,host,r,cancellation);
+                return;
+            }
             if (r.Block.Kind=="pool")
             {
                 await PoolRuntime.Tick(store,host,r);

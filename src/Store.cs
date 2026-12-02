@@ -8,8 +8,10 @@ public sealed class RevisionConflict() : InvalidOperationException("Revision üb
 public sealed class Store
 {
     private readonly string connection;
+    private readonly string folder;
     public Store(string folder)
     {
+        this.folder=folder;
         Directory.CreateDirectory(folder);
         connection = new SqliteConnectionStringBuilder { DataSource = Path.Combine(folder, "runs.db"), Pooling = false }.ToString();
         using var db = Open();
@@ -29,6 +31,23 @@ public sealed class Store
             """;
         cmd.ExecuteNonQuery();
     }
+    internal FileStream? TryGateLease(string run) => TryLease("quality-"+Guid.ParseExact(run,"N").ToString("N"));
+
+    internal FileStream? TryCheckoutLease(string path)
+    {
+        var key=Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        if (OperatingSystem.IsWindows()) key=key.ToUpperInvariant();
+        var digest=System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key));
+        return TryLease("checkout-"+Convert.ToHexString(digest));
+    }
+
+    private FileStream? TryLease(string key)
+    {
+        string file=Path.Combine(folder,key+".lock");
+        try { return new FileStream(file,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None); }
+        catch (IOException ex) when ((ex.HResult & 0xffff) is 11 or 32 or 33 or 35) { return null; }
+    }
+
     private SqliteConnection Open()
     {
         var db = new SqliteConnection(connection);

@@ -3,7 +3,8 @@ using System.Text.RegularExpressions;
 
 public record Node(string Id, string Kind, double X, double Y, string? Profile = null, string? Model = null, string? Tier = null,
     string? Mode = null, string? Prompt = null, string? Patterns = null, string? Label = null, string? ModelProfileId = null, bool? FallbackDecision = null, string? Instructions = null,
-    PoolMember[]? Members = null, bool AllowTemporary = false, string? ReviewProfile = null, string? ReviewMode = null)
+    PoolMember[]? Members = null, bool AllowTemporary = false, string? ReviewProfile = null, string? ReviewMode = null,
+    string? Program = null, string[]? Arguments = null, int TimeoutSeconds = 600)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public string? TierReasoning { get; init; }
@@ -22,8 +23,12 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
         ["implement"] = new() { ["next"] = "review" },
         ["analysis"] = new() { ["next"] = "" }, ["pool"] = new() { ["next"] = "" },
         ["decision"] = new() { ["true"] = "", ["false"] = "" }, ["check"] = new() { ["next"] = "" },
+        ["quality"] = new() { ["pass"] = "", ["fail"] = "" },
         ["review"] = new() { ["pass"] = "end", ["rework"] = "implement" }, ["end"] = new()
     };
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ToolsOnly => Nodes.Any(n=>n.Kind=="quality") && Nodes.All(n=>n.Kind is "start" or "quality" or "end");
+
     public bool HasCheckBeforePool()
     {
         var nodes=Nodes.ToDictionary(n=>n.Id);
@@ -54,7 +59,7 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
             Nodes.DistinctBy(n => n.Id).Count() != Nodes.Length) return ["Ungültige oder doppelte Block-ID."];
         if (Nodes.Count(n => n.Kind == "start") != 1) errors.Add("Genau ein Startblock erforderlich.");
         var presetIds = (presets ?? []).Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
-        if (!string.IsNullOrEmpty(DefaultModelProfileId) && !presetIds.Contains(DefaultModelProfileId))
+        if (!ToolsOnly && !string.IsNullOrEmpty(DefaultModelProfileId) && !presetIds.Contains(DefaultModelProfileId))
             errors.Add("Das Standard-Modellprofil fehlt. In den Workflow-Einstellungen ein gültiges Profil wählen.");
         foreach (var n in Nodes)
         {
@@ -87,8 +92,21 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
                 if (!string.IsNullOrWhiteSpace(n.Model) || !string.IsNullOrWhiteSpace(n.Tier))
                     errors.Add($"{n.Id}: Modellprofil oder direkte Modellauswahl wählen.");
             }
+            if (n.Kind=="quality")
+            {
+                if (string.IsNullOrWhiteSpace(n.Program) || n.Program.Any(char.IsControl))
+                    errors.Add($"{n.Id}: Ausführbares Programm angeben.");
+                if (n.Arguments?.Any(a=>a==null || a.Contains('\0'))==true)
+                    errors.Add($"{n.Id}: Ungültiges Programmargument.");
+                if (n.TimeoutSeconds<=0 || n.TimeoutSeconds>4294967)
+                    errors.Add($"{n.Id}: Ungültiges Zeitlimit in Sekunden.");
+            }
             foreach (var port in ports.Keys)
-                if (Edges.Count(e => e.From == n.Id && e.Port == port) != 1) errors.Add($"{n.Id}.{port}: genau eine Kante erforderlich.");
+            {
+                int count=Edges.Count(e=>e.From==n.Id && e.Port==port);
+                if (n.Kind=="quality" && port=="fail" && count==0) continue;
+                if (count!=1) errors.Add($"{n.Id}.{port}: genau eine Kante erforderlich.");
+            }
         }
         foreach (var edge in Edges)
         {
@@ -119,26 +137,35 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
         // arms to check that no path enters implementation without an approved plan.
         var byId = Nodes.ToDictionary(n => n.Id);
         var exits = Edges.ToLookup(e => e.From);
-        foreach (var origin in Nodes.Where(n => n.Kind is not ("decision" or "check" or "analysis" or "pool")))
+        static bool Intermediate(string kind) => kind is "decision" or "check" or "analysis" or "pool" or "quality";
+        var complete=new HashSet<string>();
+        var visiting=new HashSet<string>();
+        bool UnboundedCycle(string id)
+        {
+            if (!Intermediate(byId[id].Kind) || complete.Contains(id)) return false;
+            if (!visiting.Add(id)) return true;
+            bool cycle=exits[id].Any(e=>!(byId[id].Kind=="quality" && e.Port=="fail") && UnboundedCycle(e.To));
+            visiting.Remove(id);
+            complete.Add(id);
+            return cycle;
+        }
+        if (Nodes.Any(n=>UnboundedCycle(n.Id))) errors.Add("Zyklus ohne begrenzte Nacharbeitskante.");
+        foreach (var origin in Nodes.Where(n=>!Intermediate(n.Kind)))
         foreach (var edge in exits[origin.Id])
         {
-            string required = Routes[origin.Kind][edge.Port];
-            var visited = new HashSet<string>();
-            var visiting = new HashSet<string>();
-            bool ValidTarget(string id, bool conditional)
+            string required=Routes[origin.Kind][edge.Port];
+            var visited=new HashSet<(string,bool)>();
+            bool ValidTarget(string id,bool conditional,bool repairing)
             {
-                var kind = byId[id].Kind;
-                if (kind is not ("decision" or "check" or "analysis" or "pool"))
-                    return kind == required || conditional && kind == "end";
-                if (visiting.Contains(id)) return false;
-                if (!visited.Add(id)) return true;
-                visiting.Add(id);
-                bool valid = exits[id].All(next => ValidTarget(next.To,true));
-                visiting.Remove(id);
-                return valid;
+                var kind=byId[id].Kind;
+                if (!Intermediate(kind))
+                    return kind==required || conditional && kind=="end" || repairing && kind=="implement" &&
+                        (origin.Kind is "implement" or "review" || origin.Kind=="gate" && edge.Port=="approve");
+                if (!visited.Add((id,repairing))) return true;
+                return exits[id].All(next=>ValidTarget(next.To,true,repairing || kind=="quality" && next.Port=="fail"));
             }
-            if (!ValidTarget(edge.To,false))
-                errors.Add($"Ungültiger Pfad ab {origin.Id}.{edge.Port}: {required} erwartet oder Zyklus im Gateway-Pfad.");
+            if (!ValidTarget(edge.To,false,false))
+                errors.Add($"Ungültiger Pfad ab {origin.Id}.{edge.Port}: {required} erwartet.");
         }
         return errors.ToArray();
     }
@@ -157,6 +184,7 @@ public interface IFactoryHost
     Task<Created[]> Candidates(Node node, string title, string? worktree);
     Task CheckActor(Node node, Created actor);
     Task<bool> IsWorking(string session);
+    Task<string> GateDirectory(Run run,CancellationToken token);
     Task<string?> Send(string session, string prompt);
     Task<Observation> Observe(string session,string attempt,string? runId,bool decision = false);
 }
@@ -197,6 +225,7 @@ public class Run
     public Plan? Plan { get; set; }
     public Finding[] Findings { get; set; } = [];
     public Created[] Candidates { get; set; } = [];
+    public List<GateExecution> GateExecutions { get; set; } = [];
     public List<Entry> History { get; set; } = [];
     public Dictionary<string,string> SubmittedResults { get; set; } = new();
     public Dictionary<string,Created> Sessions { get; set; } = new();

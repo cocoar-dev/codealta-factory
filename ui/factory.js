@@ -8,14 +8,14 @@ import {PoolEditor,PoolProgress,checkBeforePool} from "./pool.js";
 import {ProposalList} from "./learning.js";
 import {styles} from "./styles.js";
 
-const ports = {start:["next"],analysis:["next"],pool:["next"],plan:["next"],gate:["approve","revise"],implement:["next"],review:["pass","rework"],decision:["true","false"],check:["next"],end:[]};
-const names = {start:"Start",analysis:"Analyse",pool:"Agentenpool",plan:"Plan-Agent",gate:"Planfreigabe",implement:"Implementierung",review:"Review-Agent",decision:"Ja/Nein-Gateway",check:"Prüfauftrag",end:"Fertig"};
-const labels = {true:"Ja",false:"Nein",next:"weiter",approve:"freigeben",revise:"ändern",pass:"bestanden",rework:"Nacharbeit"};
-const states = {active:"In Arbeit",blocked:"Blockiert",approval:"Plan zur Freigabe",limit:"Rundenlimit erreicht",done:"Abgeschlossen",failed:"Turn fehlgeschlagen",uncertain:"Zuordnung prüfen",invalid:"Ergebnis prüfen"};
+const ports = {start:["next"],analysis:["next"],pool:["next"],plan:["next"],gate:["approve","revise"],implement:["next"],review:["pass","rework"],decision:["true","false"],check:["next"],quality:["pass","fail"],end:[]};
+const names = {start:"Start",analysis:"Analyse",pool:"Agentenpool",plan:"Plan-Agent",gate:"Planfreigabe",implement:"Implementierung",review:"Review-Agent",decision:"Ja/Nein-Gateway",check:"Prüfagent",quality:"Quality Gate",end:"Fertig"};
+const labels = {true:"Ja",false:"Nein",next:"weiter",approve:"freigeben",revise:"ändern",pass:"bestanden",fail:"fehlgeschlagen",rework:"Nacharbeit"};
+const states = {active:"In Arbeit",blocked:"Blockiert",approval:"Plan zur Freigabe",limit:"Rundenlimit erreicht",done:"Abgeschlossen",failed:"Schritt fehlgeschlagen",uncertain:"Zuordnung prüfen",invalid:"Ergebnis prüfen"};
 const agent = k => ["plan","implement","review","check","analysis"].includes(k);
-const symbols = {start:"play",analysis:"search",pool:"users-round",plan:"list-tree",gate:"user-round-check",implement:"code-xml",review:"scan-eye",decision:"git-fork",check:"list-checks",end:"flag"};
-const tones = {start:"mint",analysis:"violet",pool:"blue",plan:"violet",gate:"amber",implement:"blue",review:"rose",decision:"amber",check:"blue",end:"mint"};
-const descriptions = {start:"Einstieg in den Ablauf",analysis:"Ermittelt Arbeitspakete und ihre Abhängigkeiten.",pool:"Verteilt die Pakete und wartet auf ihre Ergebnisse und Reviews.",plan:"Arbeitspaket entwerfen",gate:"Plan zur Freigabe vorlegen",implement:"Paket im Worktree umsetzen",review:"Änderungen prüfen",decision:"Eine Regel oder ein Agent wählt den Ja- oder Nein-Pfad.",check:"Ein Agent führt den angegebenen Testauftrag aus.",end:"Lauf abschließen"};
+const symbols = {start:"play",analysis:"search",pool:"users-round",plan:"list-tree",gate:"user-round-check",implement:"code-xml",review:"scan-eye",decision:"git-fork",check:"list-checks",quality:"terminal",end:"flag"};
+const tones = {start:"mint",analysis:"violet",pool:"blue",plan:"violet",gate:"amber",implement:"blue",review:"rose",decision:"amber",check:"blue",quality:"mint",end:"mint"};
+const descriptions = {start:"Einstieg in den Ablauf",analysis:"Ermittelt Arbeitspakete und ihre Abhängigkeiten.",pool:"Verteilt die Pakete und wartet auf ihre Ergebnisse und Reviews.",plan:"Arbeitspaket entwerfen",gate:"Plan zur Freigabe vorlegen",implement:"Paket im Worktree umsetzen",review:"Änderungen prüfen",decision:"Eine Regel oder ein Agent wählt den Ja- oder Nein-Pfad.",quality:"Führt ein Programm direkt aus. Exit-Code 0 gibt den nächsten Schritt frei.",check:"Ein Agent führt den angegebenen Testauftrag aus.",end:"Lauf abschließen"};
 const edgeId = e => JSON.stringify([e.from,e.port]);
 const icon = (name,size=16) => html`<${Icon} name=${name} size=${size}/>`;
 
@@ -29,7 +29,7 @@ function pins(n,graph) {
     const outputs = {};
     for(const port of ports[n.kind] || []) {
         const target = graph.nodes.find(v=>v.id===graph.edges.find(e=>e.from===n.id && e.port===port)?.to);
-        outputs[port] = port==="false" ? Position.Bottom : port==="revise" ? Position.Top : port==="rework" ? Position.Bottom : direction(n,target);
+        outputs[port] = port==="false" || port==="fail" ? Position.Bottom : port==="revise" ? Position.Top : port==="rework" ? Position.Bottom : direction(n,target);
     }
     return outputs;
 }
@@ -48,7 +48,7 @@ function Block({id,data,selected}) {
     useEffect(()=>{updateNode(id);},[id,geometry,updateNode]);
     return html`<div className=${"fx-node fx-"+tones[kind]+(selected?" selected":"")+(active?" current":"")}>
         <div className="fx-node-row"><span className="fx-symbol">${icon(symbols[kind],18)}</span><div><strong title=${data.label || names[kind]}>${data.label || names[kind]}</strong>
-        <small>${kind==="decision" && data.mode==="paths"?"Pfadregel":kind==="pool"?(data.members?.length||0)+" Spezialisten":profile || (kind==="gate"?"Manuelle Freigabe":kind==="start"?"Einstieg":"Abschluss")}</small></div></div>
+        <small>${kind==="decision" && data.mode==="paths"?"Pfadregel":kind==="quality"?(data.program || "Programm wählen"):kind==="pool"?(data.members?.length||0)+" Spezialisten":profile || (kind==="gate"?"Manuelle Freigabe":kind==="start"?"Einstieg":"Abschluss")}</small></div></div>
         ${Object.keys(outputs).length>1 && html`<div className="fx-ports">${Object.keys(outputs).map(p=>html`<span key=${p}>${icon(p==="revise"||p==="rework"?"corner-up-left":"arrow-right",12)}${labels[p]}</span>`)}</div>`}
         ${inputs.map(side=>html`<${Handle} key=${"in"+side} type="target" id=${"in-"+side} position=${side} style=${pinOffset(side,"in-"+side,inputs,outputs)}/>`)}
         ${Object.entries(outputs).map(([port,side])=>html`<${Handle} key=${port} id=${port} type="source" position=${side} title=${labels[port]} style=${pinOffset(side,port,inputs,outputs)}/>`)}
@@ -83,10 +83,10 @@ function Diagram({graph,setGraph,run,selected,select,flow}) {
     const edges = graph.edges.map(e => {
         const used = run?.history.some(h => h.node === e.from && h.port === e.port);
         const source = graph.nodes.find(n=>n.id===e.from);
-        const back = e.port==="revise" || e.port==="rework";
+        const back = e.port==="fail" || e.port==="revise" || e.port==="rework";
         const stroke = used ? theme.series[1] : back ? (theme.dark?"#bc9769":"#996328") : (theme.dark?"#71929c":"#667f88");
         return {id:edgeId(e),source:e.from,sourceHandle:e.port,target:e.to,targetHandle:"in-"+targetSide(e.port,source && pins(source,graph)[e.port]),type:"smoothstep",
-            label:source?.kind==="decision"?labels[e.port]:undefined,labelStyle:{fill:theme.text,fontSize:11,fontWeight:600},
+            label:source?.kind==="decision" || source?.kind==="quality"?labels[e.port]:undefined,labelStyle:{fill:theme.text,fontSize:11,fontWeight:600},
             labelBgStyle:{fill:theme.surface},labelBgBorderRadius:5,labelBgPadding:[5,3],
             pathOptions:{borderRadius:12,offset:back?35:18},markerEnd:{type:MarkerType.ArrowClosed,color:stroke,width:15,height:15},
             style:{stroke,strokeWidth:used?2.6:1.7,strokeDasharray:back?"5 4":undefined}};
@@ -136,11 +136,11 @@ function addBlock(kind,point,graph,setGraph,select) {
     const id=kind+"-"+crypto.randomUUID().slice(0,8);
     while(graph.nodes.some(n=>Math.abs(n.x-point.x)<180 && Math.abs(n.y-point.y)<80))
         point={x:point.x+32,y:point.y+96};
-    setGraph({...graph,nodes:[...graph.nodes,{id,kind,...point,profile:kind==="analysis"?"default":kind==="decision"||agent(kind)?"factory-"+kind:null,...(kind==="pool"?{members:[],reviewMode:"off"}:{}),...(kind==="decision"?{mode:"agent"}:{})}]});
+    setGraph({...graph,nodes:[...graph.nodes,{id,kind,...point,profile:kind==="analysis"?"default":kind==="decision"||agent(kind)?"factory-"+kind:null,...(kind==="quality"?{program:"",arguments:[],timeoutSeconds:600}:{}),...(kind==="pool"?{members:[],reviewMode:"off"}:{}),...(kind==="decision"?{mode:"agent"}:{})}]});
     select(id);
 }
 function arranged(graph) {
-    const order=["start","analysis","pool","plan","gate","implement","decision","check","review","end"];
+    const order=["start","analysis","pool","plan","gate","implement","decision","check","quality","review","end"];
     const sorted=[...graph.nodes].sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind));
     return {...graph,nodes:sorted.map((n,i)=>{
         const row=Math.floor(i/3),col=i%3;
@@ -291,7 +291,8 @@ export default function Factory() {
         return invoke("start",{graph:draft,task,baseRef,headRef,issueNumber,targetBranch:targetBranch.trim()||null});
     }
     const needsComparison=needsChanges && (draft.nodes.some(n=>n.kind==="decision") || !(validIssue || targetBranch.trim()) && checkBeforePool(draft) || baseRef.trim());
-    const canStart=(issue ? validIssue : task.trim()) && (!needsComparison || baseRef.trim() && headRef.trim()) &&
+    const toolsOnly=draft?.nodes.some(n=>n.kind==="quality") && draft.nodes.every(n=>["start","quality","end"].includes(n.kind));
+    const canStart=(issue ? validIssue : task.trim() || toolsOnly) && (!needsComparison || baseRef.trim() && headRef.trim()) &&
         validation?.length===0 && !editor?.conflicts && !busy;
     const n = draft?.nodes.find(n=>n.id===selected);
     function patchNode(fields) {
@@ -314,7 +315,7 @@ export default function Factory() {
                 onChange=${e=>invoke("state",{workflow:e.target.value})}>
                 ${[...workflowOptions].map(id=>html`<option value=${id} key=${id}>${id}</option>`)}</select></label>
             <h2>Bausteine</h2><p className="fx-hint">Auf die Fläche ziehen oder anklicken.</p>
-            ${[["Ablauf",["start","gate","decision","end"]],["Agenten",["analysis","pool","plan","implement","review","check"]]].map(([group,kinds])=>html`<section key=${group}><h3>${group}</h3>
+            ${[["Ablauf",["start","gate","decision","quality","end"]],["Agenten",["analysis","pool","plan","implement","review","check"]]].map(([group,kinds])=>html`<section key=${group}><h3>${group}</h3>
             ${kinds.map(k=>html`<button key=${k} className=${"fx-palette fx-"+tones[k]} draggable disabled=${!draft} onDragStart=${e=>{e.dataTransfer.setData("text/plain",k);e.dataTransfer.effectAllowed="copy";}}
                 onClick=${()=>{const rect=surface.current.getBoundingClientRect();const point=flow.current?.screenToFlowPosition({x:rect.left+rect.width*.38,y:rect.top+rect.height*.42}) || {x:0,y:0};
                 addBlock(k,point,draft,setDraft,inspect);setPalette(false);}}><span className="fx-symbol">${icon(symbols[k])}</span><span>${names[k]}</span>${icon("grip-vertical",13)}</button>`)}</section>`)}
@@ -348,7 +349,7 @@ export default function Factory() {
             ${error && html`<p role="alert" style=${{whiteSpace:"pre-wrap"}}>${error}</p>`}
             ${!draft && html`<button onClick=${()=>invoke("state")}>Erneut laden</button>`}
             ${draft && mode==="edit" && drawer==="node" && n && html`<p className="fx-hint">${descriptions[n.kind]}</p>
-                ${["decision","check","analysis","pool"].includes(n.kind) && html`<label>Bezeichnung<input placeholder=${names[n.kind]} value=${n.label||""} onChange=${e=>changeNode("label",e.target.value)}/></label>`}
+                ${["decision","check","analysis","pool","quality"].includes(n.kind) && html`<label>Bezeichnung<input placeholder=${names[n.kind]} value=${n.label||""} onChange=${e=>changeNode("label",e.target.value)}/></label>`}
                 ${n.kind==="decision" && html`<label>Entscheidungsart<select value=${n.mode} onChange=${e=>changeNode("mode",e.target.value)}>
                     <option value="agent">Agent mit Prompt</option><option value="paths">Dateipfadregel</option></select></label>`}
                 ${n.kind==="decision" && n.mode==="paths" && html`<label>Pfadmuster · eines pro Zeile<textarea rows="3" placeholder=${"frontend/**\n**/*.css"} value=${n.patterns||""} onChange=${e=>changeNode("patterns",e.target.value)}/></label>`}
@@ -360,10 +361,19 @@ export default function Factory() {
                     <${CastSelect} label="Agentenprofil (Prompt)" options=${profiles} value=${n.profile} change=${v=>changeNode("profile",v)}/>
                     <${ModelSelection} key=${n.id} store=${modelProfiles} node=${n} defaultId=${draft.defaultModelProfileId}
                         change=${patchNode} manage=${manageModels}/>`}
+                ${n.kind==="quality" && html`<label>Programm<input placeholder="dotnet" value=${n.program||""} onChange=${e=>changeNode("program",e.target.value)}/></label>
+                    <label>Argumente · eins pro Zeile<textarea rows="4" placeholder=${"format\n--verify-no-changes"} value=${(n.arguments||[]).join("\n")}
+                        onChange=${e=>patchNode({arguments:e.target.value?e.target.value.split("\n"):[]})}/></label>
+                    <label>Zeitlimit in Sekunden<input type="number" min="1" value=${n.timeoutSeconds??600} onChange=${e=>patchNode({timeoutSeconds:Number(e.target.value)})}/></label>
+                    <p className="fx-hint">Ohne Fehlerkante hält ein fehlgeschlagenes Gate den Lauf an.</p>`}
                 ${n.kind==="pool" && html`<${PoolEditor} key=${n.id} node=${n} profiles=${profiles} change=${patchNode}/>
                     <label>Gemeinsame Pool-Anweisungen<textarea rows="3" value=${n.instructions||""} onChange=${e=>changeNode("instructions",e.target.value)}/></label>
                     <${ModelSelection} key=${n.id} store=${modelProfiles} node=${n} defaultId=${draft.defaultModelProfileId}
                         change=${patchNode} manage=${manageModels}/>`}
+                ${n.kind==="check" && actions("In Quality Gate umwandeln","terminal",()=>setDraft(g=>({...g,
+                    nodes:g.nodes.map(v=>v.id===n.id?{id:v.id,kind:"quality",label:v.label,x:v.x,y:v.y,program:"",arguments:[],timeoutSeconds:600}:v),
+                    edges:g.edges.map(e=>e.from===n.id && e.port==="next"?{...e,port:"pass"}:e)
+                })))}
                 ${actions("Baustein entfernen","trash-2",()=>{setDraft({...draft,nodes:draft.nodes.filter(v=>v.id!==n.id),edges:draft.edges.filter(e=>e.from!==n.id&&e.to!==n.id)});inspect(null);})}`}
             ${draft && mode==="edit" && drawer==="settings" && html`<label>Workflow-Kontext<textarea rows="5" value=${draft.context||""} onChange=${e=>setDraft({...draft,context:e.target.value||null})}/></label>
                 <label>Maximale Nacharbeitsrunden<input type="number" min="0" value=${draft.maxRework} onChange=${e=>setDraft({...draft,maxRework:Number(e.target.value)})}/></label>
@@ -372,7 +382,7 @@ export default function Factory() {
             ${mode==="edit" && drawer==="modelProfiles" && html`<${ModelProfileManager} store=${modelProfiles} back=${()=>setDrawer(returnDrawer)}/>`}
             ${draft && mode==="edit" && drawer==="start" && html`<label>GitHub-Issue (optional)<input inputMode="numeric" placeholder="42" value=${issue} onChange=${e=>setIssue(e.target.value.trim())}/></label>
                 ${issue && !validIssue && html`<p role="alert">Eine positive Issue-Nummer eingeben.</p>`}
-                <label>${issue?"Zusätzlicher Arbeitsauftrag (optional)":needsChanges?"Arbeitsauftrag / PR-Beschreibung":"Arbeitsauftrag"}<textarea rows="4" placeholder="Was soll das Team umsetzen?" value=${task} onChange=${e=>setTask(e.target.value)}/></label>
+                <label>${issue || toolsOnly?"Zusätzlicher Arbeitsauftrag (optional)":needsChanges?"Arbeitsauftrag / PR-Beschreibung":"Arbeitsauftrag"}<textarea rows="4" placeholder="Was soll das Team umsetzen?" value=${task} onChange=${e=>setTask(e.target.value)}/></label>
                 <label>Zielbranch (optional)<input placeholder="main" value=${targetBranch} onChange=${e=>setTargetBranch(e.target.value)}/></label>
                 ${needsChanges && html`<label>PR-Basis (lokale Git-Referenz)<input placeholder="origin/main" value=${baseRef} onChange=${e=>setBaseRef(e.target.value)}/></label>
                     <label>PR-Head (lokale Git-Referenz)<input value=${headRef} onChange=${e=>setHeadRef(e.target.value)}/></label>`}
@@ -398,6 +408,12 @@ export default function Factory() {
                     ${run.status==="limit"?"Weitere Nacharbeit freigeben":"Neuen Versuch starten"}</button>`}
                 ${run.status==="uncertain" && html`<button disabled=${busy} onClick=${()=>invoke("tick",{id:current})}>Belege erneut abgleichen</button>
                     ${run.candidates.map(c=>html`<button key=${c.session} disabled=${busy} onClick=${()=>invoke("bind",{id:current,revision:run.revision,session:c.session})}>Session ${c.session} zuordnen</button>`)}`}
+                ${(run.gateExecutions||[]).filter(g=>!selected || selected===g.node).map(g=>html`<details className="fx-briefing" key=${g.attempt} open=${!!g.error || g.result?.exitCode!==0}>
+                    <summary>${g.program} · ${g.result ? "Exit-Code "+g.result.exitCode : "Fehler"}</summary>
+                    <p>${g.directory}</p><pre>${JSON.stringify([g.program,...g.arguments])}</pre>
+                    ${g.error && html`<p>${g.error}</p>`}${g.result?.stdout && html`<strong>stdout</strong><pre>${g.result.stdout}</pre>`}
+                    ${g.result?.stderr && html`<strong>stderr</strong><pre>${g.result.stderr}</pre>`}
+                    ${g.result?.truncated && html`<small>Ausgabe gekürzt</small>`}</details>`)}
                 <${PoolProgress} run=${run} selected=${selected} openSession=${id=>alta.host.openSession(id)}/>
                 <${History} run=${run} selected=${selected} openSession=${id=>alta.host.openSession(id)}/>`}
         </aside>`}</main></div></section>`;

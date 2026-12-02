@@ -107,6 +107,9 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
             "pool-reviewer" or "review" => worktree != null && path == worktree,
             "check" => path != null && (worktree == null || path == worktree), _ => true };
     }
+    public async Task<string> GateDirectory(Run run,CancellationToken cancellation) =>
+        await QualityGate.ResolveDirectory(directory ?? await DirectoryPath(),run,cancellation);
+
     public async Task<GatewayInput> ReadChanges(string baseRef,string headRef,bool includePatch) =>
         await GatewayInput.ReadAsync(directory ?? await DirectoryPath(),baseRef,headRef,token,includePatch);
 

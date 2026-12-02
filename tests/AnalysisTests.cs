@@ -21,7 +21,7 @@ internal static class AnalysisTests
         };
         if(second.Errors(profiles).Length!=0) throw new Exception("Zweite Analyse mit anderem Pool muss gültig sein.");
         var after=graph with { Nodes=[..graph.Nodes,new("test","check",0,0,"factory-review",Prompt:"Tests")],
-            Edges=[..graph.Edges.Select(e=>e.From=="team"?e with {To="test"}:e),new("test","next","qualitaet")] };
+            Edges=[..graph.Edges.Select(e=>e.From=="syntax"?e with {To="test"}:e),new("test","next","qualitaet")] };
         if(after.Errors(profiles).Length!=0 || after.HasCheckBeforePool()) throw new Exception("Quality Gate nach dem Pool muss den gemeinsamen Worktree verwenden können.");
     }
 }

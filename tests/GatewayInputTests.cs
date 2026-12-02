@@ -81,6 +81,15 @@ public static class GatewayInputTests
             Check(File.ReadAllText(Path.Combine(dir,added))=="uncommitted line\n","Hauptcheckout bleibt unverändert");
             await ExpectFailure(()=>TargetRepository.FetchCommit(dir,"does-not-exist",CancellationToken.None));
             await ExpectFailure(()=>TargetRepository.FetchCommit(dir,"--help",CancellationToken.None));
+            var pinned=new Run {Project="p",Graph=new(1,1,[],[]),Task="gate",Profiles=[],Node="gate",TargetCommit=baseCommit};
+            var checkout=await QualityGate.ResolveDirectory(dir,pinned,default);
+            Check(pinned.Worktree==checkout && checkout!=dir && !File.Exists(Path.Combine(checkout,added)),
+                "Deterministisches Gate am Zielcommit");
+            Check(await Git("-C",checkout,"rev-parse","HEAD")==baseCommit && await Git("rev-parse","HEAD")==headCommit,
+                "Ziel-Worktree unabhängig vom Projekt-HEAD");
+            pinned.Worktree=null;
+            Check(await QualityGate.ResolveDirectory(dir,pinned,default)==checkout,"Worktree-Beleg nach Neustart");
+            await Git("worktree","remove",checkout);
             var input = await Read("base", "topic");
             Check(input.BaseCommit == baseCommit && input.HeadCommit == headCommit, "Pinned branch tips");
             Check(input.Paths.ToHashSet().SetEquals(["old name.css", "renamed.css", added, ".gitattributes"]), "PR changed paths");
