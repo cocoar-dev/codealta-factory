@@ -121,7 +121,7 @@ public sealed partial class FactoryPlugin
         {
             var origin=await GatewayInput.Git(directory,token,"remote","get-url","origin");
             var url=TargetRepository.IssueUrl(origin,number);
-            var prior=store.ExistingIssue(project,workflow,url,space);
+            var prior=store.ExistingIssue(project,workflow,url,space,elsaOwner);
             if(prior!=null)
             {
                 Attach(project,space,store);
@@ -143,7 +143,8 @@ public sealed partial class FactoryPlugin
         if (!string.IsNullOrWhiteSpace(target)) commit=await TargetRepository.FetchCommit(directory,target,token);
         var profiles=graph.ToolsOnly?[]:await host.Profiles(true);
         var presets=new ModelPresetStore(Services.State.GetDirectory(PluginStateScope.User)).List();
-        var engine=new Engine(store,host);
+        if(graph.UsesElsa) await RegisterElsaProject(project,space,directory,token);
+        var engine=new Engine(store,host,elsa,elsaOwner);
         StartReceipt? receipt=null;
         learning.WithDraft(req.Graph==null?snapshot.Version:req.DraftVersion,()=>
             receipt=engine.StartWorkflow(project,graph,task,profiles,space,req.BaseRef,req.HeadRef,presets,workflow,issue,target,commit));

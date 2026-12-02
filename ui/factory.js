@@ -8,14 +8,14 @@ import {PoolEditor,PoolProgress,checkBeforePool} from "./pool.js";
 import {ProposalList} from "./learning.js";
 import {styles} from "./styles.js";
 
-const ports = {start:["next"],analysis:["next"],pool:["next"],plan:["next"],gate:["approve","revise"],implement:["next"],review:["pass","rework"],decision:["true","false"],check:["next"],quality:["pass","fail"],end:[]};
-const names = {start:"Start",analysis:"Analyse",pool:"Agentenpool",plan:"Plan-Agent",gate:"Planfreigabe",implement:"Implementierung",review:"Review-Agent",decision:"Ja/Nein-Gateway",check:"Prüfagent",quality:"Quality Gate",end:"Fertig"};
+const ports = {start:["next"],prompt:["next"],analysis:["next"],pool:["next"],plan:["next"],gate:["approve","revise"],implement:["next"],review:["pass","rework"],decision:["true","false"],check:["next"],quality:["pass","fail"],end:[]};
+const names = {start:"Start",prompt:"Modell-Prompt",analysis:"Analyse",pool:"Agentenpool",plan:"Plan-Agent",gate:"Planfreigabe",implement:"Implementierung",review:"Review-Agent",decision:"Ja/Nein-Gateway",check:"Prüfagent",quality:"Quality Gate",end:"Fertig"};
 const labels = {true:"Ja",false:"Nein",next:"weiter",approve:"freigeben",revise:"ändern",pass:"bestanden",fail:"fehlgeschlagen",rework:"Nacharbeit"};
 const states = {active:"In Arbeit",blocked:"Blockiert",approval:"Plan zur Freigabe",limit:"Rundenlimit erreicht",done:"Abgeschlossen",failed:"Schritt fehlgeschlagen",uncertain:"Zuordnung prüfen",invalid:"Ergebnis prüfen"};
-const agent = k => ["plan","implement","review","check","analysis"].includes(k);
-const symbols = {start:"play",analysis:"search",pool:"users-round",plan:"list-tree",gate:"user-round-check",implement:"code-xml",review:"scan-eye",decision:"git-fork",check:"list-checks",quality:"terminal",end:"flag"};
-const tones = {start:"mint",analysis:"violet",pool:"blue",plan:"violet",gate:"amber",implement:"blue",review:"rose",decision:"amber",check:"blue",quality:"mint",end:"mint"};
-const descriptions = {start:"Einstieg in den Ablauf",analysis:"Ermittelt Arbeitspakete und ihre Abhängigkeiten.",pool:"Verteilt die Pakete und wartet auf ihre Ergebnisse und Reviews.",plan:"Arbeitspaket entwerfen",gate:"Plan zur Freigabe vorlegen",implement:"Paket im Worktree umsetzen",review:"Änderungen prüfen",decision:"Eine Regel oder ein Agent wählt den Ja- oder Nein-Pfad.",quality:"Führt ein Programm direkt aus. Exit-Code 0 gibt den nächsten Schritt frei.",check:"Ein Agent führt den angegebenen Testauftrag aus.",end:"Lauf abschließen"};
+const agent = k => ["plan","implement","review","check","analysis","prompt"].includes(k);
+const symbols = {start:"play",prompt:"message-square",analysis:"search",pool:"users-round",plan:"list-tree",gate:"user-round-check",implement:"code-xml",review:"scan-eye",decision:"git-fork",check:"list-checks",quality:"terminal",end:"flag"};
+const tones = {start:"mint",prompt:"violet",analysis:"violet",pool:"blue",plan:"violet",gate:"amber",implement:"blue",review:"rose",decision:"amber",check:"blue",quality:"mint",end:"mint"};
+const descriptions = {start:"Einstieg in den Ablauf",prompt:"Elsa führt diesen Prompt mit dem gewählten CodeAlta-Modell aus. Eine Promptfolge verbindet Start, Modell-Prompts und Ende.",analysis:"Ermittelt Arbeitspakete und ihre Abhängigkeiten.",pool:"Verteilt die Pakete und wartet auf ihre Ergebnisse und Reviews.",plan:"Arbeitspaket entwerfen",gate:"Plan zur Freigabe vorlegen",implement:"Paket im Worktree umsetzen",review:"Änderungen prüfen",decision:"Eine Regel oder ein Agent wählt den Ja- oder Nein-Pfad.",quality:"Führt ein Programm direkt aus. Exit-Code 0 gibt den nächsten Schritt frei.",check:"Ein Agent führt den angegebenen Testauftrag aus.",end:"Lauf abschließen"};
 const edgeId = e => JSON.stringify([e.from,e.port]);
 const icon = (name,size=16) => html`<${Icon} name=${name} size=${size}/>`;
 
@@ -136,11 +136,11 @@ function addBlock(kind,point,graph,setGraph,select) {
     const id=kind+"-"+crypto.randomUUID().slice(0,8);
     while(graph.nodes.some(n=>Math.abs(n.x-point.x)<180 && Math.abs(n.y-point.y)<80))
         point={x:point.x+32,y:point.y+96};
-    setGraph({...graph,nodes:[...graph.nodes,{id,kind,...point,profile:kind==="analysis"?"default":kind==="decision"||agent(kind)?"factory-"+kind:null,...(kind==="quality"?{program:"",arguments:[],timeoutSeconds:600}:{}),...(kind==="pool"?{members:[],reviewMode:"off"}:{}),...(kind==="decision"?{mode:"agent"}:{})}]});
+    setGraph({...graph,nodes:[...graph.nodes,{id,kind,...point,profile:kind==="prompt"||kind==="analysis"?"default":kind==="decision"||agent(kind)?"factory-"+kind:null,...(kind==="quality"?{program:"",arguments:[],timeoutSeconds:600}:{}),...(kind==="pool"?{members:[],reviewMode:"off"}:{}),...(kind==="decision"?{mode:"agent"}:{})}]});
     select(id);
 }
 function arranged(graph) {
-    const order=["start","analysis","pool","plan","gate","implement","decision","check","quality","review","end"];
+    const order=["start","prompt","analysis","pool","plan","gate","implement","decision","check","quality","review","end"];
     const sorted=[...graph.nodes].sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind));
     return {...graph,nodes:sorted.map((n,i)=>{
         const row=Math.floor(i/3),col=i%3;
@@ -315,7 +315,7 @@ export default function Factory() {
                 onChange=${e=>invoke("state",{workflow:e.target.value})}>
                 ${[...workflowOptions].map(id=>html`<option value=${id} key=${id}>${id}</option>`)}</select></label>
             <h2>Bausteine</h2><p className="fx-hint">Auf die Fläche ziehen oder anklicken.</p>
-            ${[["Ablauf",["start","gate","decision","quality","end"]],["Agenten",["analysis","pool","plan","implement","review","check"]]].map(([group,kinds])=>html`<section key=${group}><h3>${group}</h3>
+            ${[["Ablauf",["start","gate","decision","quality","end"]],["Agenten",["prompt","analysis","pool","plan","implement","review","check"]]].map(([group,kinds])=>html`<section key=${group}><h3>${group}</h3>
             ${kinds.map(k=>html`<button key=${k} className=${"fx-palette fx-"+tones[k]} draggable disabled=${!draft} onDragStart=${e=>{e.dataTransfer.setData("text/plain",k);e.dataTransfer.effectAllowed="copy";}}
                 onClick=${()=>{const rect=surface.current.getBoundingClientRect();const point=flow.current?.screenToFlowPosition({x:rect.left+rect.width*.38,y:rect.top+rect.height*.42}) || {x:0,y:0};
                 addBlock(k,point,draft,setDraft,inspect);setPalette(false);}}><span className="fx-symbol">${icon(symbols[k])}</span><span>${names[k]}</span>${icon("grip-vertical",13)}</button>`)}</section>`)}
@@ -349,11 +349,11 @@ export default function Factory() {
             ${error && html`<p role="alert" style=${{whiteSpace:"pre-wrap"}}>${error}</p>`}
             ${!draft && html`<button onClick=${()=>invoke("state")}>Erneut laden</button>`}
             ${draft && mode==="edit" && drawer==="node" && n && html`<p className="fx-hint">${descriptions[n.kind]}</p>
-                ${["decision","check","analysis","pool","quality"].includes(n.kind) && html`<label>Bezeichnung<input placeholder=${names[n.kind]} value=${n.label||""} onChange=${e=>changeNode("label",e.target.value)}/></label>`}
+                ${["decision","check","analysis","pool","quality","prompt"].includes(n.kind) && html`<label>Bezeichnung<input placeholder=${names[n.kind]} value=${n.label||""} onChange=${e=>changeNode("label",e.target.value)}/></label>`}
                 ${n.kind==="decision" && html`<label>Entscheidungsart<select value=${n.mode} onChange=${e=>changeNode("mode",e.target.value)}>
                     <option value="agent">Agent mit Prompt</option><option value="paths">Dateipfadregel</option></select></label>`}
                 ${n.kind==="decision" && n.mode==="paths" && html`<label>Pfadmuster · eines pro Zeile<textarea rows="3" placeholder=${"frontend/**\n**/*.css"} value=${n.patterns||""} onChange=${e=>changeNode("patterns",e.target.value)}/></label>`}
-                ${(n.kind==="analysis" || n.kind==="check" || n.kind==="decision" && n.mode==="agent") && html`<label>${n.kind==="analysis"?"Analyseauftrag":n.kind==="check"?"Prüfauftrag":"Entscheidungsfrage"}<textarea rows="4" placeholder=${n.kind==="analysis"?"Welche Arbeitspakete sind nötig und was hängt wovon ab?":n.kind==="check"?"Führe die Playwright-Suite aus.":"Beeinflusst der PR einen im Browser sichtbaren Ablauf?"} value=${n.prompt||""} onChange=${e=>changeNode("prompt",e.target.value)}/></label>`}
+                ${(n.kind==="prompt" || n.kind==="analysis" || n.kind==="check" || n.kind==="decision" && n.mode==="agent") && html`<label>${n.kind==="prompt"?"Prompt":n.kind==="analysis"?"Analyseauftrag":n.kind==="check"?"Prüfauftrag":"Entscheidungsfrage"}<textarea rows="4" placeholder=${n.kind==="prompt"?"Was soll das Modell bearbeiten?":n.kind==="analysis"?"Welche Arbeitspakete sind nötig und was hängt wovon ab?":n.kind==="check"?"Führe die Playwright-Suite aus.":"Beeinflusst der PR einen im Browser sichtbaren Ablauf?"} value=${n.prompt||""} onChange=${e=>changeNode("prompt",e.target.value)}/></label>`}
                 ${n.kind==="decision" && n.mode==="agent" && html`<label>Bei unklarer Antwort<select value=${n.fallbackDecision==null?"stop":String(n.fallbackDecision)}
                     onChange=${e=>patchNode({fallbackDecision:e.target.value==="stop"?null:e.target.value==="true"})}>
                     <option value="stop">Lauf anhalten</option><option value="true">Ja-Pfad nehmen</option><option value="false">Nein-Pfad nehmen</option></select></label>`}
@@ -389,11 +389,12 @@ export default function Factory() {
                 ${validation?.map((e,i)=>html`<div key=${i} role="alert">${e}</div>`)}
                 ${actions("Auftrag starten","play",startRun,!canStart,true)}`}
             ${run && drawer!=="proposals" && html`<div className="fx-state"><span></span>${states[run.status]}</div><p>${run.task}</p>
-                <div className="fx-meta"><span>${names[run.graph.nodes.find(v=>v.id===run.node)?.kind] || run.node}</span><span>Nacharbeit · ${run.round}</span></div>
+                <div className="fx-meta">${run.runtime && html`<span>${run.runtime}</span>`}<span>${names[run.graph.nodes.find(v=>v.id===run.node)?.kind] || run.node}</span><span>Nacharbeit · ${run.round}</span></div>
                 ${(run.graph.context || runNode?.instructions || runNode?.prompt) && html`<details className="fx-briefing"><summary>Anweisungen dieses Laufs</summary>
                     ${run.graph.context && html`<h3>Workflow-Kontext</h3><p>${run.graph.context}</p>`}
                     ${runNode?.instructions && html`<h3>Schrittanweisungen · ${runNode.id}</h3><p>${runNode.instructions}</p>`}
                     ${runNode?.prompt && html`<h3>Prompt · ${runNode.id}</h3><p>${runNode.prompt}</p>`}</details>`}
+                ${run.runtime==="Elsa" && run.elsaOutput && html`<details className="fx-briefing" open><summary>Modellergebnis</summary><p>${run.elsaOutput}</p></details>`}
                 ${run.plan && html`<details className="fx-plan" open=${run.status==="approval"}><summary>${run.approvedRevision?"Freigegebener Plan":"Plan prüfen"}</summary><p>${run.plan.goal}</p><ul>${run.plan.criteria.map((c,i)=>html`<li key=${i}>${c}</li>`)}</ul></details>`}
                 ${run.reason && html`<p style=${{whiteSpace:"pre-wrap"}}>${run.reason}</p>`}
                 ${run.status==="approval" && html`<${Approval} key=${run.revision} run=${run} profiles=${profiles} busy=${busy} invoke=${invoke}/>`}

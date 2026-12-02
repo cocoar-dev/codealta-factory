@@ -106,7 +106,7 @@ internal sealed class Learning
             throw new InvalidDataException("Geltungsbereich, Begründung und Ersatztext angeben.");
         var node = run.Graph.Nodes.Single(n => n.Id == stepId);
         if (!node.UsesAgent && node.Kind!="pool") throw new InvalidDataException("Der Quellschritt benötigt einen Agenten.");
-        var field = scope == "workflow" ? "context" : node.Kind is "decision" or "check" or "analysis" ? "prompt" : "instructions";
+        var field = scope == "workflow" ? "context" : node.Kind is "prompt" or "decision" or "check" or "analysis" ? "prompt" : "instructions";
         var before = field switch { "context" => run.Graph.Context, "prompt" => node.Prompt, _ => node.Instructions };
         if ((before ?? "") == text) throw new InvalidDataException("Das Zielfeld enthält bereits diesen Text.");
         if (field == "prompt" && string.IsNullOrWhiteSpace(text)) throw new InvalidDataException("Der Prompt darf nicht leer sein.");

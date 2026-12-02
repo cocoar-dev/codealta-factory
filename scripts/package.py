@@ -1,5 +1,6 @@
 """Assemble CodeAlta's single-file source plugin and its canvas asset."""
 from pathlib import Path
+from xml.etree import ElementTree
 from shutil import copyfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
@@ -15,7 +16,11 @@ for path in sorted((root / 'src').glob('*.cs')):
         if line.strip():
             imports.add(line)
     bodies.append(''.join(lines))
-(package / 'plugin.cs').write_text('// Generated from src/*.cs by scripts/package.py.\n' + ''.join(sorted(imports)) + '\n' + '\n'.join(bodies))
+# The host restores plugin-private dependencies from file-based package directives.
+refs = ElementTree.parse(root / 'Factory.csproj').findall('.//PackageReference')
+directives = ''.join(f'#:package {ref.get("Include")}@{ref.get("Version")}\n'
+                     for ref in refs if ref.get('Include') != 'Microsoft.Data.Sqlite')
+(package / 'plugin.cs').write_text(directives + '// Generated from src/*.cs by scripts/package.py.\n' + ''.join(sorted(imports)) + '\n' + '\n'.join(bodies))
 assets = sorted((root / 'ui').glob('*.js'))
 for asset in assets:
     copyfile(asset, package / 'ui' / asset.name)

@@ -82,7 +82,7 @@ public sealed class Store
         cmd.Parameters.AddWithValue("$session",session);
         return cmd.ExecuteScalar() is string json ? JsonSerializer.Deserialize<Run>(json,Run.Json) : null;
     }
-    public Run? ExistingIssue(string project,string workflow,string url,string? space)
+    public Run? ExistingIssue(string project,string workflow,string url,string? space,string? elsaOwner = null)
     {
         using var db = Open();
         using var cmd = db.CreateCommand();
@@ -96,6 +96,8 @@ public sealed class Store
         if (cmd.ExecuteScalar() is not string body) return null;
         var run = JsonSerializer.Deserialize<Run>(body,Run.Json)!;
         if (run.Space != space) throw new InvalidOperationException("Dieses Issue hat für diesen Workflow bereits einen Lauf in einem anderen Space.");
+        if (run.Graph.UsesElsa && run.ElsaOwner != elsaOwner)
+            throw new InvalidOperationException("Dieses Issue hat für diesen Workflow bereits einen Lauf in einer anderen CodeAlta-Instanz.");
         return run;
     }
 
@@ -104,7 +106,7 @@ public sealed class Store
         try { Write(run); return new(run,false); }
         catch (SqliteException ex) when (ex.SqliteExtendedErrorCode == 2067 && run.Issue != null)
         {
-            var existing = ExistingIssue(run.Project,run.Workflow,run.Issue.Url,run.Space);
+            var existing = ExistingIssue(run.Project,run.Workflow,run.Issue.Url,run.Space,run.ElsaOwner);
             if (existing == null) throw;
             return new(existing,true);
         }

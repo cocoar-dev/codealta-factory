@@ -9,7 +9,7 @@ public record Node(string Id, string Kind, double X, double Y, string? Profile =
     [System.Text.Json.Serialization.JsonIgnore]
     public string? TierReasoning { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool UsesAgent => Kind is "plan" or "implement" or "review" or "check" or "analysis" || Kind == "decision" && Mode == "agent";
+    public bool UsesAgent => Kind is "prompt" or "plan" or "implement" or "review" or "check" or "analysis" || Kind == "decision" && Mode == "agent";
 }
 public record Edge(string From, string Port, string To);
 public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, string? DefaultModelProfileId = null, string? Context = null)
@@ -21,13 +21,37 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
         ["start"] = new() { ["next"] = "plan" }, ["plan"] = new() { ["next"] = "gate" },
         ["gate"] = new() { ["approve"] = "implement", ["revise"] = "plan" },
         ["implement"] = new() { ["next"] = "review" },
-        ["analysis"] = new() { ["next"] = "" }, ["pool"] = new() { ["next"] = "" },
+        ["prompt"] = new() { ["next"] = "" }, ["analysis"] = new() { ["next"] = "" }, ["pool"] = new() { ["next"] = "" },
         ["decision"] = new() { ["true"] = "", ["false"] = "" }, ["check"] = new() { ["next"] = "" },
         ["quality"] = new() { ["pass"] = "", ["fail"] = "" },
         ["review"] = new() { ["pass"] = "end", ["rework"] = "implement" }, ["end"] = new()
     };
     [System.Text.Json.Serialization.JsonIgnore]
     public bool ToolsOnly => Nodes.Any(n=>n.Kind=="quality") && Nodes.All(n=>n.Kind is "start" or "quality" or "end");
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UsesElsa => Nodes.Any(n=>n.Kind=="prompt");
+
+    // Traverse the saved edges; the visual position and JSON array order are irrelevant.
+    internal string[] ElsaSequence()
+    {
+        if(Nodes.Any(n=>n.Kind is not ("start" or "prompt" or "end")))
+            throw new InvalidDataException("Ein Elsa-Ablauf verbindet Start, Modell-Prompts und Ende. Andere Blocktypen benötigen einen eigenen Ablauf.");
+        var node=Nodes.Single(n=>n.Kind=="start");
+        var byId=Nodes.ToDictionary(n=>n.Id);
+        var next=Edges.ToDictionary(e=>e.From,e=>e.To);
+        var visited=new HashSet<string>{node.Id};
+        var prompts=new List<string>();
+        while(node.Kind!="end")
+        {
+            node=byId[next[node.Id]];
+            if(!visited.Add(node.Id)) throw new InvalidDataException("Die Elsa-Promptfolge enthält einen Zyklus.");
+            if(node.Kind=="prompt") prompts.Add(node.Id);
+        }
+        if(visited.Count!=Nodes.Length || prompts.Count==0)
+            throw new InvalidDataException("Alle Blöcke müssen in einer durchgehenden Elsa-Promptfolge liegen.");
+        return prompts.ToArray();
+    }
 
     public bool HasCheckBeforePool()
     {
@@ -66,7 +90,7 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
             if (!Routes.TryGetValue(n.Kind, out var ports)) { errors.Add($"Unbekannter Block {n.Id}"); continue; }
             if (n.Kind == "decision" && n.Mode is not ("agent" or "paths"))
                 errors.Add($"{n.Id}: Entscheidungsart fehlt.");
-            if ((n.Kind is "analysis" or "check" || n.Kind == "decision" && n.Mode == "agent") && string.IsNullOrWhiteSpace(n.Prompt))
+            if ((n.Kind is "prompt" or "analysis" or "check" || n.Kind == "decision" && n.Mode == "agent") && string.IsNullOrWhiteSpace(n.Prompt))
                 errors.Add($"{n.Id}: Prompt fehlt.");
             if (n.Kind == "decision" && n.Mode == "paths" && string.IsNullOrWhiteSpace(n.Patterns))
                 errors.Add($"{n.Id}: Mindestens ein Pfadmuster eingeben.");
@@ -133,6 +157,12 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
         errors.AddRange(Nodes.Where(n => !reachable.Contains(n.Id)).Select(n => $"Unerreichbarer Block {n.Id}"));
         if (errors.Count != 0) return errors.ToArray();
 
+        if (UsesElsa)
+        {
+            try { ElsaSequence(); } catch(InvalidDataException ex) {errors.Add(ex.Message);}
+            return errors.ToArray();
+        }
+
         // A decision or a test may be inserted between existing stages. Follow both
         // arms to check that no path enters implementation without an approved plan.
         var byId = Nodes.ToDictionary(n => n.Id);
@@ -194,6 +224,11 @@ public class Run
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public required string Project { get; init; }
     public string? Space { get; set; }
+    public string? ElsaOwner { get; init; }
+    public string? ElsaState { get; set; }
+    public string? ElsaBookmark { get; set; }
+    public string? ElsaAnswer { get; set; }
+    public string? ElsaOutput { get; set; }
     public string Workflow { get; init; } = "import";
     public GithubIssue? Issue { get; init; }
     public string? TargetBranch { get; init; }

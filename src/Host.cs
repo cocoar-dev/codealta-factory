@@ -102,7 +102,7 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
             Field(choice,"modelRef")?.EndsWith("@"+n.TierReasoning,StringComparison.Ordinal) != true) return false;
         if (Field(row,"tier") is string tier && !string.IsNullOrEmpty(n.Tier) && tier != n.Tier) return false;
         var path = Field(row,"worktreeDirectory");
-        return n.Kind switch { "pool-worker" or "implement" => !string.IsNullOrEmpty(path) && path != directory && (worktree == null || path == worktree),
+        return n.Kind switch { "prompt" or "pool-worker" or "implement" => !string.IsNullOrEmpty(path) && path != directory && (worktree == null || path == worktree),
             "analysis" => worktree == null || path == worktree,
             "pool-reviewer" or "review" => worktree != null && path == worktree,
             "check" => path != null && (worktree == null || path == worktree), _ => true };
@@ -117,7 +117,7 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
     {
         var args = new List<string> { "session","create","--project",project,"--prompt-id",n.Profile!,"--title",title };
         if (space != null) args.AddRange(["--space",space]);
-        if (n.Kind is "implement" or "pool-worker" or "check")
+        if (n.Kind is "implement" or "pool-worker" or "check" or "prompt")
         {
             if (worktree != null) args.AddRange(["--worktree-path",worktree]);
             else
@@ -128,7 +128,7 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
         }
         if (n.Kind is "review" or "pool-reviewer") args.AddRange(["--worktree-path",worktree!]);
         if (n.Kind=="analysis" && worktree!=null) args.AddRange(["--worktree-path",worktree]);
-        if (n.Kind is "analysis" or "pool-worker" or "pool-reviewer") args.Add("--no-sub-sessions");
+        if (n.Kind is "prompt" or "analysis" or "pool-worker" or "pool-reviewer") args.Add("--no-sub-sessions");
         if (!string.IsNullOrWhiteSpace(n.Model)) args.AddRange(["--model-ref",n.Model]);
         if (!string.IsNullOrWhiteSpace(n.Tier)) args.AddRange(["--tier",n.Tier]);
         if (n.TierReasoning != null) args.AddRange(["--reasoning",n.TierReasoning]);
@@ -216,11 +216,11 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
             if (f.ValueKind != JsonValueKind.Object || answer == null ||
                 f.TryGetProperty("truncated",out var truncated) && truncated.ValueKind == JsonValueKind.True ||
                 f.TryGetProperty("characters",out var length) && length.GetInt32() != answer.Length)
-                return new("unknown",null,"Gateway-Antwort wurde unvollständig übertragen.");
+                return new("unknown",null,"Antwort wurde unvollständig übertragen.");
             var latest = (await Call(["session","turns",session,"--last","1"],"alta.session.turn",lastTurn:true)).SingleOrDefault();
             if (latest.ValueKind != JsonValueKind.Object || Field(latest,"sessionId") != session || Field(latest,"runId") != Field(turn,"runId") ||
                 Field(latest,"status") != "completed" || !latest.TryGetProperty("assistantMessages",out var count) || count.GetInt32() < 1)
-                return new("unknown",null,"Gateway-Antwort keinem abgeschlossenen Turn zugeordnet.");
+                return new("unknown",null,"Antwort keinem abgeschlossenen Turn zugeordnet.");
         }
         return new(state is "cancelled" or "failed" ? "failed" : state ?? "unknown",answer,Field(row,"finalError") ?? state,Field(turn,"runId"));
     }

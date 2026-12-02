@@ -6,7 +6,7 @@ Im Projektmenü öffnet **Factory** einen grafischen Ablauf für einen Softwarea
 
 ## Bauen und prüfen
 
-Voraussetzungen sind ein .NET-SDK mit `net10.0`, die installierten Assemblies von CodeAlta 4.5.3, Python 3 und Node.js. Die Projektdatei findet die macOS-arm64-Installation eines lokalen dotnet-Tools. Bei anderem Installationspfad vor dem Build `CodeAltaHome` auf den Ordner mit `CodeAlta.Plugins.Abstractions.dll` setzen. NuGet benötigt `Microsoft.Data.Sqlite` 10.0.15. Der Desktop stellt dieses Paket Source-Plugins selbst zur Verfügung.
+Voraussetzungen sind ein .NET-SDK mit `net10.0`, die installierten Assemblies von CodeAlta 4.5.3, Python 3 und Node.js. Die Projektdatei findet die macOS-arm64-Installation eines lokalen dotnet-Tools. Bei anderem Installationspfad vor dem Build `CodeAltaHome` auf den Ordner mit `CodeAlta.Plugins.Abstractions.dll` setzen. Der Build verwendet `Microsoft.Data.Sqlite` 10.0.15 und `Elsa.Workflows.Core` 3.10.3. Beim ersten Plugin-Build benötigt Desktop Zugriff auf Elsa und dessen Abhängigkeiten über NuGet oder den lokalen Paketcache. SQLite stellt der Host bereit.
 
 ```sh
 dotnet build Factory.csproj
@@ -53,6 +53,16 @@ Ein Issue-Start nimmt Projekt und Space aus der aufrufenden Projekt-Session. Die
 Pro Projekt, Workflow und GitHub-Issue wird ein Lauf registriert. CLI und das Issue-Feld im Canvas verwenden denselben Startpfad. Auch bei paralleler Zustellung enthält die Antwort dieselbe `runId`; `reused: true` bedeutet, dass der ursprüngliche Lauf mit seinem ursprünglichen Ziel zurückgegeben wurde, auch nach Abschluss. Ein bereits einem anderen Space zugeordneter Lauf lässt sich nicht aus diesem Space übernehmen. Freie Arbeitsaufträge ohne Issue starten jeweils einen neuen Lauf.
 
 Das Ergebnis enthält außerdem `open.args` und `open.stdin` für das CodeAlta-Tool. Damit kann der Agent auf Wunsch direkt die Laufansicht im Projekt öffnen. Dieser Stand startet auf Anforderung. Die Verbindung eines GitHub-Label-Ereignisses mit dem Startbefehl ist ein eigener Integrationsschritt. Starts aus Sessions mit gesperrten Untersessions oder mit Toolfreigaben, die der Factory-Worker nicht übernehmen kann, werden abgewiesen.
+
+## Eine Modellfolge mit Elsa ausführen
+
+Im Demo-Projekt den Workflow **modellfolge** wählen, **Lauf starten** anklicken und einen Arbeitsauftrag eingeben, etwa „Schreibe einen kurzen Änderungshinweis für einen reparierten Kaufbutton“. Der erste Modellschritt schreibt einen Entwurf. Der zweite bekommt den Auftrag und den Entwurf und überarbeitet ihn. Unter **Läufe** sind die Sessions und das letzte Ergebnis einsehbar.
+
+Für einen eigenen Ablauf **Start**, einen oder mehrere **Modell-Prompt**-Blöcke und **Fertig** mit den **weiter**-Kanten verbinden. Im Inspektor jedes Prompts stehen die Aufgabe, das Agentenprofil und die Modellwahl. Das Beispiel verwendet das Standardprofil des Hosts. Für eine bestimmte Modellfolge lässt sich pro Schritt ein benanntes Modellprofil auswählen. Alle Schritte desselben Laufs arbeiten im selben Git-Worktree und haben jeweils eine eigene Session.
+
+Das globale Plugin lädt die Elsa-Runtime bei der Aktivierung direkt in CodeAlta Desktop. Elsa bestimmt den nächsten Prompt und hält vor dem Sessionstart einen Bookmark im SQLite-Laufzustand des Projekts fest. Nach einem Plugin-Reload setzt derselbe Desktop aktive Läufe auch bei geschlossenem Canvas fort. Erst die dem erwarteten Turn zugeordnete Antwort gibt den nächsten Schritt frei. Bei einem blockierten Schritt lässt sich die Frage in seiner Session klären und das Ergebnis mit `factory complete` übergeben.
+
+Version 0.10 unterstützt in Elsa lineare Modellfolgen. Abläufe mit Agentenpools, Gateways und Quality Gates verwenden weiterhin die bisherige Ausführung. Beim Verbinden eines Modell-Prompts mit einem solchen Block erklärt die Validierung, welche Blöcke die Modellfolge unterstützt.
 
 ## Arbeitspakete mit Spezialisten bearbeiten
 

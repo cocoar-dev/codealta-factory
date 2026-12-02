@@ -107,3 +107,11 @@ Am 2. Dezember 2026 startete im Dev-Canvas ein isoliertes .NET-Projekt einen Wor
 Ein absichtlicher Formatierungsfehler in `Demo.cs` führte zu Exit-Code **2**. Der Lauf blieb am Gate stehen und zeigte die WHITESPACE-Diagnosen aus stderr. Nach der Formatkorrektur wurde derselbe Lauf mit **Neuen Versuch starten** fortgesetzt. Der zweite Aufruf lieferte Exit-Code **0** und erreichte den Endblock. Die persistierten Ergebnisse und der Canvas zeigten beide Exit-Codes, die Sessionliste des Laufs blieb leer.
 
 Die automatisierten Tests prüfen zusätzlich das Verhalten bei fehlendem Programm, Timeout und Abbruch, begrenzte Prozessausgaben, wörtliche Argumente, den festgehaltenen Git-Stand, alternative Fehlerkanten, Rundenlimit und Schutz vor doppelter Ausführung.
+
+## Eingebettete Elsa-Runtime mit Factory 0.10.0
+
+Am 2. Dezember 2026 startete im Dev-Canvas der Lauf `0d9397f1c2764871b1882cfe5eb91496` mit zwei Modell-Prompts. Beide verwendeten `claude-code:sonnet@medium`. Während der erste Turn einen 55 Sekunden dauernden Werkzeugaufruf ausführte, wurde der Canvas geschlossen und das globale Plugin neu geladen. Der Host bestätigte den Reload um 20:50:20 UTC. Der erste, schon vor dem Reload gestartete Turn endete um 20:51:16 UTC. Bei geschlossenem Canvas startete anschließend der zweite Prompt im selben Worktree.
+
+Die Turnliste enthielt je Session genau einen Turn. In Elsas gespeichertem Output standen beim ersten Schritt `ELSA-42` und beim zweiten `Empfangen: ELSA-42`. Der Lauf erreichte den Endblock. Die Integrationstests prüfen zusätzlich die Wiederaufnahme nach einem Gespräch in der blockierten Session, wiederholte Ergebniszustellung und den Abbruch während der Plugin-Deaktivierung.
+
+Ein früherer Lauf mit erschöpfter Providerquote zeigte eine Grenze der Turnzuordnung. CodeAlta markierte den ersten Turn als fehlgeschlagen und beantwortete den Auftrag mit einem neuen Fallback-Turn. Der Workflow hielt am fehlgeschlagenen Turn. Die Antwort des Ersatzmodells ließ sich dem erwarteten Turn nicht zuordnen.

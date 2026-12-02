@@ -37,7 +37,7 @@ internal static class Tests
         public Task<Created> Create(Node n,string title,string? worktree,string? baseCommit = null)
         {
             if(n.Kind=="implement") ImplementBase=baseCommit;
-            var a = new Created($"session-{Actors.Count}",n.Kind == "implement" ? "/demo/worktree" : worktree);
+            var a = new Created($"session-{Actors.Count}",n.Kind is "implement" or "prompt" ? worktree ?? "/demo/worktree" : worktree);
             Actors.Add((n,title,a));
             if (Lose == "create") { Lose = null; throw new IOException("Startbeleg verloren"); }
             return Task.FromResult(a);
@@ -50,7 +50,8 @@ internal static class Tests
         }
         public string GateFolder = Environment.CurrentDirectory;
         public Task<string> GateDirectory(Run run,CancellationToken token) => Task.FromResult(run.Worktree ?? GateFolder);
-        public Task<bool> IsWorking(string session) => Task.FromResult(false);
+        public bool Working;
+        public Task<bool> IsWorking(string session) => Task.FromResult(Working);
         public Task CheckActor(Node n, Created a) => Task.CompletedTask;
         public Task<string?> Send(string session,string prompt)
         {
@@ -72,6 +73,8 @@ internal static class Tests
             if (kind == "decision" && Response != "failed")
                 return new("completed",Decision,null,Response=="wrongTurn" ? "unrelated" : "turn-"+Messages.Count);
             if (kind == "check") result = new {attempt,passed=Response!="red",summary="Playwright exit "+(Response=="red"?"1":"0")};
+            if (kind == "prompt" && Response=="normal")
+                return new("completed","Antwort "+Messages.Count,null,"turn-"+Messages.Count);
             var report = Response switch {
                 "failed" => new Observation("failed",null,"Provider abgebrochen"),
                 "unknown" => new Observation("unknown",null,"Zuordnung prüfen"),
@@ -475,8 +478,68 @@ internal static class Tests
         finally {dir.Delete(true);}
     }
 
+    private static async Task ElsaModelSessions()
+    {
+        var graph = JsonSerializer.Deserialize<Graph>(File.ReadAllText("demo/.alta/factory/workflows/modellfolge.json"),Run.Json)!;
+        graph = graph with { Nodes = graph.Nodes.Reverse().ToArray() };
+        var profiles = new Profile[]{new("default","Briefing","Memory")};
+        using var f = new Fixture();
+        string bookmark;
+        await using (var runtime = EmbeddedElsa.Create())
+        {
+            var engine = new Engine(f.Store,f.Host,runtime,"desktop");
+            f.Id = engine.Start("project",graph,"Schreibe einen Entwurf",profiles).Id;
+            using var stopped = new CancellationTokenSource();
+            stopped.Cancel();
+            try { await engine.Tick(f.Id,stopped.Token); throw new Exception("Abbruch erwartet"); }
+            catch (OperationCanceledException) { }
+            Check(f.Run is {Status:"active",Phase:"elsa-start"},"Shutdown muss den Start wiederaufnehmbar lassen");
+            await engine.Tick(f.Id);
+            bookmark = f.Run.ElsaBookmark!;
+            Check(bookmark!=null && f.Run.Node=="entwurf" && f.Host.Actors.Count==0,"Bookmark vor Sessionstart persistieren");
+            await engine.Tick(f.Id);
+            await engine.Tick(f.Id);
+            Check(f.Run is {Phase:"waiting",Turn:"turn-1"} && f.Host.Messages.Count==1,"Ersten Versand belegen");
+        }
+        await using var reloaded = EmbeddedElsa.Create();
+        var resumed = new Engine(f.Store,f.Host,reloaded,"desktop");
+        var other = new Engine(f.Store,f.Host,reloaded,"anderer-host");
+        var revision = f.Run.Revision;
+        try { await other.Tick(f.Id); throw new Exception("Falscher Host akzeptiert"); }
+        catch (InvalidOperationException) { }
+        Check(f.Run.Revision==revision,"Fremder Host darf den Laufzustand nicht ändern");
+        await resumed.Tick(f.Id);
+        Check(f.Run is {Phase:"elsa-resume",ElsaAnswer:"Antwort 1"} && f.Run.ElsaBookmark==bookmark,"Antwort vor Elsa-Fortsetzung speichern");
+        await resumed.Tick(f.Id);
+        Check(f.Run.Node=="redaktion" && f.Run.ElsaBookmark!=null && f.Run.ElsaBookmark!=bookmark,"Elsa bestimmt Folgeschritt");
+        await resumed.Tick(f.Id);
+        await resumed.Tick(f.Id);
+        var last=f.Run;
+        var session=last.Actor!.Session;
+        SessionStep.Block(f.Store,"project",null,session,last.Attempt,"Rückfrage");
+        const string answer="""{"result":"Im Gespräch geklärt"}""";
+        SessionStep.Complete(f.Store,"project",null,session,last.Attempt,answer);
+        f.Host.Working=true;
+        await resumed.Tick(f.Id);
+        Check(f.Run is {Status:"active",Phase:"elsa-resume"},"Eine aktive Session kann noch im gemeinsamen Worktree arbeiten");
+        f.Host.Working=false;
+        await resumed.Tick(f.Id);
+        Check(SessionStep.Complete(f.Store,"project",null,session,last.Attempt,answer).Replayed,"Bestätigung wiederholbar");
+        Reject(()=>SessionStep.Complete(f.Store,"project",null,session,last.Attempt,"""{"result":"zu spät"}"""));
+        var done=f.Run;
+        using var state=JsonDocument.Parse(done.ElsaState!);
+        var output=state.RootElement.GetProperty("output");
+        Check(done is {Node:"ende",Status:"done",ElsaBookmark:null,ElsaOutput:"Im Gespräch geklärt"} &&
+              output.GetProperty("entwurf").GetString()=="Antwort 1" && output.GetProperty("redaktion").GetString()==done.ElsaOutput,
+              "Beide Antworten müssen im abgeschlossenen Elsa-Zustand stehen");
+        Check(f.Host.Actors.Count==2 && f.Host.Messages.Count==2 && f.Host.Messages[1].Prompt.Contains("Antwort 1") &&
+              done.Sessions.Values.Select(s=>s.Worktree).Distinct().Single()=="/demo/worktree","Genau eine Session und ein Auftrag pro Schritt im gemeinsamen Worktree");
+    }
+
     public static async Task Main()
     {
+        await EmbeddedElsaTests.Run(); Console.WriteLine("PASS eingebettete Elsa-Sequenz, Bookmarks, parallele Instanzen und Reload");
+        await ElsaModelSessions(); Console.WriteLine("PASS Elsa mit Modell-Sessions, Ergebnisübergabe und geklärtem Blocker nach Reload");
         await QualityToolTests.Run(); await DeterministicGate(); Console.WriteLine("PASS deterministische Quality Gates, Fehlerkanten, Wiederaufnahme und Prozessausgaben");
         AnalysisTests.Run(); await PoolTests.Run(); Console.WriteLine("PASS Analyse, Poolauswahl, Paketabhängigkeiten und Reviews");
         await IssueStarts(); Console.WriteLine("PASS parallele Issue-Starts, Wiederzustellung, Ziel-SHA und Projektscope");

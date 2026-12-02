@@ -1,7 +1,7 @@
 using CodeAlta.Plugins.Abstractions;
 using System.Text.Json;
 
-[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.9.0")]
+[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.10.0")]
 public sealed partial class FactoryPlugin : PluginBase
 {
     private readonly Dictionary<(string Project,string? Space,string Run),PluginTaskHandle> workers = new();
@@ -15,11 +15,12 @@ public sealed partial class FactoryPlugin : PluginBase
 
     // A long-running deterministic tool holds its own run, while other runs can
     // still receive session results and advance on their respective worktrees.
-    private void Attach(string project,string? space,Store store)
+    private void Attach(string project,string? space,Store store,bool restoreElsa=false)
     {
         lock (workers)
         {
-            foreach (var run in store.List().Where(r=>r.Project==project && r.Space==space && r.Status is "active" or "uncertain"))
+            foreach (var run in store.List().Where(r=>r.Project==project && r.Space==space && (!restoreElsa || r.Graph.UsesElsa) &&
+                (!r.Graph.UsesElsa || r.ElsaOwner==elsaOwner) && r.Status is "active" or "uncertain"))
             {
                 var key=(project,space,run.Id);
                 if (workers.ContainsKey(key)) continue;
@@ -28,8 +29,14 @@ public sealed partial class FactoryPlugin : PluginBase
                     try
                     {
                         var host=new FactoryHost(Services.Alta,project,token,space);
-                        await host.DirectoryPath();
-                        var engine=new Engine(store,host);
+                        // During startup the plugin can activate before the in-process dispatcher.
+                        while(true)
+                        {
+                            try { await host.DirectoryPath(); break; }
+                            catch(IOException ex) when (restoreElsa && ex.Message.StartsWith("service.unavailable:",StringComparison.Ordinal))
+                            { await Task.Delay(TimeSpan.FromSeconds(1),token); }
+                        }
+                        var engine=new Engine(store,host,elsa,elsaOwner);
                         var checkedUncertain=new HashSet<string>();
                         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(2));
                         while (true)
@@ -76,7 +83,7 @@ public sealed partial class FactoryPlugin : PluginBase
                 var directory = await host.DirectoryPath();
                 var root = Path.Combine(directory,".alta","factory");
                 var store = new Store(Path.Combine(root,"state"));
-                var engine = new Engine(store,host);
+                var engine = new Engine(store,host,elsa,elsaOwner);
                 var migrationErrors = new List<string>();
                 if (canvas.SpaceId != null)
                 {
@@ -116,6 +123,7 @@ public sealed partial class FactoryPlugin : PluginBase
                     if (req.Id != null)
                     {
                         var target = store.Read(req.Id);
+                        if(target.Graph.UsesElsa && target.ElsaOwner!=elsaOwner) throw new InvalidOperationException("Der Elsa-Lauf gehört zu einer anderen CodeAlta-Instanz.");
                         if (target.Project != project || target.Space != canvas.SpaceId) throw new InvalidDataException("Projekt oder Space des Laufs stimmt nicht überein.");
                     }
                     var profiles = action is "state" or "save" ? await host.Profiles(false) : null;
@@ -141,7 +149,7 @@ public sealed partial class FactoryPlugin : PluginBase
                     var graph = snapshot.Graph;
                     return JsonSerializer.SerializeToElement(new { graph, workflow,workflows=WorkflowFiles.Names(directory),startedRunId,draftVersion = snapshot.Version, snapshot.Proposals, migrationErrors, modelProfiles, workerError = WorkerError(project,canvas.SpaceId), profiles = profiles?.Select(p => p.Id),
                         errors = profiles == null ? null : graph.Errors(profiles.Select(p => p.Id),modelProfiles),
-                        runs = store.List().Where(r => r.Project == project && r.Space == canvas.SpaceId).Select(r => new { r.Workflow,issue=r.Issue==null?null:new {r.Issue.Number,r.Issue.Url,r.Issue.Title},r.TargetBranch,r.TargetCommit,r.Id,r.Revision,r.Status,r.Phase,r.Node,r.Attempt,r.Plan,r.Reason,r.Round,r.Worktree,
+                        runs = store.List().Where(r => r.Project == project && r.Space == canvas.SpaceId).Select(r => new { r.Workflow,issue=r.Issue==null?null:new {r.Issue.Number,r.Issue.Url,r.Issue.Title},r.TargetBranch,r.TargetCommit,runtime=r.Graph.UsesElsa?"Elsa":null,r.ElsaOutput,r.Id,r.Revision,r.Status,r.Phase,r.Node,r.Attempt,r.Plan,r.Reason,r.Round,r.Worktree,
                             actorSession = r.Actor?.Session,r.AnalysisSummary,r.Packages,r.Pool,r.PoolResults,r.GateExecutions,r.Task,r.Candidates,r.Graph,r.History,r.ApprovedRevision,r.Sessions,r.Turn }) },Run.Json);
                 }
                 foreach (var action in new[]{"state","refresh","restart","save","start","tick","decide","resume","bind","accept-proposal","reject-proposal"})
