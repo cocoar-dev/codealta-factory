@@ -20,6 +20,7 @@ internal static class Tests
     {
         public readonly List<(Node Node,string Title,Created Actor)> Actors = [];
         public readonly List<(string Session,string Prompt)> Messages = [];
+        public string? ImplementBase;
         public string Response = "normal";
         public string? Lose;
         public bool Ambiguous;
@@ -35,6 +36,7 @@ internal static class Tests
         }
         public Task<Created> Create(Node n,string title,string? worktree,string? baseCommit = null)
         {
+            if(n.Kind=="implement") ImplementBase=baseCommit;
             var a = new Created($"session-{Actors.Count}",n.Kind == "implement" ? "/demo/worktree" : worktree);
             Actors.Add((n,title,a));
             if (Lose == "create") { Lose = null; throw new IOException("Startbeleg verloren"); }
@@ -395,8 +397,41 @@ internal static class Tests
         finally { Directory.Delete(userDirectory,true); }
     }
 
+    private static async Task IssueStarts()
+    {
+        using var f=new Fixture();
+        var url=TargetRepository.IssueUrl("git@github.com:Owner/Project.git",3);
+        Check(url=="https://github.com/Owner/Project/issues/3","SSH-Origin in Issue-URL umwandeln");
+        Check(url==TargetRepository.IssueUrl("https://github.com/Owner/Project.git",3),"HTTPS-Origin");
+        Reject(()=>TargetRepository.IssueUrl("https://github.com.example/Owner/Project",3));
+        var issue=new GithubIssue(3,url,"Checkout-Bug","Beschreibung","open",["bug"],[]);
+        const string sha="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        StartReceipt Start(string flow,string? space="A",GithubIssue? item=null,string branch="main") =>
+            f.Engine.StartWorkflow("project",Graph,"Beheben",Profiles,space,null,null,null,flow,item??issue,branch,sha);
+        var parallel=await Task.WhenAll(Enumerable.Range(0,8).Select(_=>Task.Run(()=>Start("bugfix"))));
+        var original=parallel.Single(r=>!r.Reused).Run;
+        f.Id=original.Id;
+        Check(parallel.All(r=>r.Run.Id==f.Id) && f.Store.List().Length==1,"Parallele Zustellung startet genau einen Lauf");
+        var replay=Start("bugfix",branch:"other");
+        Check(replay.Reused && replay.Run.TargetBranch=="main" && replay.Run.TargetCommit==sha,"Wiederholung behält ursprüngliches Ziel");
+        Reject(()=>Start("bugfix",space:"B"));
+        using var suite=new Fixture();
+        var checkGraph=new Graph(1,1,[new("s","start",0,0),new("c","check",100,0,"factory-review",Prompt:"Tests"),new("e","end",200,0)],
+            [new("s","next","c"),new("c","next","e")]);
+        suite.Id=suite.Engine.StartWorkflow("project",checkGraph,"Test",Profiles,"A",null,null,null,"issue-tests",issue,"main",sha).Run.Id;
+        await suite.Until("done");
+        Check(suite.Host.Reads==0,"Prüfauftrag am Issue-Zielstand braucht keinen PR-Diff");
+        await f.Until("approval");
+        Check(f.Host.Messages.Single().Prompt.Contains(sha) && f.Host.Messages.Single().Prompt.Contains(url),"Analyse kennt Basis und Issue");
+        f.Approve(); await f.Until("done");
+        Check(f.Host.ImplementBase==sha && Start("bugfix").Run.Status=="done","Worktree-Basis und Replay nach Abschluss");
+        Check(!Start("triage").Reused && !Start("bugfix",item:issue with {Url="https://github.com/Other/Project/issues/3"}).Reused,
+            "Unterschiedliche Workflows und Repositorys sind unabhängige Aufträge");
+    }
+
     public static async Task Main()
     {
+        await IssueStarts(); Console.WriteLine("PASS parallele Issue-Starts, Wiederzustellung, Ziel-SHA und Projektscope");
         LearningTests.Run(); Console.WriteLine("PASS Lernvorschläge, Freigabe und Entwurfskonflikte");
         await BlockedAgentSteps(); Console.WriteLine("PASS Blockieren und Fortsetzen für Planung, Implementierung, Prüfung und Review");
         await ModelProfileRuns(); Console.WriteLine("PASS globale Modellprofile, Umbenennen, Snapshot, Konflikte, Schrittmodell und Altbestände");

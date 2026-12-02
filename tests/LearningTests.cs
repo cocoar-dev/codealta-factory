@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -15,11 +16,85 @@ public static class LearningTests
         throw new Exception("Expected a stale or out-of-scope proposal operation to fail.");
     }
 
+    private static void UnsafePath(Action action)
+    {
+        try { action(); }
+        catch (InvalidDataException) { return; }
+        throw new Exception("Unsafe workflow path accepted.");
+    }
+
+    private static void NamedDrafts(string dir, Graph graph)
+    {
+        Learning Open(string name) => new(dir, "project", "space", name);
+        var workflows = Path.Combine(dir, ".alta", "factory", "workflows");
+        var state = Path.Combine(dir, ".alta", "factory", "state");
+        var legacy = Open("import");
+        var import = legacy.Read();
+        var named = Open("release-2");
+        Check(named.Read().Version == "missing", "New workflow inherited import draft");
+        named.Save(graph, "missing");
+        Check(WorkflowFiles.Names(dir).SequenceEqual(["import", "release-2"]), "Saved workflow IDs missing");
+
+        var run = new Run { Project="project", Space="space", Graph=graph, Profiles=[], Task="Release", Node="plan",
+            Workflow="release-2" };
+        var id = Learning.Propose(dir,run,"plan","session","attempt","workflow","Grund","Releaseprozess");
+        Check(named.Read().Proposals.Single().Id == id && legacy.Read().Proposals.Length == 0,
+            "Named run submitted to wrong proposal queue");
+        Conflict(()=>legacy.Review(id,true));
+        named.Review(id,true);
+        Check(named.Read().Graph.Context == "Releaseprozess" && legacy.Read().Version == import.Version,
+            "Named approval crossed workflow boundary");
+
+        // Simulate an interrupted write from the pre-workflow schema. Reading another workflow
+        // must neither replay it there nor remove it before the default editor recovers it.
+        var replacement = JsonSerializer.Serialize(import.Graph with {Context="Wiederhergestellt"},global::Run.Json);
+        using (var db = new SqliteConnection(new SqliteConnectionStringBuilder {
+            DataSource=Path.Combine(state,"learning.db"), Pooling=false }.ToString()))
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "INSERT INTO draft_write VALUES(1,'old-approval',$expected,$replacement)";
+            cmd.Parameters.AddWithValue("$expected",import.Version);
+            cmd.Parameters.AddWithValue("$replacement",replacement);
+            cmd.ExecuteNonQuery();
+        }
+        Check(Open("release-2").Read().Graph.Context == "Releaseprozess" &&
+            File.ReadAllText(Path.Combine(workflows,"import.json")) != replacement,
+            "Named workflow replayed a legacy pending write");
+        Check(new Learning(dir,"project","space").Read().Graph.Context == "Wiederhergestellt",
+            "Legacy pending write failed to recover on default workflow");
+
+        foreach (var bad in new[] { "../import", "a/b", @"a\b", "Upper", "a..b", "-x", "x-", "a--b", "x.json", "x\n", "" })
+            UnsafePath(()=>Open(bad));
+        var external = Directory.CreateTempSubdirectory("factory-outside-").FullName;
+        try
+        {
+            var target = Path.Combine(external,"external.json");
+            File.WriteAllText(target,"sentinel");
+            File.CreateSymbolicLink(Path.Combine(workflows,"linked.json"),target);
+            File.CreateSymbolicLink(Path.Combine(workflows,"dangling.json"),Path.Combine(external,"absent"));
+            Check(WorkflowFiles.Names(dir).SequenceEqual(["import","release-2"]), "Listed linked drafts");
+            UnsafePath(()=>Open("linked"));
+            UnsafePath(()=>Open("dangling"));
+            File.CreateSymbolicLink(Path.Combine(state,"learning-linked-db.db"),target);
+            UnsafePath(()=>Open("linked-db"));
+
+            Directory.Move(workflows, workflows+"-original");
+            Directory.CreateSymbolicLink(workflows,external);
+            UnsafePath(()=>named.Read());
+            UnsafePath(()=>WorkflowFiles.Names(dir));
+            Check(File.ReadAllText(target) == "sentinel" && Directory.GetFiles(external).Length == 1,
+                "Modified external path");
+        }
+        finally { Directory.Delete(external,true); }
+    }
+
     public static void Run()
     {
         var dir = Directory.CreateTempSubdirectory("factory-learning-").FullName;
         try
         {
+            Check(WorkflowFiles.Names(dir).SequenceEqual(["import"]), "Empty project lost default editor");
             var root = Path.Combine(dir, ".alta", "factory");
             var file = Path.Combine(root, "workflows", "import.json");
             var store = new Store(Path.Combine(root, "state"));
@@ -96,6 +171,7 @@ public static class LearningTests
                 catch (InvalidOperationException) { }
             });
             Check(succeeded==1 && Open().Read().Proposals.Length==0,"Two decisions committed on one proposal");
+            NamedDrafts(dir,graph);
         }
         finally { Directory.Delete(dir,true); }
     }

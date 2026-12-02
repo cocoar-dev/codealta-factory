@@ -1,3 +1,4 @@
+using CodeAlta.Plugins.Abstractions;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using XenoAtom.CommandLine;
@@ -9,7 +10,7 @@ public sealed partial class FactoryPlugin
     {
         yield return new PluginAltaCommandContribution {
             Path = "factory",
-            Description = "Einen Agentenschritt anhalten, sein Ergebnis übermitteln oder eine Änderung zur Freigabe vorschlagen.",
+            Description = "Projekt-Workflow starten, einen Agentenschritt anhalten, sein Ergebnis übermitteln oder eine Änderung zur Freigabe vorschlagen.",
             Policy = new PluginAltaCommandPolicy { IsMutating = true },
             CreateCommandNode = CreateFactoryCommands
         };
@@ -18,6 +19,8 @@ public sealed partial class FactoryPlugin
     private AltaCommand CreateFactoryCommands(PluginAltaCommandContext context)
     {
         var root = new AltaCommand("factory","Steuert den Factory-Lauf der aufrufenden Session.") { new CommandUsage(),new HelpOption() };
+        root.Add(ListCommand(context));
+        root.Add(StartCommand(context));
         root.Add(Action("decide","Übermittelt die endgültige Ja/Nein-Entscheidung."));
         root.Add(Action("block","Hält den eigenen Schritt für ein Gespräch an."));
         root.Add(Action("complete","Übermittelt das geprüfte Schrittergebnis als JSON."));

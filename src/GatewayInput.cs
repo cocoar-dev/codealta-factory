@@ -40,7 +40,7 @@ public sealed record GatewayInput(string BaseCommit, string HeadCommit, string[]
         return new(baseCommit, headCommit, paths, patch);
     }
 
-    private static string CommitId(string result)
+    internal static string CommitId(string result)
     {
         string id = result.TrimEnd('\r', '\n');
         if (id.Length is not (40 or 64) || !id.All(Uri.IsHexDigit))
@@ -48,7 +48,7 @@ public sealed record GatewayInput(string BaseCommit, string HeadCommit, string[]
         return id;
     }
 
-    private static async Task<string> Git(string directory, CancellationToken token, params string[] args)
+    internal static async Task<string> Git(string directory, CancellationToken token, params string[] args)
     {
         token.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo("git") {

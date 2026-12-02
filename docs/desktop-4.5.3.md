@@ -85,3 +85,9 @@ Die Session schlug getrennt einen neuen Schritt-Prompt und gemeinsamen Workflow-
 Für Task `7st3` führte ein Prüfagent am 2. Dezember 2026 im Desktop-Testhost einen lokalen Testbefehl mit eingebauter Verzögerung aus. Der Versand mit `--no-wait` lieferte eine Bestätigung ohne Turn-ID. Die Factory ordnete die ID anhand der Versuchskennung zu, während der Turn noch lief, und speicherte sie in SQLite. Der Testbefehl brauchte 55,047 Sekunden. Der Host meldete einen abgeschlossenen Turn mit 59,266 Sekunden Dauer und genau einem Toolaufruf. Der Workflow erreichte den Endblock mit demselben Versuch und ohne erneuten Versand.
 
 Der automatisierte Adaptertest deckt Bestätigungen mit und ohne Turn-ID ab. Der Wiederaufnahmetest simuliert eine verlorene Antwort auf den Versand und verfolgt die bereits laufende Bearbeitung bis zum Ergebnis.
+
+## Gemeinsamer Workflow-Start mit Factory 0.7.0
+
+Am 2. Dezember 2026 startete eine Projekt-Session in einem separaten Testklon zweimal den benannten Workflow `bugfix` für Playground-Issue #1. Die beiden Belege enthielten dieselbe Lauf-ID und nacheinander `reused: false` und `reused: true`. Der Aufruf aus dem Factory-Editor mit demselben Issue öffnete anschließend denselben Lauf. Die Datenbank enthielt genau einen Lauf mit einer Planungssession am Freigabepunkt. Die Rückgabe des Startbefehls öffnete diese Laufansicht auch direkt per Canvas-Input. Auf GitHub wurden keine Tickets, Labels oder Kommentare geändert.
+
+Als Basis stand im Plan der Zielcommit `b65d632` von `origin/main`, obwohl der Checkout auf dem separaten Branch `acceptance-other-branch` bei `f64db45` stand. Automatisierte Tests prüfen zusätzlich das Holen der Basis bei abweichendem HEAD und lokalen Änderungen, die explizite SHA im Worktree-Aufruf sowie acht gleichzeitige Starts, eindeutige Registrierung und Wiederzustellung nach Abschluss.

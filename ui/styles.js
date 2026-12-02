@@ -37,7 +37,7 @@ export const styles = `
 .fx-bottom button {background:transparent;border:0}
 .fx-run-item {display:grid;padding:9px;gap:4px}
 .fx-run-item b {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:550}
-.fx-run-item small {color:var(--sub)}
+.fx-run-item small {color:var(--sub);overflow-wrap:anywhere}
 .fx-run-item[aria-pressed=true] {background:var(--soft);border-color:var(--line)}
 .fx-board {position:relative;min-width:0;flex:1;background:var(--board);overflow:hidden}
 .fx-board-tools,.fx-mobiletools {display:flex;gap:2px;padding:3px;border:1px solid var(--line);background:var(--sheet);border-radius:8px;box-shadow:var(--shadow);position:absolute;top:12px;right:12px;z-index:1}
@@ -54,7 +54,7 @@ export const styles = `
 .fx-inspector {position:absolute;top:54px;right:12px;max-height:calc(100% - 68px);width:min(326px,calc(100% - 24px));padding:16px;display:flex;flex-direction:column;gap:13px;z-index:2;background:var(--sheet);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:auto;overflow-wrap:anywhere}
 .fx-inspect-head {display:flex;justify-content:space-between;align-items:center;gap:10px}
 .fx-inspector label {display:grid;gap:5px;font-weight:550;font-size:12px}
-.fx-inspector :is(select,input,textarea) {width:100%;min-width:0;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--board);color:var(--ink)}
+.fx-sidebar .fx-form select,.fx-inspector :is(select,input,textarea) {width:100%;min-width:0;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--board);color:var(--ink)}
 .fx-inspector textarea {resize:vertical;min-height:54px}
 .fx-inspector summary {cursor:pointer;padding:5px 0}.fx-inspector details details {padding-inline-start:10px}
 .fx-inspector ul {padding-inline-start:18px;margin:0}.fx-inspector li+li {margin-top:5px}
@@ -68,7 +68,7 @@ export const styles = `
 .fx-proposals,.fx-proposals article {display:grid;gap:12px}
 .fx-proposals article+article {border-top:1px solid var(--line);padding-top:14px}
 .fx-proposals pre {white-space:pre-wrap;overflow-wrap:anywhere;background:var(--board);padding:8px;margin:4px 0;font:inherit}
-.fx-inspector .fx-form {display:grid;gap:8px}
+.fx-sidebar .fx-form,.fx-inspector .fx-form {display:grid;gap:8px}
 .fx-state {align-self:flex-start;border-radius:20px;background:var(--soft);color:var(--ink);font-size:11px;font-weight:650;display:inline-flex;align-items:center;gap:6px;padding:4px 9px}
 .fx-state>span,.fx-dot {display:inline-block;width:7px;height:7px;background:var(--accent);border-radius:100%}
 .fx-meta {display:flex;gap:12px;color:var(--sub);font-size:12px}

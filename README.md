@@ -37,6 +37,23 @@ Das Skript kopiert die Demo samt versteckter Projektdateien und initialisiert da
 4. Den Testauftrag aus der Demo-README einfügen und **Lauf starten** wählen. Im Plan Ziel, Kriterien und Profile prüfen. Für die Rückgabe einen Änderungswunsch eintragen. **Revision freigeben** startet die Umsetzung dieser Planfassung.
 5. Unter **Läufe** den Auftrag auswählen. Die hervorgehobenen Kanten zeigen den durchlaufenen Pfad. Unter **Verlauf** lassen sich Versuche, Ergebnisse und Sessions öffnen. Bei einem negativen Review geht der konkrete Befund mit Kriterium in den bisherigen Worktree. Am Rundenlimit entscheidet die Person über eine weitere Nacharbeit.
 
+## Workflows aus der Projekt-Session starten
+
+Frage zum Beispiel „Welche Workflows gibt es hier?“ oder „Starte den Bugfix-Workflow für Issue #3 auf main“. Der Agent kann über sein CodeAlta-Tool die gespeicherten Abläufe auflisten und einen davon starten:
+
+```text
+alta factory list
+alta factory start --workflow bugfix --issue 3 --target-branch main
+```
+
+Die Workflow-ID ist der Dateiname unter `.alta/factory/workflows/` ohne `.json`. Ein vorhandenes `import.json` hat also die ID `import` und bleibt der Standard, wenn `--workflow` entfällt. Für ein Projekt mit `bugfix.json` und `pr-review.json` zeigt der Editor beide Abläufe an. Entwürfe und Lernvorschläge werden je Workflow gespeichert. Einen freien Arbeitsauftrag kannst du mit `--stdin` übergeben, zu einem Issue optional als Zusatz. Für PR-Diff-Gateways dienen `--base-ref` und `--head-ref` als lokale Vergleichsreferenzen. Ein Prüfauftrag ohne Diff-Gateway kann direkt den festgehaltenen Issue-Zielstand verwenden.
+
+Ein Issue-Start nimmt Projekt und Space aus der aufrufenden Projekt-Session. Die Factory liest das Issue samt Beschreibung und verfügbaren Kommentaren über den GitHub-Tracker des Hosts. Sie gleicht die Issue-URL mit dem GitHub-Repository von `origin` ab, holt den Zielbranch und speichert dessen Commit im Lauf. Ohne Branchangabe gilt beim Issue-Start der in CodeAlta konfigurierte Standardbranch. Die Planung bekommt die exakte SHA zur Leseanalyse; der erste Implementierungs-Worktree startet mit `--base` auf dieser SHA. Das setzt Zugriff auf den konfigurierten Git-Remote voraus.
+
+Pro Projekt, Workflow und GitHub-Issue wird ein Lauf registriert. CLI und das Issue-Feld im Canvas verwenden denselben Startpfad. Auch bei paralleler Zustellung enthält die Antwort dieselbe `runId`; `reused: true` bedeutet, dass der ursprüngliche Lauf mit seinem ursprünglichen Ziel zurückgegeben wurde, auch nach Abschluss. Ein bereits einem anderen Space zugeordneter Lauf lässt sich nicht aus diesem Space übernehmen. Freie Arbeitsaufträge ohne Issue starten jeweils einen neuen Lauf.
+
+Das Ergebnis enthält außerdem `open.args` und `open.stdin` für das CodeAlta-Tool. Damit kann der Agent auf Wunsch direkt die Laufansicht im Projekt öffnen. Dieser Stand startet auf Anforderung. Die Verbindung eines GitHub-Label-Ereignisses mit dem Startbefehl ist ein eigener Integrationsschritt. Starts aus Sessions mit gesperrten Untersessions oder mit Toolfreigaben, die der Factory-Worker nicht übernehmen kann, werden abgewiesen.
+
 ## Modellprofile für alle Projekte
 
 Unter **Einstellungen → Modellprofile verwalten** legst du benannte Modellprofile an. Ein Profil enthält entweder ein konkretes Modell aus der nach Provider gruppierten Auswahlliste des Hosts oder einen CodeAlta-Tier **quick**, **standard** oder **complex**. Bei einem festen Modell zeigt das Reasoning-Feld die vom Host dafür gemeldeten Stufen sowie **Host-Standard**. Der Tier greift auf die CodeAlta-Konfiguration für den jeweiligen Space und das Projekt zurück. Beim direkten Start einer Session unterstützt CodeAlta 4.5.3 diese drei Tiers. Die native Adaptive-Auswahl mit ihren Kritikern ist über diesen Startbefehl derzeit nicht verfügbar.
@@ -86,7 +103,7 @@ Unter **Vorschläge** siehst du Quelle, Begründung, bisherigen und vorgeschlage
 
 Im Tab **Workflow** einen Baustein aus der Palette ziehen oder anklicken. Ein Klick auf einen Block öffnet seine Eigenschaften. Eine Verbindung von einem Ausgang zum Eingang des Zielblocks ziehen. Pfeilspitzen zeigen die Richtung, gestrichelte Verbindungen führen zur Überarbeitung zurück. **Blöcke anordnen** sortiert den Entwurf auf der Fläche. Jeder Ausgang hat genau ein Ziel. Eine neue Verbindung am selben Ausgang ersetzt die vorherige. Der Inspektor eines Agentenblocks nimmt Profil und wahlweise Modellreferenz oder Tier auf. Die Graphprüfung zeigt fehlende Profile, unerreichbare Blöcke und ungültige Verbindungen an. Sie sichert die Reihenfolge von Freigabe, Schreibvorgang und Review. Mehrere Blöcke derselben Rolle sind möglich.
 
-**Änderungen speichern** schreibt `.alta/factory/workflows/import.json`. Unter **Lauf starten** den Arbeitsauftrag eingeben. **Auftrag starten** friert den gerade gezeichneten Graphen und die aufgelösten Profilbriefings samt `.alta/factory/memory/<profil>.md` ein. Die Planfreigabe speichert die konkrete Besetzung für das eine Paket dieses Laufs. Im Ablauf werden die aktiven Host-Profile mit ihren IDs aufgerufen und die eingefrorenen Texte im Auftrag mitgeschickt.
+**Änderungen speichern** schreibt den ausgewählten Entwurf in seine Workflow-Datei. Unter **Lauf starten** den Arbeitsauftrag eingeben. **Auftrag starten** friert den gerade gezeichneten Graphen und die aufgelösten Profilbriefings samt `.alta/factory/memory/<profil>.md` ein. Die Planfreigabe speichert die konkrete Besetzung für das eine Paket dieses Laufs. Im Ablauf werden die aktiven Host-Profile mit ihren IDs aufgerufen und die eingefrorenen Texte im Auftrag mitgeschickt.
 
 SQLite hält die Lauf-Snapshots und das Übergangsprotokoll in `.alta/factory/state/runs.db`. Ein bedingtes Update auf die erwartete Revision und der zugehörige Protokolleintrag laufen in einer Transaktion. Vor dem Erstellen der Session und vor dem Versenden speichert die Factory den ausstehenden Versuch. Mit `session send --no-wait` wartet sie auf die Übergabe. Danach kann der Agent auch länger als das 45-Sekunden-Limit des einzelnen Host-Aufrufs arbeiten. Fehlt im Beleg die Turn-ID, ordnet die Factory den Turn über die Versuchskennung in der ersten Promptzeile zu und speichert seine ID. Die Factory korreliert den eindeutigen Sessiontitel mit Projekt, Profil und Checkout. Einen Turn prüft sie über Sessionstatus, letzte Turn-ID bzw. Auftragskennung und Abschlussbericht. Die JSON-Antwort muss die aktuelle Versuchskennung enthalten.
 

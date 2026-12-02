@@ -7,6 +7,7 @@ public sealed class ModelSelectionException(string message) : IOException(messag
 public sealed class FactoryHost(IPluginAltaService alta, string project, CancellationToken token, string? space = null) : IFactoryHost
 {
     private string? directory;
+    public string? DefaultBranch { get; private set; }
     private static string? Field(JsonElement obj,string key) =>
         obj.TryGetProperty(key,out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
     private async Task<JsonElement[]> Call(string[] args, string type, string? input = null, bool lastTurn = false)
@@ -35,8 +36,32 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
     {
         var row = (await Call(["project","show",project],"alta.project.detail")).Single();
         if (Field(row,"projectId") != project) throw new InvalidDataException("Projekt-ID stimmt nicht überein.");
+        DefaultBranch = Field(row,"defaultBranch");
         return directory = Path.GetFullPath(row.GetProperty("projectPath").GetString()!);
     }
+    public async Task<GithubIssue> ReadIssue(int number,string expectedUrl)
+    {
+        var row = (await Call(["issue","show",number.ToString(System.Globalization.CultureInfo.InvariantCulture),"--project",project,
+            "--tracker","github","--kind","issue"],"alta.issue")).Single();
+        if (Field(row,"tracker") != "github" || Field(row,"kind") != "issue" ||
+            Field(row,"id") != number.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
+            !string.Equals(Field(row,"url"),expectedUrl,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Das gelesene Issue gehört nicht zum erwarteten GitHub-Repository.");
+        return new(number,expectedUrl,row.GetProperty("title").GetString()!,Field(row,"description"),Field(row,"state"),
+            row.TryGetProperty("labels",out var labels) ? labels.Deserialize<string[]>() ?? [] : [],
+            row.TryGetProperty("comments",out var comments) ? comments.Deserialize<JsonElement[]>() ?? [] : []);
+    }
+
+    public async Task CheckStartCaller(string session)
+    {
+        var row = (await Call(["session","status",session],"alta.session.status")).Single();
+        if (Field(row,"projectId") != project || Field(row,"sessionId") != session || Field(row,"spaceId") != space)
+            throw new InvalidOperationException("Der Start muss aus einer Session dieses Projekts und Spaces kommen.");
+        if (row.TryGetProperty("options",out var options) && options.ValueKind == JsonValueKind.Object &&
+            options.TryGetProperty("subSessions",out var sub) && sub.ValueKind == JsonValueKind.False)
+            throw new InvalidOperationException("Diese Session darf keine weiteren Sessions starten.");
+    }
+
     public sealed record CatalogModel(string Model,string[] Efforts,string? Name);
 
     public async Task<CatalogModel[]> ModelCatalog()
@@ -90,7 +115,11 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
         if (space != null) args.AddRange(["--space",space]);
         if (n.Kind == "implement")
         {
-            if (worktree == null) args.Add("--worktree");
+            if (worktree == null)
+            {
+                args.Add("--worktree");
+                if (baseCommit != null) args.AddRange(["--base",baseCommit]);
+            }
             else args.AddRange(["--worktree-path",worktree]);
         }
         if (n.Kind == "check")

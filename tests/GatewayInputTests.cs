@@ -7,7 +7,7 @@ public static class GatewayInputTests
         if (!success) throw new Exception(message);
     }
 
-    private static async Task ExpectFailure(Func<Task<GatewayInput>> read)
+    private static async Task ExpectFailure(Func<Task> read)
     {
         try { await read(); }
         catch (Exception ex) when (ex is IOException or InvalidDataException) { return; }
@@ -73,6 +73,14 @@ public static class GatewayInputTests
             await Git("config", "diff.external", "no-such-external-diff");
             await Git("config", "diff.fixture.textconv", "no-such-textconv");
 
+            // Simulate origin/main with a local remote. Keep a divergent checkout
+            // and an uncommitted edit while fetching and pinning the target.
+            await Git("remote","add","origin",dir);
+            var target = await TargetRepository.FetchCommit(dir,"base",CancellationToken.None);
+            Check(target==baseCommit && await Git("rev-parse","HEAD")==headCommit,"Zielbranch statt Projekt-HEAD");
+            Check(File.ReadAllText(Path.Combine(dir,added))=="uncommitted line\n","Hauptcheckout bleibt unverändert");
+            await ExpectFailure(()=>TargetRepository.FetchCommit(dir,"does-not-exist",CancellationToken.None));
+            await ExpectFailure(()=>TargetRepository.FetchCommit(dir,"--help",CancellationToken.None));
             var input = await Read("base", "topic");
             Check(input.BaseCommit == baseCommit && input.HeadCommit == headCommit, "Pinned branch tips");
             Check(input.Paths.ToHashSet().SetEquals(["old name.css", "renamed.css", added, ".gitattributes"]), "PR changed paths");

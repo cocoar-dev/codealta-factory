@@ -5,7 +5,7 @@ const tiers = ["quick","standard","complex"];
 const efforts = ["minimal","low","medium","high","xhigh","max","none"];
 const newPreset = {id:null,revision:0,name:"",model:null,tier:null,reasoning:null};
 
-export function useModelProfiles(alta) {
+export function useModelProfiles(alta,workflow) {
     const [items,setItems] = useState([]);
     const [error,setError] = useState("");
     const version = useRef(0), pending = useRef(null);
@@ -19,7 +19,7 @@ export function useModelProfiles(alta) {
     function reload() {
         if (pending.current) return pending.current;
         const request=++version.current;
-        pending.current=alta.rpc.invoke("factory.model-profiles",{},{signal:alta.closed})
+        pending.current=alta.rpc.invoke("factory.model-profiles",{workflow},{signal:alta.closed})
             .then(rows=>{if(request===version.current) replace(rows);})
             .catch(e=>{if(request===version.current && !alta.closed.aborted) setError(e.message);})
             .finally(()=>{if(request===version.current) pending.current=null;});
@@ -27,7 +27,7 @@ export function useModelProfiles(alta) {
     }
     async function mutate(action,input) {
         try {
-            const rows=await alta.rpc.invoke("factory."+action,input,{signal:alta.closed});
+            const rows=await alta.rpc.invoke("factory."+action,{workflow,...input},{signal:alta.closed});
             replace(rows);
             return rows;
         } catch(e) {
@@ -37,7 +37,7 @@ export function useModelProfiles(alta) {
             throw e;
         }
     }
-    return {items,error,version,replace,reload,mutate};
+    return {workflow,items,error,version,replace,reload,mutate};
 }
 
 function ProfileSelect({store,id,label,emptyLabel,explicit,change,disabled}) {
@@ -56,18 +56,18 @@ function ProfileSelect({store,id,label,emptyLabel,explicit,change,disabled}) {
         ${store.error && html`<p role="alert">Modellprofile konnten nicht geladen werden. ${store.error}</p>`}`;
 }
 
-function ModelFields({value,change,withReasoning=false}) {
+function ModelFields({workflow,value,change,withReasoning=false}) {
     const alta=useAlta();
     const [catalog,setCatalog]=useState(null), [error,setError]=useState(""), [refresh,setRefresh]=useState(0);
     useEffect(()=>{
         let open=true;
         setError("");
         setCatalog(null);
-        alta.rpc.invoke("factory.model-catalog",{},{signal:alta.closed}).then(rows=>{
+        alta.rpc.invoke("factory.model-catalog",{workflow},{signal:alta.closed}).then(rows=>{
             if(open) setCatalog(rows);
         }).catch(e=>{if(open && !alta.closed.aborted) setError(e.message || "Modellkatalog nicht verfügbar.");});
         return ()=>{open=false;};
-    },[refresh]);
+    },[workflow,refresh]);
 
     // Old direct selections use the host's provider:model@effort wire format.
     const ref=value.model || "";
@@ -128,7 +128,7 @@ export function ModelSelection({store,node,defaultId,change,manage}) {
     return html`<${ProfileSelect} store=${store} label=${node?"Modellwahl des Bausteins":"Modellstandard des Workflows"}
         id=${node?node.modelProfileId:defaultId} emptyLabel=${node?"Vom Workflow erben · "+inherited:"Projekteinstellung verwenden"}
         explicit=${node?explicit:undefined} change=${select}/>
-        ${explicit && html`<${ModelFields} value=${node} change=${change}/>
+        ${explicit && html`<${ModelFields} workflow=${store.workflow} value=${node} change=${change}/>
             ${!node.model && !node.tier && html`<p className="fx-hint">Ohne Angabe gilt der Workflow-Standard · ${inherited}</p>`}`}
         <button type="button" onClick=${manage}>Modellprofile verwalten</button>`;
 }
@@ -171,7 +171,7 @@ export function ModelProfileManager({store,back}) {
             change=${v=>edit(store.items.find(p=>"id:"+p.id===v))} disabled=${busy}/>
         <fieldset className="fx-preset-fields" disabled=${busy}>
             <label>Name<input value=${draft.name} onChange=${e=>patch({name:e.target.value})}/></label>
-            <${ModelFields} value=${draft} change=${patch} withReasoning/>
+            <${ModelFields} workflow=${store.workflow} value=${draft} change=${patch} withReasoning/>
         </fieldset>
         ${!model && !draft.tier && html`<p className="fx-hint">Wähle ein Modell oder ein Modell-Tier für das Modellprofil.</p>`}
         ${invalidModel && html`<p role="alert">Gib das Modell als provider:model ohne @ an.</p>`}

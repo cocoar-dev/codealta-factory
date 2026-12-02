@@ -127,6 +127,10 @@ public class Run
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public required string Project { get; init; }
     public string? Space { get; set; }
+    public string Workflow { get; init; } = "import";
+    public GithubIssue? Issue { get; init; }
+    public string? TargetBranch { get; init; }
+    public string? TargetCommit { get; init; }
     public required Graph Graph { get; init; }
     public required string Task { get; init; }
     public required Profile[] Profiles { get; init; }

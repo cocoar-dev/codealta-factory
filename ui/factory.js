@@ -175,25 +175,36 @@ function History({run,selected,openSession}) {
 }
 export default function Factory() {
     const alta = useAlta(), theme = useTheme();
-    const [editor,setEditor] = useState(null), [proposals,setProposals] = useState([]);
-    const draft = editor?.graph;
+    const initialRunId=useRef(alta.context.input?.runId);
+    const [workflow,setWorkflow] = useState(alta.context.input?.workflow ?? "import"), [workflows,setWorkflows] = useState([]);
+    const [editors,setEditors] = useState(()=>new Map()), [proposals,setProposals] = useState([]);
+    const editor = editors.get(workflow), draft = editor?.graph;
+    function updateEditor(name,change) {
+        setEditors(previous=>new Map(previous).set(name,change(previous.get(name))));
+    }
     function setDraft(change) {
-        setEditor(prev=>({...prev,graph:typeof change==="function"?change(prev.graph):change}));
+        updateEditor(workflow,prev=>({...prev,graph:typeof change==="function"?change(prev.graph):change}));
     }
     const [profiles,setProfiles] = useState([]), [runs,setRuns] = useState([]);
     const [selected,select] = useState(null), [current,choose] = useState(""), [task,setTask] = useState("");
     const [error,setError] = useState(""), [busy,setBusy] = useState(false);
     const [baseRef,setBaseRef]=useState(""), [headRef,setHeadRef]=useState("HEAD");
+    const [issue,setIssue]=useState(""), [targetBranch,setTargetBranch]=useState("");
+    const issueNumber=issue ? Number(issue) : null;
+    const validIssue=/^[1-9][0-9]*$/.test(issue) && issueNumber<=2147483647;
     const needsChanges=draft?.nodes.some(n=>n.kind==="decision" || n.kind==="check");
     const lock = useRef(false), flow = useRef(null), surface = useRef(null);
     const [mode,setMode]=useState("edit"), [drawer,setDrawer]=useState(""), [palette,setPalette]=useState(false);
-    const modelProfiles=useModelProfiles(alta);
+    const modelProfiles=useModelProfiles(alta,workflow);
     const [returnDrawer,setReturnDrawer]=useState("settings");
     function manageModels() {
         setReturnDrawer(drawer==="node"?"node":"settings");
         setDrawer("modelProfiles");
     }
-    const dirty=draft && JSON.stringify(draft)!==JSON.stringify(editor.base);
+    const modified=e=>e.conflicts || JSON.stringify(e.graph)!==JSON.stringify(e.base);
+    const dirty=draft && modified(editor);
+    const workflowOptions=new Set([workflow,...workflows]);
+    for (const [name,e] of editors) if (!workflowOptions.has(name) && modified(e)) workflowOptions.add(name);
     const refreshInFlight=useRef(false), sequence=useRef(0);
     function inspect(id) {select(id);setDrawer(id?"node":"");}
     function switchMode(next) {
@@ -215,6 +226,7 @@ export default function Factory() {
         const request=++sequence.current;
         if (refresh) refreshInFlight.current=true;
         else {lock.current=true; setBusy(true);}
+        input={workflow,...input};
         if (action==="save" || action==="start") input={...input,draftVersion:editor.version};
         try {
             const modelVersion=modelProfiles.version.current;
@@ -222,12 +234,23 @@ export default function Factory() {
             if (request!==sequence.current) return;
             setWorkerError(result.workerError);
             setMigrationErrors(result.migrationErrors || []);
-            setEditor(prev=>receiveDraft(prev,result,action==="save"?input.graph:null));
+            const name=result.workflow ?? input.workflow;
+            updateEditor(name,prev=>receiveDraft(prev,result,action==="save"?input.graph:null));
+            setWorkflows(result.workflows || [name]);
+            setWorkflow(name);
+            if (name!==workflow) {inspect(null);setPalette(false);}
             setRuns(result.runs); setProposals(result.proposals);
             if (Array.isArray(result.modelProfiles) && modelProfiles.version.current===modelVersion) modelProfiles.replace(result.modelProfiles);
             if (result.profiles) setProfiles(result.profiles);
-            if (action==="start") { choose(result.runs[0].id); setMode("runs"); setDrawer("details"); }
             if (!refresh && action!=="tick") setError(action==="save" ? (result.errors||[]).join("\n") : "");
+            const requestedRun=action==="start" ? result.startedRunId : action==="state" ? initialRunId.current : null;
+            if (action==="state") initialRunId.current=null;
+            if (requestedRun) {
+                if (result.runs.some(r=>r.id===requestedRun)) {
+                    pickRun(requestedRun);
+                    setMode("runs");
+                } else setError("Der angeforderte Lauf wurde im Projekt nicht gefunden.");
+            }
         } catch(e) { if(request===sequence.current && !alta.closed.aborted) setError(e.message); }
         finally {if(refresh) refreshInFlight.current=false; else {lock.current=false;setBusy(false);}}
     }
@@ -238,18 +261,24 @@ export default function Factory() {
         setValidation(null);
         const t=setTimeout(async ()=>{
             try {
-                const errors=await alta.rpc.invoke("factory.validate",{graph:draft},{signal:alta.closed});
+                const errors=await alta.rpc.invoke("factory.validate",{workflow,graph:draft},{signal:alta.closed});
                 if(!cancel) setValidation(errors);
             } catch(e) { if(!cancel && !alta.closed.aborted) setValidation([e.message]); }
         },250);
         return ()=>{cancel=true;clearTimeout(t);};
-    },[draft,!!run,modelIds]);
+    },[workflow,draft,!!run,modelIds]);
     useEffect(()=>{
         if (!editor) return;
         const waiting=runs.some(r=>["active","blocked","invalid","failed","approval","uncertain","limit"].includes(r.status));
         const t=setInterval(()=>void invoke("refresh"),waiting?2000:5000);
         return ()=>clearInterval(t);
-    },[!!editor,runs]);
+    },[workflow,!!editor,runs]);
+    function startRun() {
+        return invoke("start",{graph:draft,task,baseRef,headRef,issueNumber,targetBranch:targetBranch.trim()||null});
+    }
+    const needsComparison=needsChanges && (draft.nodes.some(n=>n.kind==="decision") || !(validIssue || targetBranch.trim()) || baseRef.trim());
+    const canStart=(issue ? validIssue : task.trim()) && (!needsComparison || baseRef.trim() && headRef.trim()) &&
+        validation?.length===0 && !editor?.conflicts && !busy;
     const n = draft?.nodes.find(n=>n.id===selected);
     function patchNode(fields) {
         setDraft(prev=>({...prev,nodes:prev.nodes.map(node=>node.id===selected ? {...node,...fields} : node)}));
@@ -267,27 +296,33 @@ export default function Factory() {
         </header>
         <div className=${"fx-work "+(palette?"show-palette":"")}>
           <div className="fx-mobiletools">${tool(mode==="edit"?"Bausteine anzeigen":"Läufe anzeigen","panel-left",()=>setPalette(!palette))}</div>
-          <div className="fx-sidebar">${mode==="edit" ? html`<h2>Bausteine</h2><p className="fx-hint">Auf die Fläche ziehen oder anklicken.</p>
+          <div className="fx-sidebar">${mode==="edit" ? html`<label className="fx-form">Workflow<select value=${workflow} disabled=${busy}
+                onChange=${e=>invoke("state",{workflow:e.target.value})}>
+                ${[...workflowOptions].map(id=>html`<option value=${id} key=${id}>${id}</option>`)}</select></label>
+            <h2>Bausteine</h2><p className="fx-hint">Auf die Fläche ziehen oder anklicken.</p>
             ${[["Ablauf",["start","gate","decision","end"]],["Agenten",["plan","implement","review","check"]]].map(([group,kinds])=>html`<section key=${group}><h3>${group}</h3>
             ${kinds.map(k=>html`<button key=${k} className=${"fx-palette fx-"+tones[k]} draggable disabled=${!draft} onDragStart=${e=>{e.dataTransfer.setData("text/plain",k);e.dataTransfer.effectAllowed="copy";}}
                 onClick=${()=>{const rect=surface.current.getBoundingClientRect();const point=flow.current?.screenToFlowPosition({x:rect.left+rect.width*.38,y:rect.top+rect.height*.42}) || {x:0,y:0};
                 addBlock(k,point,draft,setDraft,inspect);setPalette(false);}}><span className="fx-symbol">${icon(symbols[k])}</span><span>${names[k]}</span>${icon("grip-vertical",13)}</button>`)}</section>`)}
             <div className="fx-bottom">${actions("Einstellungen","settings-2",()=>{setDrawer("settings");setPalette(false);})}</div>`
             : html`<h2>Projektläufe</h2>${runs.length===0 && html`<p className="fx-hint">Hier erscheinen gestartete Läufe.</p>`}
-                ${runs.map(r=>html`<button className="fx-run-item" aria-pressed=${current===r.id} key=${r.id} onClick=${()=>pickRun(r.id)}><b>${r.task}</b><small>${states[r.status]}</small></button>`)}
+                ${runs.map(r=>html`<button className="fx-run-item" aria-pressed=${current===r.id} key=${r.id} onClick=${()=>pickRun(r.id)}><b>${r.task}</b><small>${r.workflow || "import"}${r.issue && " · #"+r.issue.number}</small>
+                    ${r.targetBranch && html`<small title=${r.targetBranch}>${r.targetBranch}</small>`}
+                    ${r.targetCommit && html`<small title=${r.targetCommit}>${r.targetCommit.slice(0,12)}</small>`}
+                    <small>${states[r.status]}</small></button>`)}
                 <div className="fx-bottom">${actions("Aktualisieren","refresh-cw",()=>invoke("refresh"),busy)}</div>`}</div>
           <main className="fx-board" ref=${surface}>
-            ${draft && (mode==="edit" || run) && html`<${Diagram} key=${current} graph=${run?.graph || draft} setGraph=${setDraft} flow=${flow} run=${run} selected=${selected} select=${run?id=>{select(id);setDrawer(id?"details":"");}:inspect}/>`}
+            ${draft && (mode==="edit" || run) && html`<${Diagram} key=${current || workflow} graph=${run?.graph || draft} setGraph=${setDraft} flow=${flow} run=${run} selected=${selected} select=${run?id=>{select(id);setDrawer(id?"details":"");}:inspect}/>`}
             <div className="fx-board-tools">${tool("Gesamten Ablauf anzeigen","scan",fit)}
             ${mode==="edit" && draft?.nodes.length>0 && tool("Blöcke anordnen","layout-grid",()=>{setDraft(arranged(draft));fit();})}
             ${run && tool("Laufdetails","panel-right-open",()=>setDrawer("details"))}</div>
             ${draft && mode==="edit" && !draft.nodes.length && html`<div className="fx-empty">${icon("mouse-pointer-2",24)}<strong>Ersten Baustein hinzufügen</strong><span>Wähle „Start“ in der Palette.</span></div>`}
             ${(drawer && (mode==="edit" || run || drawer==="proposals") || error || editor?.conflicts || workerError || migrationErrors.length>0 || !draft) && html`<aside className="fx-inspector">
-              <div className="fx-inspect-head"><h2>${drawer==="proposals"?"Änderungsvorschläge":drawer==="node"?names[n?.kind]||"Baustein":drawer==="start"?"Neuer Lauf":drawer==="settings"?"Workflow-Einstellungen":drawer==="modelProfiles"?"Modellprofile":run?(selected?names[run.graph.nodes.find(v=>v.id===selected)?.kind]:"Laufdetails"):"Status"}</h2>
+              <div className="fx-inspect-head"><h2>${drawer==="proposals"?"Änderungsvorschläge · "+workflow:drawer==="node"?names[n?.kind]||"Baustein":drawer==="start"?"Neuer Lauf":drawer==="settings"?"Workflow-Einstellungen":drawer==="modelProfiles"?"Modellprofile":run?(selected?names[run.graph.nodes.find(v=>v.id===selected)?.kind]:"Laufdetails"):"Status"}</h2>
                 ${tool("Schließen","x",()=>{setDrawer("");select(null);setError("");})}</div>
             ${editor?.conflicts && html`<div role="alert">Diese Felder wurden im Editor und im gespeicherten Entwurf geändert: ${editor.conflicts.join(", ")}.</div>
-                <button onClick=${()=>setEditor(prev=>resolveDraft(prev,true))}>Gespeicherte Konfliktwerte übernehmen</button>
-                <button onClick=${()=>setEditor(prev=>resolveDraft(prev,false))}>Eigene Konfliktwerte behalten</button>`}
+                <button onClick=${()=>updateEditor(workflow,prev=>resolveDraft(prev,true))}>Gespeicherte Konfliktwerte übernehmen</button>
+                <button onClick=${()=>updateEditor(workflow,prev=>resolveDraft(prev,false))}>Eigene Konfliktwerte behalten</button>`}
             ${drawer==="proposals" && editor && html`<${ProposalList} items=${proposals} editor=${editor} busy=${busy} invoke=${invoke}/>`}
             ${migrationErrors.map(msg=>html`<p key=${msg} role="alert">${msg}</p>`)}
             ${workerError && html`<p role="alert">${workerError}</p><button disabled=${busy} onClick=${()=>invoke("restart")}>Worker neu starten</button>`}
@@ -312,11 +347,14 @@ export default function Factory() {
                 <${ModelSelection} store=${modelProfiles} defaultId=${draft.defaultModelProfileId}
                     change=${fields=>setDraft(prev=>({...prev,...fields}))} manage=${manageModels}/>`}
             ${mode==="edit" && drawer==="modelProfiles" && html`<${ModelProfileManager} store=${modelProfiles} back=${()=>setDrawer(returnDrawer)}/>`}
-            ${draft && mode==="edit" && drawer==="start" && html`<label>${needsChanges?"Arbeitsauftrag / PR-Beschreibung":"Arbeitsauftrag"}<textarea autoFocus rows="5" placeholder="Was soll das Team umsetzen?" value=${task} onChange=${e=>setTask(e.target.value)}/></label>
+            ${draft && mode==="edit" && drawer==="start" && html`<label>GitHub-Issue (optional)<input inputMode="numeric" placeholder="42" value=${issue} onChange=${e=>setIssue(e.target.value.trim())}/></label>
+                ${issue && !validIssue && html`<p role="alert">Eine positive Issue-Nummer eingeben.</p>`}
+                <label>${issue?"Zusätzlicher Arbeitsauftrag (optional)":needsChanges?"Arbeitsauftrag / PR-Beschreibung":"Arbeitsauftrag"}<textarea rows="4" placeholder="Was soll das Team umsetzen?" value=${task} onChange=${e=>setTask(e.target.value)}/></label>
+                <label>Zielbranch (optional)<input placeholder="main" value=${targetBranch} onChange=${e=>setTargetBranch(e.target.value)}/></label>
                 ${needsChanges && html`<label>PR-Basis (lokale Git-Referenz)<input placeholder="origin/main" value=${baseRef} onChange=${e=>setBaseRef(e.target.value)}/></label>
                     <label>PR-Head (lokale Git-Referenz)<input value=${headRef} onChange=${e=>setHeadRef(e.target.value)}/></label>`}
                 ${validation?.map((e,i)=>html`<div key=${i} role="alert">${e}</div>`)}
-                ${actions("Auftrag starten","play",()=>invoke("start",{graph:draft,task,baseRef,headRef}),busy||!!editor.conflicts||!task.trim()||needsChanges&&(!baseRef.trim()||!headRef.trim())||!validation||validation.length>0,true)}`}
+                ${actions("Auftrag starten","play",startRun,!canStart,true)}`}
             ${run && drawer!=="proposals" && html`<div className="fx-state"><span></span>${states[run.status]}</div><p>${run.task}</p>
                 <div className="fx-meta"><span>${names[run.graph.nodes.find(v=>v.id===run.node)?.kind] || run.node}</span><span>Nacharbeit · ${run.round}</span></div>
                 ${(run.graph.context || runNode?.instructions || runNode?.prompt) && html`<details className="fx-briefing"><summary>Anweisungen dieses Laufs</summary>

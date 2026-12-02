@@ -16,6 +16,10 @@ public sealed class Store
         using var cmd = db.CreateCommand();
         cmd.CommandText = """
             CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, rev INTEGER NOT NULL, snapshot TEXT NOT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS issue_start ON runs(
+                json_extract(snapshot,'$.project'), json_extract(snapshot,'$.workflow'),
+                json_extract(snapshot,'$.issue.url') COLLATE NOCASE)
+                WHERE json_extract(snapshot,'$.issue.url') IS NOT NULL;
             CREATE TABLE IF NOT EXISTS transitions(
                 run TEXT NOT NULL, revision INTEGER NOT NULL, block TEXT NOT NULL,
                 attempt TEXT, phase TEXT NOT NULL, status TEXT NOT NULL,
@@ -54,6 +58,33 @@ public sealed class Store
         cmd.Parameters.AddWithValue("$attempt",attempt);
         cmd.Parameters.AddWithValue("$session",session);
         return cmd.ExecuteScalar() is string json ? JsonSerializer.Deserialize<Run>(json,Run.Json) : null;
+    }
+    public Run? ExistingIssue(string project,string workflow,string url,string? space)
+    {
+        using var db = Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = """
+            SELECT snapshot FROM runs WHERE json_extract(snapshot,'$.project')=$project
+            AND json_extract(snapshot,'$.workflow')=$workflow AND json_extract(snapshot,'$.issue.url')=$url COLLATE NOCASE
+            """;
+        cmd.Parameters.AddWithValue("$project",project);
+        cmd.Parameters.AddWithValue("$workflow",workflow);
+        cmd.Parameters.AddWithValue("$url",url);
+        if (cmd.ExecuteScalar() is not string body) return null;
+        var run = JsonSerializer.Deserialize<Run>(body,Run.Json)!;
+        if (run.Space != space) throw new InvalidOperationException("Dieses Issue hat für diesen Workflow bereits einen Lauf in einem anderen Space.");
+        return run;
+    }
+
+    internal StartReceipt CreateRun(Run run)
+    {
+        try { Write(run); return new(run,false); }
+        catch (SqliteException ex) when (ex.SqliteExtendedErrorCode == 2067 && run.Issue != null)
+        {
+            var existing = ExistingIssue(run.Project,run.Workflow,run.Issue.Url,run.Space);
+            if (existing == null) throw;
+            return new(existing,true);
+        }
     }
     public Run Read(string id) => List(id).Single();
     public void Write(Run r)

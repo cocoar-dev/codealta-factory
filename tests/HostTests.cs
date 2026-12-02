@@ -32,9 +32,19 @@ internal static class HostTests
         api.Add(["model","list","--detailed"],["catalogModel"]);
         var catalog=(await host.ModelCatalog()).Single();
         if (catalog.Model!="p:m" || !catalog.Efforts.SequenceEqual(["low","high"])) throw new Exception("Modellkatalog");
+        var issueArgs=new[]{"issue","show","3","--project","project-1","--tracker","github","--kind","issue"};
+        const string issueUrl="https://github.com/demo/repo/issues/3";
+        api.Add(issueArgs,["sampleIssue"]);
+        var issue=await host.ReadIssue(3,issueUrl);
+        if(issue.Title!="Test issue" || issue.Comments.Length!=1) throw new Exception("Issue-Startkontext");
+        api.Add(issueArgs,["sampleIssue"]);
+        try { await host.ReadIssue(3,"https://github.com/demo/other/issues/3"); throw new Exception("Issue-Zuordnung erwartet"); }
+        catch(InvalidDataException){}
         var node=new Node("i","implement",0,0,"expert",Tier:"standard");
         api.Add(["session","create","--project","project-1","--prompt-id","expert","--title","Factory test","--space","space-1","--worktree","--tier","standard"],["created"]);
         var actor=await host.Create(node,"Factory test",null);
+        api.Add(["session","create","--project","project-1","--prompt-id","expert","--title","pinned","--space","space-1","--worktree","--base","abc123","--tier","standard"],["created"]);
+        await host.Create(node,"pinned",null,"abc123");
         var fixedModel=new ModelPreset("fixed",1,"Prüfen","p:m",null,"high").Apply(node);
         api.Add(["session","create","--project","project-1","--prompt-id","expert","--title","fixed","--space","space-1","--worktree","--model-ref","p:m@high"],["createdHigh"]);
         await host.Create(fixedModel,"fixed",null);

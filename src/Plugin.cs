@@ -1,7 +1,7 @@
 using CodeAlta.Plugins.Abstractions;
 using System.Text.Json;
 
-[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.6.1")]
+[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.7.0")]
 public sealed partial class FactoryPlugin : PluginBase
 {
     private readonly Dictionary<(string,string?),PluginTaskHandle> workers = new();
@@ -65,17 +65,17 @@ public sealed partial class FactoryPlugin : PluginBase
     }
     public record Request(string? Id = null, int Revision = 0, Graph? Graph = null, string? Task = null, bool Approve = false,
         string? Reason = null, string? ImplementProfile = null, string? ReviewProfile = null, string? Session = null, string? BaseRef = null, string? HeadRef = null, ModelPreset? Preset = null,
-        string? DraftVersion = null, string? ProposalId = null);
+        string? DraftVersion = null, string? ProposalId = null, string? Workflow = null, int? IssueNumber = null, string? TargetBranch = null);
     public override IEnumerable<PluginCanvasContribution> GetCanvases()
     {
         yield return new PluginCanvasContribution {
             Id = "factory", Scope = PluginCanvasScope.Project, Title = "Factory", Icon = "workflow",
+            InputSchema = """{"type":"object","properties":{"runId":{"type":"string"},"workflow":{"type":"string"}}}""",
             Open = async (canvas,token) => {
                 var project = canvas.ProjectId ?? throw new InvalidDataException("Projekt-ID fehlt.");
                 var host = new FactoryHost(Services.Alta,project,canvas.Closed,canvas.SpaceId);
                 var directory = await host.DirectoryPath();
                 var root = Path.Combine(directory,".alta","factory");
-                var learning = new Learning(directory,project,canvas.SpaceId);
                 var store = new Store(Path.Combine(root,"state"));
                 var engine = new Engine(store,host);
                 var migrationErrors = new List<string>();
@@ -111,12 +111,15 @@ public sealed partial class FactoryPlugin : PluginBase
                     req.Graph!.Errors((await host.Profiles(false)).Select(p => p.Id),presets.List()));
                 async ValueTask<JsonElement> Handle(string action,Request req)
                 {
+                    var workflow=req.Workflow??"import";
+                    var learning=new Learning(directory,project,canvas.SpaceId,workflow);
+                    string? startedRunId=null;
                     if (req.Id != null)
                     {
                         var target = store.Read(req.Id);
                         if (target.Project != project || target.Space != canvas.SpaceId) throw new InvalidDataException("Projekt oder Space des Laufs stimmt nicht überein.");
                     }
-                    var profiles = action is "state" or "start" or "save" ? await host.Profiles(action == "start") : null;
+                    var profiles = action is "state" or "save" ? await host.Profiles(false) : null;
                     var modelProfiles = profiles == null ? null : presets.List();
                     switch (action)
                     {
@@ -126,20 +129,20 @@ public sealed partial class FactoryPlugin : PluginBase
                         case "accept-proposal": learning.Review(req.ProposalId!,true); break;
                         case "reject-proposal": learning.Review(req.ProposalId!,false); break;
                         case "start":
-                            learning.WithDraft(req.DraftVersion, () => engine.Start(project,req.Graph!,req.Task!,profiles!,canvas.SpaceId,req.BaseRef,req.HeadRef,modelProfiles));
+                            startedRunId=(await Launch(directory,project,canvas.SpaceId,host,store,req,canvas.Closed)).Run.Id;
                             break;
                         case "tick": await engine.Tick(req.Id!); break;
                         case "bind": await engine.Bind(req.Id!,req.Revision,req.Session!); break;
                         case "resume": engine.Resume(req.Id!,req.Revision); break;
                         case "decide": engine.Decide(req.Id!,req.Revision,req.Approve,req.Reason,req.ImplementProfile,req.ReviewProfile); break;
                     }
-                    if (action is "start" or "decide" or "resume" or "bind" or "restart" or "tick")
+                    if (action is "decide" or "resume" or "bind" or "restart" or "tick")
                         Attach(project,canvas.SpaceId,store);
                     var snapshot = learning.Read();
                     var graph = snapshot.Graph;
-                    return JsonSerializer.SerializeToElement(new { graph, draftVersion = snapshot.Version, snapshot.Proposals, migrationErrors, modelProfiles, workerError = WorkerError(project,canvas.SpaceId), profiles = profiles?.Select(p => p.Id),
+                    return JsonSerializer.SerializeToElement(new { graph, workflow,workflows=WorkflowFiles.Names(directory),startedRunId,draftVersion = snapshot.Version, snapshot.Proposals, migrationErrors, modelProfiles, workerError = WorkerError(project,canvas.SpaceId), profiles = profiles?.Select(p => p.Id),
                         errors = profiles == null ? null : graph.Errors(profiles.Select(p => p.Id),modelProfiles),
-                        runs = store.List().Where(r => r.Project == project && r.Space == canvas.SpaceId).Select(r => new { r.Id,r.Revision,r.Status,r.Phase,r.Node,r.Attempt,r.Plan,r.Reason,r.Round,r.Worktree,
+                        runs = store.List().Where(r => r.Project == project && r.Space == canvas.SpaceId).Select(r => new { r.Workflow,issue=r.Issue==null?null:new {r.Issue.Number,r.Issue.Url,r.Issue.Title},r.TargetBranch,r.TargetCommit,r.Id,r.Revision,r.Status,r.Phase,r.Node,r.Attempt,r.Plan,r.Reason,r.Round,r.Worktree,
                             actorSession = r.Actor?.Session,r.Task,r.Candidates,r.Graph,r.History,r.ApprovedRevision,r.Sessions,r.Turn }) },Run.Json);
                 }
                 foreach (var action in new[]{"state","refresh","restart","save","start","tick","decide","resume","bind","accept-proposal","reject-proposal"})

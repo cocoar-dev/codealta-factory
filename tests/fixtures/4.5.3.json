@@ -168,5 +168,24 @@
     "status": "running",
     "prompt": "Besprechen wir „Factory attempt next“ noch einmal.",
     "assistantMessages": 1
+  },
+  "sampleIssue": {
+    "type": "alta.issue",
+    "tracker": "github",
+    "kind": "issue",
+    "id": "3",
+    "title": "Test issue",
+    "url": "https://github.com/demo/repo/issues/3",
+    "state": "open",
+    "description": "Beschreibung",
+    "labels": [
+      "bug"
+    ],
+    "comments": [
+      {
+        "author": "tester",
+        "body": "Kommentar"
+      }
+    ]
   }
 }

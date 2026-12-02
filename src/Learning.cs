@@ -7,25 +7,21 @@ using System.Text.Json.Nodes;
 internal sealed record LearningProposal(string Id, string RunId, string Task, string StepId, string Kind,
     string Session, string Attempt, string Scope, string Field, string Reason, string? Before, string After);
 
-// The import file is the version-controlled draft. SQLite serializes canvas writers across
+// Each workflow file is the version-controlled draft. SQLite serializes canvas writers across
 // processes and records the reviewed replacement before changing the file.
 internal sealed class Learning
 {
-    private readonly string draft;
-    private readonly string connection;
+    private readonly WorkflowFiles files;
     private readonly string project;
     private readonly string? space;
     private static readonly JsonNodeOptions NodeOptions = new() { PropertyNameCaseInsensitive = true };
     internal record Snapshot(Graph Graph, string Version, LearningProposal[] Proposals);
 
-    internal Learning(string projectDirectory, string project, string? space)
+    internal Learning(string projectDirectory, string project, string? space, string workflow = "import")
     {
         this.project = project;
         this.space = space;
-        var root = Path.Combine(projectDirectory, ".alta", "factory");
-        draft = Path.Combine(root, "workflows", "import.json");
-        var state = Directory.CreateDirectory(Path.Combine(root, "state")).FullName;
-        connection = new SqliteConnectionStringBuilder { DataSource = Path.Combine(state, "learning.db"), Pooling = false }.ToString();
+        files = new WorkflowFiles(projectDirectory, workflow);
         using var db = Open();
         using var cmd = db.CreateCommand();
         cmd.CommandText = """
@@ -42,7 +38,7 @@ internal sealed class Learning
 
     private SqliteConnection Open()
     {
-        var db = new SqliteConnection(connection);
+        var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = files.Database(), Pooling = false }.ToString());
         db.Open();
         return db;
     }
@@ -50,10 +46,15 @@ internal sealed class Learning
     private static string Version(string? body) => body == null ? "missing" :
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body)));
 
-    private string? ReadFile() => File.Exists(draft) ? File.ReadAllText(draft) : null;
+    private string? ReadFile()
+    {
+        var draft = files.Draft;
+        return File.Exists(draft) ? File.ReadAllText(draft) : null;
+    }
 
     private void ReplaceFile(string body)
     {
+        var draft = files.Draft;
         Directory.CreateDirectory(Path.GetDirectoryName(draft)!);
         var temp = draft + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try { File.WriteAllText(temp, body); File.Move(temp, draft, true); }
@@ -113,7 +114,7 @@ internal sealed class Learning
         var id = Version(JsonSerializer.Serialize(new { run.Project, run.Space, run.Id, stepId, session, attempt, scope, text }));
         var proposal = new LearningProposal(id, run.Id, run.Task, stepId, node.Kind,
             session, attempt, scope, field, reason, before, text);
-        var queue = new Learning(projectDirectory, run.Project, run.Space);
+        var queue = new Learning(projectDirectory, run.Project, run.Space, run.Workflow);
         return queue.Locked(cmd => {
             queue.BindScope(cmd);
             cmd.CommandText = "INSERT INTO proposals(id,project,space,body) VALUES($id,$project,$space,$body) ON CONFLICT(id) DO NOTHING";
