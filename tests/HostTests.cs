@@ -29,9 +29,18 @@ internal static class HostTests
         if (await host.DirectoryPath()!="/demo") throw new Exception("Projektpfad");
         api.Add(["prompt","list","--project","project-1","--verbose"],["profile"]);
         if ((await host.Profiles(true)).Single().Briefing!="Implement the package.") throw new Exception("Briefing");
+        api.Add(["model","list","--detailed"],["catalogModel"]);
+        var catalog=(await host.ModelCatalog()).Single();
+        if (catalog.Model!="p:m" || !catalog.Efforts.SequenceEqual(["low","high"])) throw new Exception("Modellkatalog");
         var node=new Node("i","implement",0,0,"expert",Tier:"standard");
         api.Add(["session","create","--project","project-1","--prompt-id","expert","--title","Factory test","--space","space-1","--worktree","--tier","standard"],["created"]);
         var actor=await host.Create(node,"Factory test",null);
+        var fixedModel=new ModelPreset("fixed",1,"Prüfen","p:m",null,"high").Apply(node);
+        api.Add(["session","create","--project","project-1","--prompt-id","expert","--title","fixed","--space","space-1","--worktree","--model-ref","p:m@high"],["createdHigh"]);
+        await host.Create(fixedModel,"fixed",null);
+        var tierModel=new ModelPreset("tier",1,"Prüfen",null,"standard","high").Apply(node);
+        api.Add(["session","create","--project","project-1","--prompt-id","expert","--title","tier","--space","space-1","--worktree-path","/wt","--tier","standard","--reasoning","high"],["createdHigh"]);
+        await host.Create(tierModel,"tier","/wt");
         var legacy=new Run {Project="project-1",Task="legacy",Profiles=[],Graph=new(1,1,[],[]),Node="i"};
         if (await host.LegacySpace(legacy)!="space-1") throw new Exception("Leerer Projektlauf ohne Space");
         legacy.Sessions["implement"]=actor;

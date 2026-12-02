@@ -108,5 +108,28 @@
       "text": "true",
       "characters": 28
     }
+  },
+  "catalogModel": {
+    "type": "alta.model.item",
+    "providerKey": "p",
+    "modelId": "m",
+    "supportedReasoningEfforts": [
+      "low",
+      "high"
+    ]
+  },
+  "createdHigh": {
+    "type": "alta.session.created",
+    "sessionId": "s-1",
+    "projectId": "project-1",
+    "spaceId": "space-1",
+    "worktreeDirectory": "/wt",
+    "title": "Factory test",
+    "modelSelection": {
+      "modelRef": "p:m@high",
+      "promptId": "expert",
+      "reasoningEffort": "high"
+    },
+    "tier": "standard"
   }
 }

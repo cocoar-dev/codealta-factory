@@ -25,13 +25,21 @@ cd /tmp/factory-demo
 git add . && git commit -m "Importformular für den Factory-Test"
 ```
 
-Das Skript kopiert die Demo samt versteckter Projektdateien, installiert das Paket unter `.alta/plugins/factory/` und initialisiert das Repository. Den ersten Commit erstellt der separate Git-Befehl. In einer bereits vorbereiteten Testumgebung genügt es, das ZIP in den **projektlokalen** Ordner `.alta/plugins/` zu entpacken. Für den Beispielauftrag müssen auch die drei Profile, die Memory-Dateien, der Workflow und das Importformular aus `demo/` im Testprojekt liegen.
+Das Skript kopiert die Demo samt versteckter Projektdateien, installiert das Paket unter `.alta/plugins/factory/` und initialisiert das Repository. Den ersten Commit erstellt der separate Git-Befehl. In einer bereits vorbereiteten Testumgebung genügt es, das ZIP in den **projektlokalen** Ordner `.alta/plugins/` zu entpacken. Für den Beispielauftrag müssen auch die Projektprofile, die Memory-Dateien, der Workflow und das Importformular aus `demo/` im Testprojekt liegen.
 
 1. Die Desktop-Testinstanz aus dem Demo-Verzeichnis starten. Das Projekt im Katalog des Testhosts registrieren und im gewünschten Space öffnen. Für die drei Agenten wird ein einsatzbereiter Provider benötigt.
 2. Im Host `alta plugin status factory --project` prüfen. Bei laufendem Host lädt `alta plugin refresh` eine neue Installation. Nach einem Update des Pakets `alta plugin reload factory --project` ausführen.
 3. Im Projektmenü **Factory** öffnen. Nach einem Reload unter **4.5.3** kann der offene Tab **„The RPC connection closed“** anzeigen. Den Tab schließen und im selben Projekt und Space erneut öffnen. Die gespeicherten Läufe erscheinen wieder.
 4. Den Testauftrag aus der Demo-README einfügen und **Lauf starten** wählen. Im Plan Ziel, Kriterien und Profile prüfen. Für die Rückgabe einen Änderungswunsch eintragen. **Revision freigeben** startet die Umsetzung dieser Planfassung.
 5. Unter **Läufe** den Auftrag auswählen. Die hervorgehobenen Kanten zeigen den durchlaufenen Pfad. Unter **Verlauf** lassen sich Versuche, Ergebnisse und Sessions öffnen. Bei einem negativen Review geht der konkrete Befund mit Kriterium in den bisherigen Worktree. Am Rundenlimit entscheidet die Person über eine weitere Nacharbeit.
+
+## Modellprofile für alle Projekte
+
+Unter **Einstellungen → Modellprofile verwalten** legst du benannte Modellprofile an. Ein Profil enthält entweder ein konkretes Modell aus dem Hostkatalog (oder `provider:modell` als Eingabe) oder einen CodeAlta-Tier **quick**, **standard** oder **complex**. Dazu wählst du den Reasoning-Aufwand oder **Host-Standard**. Der Tier greift auf die CodeAlta-Konfiguration für den jeweiligen Space und das Projekt zurück. Beim direkten Start einer Session unterstützt CodeAlta 4.5.3 diese drei Tiers. Die native Adaptive-Auswahl mit ihren Kritikern ist über diesen Startbefehl derzeit nicht verfügbar.
+
+Der **Modellstandard des Workflows** gilt für seine Agentenschritte. Klickst du einen Agentenblock an, kannst du unter **Modellwahl des Bausteins** ein anderes Profil wählen. Das funktioniert auch beim Agenten-Gateway und beim Prüfauftrag. Bereits eingetragene direkte Modelle oder Tiers gelten weiter als explizite Schrittwahl. Das **Agentenprofil (Prompt)** steuert unabhängig davon Rolle, Briefing und Memory.
+
+Die Factory speichert Modellprofile in der SQLite-Datei `model-profiles.db` im benutzerweiten Plugin-Datenverzeichnis von CodeAlta. Der Entwurf referenziert Profile über stabile IDs. Ändert sich ein Modell oder benennst du ein Profil um, verwenden alle referenzierenden Workflows beim nächsten Start die neue Einstellung. Jeder Lauf speichert die verwendeten Profilrevisionen. Beim Tier wird die Auswahl des konkreten verfügbaren Modells beim Start der jeweiligen Session weiterhin durch CodeAlta getroffen. Ein fehlendes Profil wird im Editor angezeigt und verhindert einen neuen Start, bis du ein gültiges Profil zuweist.
 
 ## Ja/Nein-Gateways
 

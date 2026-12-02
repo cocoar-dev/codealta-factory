@@ -63,6 +63,7 @@ export const styles = `
 .fx-palette {padding-inline:4px;gap:6px;white-space:nowrap;font-size:12px}
 .fx-palette>span:nth-child(2) {flex:1}
 .fx-palette>.fx-symbol {width:25px;height:25px}
+.fx-inspector .fx-preset-fields {display:grid;gap:12px;border:0;margin:0;padding:0;min-width:0}
 .fx-inspector .fx-form {display:grid;gap:8px}
 .fx-state {align-self:flex-start;border-radius:20px;background:var(--soft);color:var(--ink);font-size:11px;font-weight:650;display:inline-flex;align-items:center;gap:6px;padding:4px 9px}
 .fx-state>span,.fx-dot {display:inline-block;width:7px;height:7px;background:var(--accent);border-radius:100%}

@@ -63,3 +63,9 @@ Zwei Läufe verglichen dieselben lokalen PR-Commits. Die einzige Änderung schal
 | Agent mit der Frage „Kann die Änderung einen im Browser sichtbaren Ablauf beeinflussen?“ | Ja. Der anschließende Prüfagent führte im Worktree am PR-Head die Playwright-Suite mit headless Chrome aus. Der Test auf den sichtbaren Button „Kaufen“ bestand mit Exit-Code 0. |
 
 Die automatisierten Tests prüfen zusätzlich falsche Antworttypen, unvollständige Antworten, veraltete Turns, fehlende Diffs, leere Vergleiche, Umbenennungen, Binärdateien, Größenlimit und den Halt bei einem fehlgeschlagenen Test.
+
+## Modellprofile pro Schritt mit Factory 0.4.0
+
+Am 2. Dezember 2026 wurden im Desktop zwei benutzerweite Modellprofile angelegt. Das Gateway erbte den Workflow-Standard mit festem Opus-Modell und geringem Reasoning-Aufwand. Der nachfolgende Playwright-Prüfauftrag verwendete eine eigene Zuweisung zum Quick-Tier mit mittlerem Aufwand. Der Lauf erreichte den Endblock. Die Hostabfrage `session model` der beiden echten Sessions bestätigte `claude-code-mm:opus@low` und `claude-code-mm:sonnet@medium`.
+
+Ein zweiter Projekt-Canvas zeigte beide Profile. Eine dort vorgenommene Umbenennung und Modelländerung wurde im ersten Canvas unter derselben Workflow-Referenz angezeigt. Der abgeschlossene Lauf enthielt weiterhin die ursprünglich verwendeten Profilrevisionen.

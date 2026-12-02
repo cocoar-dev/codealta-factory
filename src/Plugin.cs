@@ -1,7 +1,7 @@
 using CodeAlta.Plugins.Abstractions;
 using System.Text.Json;
 
-[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.3.0")]
+[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.4.0")]
 public sealed class FactoryPlugin : PluginBase
 {
     private readonly Dictionary<(string,string?),PluginTaskHandle> workers = new();
@@ -64,7 +64,7 @@ public sealed class FactoryPlugin : PluginBase
         }
     }
     public record Request(string? Id = null, int Revision = 0, Graph? Graph = null, string? Task = null, bool Approve = false,
-        string? Reason = null, string? ImplementProfile = null, string? ReviewProfile = null, string? Session = null, string? BaseRef = null, string? HeadRef = null);
+        string? Reason = null, string? ImplementProfile = null, string? ReviewProfile = null, string? Session = null, string? BaseRef = null, string? HeadRef = null, ModelPreset? Preset = null);
     public override IEnumerable<PluginCanvasContribution> GetCanvases()
     {
         yield return new PluginCanvasContribution {
@@ -92,8 +92,21 @@ public sealed class FactoryPlugin : PluginBase
                     }
                 }
                 Attach(project,canvas.SpaceId,store);
+                var presets = new ModelPresetStore(Services.State.GetDirectory(PluginStateScope.User));
+                canvas.Rpc.Handle<Request,ModelPreset[]>("factory.model-profiles",(_,_) => ValueTask.FromResult(presets.List()));
+                canvas.Rpc.Handle<Request,ModelPreset[]>("factory.model-profile-save",(req,_) =>
+                {
+                    presets.Save(req.Preset ?? throw new InvalidDataException("Modellprofil fehlt."));
+                    return ValueTask.FromResult(presets.List());
+                });
+                canvas.Rpc.Handle<Request,ModelPreset[]>("factory.model-profile-delete",(req,_) =>
+                {
+                    presets.Delete(req.Id ?? throw new InvalidDataException("Modellprofil-ID fehlt."),req.Revision);
+                    return ValueTask.FromResult(presets.List());
+                });
+                canvas.Rpc.Handle<Request,FactoryHost.CatalogModel[]>("factory.model-catalog",async (_,_) => await host.ModelCatalog());
                 canvas.Rpc.Handle<Request,string[]>("factory.validate",async (req,_) =>
-                    req.Graph!.Errors((await host.Profiles(false)).Select(p => p.Id)));
+                    req.Graph!.Errors((await host.Profiles(false)).Select(p => p.Id),presets.List()));
                 async ValueTask<JsonElement> Handle(string action,Request req)
                 {
                     if (req.Id != null)
@@ -102,6 +115,7 @@ public sealed class FactoryPlugin : PluginBase
                         if (target.Project != project || target.Space != canvas.SpaceId) throw new InvalidDataException("Projekt oder Space des Laufs stimmt nicht überein.");
                     }
                     var profiles = action is "state" or "start" or "save" ? await host.Profiles(action == "start") : null;
+                    var modelProfiles = profiles == null ? null : presets.List();
                     switch (action)
                     {
                         case "save":
@@ -110,7 +124,7 @@ public sealed class FactoryPlugin : PluginBase
                             try { File.WriteAllText(temp,JsonSerializer.Serialize(req.Graph!,Run.Json)); File.Move(temp,draft,true); }
                             finally { File.Delete(temp); }
                             break;
-                        case "start": engine.Start(project,req.Graph!,req.Task!,profiles!,canvas.SpaceId,req.BaseRef,req.HeadRef); break;
+                        case "start": engine.Start(project,req.Graph!,req.Task!,profiles!,canvas.SpaceId,req.BaseRef,req.HeadRef,modelProfiles); break;
                         case "tick": await engine.Tick(req.Id!); break;
                         case "bind": await engine.Bind(req.Id!,req.Revision,req.Session!); break;
                         case "resume": engine.Resume(req.Id!,req.Revision); break;
@@ -119,8 +133,8 @@ public sealed class FactoryPlugin : PluginBase
                     if (action is "start" or "decide" or "resume" or "bind" or "restart" or "tick")
                         Attach(project,canvas.SpaceId,store);
                     var graph = File.Exists(draft) ? JsonSerializer.Deserialize<Graph>(File.ReadAllText(draft),Run.Json)! : new Graph(1,2,[],[]);
-                    return JsonSerializer.SerializeToElement(new { graph, migrationErrors, workerError = WorkerError(project,canvas.SpaceId), profiles = profiles?.Select(p => p.Id),
-                        errors = profiles == null ? null : graph.Errors(profiles.Select(p => p.Id)),
+                    return JsonSerializer.SerializeToElement(new { graph, migrationErrors, modelProfiles, workerError = WorkerError(project,canvas.SpaceId), profiles = profiles?.Select(p => p.Id),
+                        errors = profiles == null ? null : graph.Errors(profiles.Select(p => p.Id),modelProfiles),
                         runs = store.List().Where(r => r.Project == project && r.Space == canvas.SpaceId).Select(r => new { r.Id,r.Revision,r.Status,r.Phase,r.Node,r.Attempt,r.Plan,r.Reason,r.Round,r.Worktree,
                             r.Task,r.Candidates,r.Graph,r.History,r.ApprovedRevision,r.Sessions,r.Turn }) },Run.Json);
                 }

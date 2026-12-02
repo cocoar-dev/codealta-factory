@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from "react";
 import {Background, Controls, Handle, MarkerType, Position, ReactFlow, useNodesState, useNodesInitialized, useReactFlow, useUpdateNodeInternals} from "@xyflow/react";
 import {Icon, html, useAlta, useTheme} from "codealta";
 
+import {ModelProfileManager, ModelSelection, useModelProfiles} from "./modelProfiles.js";
 import {styles} from "./styles.js";
 
 const ports = {start:["next"],plan:["next"],gate:["approve","revise"],implement:["next"],review:["pass","rework"],decision:["true","false"],check:["next"],end:[]};
@@ -179,6 +180,12 @@ export default function Factory() {
     const needsChanges=draft?.nodes.some(n=>n.kind==="decision" || n.kind==="check");
     const lock = useRef(false), flow = useRef(null), surface = useRef(null);
     const [mode,setMode]=useState("edit"), [drawer,setDrawer]=useState(""), [palette,setPalette]=useState(false);
+    const modelProfiles=useModelProfiles(alta);
+    const [returnDrawer,setReturnDrawer]=useState("settings");
+    function manageModels() {
+        setReturnDrawer(drawer==="node"?"node":"settings");
+        setDrawer("modelProfiles");
+    }
     const [saved,setSaved]=useState("");
     const dirty=draft && JSON.stringify(draft)!==saved;
     function inspect(id) {select(id);setDrawer(id?"node":"");}
@@ -192,15 +199,18 @@ export default function Factory() {
     const [migrationErrors,setMigrationErrors] = useState([]);
     const [workerError,setWorkerError] = useState(null);
     const [validation,setValidation] = useState(null);
+    const modelIds=JSON.stringify(modelProfiles.items.map(p=>p.id));
     const run = runs.find(r=>r.id===current);
     async function invoke(action,input={}) {
         if (lock.current) return;
         lock.current=true; setBusy(true);
         try {
+            const modelVersion=modelProfiles.version.current;
             const result = await alta.rpc.invoke("factory."+action,input,{signal:alta.closed});
             setWorkerError(result.workerError);
             setMigrationErrors(result.migrationErrors || []);
             setDraft(prev=>prev ?? result.graph); setRuns(result.runs);
+            if (Array.isArray(result.modelProfiles) && modelProfiles.version.current===modelVersion) modelProfiles.replace(result.modelProfiles);
             if (result.profiles) setProfiles(result.profiles);
             if (action==="start") { choose(result.runs[0].id); setMode("runs"); setDrawer("details"); }
             if (action==="save") setSaved(JSON.stringify(result.graph));
@@ -221,16 +231,17 @@ export default function Factory() {
             } catch(e) { if(!cancel && !alta.closed.aborted) setValidation([e.message]); }
         },250);
         return ()=>{cancel=true;clearTimeout(t);};
-    },[draft,!!run]);
+    },[draft,!!run,modelIds]);
     useEffect(()=>{
         if (!runs.some(r=>r.status==="active")) return;
         const t=setInterval(()=>{if(!lock.current) void invoke("refresh");},2000);
         return ()=>clearInterval(t);
     },[runs]);
     const n = draft?.nodes.find(n=>n.id===selected);
-    function changeNode(prop,value) {
-        setDraft({...draft,nodes:draft.nodes.map(node=>node.id===selected ? {...node,[prop]:value||null} : node)});
+    function patchNode(fields) {
+        setDraft(prev=>({...prev,nodes:prev.nodes.map(node=>node.id===selected ? {...node,...fields} : node)}));
     }
+    function changeNode(prop,value) {patchNode({[prop]:value||null});}
     const actions = (title,glyph,action,disabled=false,primary=false)=>html`<button type="button" className=${primary?"fx-button primary":"fx-button"} onClick=${action} disabled=${disabled}>${icon(glyph)}${title}</button>`;
     function tool(title,glyph,action) {return html`<button type="button" className="fx-tool" title=${title} aria-label=${title} onClick=${action}>${icon(glyph)}</button>`;}
     const pickRun = id=>{select(null);choose(id);setDrawer("details");setPalette(false);};
@@ -259,7 +270,7 @@ export default function Factory() {
             ${run && tool("Laufdetails","panel-right-open",()=>setDrawer("details"))}</div>
             ${draft && mode==="edit" && !draft.nodes.length && html`<div className="fx-empty">${icon("mouse-pointer-2",24)}<strong>Ersten Baustein hinzufügen</strong><span>Wähle „Start“ in der Palette.</span></div>`}
             ${(drawer && (mode==="edit" || run) || error || workerError || migrationErrors.length>0 || !draft) && html`<aside className="fx-inspector">
-              <div className="fx-inspect-head"><h2>${drawer==="node"?names[n?.kind]||"Baustein":drawer==="start"?"Neuer Lauf":drawer==="settings"?"Workflow-Einstellungen":run?(selected?names[run.graph.nodes.find(v=>v.id===selected)?.kind]:"Laufdetails"):"Status"}</h2>
+              <div className="fx-inspect-head"><h2>${drawer==="node"?names[n?.kind]||"Baustein":drawer==="start"?"Neuer Lauf":drawer==="settings"?"Workflow-Einstellungen":drawer==="modelProfiles"?"Modellprofile":run?(selected?names[run.graph.nodes.find(v=>v.id===selected)?.kind]:"Laufdetails"):"Status"}</h2>
                 ${tool("Schließen","x",()=>{setDrawer("");select(null);setError("");})}</div>
             ${migrationErrors.map(msg=>html`<p key=${msg} role="alert">${msg}</p>`)}
             ${workerError && html`<p role="alert">${workerError}</p><button disabled=${busy} onClick=${()=>invoke("restart")}>Worker neu starten</button>`}
@@ -271,12 +282,14 @@ export default function Factory() {
                     <option value="agent">Agent mit Prompt</option><option value="paths">Dateipfadregel</option></select></label>`}
                 ${n.kind==="decision" && n.mode==="paths" && html`<label>Pfadmuster · eines pro Zeile<textarea rows="3" placeholder=${"frontend/**\n**/*.css"} value=${n.patterns||""} onChange=${e=>changeNode("patterns",e.target.value)}/></label>`}
                 ${(n.kind==="check" || n.kind==="decision" && n.mode==="agent") && html`<label>${n.kind==="check"?"Prüfauftrag":"Entscheidungsfrage"}<textarea rows="4" placeholder=${n.kind==="check"?"Führe die Playwright-Suite aus.":"Beeinflusst der PR einen im Browser sichtbaren Ablauf?"} value=${n.prompt||""} onChange=${e=>changeNode("prompt",e.target.value)}/></label>`}
-                ${(agent(n.kind) || n.kind==="decision" && n.mode==="agent") && html`<${CastSelect} label="Agentenprofil" options=${profiles} value=${n.profile} change=${v=>changeNode("profile",v)}/>
-                    <label>Modell<input placeholder="provider:model" value=${n.model||""} onChange=${e=>changeNode("model",e.target.value)}/></label>
-                    <label>Modell-Tier<select value=${n.tier||""} onChange=${e=>changeNode("tier",e.target.value)}>
-                        ${["","quick","standard","complex"].map(v=>html`<option key=${v} value=${v}>${v||"Projekteinstellung"}</option>`)}</select></label>`}
+                ${(agent(n.kind) || n.kind==="decision" && n.mode==="agent") && html`<${CastSelect} label="Agentenprofil (Prompt)" options=${profiles} value=${n.profile} change=${v=>changeNode("profile",v)}/>
+                    <${ModelSelection} key=${n.id} store=${modelProfiles} node=${n} defaultId=${draft.defaultModelProfileId}
+                        change=${patchNode} manage=${manageModels}/>`}
                 ${actions("Baustein entfernen","trash-2",()=>{setDraft({...draft,nodes:draft.nodes.filter(v=>v.id!==n.id),edges:draft.edges.filter(e=>e.from!==n.id&&e.to!==n.id)});inspect(null);})}`}
-            ${draft && mode==="edit" && drawer==="settings" && html`<label>Maximale Nacharbeitsrunden<input type="number" min="0" value=${draft.maxRework} onChange=${e=>setDraft({...draft,maxRework:Number(e.target.value)})}/></label>`}
+            ${draft && mode==="edit" && drawer==="settings" && html`<label>Maximale Nacharbeitsrunden<input type="number" min="0" value=${draft.maxRework} onChange=${e=>setDraft({...draft,maxRework:Number(e.target.value)})}/></label>
+                <${ModelSelection} store=${modelProfiles} defaultId=${draft.defaultModelProfileId}
+                    change=${fields=>setDraft(prev=>({...prev,...fields}))} manage=${manageModels}/>`}
+            ${mode==="edit" && drawer==="modelProfiles" && html`<${ModelProfileManager} store=${modelProfiles} back=${()=>setDrawer(returnDrawer)}/>`}
             ${draft && mode==="edit" && drawer==="start" && html`<label>${needsChanges?"Arbeitsauftrag / PR-Beschreibung":"Arbeitsauftrag"}<textarea autoFocus rows="5" placeholder="Was soll das Team umsetzen?" value=${task} onChange=${e=>setTask(e.target.value)}/></label>
                 ${needsChanges && html`<label>PR-Basis (lokale Git-Referenz)<input placeholder="origin/main" value=${baseRef} onChange=${e=>setBaseRef(e.target.value)}/></label>
                     <label>PR-Head (lokale Git-Referenz)<input value=${headRef} onChange=${e=>setHeadRef(e.target.value)}/></label>`}

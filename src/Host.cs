@@ -2,6 +2,8 @@ using CodeAlta.Plugins.Abstractions;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
+public sealed class ModelSelectionException(string message) : IOException(message);
+
 public sealed class FactoryHost(IPluginAltaService alta, string project, CancellationToken token, string? space = null) : IFactoryHost
 {
     private string? directory;
@@ -15,8 +17,18 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
         var rows = result.TranscriptJsonl.Split('\n',StringSplitOptions.RemoveEmptyEntries)
             .Select(s => JsonSerializer.Deserialize<JsonElement>(s)).ToArray();
         if (result.ExitCode != 0 || result.Truncated || rows.Any(r => !(lastTurn && Field(r,"type") == "alta.session.turns.summary") && r.TryGetProperty("truncated",out var v) && v.ValueKind == JsonValueKind.True))
-            throw new IOException(rows.Where(r => Field(r,"type") == "alta.error").Select(r => $"{Field(r,"code")}: {Field(r,"message")}").FirstOrDefault()
-                ?? result.Error ?? $"{args[0]} {args[1]}: Fehler oder unvollständige Antwort.");
+        {
+            var diagnostic = rows.FirstOrDefault(r => Field(r,"type") == "alta.error");
+            if (diagnostic.ValueKind == JsonValueKind.Object)
+            {
+                string? code = Field(diagnostic,"code");
+                string message = $"{code}: {Field(diagnostic,"message")}";
+                if (args is ["session","create",..] && code is ("model.notFound" or "provider.notFound" or "usage.noTier" or "tier.unavailable" or "usage.unsupportedReasoning" or "usage.invalidModelRef"))
+                    throw new ModelSelectionException("Sessionstart wegen der Modellauswahl abgelehnt. " + message);
+                throw new IOException(message);
+            }
+            throw new IOException(result.Error ?? $"{args[0]} {args[1]}: Fehler oder unvollständige Antwort.");
+        }
         return rows.Where(r => Field(r,"type") == type).ToArray();
     }
     public async Task<string> DirectoryPath()
@@ -25,6 +37,18 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
         if (Field(row,"projectId") != project) throw new InvalidDataException("Projekt-ID stimmt nicht überein.");
         return directory = Path.GetFullPath(row.GetProperty("projectPath").GetString()!);
     }
+    public sealed record CatalogModel(string Model,string[] Efforts);
+
+    public async Task<CatalogModel[]> ModelCatalog()
+    {
+        var rows = await Call(["model","list","--detailed"],"alta.model.item");
+        return rows.Select(row => new CatalogModel(
+            row.GetProperty("providerKey").GetString() + ":" + row.GetProperty("modelId").GetString(),
+            row.TryGetProperty("supportedReasoningEfforts",out var efforts) && efforts.ValueKind == JsonValueKind.Array
+                ? efforts.EnumerateArray().Select(e => e.GetString()!).ToArray() : []
+        )).DistinctBy(entry => entry.Model).OrderBy(entry => entry.Model,StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
     public async Task<Profile[]> Profiles(bool full)
     {
         var args = new List<string> { "prompt","list","--project",project };
@@ -48,9 +72,11 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
             var resolved = Field(choice,"modelRef") ?? "";
             if (resolved != n.Model && !resolved.StartsWith(n.Model+"@",StringComparison.Ordinal)) return false;
         }
+        if (n.TierReasoning != null && Field(choice,"reasoningEffort") != n.TierReasoning &&
+            Field(choice,"modelRef")?.EndsWith("@"+n.TierReasoning,StringComparison.Ordinal) != true) return false;
         if (Field(row,"tier") is string tier && !string.IsNullOrEmpty(n.Tier) && tier != n.Tier) return false;
         var path = Field(row,"worktreeDirectory");
-        return n.Kind switch { "implement" => !string.IsNullOrEmpty(path) && path != directory,
+        return n.Kind switch { "implement" => !string.IsNullOrEmpty(path) && path != directory && (worktree == null || path == worktree),
             "review" => worktree != null && path == worktree,
             "check" => path != null && (worktree == null || path == worktree), _ => true };
     }
@@ -61,7 +87,11 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
     {
         var args = new List<string> { "session","create","--project",project,"--prompt-id",n.Profile!,"--title",title };
         if (space != null) args.AddRange(["--space",space]);
-        if (n.Kind == "implement") args.Add("--worktree");
+        if (n.Kind == "implement")
+        {
+            if (worktree == null) args.Add("--worktree");
+            else args.AddRange(["--worktree-path",worktree]);
+        }
         if (n.Kind == "check")
         {
             if (worktree != null) args.AddRange(["--worktree-path",worktree]);
@@ -70,6 +100,7 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
         if (n.Kind == "review") args.AddRange(["--worktree-path",worktree!]);
         if (!string.IsNullOrWhiteSpace(n.Model)) args.AddRange(["--model-ref",n.Model]);
         if (!string.IsNullOrWhiteSpace(n.Tier)) args.AddRange(["--tier",n.Tier]);
+        if (n.TierReasoning != null) args.AddRange(["--reasoning",n.TierReasoning]);
         var row = (await Call(args.ToArray(),"alta.session.created")).Single();
         if (!Matches(row,n,worktree)) throw new InvalidDataException("Host lieferte anderes Projekt, Profil oder Worktree.");
         return Actor(row);

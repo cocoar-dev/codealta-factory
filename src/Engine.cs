@@ -2,14 +2,16 @@ using System.Text.Json;
 
 public sealed class Engine(Store store, IFactoryHost host)
 {
-    public Run Start(string project, Graph graph, string task, Profile[] profiles, string? space = null, string? baseRef = null, string? headRef = null)
+    public Run Start(string project, Graph graph, string task, Profile[] profiles, string? space = null, string? baseRef = null, string? headRef = null, ModelPreset[]? modelProfiles = null)
     {
-        var errors = graph.Errors(profiles.Select(p => p.Id));
+        var errors = graph.Errors(profiles.Select(p => p.Id),modelProfiles);
         if (errors.Length != 0) throw new InvalidDataException(string.Join("\n",errors));
         if (string.IsNullOrWhiteSpace(task)) throw new InvalidDataException("Auftrag fehlt.");
         if (graph.Nodes.Any(n => n.Kind is "decision" or "check") && (string.IsNullOrWhiteSpace(baseRef) || string.IsNullOrWhiteSpace(headRef)))
             throw new InvalidDataException("Für den PR-Vergleich Basis und Head angeben.");
+        var used = graph.Nodes.Select(graph.EffectivePresetId).ToHashSet(StringComparer.Ordinal);
         var r = new Run { Project = project, Space = space, BaseRef = baseRef, HeadRef = headRef, Graph = graph, Task = task, Profiles = profiles,
+            PerStepSessions = true, ModelPresets = (modelProfiles ?? []).Where(p => used.Contains(p.Id)).ToArray(),
             Node = graph.Nodes.Single(n => n.Kind == "start").Id };
         r.Follow("next",task);
         store.Write(r);
@@ -59,7 +61,7 @@ public sealed class Engine(Store store, IFactoryHost host)
     private static void AcceptActor(Run r, Created actor)
     {
         if (string.IsNullOrWhiteSpace(actor.Session) || (r.Block.Kind == "implement" && string.IsNullOrEmpty(actor.Worktree)) ||
-            (r.Block.Kind == "review" && (actor.Worktree != r.Worktree || actor.Session == r.Sessions["implement"].Session)))
+            (r.Block.Kind == "review" && (actor.Worktree != r.Worktree || r.Graph.Nodes.Any(n => n.Kind == "implement" && r.Sessions.GetValueOrDefault(r.SessionKey(n))?.Session == actor.Session))))
             throw new InvalidDataException("Session oder Worktree passt nicht zum Auftrag.");
         r.Sessions[r.RoleKey] = actor;
         if (r.Block.Kind == "implement") r.Worktree = actor.Worktree;
@@ -189,7 +191,7 @@ public sealed class Engine(Store store, IFactoryHost host)
         }
         catch (Exception ex) when (ex is not RevisionConflict)
         {
-            r.Status = r.Phase == "ready" ? "failed" : "uncertain";
+            r.Status = r.Phase == "ready" || ex is ModelSelectionException ? "failed" : "uncertain";
             r.Reason = ex.Message;
             r.Log(ex.Message);
         }

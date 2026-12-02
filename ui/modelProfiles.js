@@ -1,0 +1,155 @@
+import {useEffect, useId, useRef, useState} from "react";
+import {html, useAlta} from "codealta";
+
+const tiers = ["quick","standard","complex"];
+const efforts = ["minimal","low","medium","high","xhigh","max","none"];
+const newPreset = {id:null,revision:0,name:"",model:null,tier:null,reasoning:null};
+
+export function useModelProfiles(alta) {
+    const [items,setItems] = useState([]);
+    const [error,setError] = useState("");
+    const version = useRef(0), pending = useRef(null);
+    function replace(rows) {
+        if (!Array.isArray(rows)) throw new Error("Ungültige Antwort für Modellprofile.");
+        version.current++;
+        pending.current=null;
+        setItems(rows);
+        setError("");
+    }
+    function reload() {
+        if (pending.current) return pending.current;
+        const request=++version.current;
+        pending.current=alta.rpc.invoke("factory.model-profiles",{},{signal:alta.closed})
+            .then(rows=>{if(request===version.current) replace(rows);})
+            .catch(e=>{if(request===version.current && !alta.closed.aborted) setError(e.message);})
+            .finally(()=>{if(request===version.current) pending.current=null;});
+        return pending.current;
+    }
+    async function mutate(action,input) {
+        try {
+            const rows=await alta.rpc.invoke("factory."+action,input,{signal:alta.closed});
+            replace(rows);
+            return rows;
+        } catch(e) {
+            version.current++;
+            pending.current=null;
+            if (!alta.closed.aborted) await reload();
+            throw e;
+        }
+    }
+    return {items,error,version,replace,reload,mutate};
+}
+
+function ProfileSelect({store,id,label,emptyLabel,explicit,change,disabled}) {
+    useEffect(()=>{void store.reload();},[]);
+    const missing=id && !store.items.some(p=>p.id===id);
+    const value=explicit ? "explicit" : id ? "id:"+id : "";
+    return html`<label>${label}<select value=${value} disabled=${disabled}
+        onFocus=${store.reload} onPointerDown=${store.reload}
+        onKeyDown=${e=>{if([" ","Enter","ArrowDown","ArrowUp","F4"].includes(e.key)) void store.reload();}}
+        onChange=${e=>change(e.target.value)}>
+        <option value="">${emptyLabel}</option>
+        ${explicit!==undefined && html`<option value="explicit">Modell oder Tier direkt angeben</option>`}
+        ${missing && html`<option value=${"id:"+id} disabled>Fehlendes Modellprofil · ${id}</option>`}
+        ${store.items.map(p=>html`<option key=${p.id} value=${"id:"+p.id}>${p.name}</option>`)}
+        </select></label>
+        ${store.error && html`<p role="alert">Modellprofile konnten nicht geladen werden. ${store.error}</p>`}`;
+}
+
+function ModelFields({value,change,withReasoning=false}) {
+    const alta=useAlta(), listId=useId();
+    const [catalog,setCatalog]=useState([]), [catalogFailed,setCatalogFailed]=useState(false);
+    useEffect(()=>{
+        let open=true;
+        alta.rpc.invoke("factory.model-catalog",{},{signal:alta.closed}).then(rows=>{
+            if(open) setCatalog(rows);
+        }).catch(()=>{if(open && !alta.closed.aborted) setCatalogFailed(true);});
+        return ()=>{open=false;};
+    },[]);
+    const knownEfforts=catalog.find(row=>row.model===value.model)?.efforts || [];
+    return html`<label>Modell<input list=${listId} placeholder="provider:model" value=${value.model||""}
+        onChange=${e=>change({model:e.target.value||null,...(e.target.value?{tier:null}:{})})}/></label>
+        <datalist id=${listId}>${catalog.map(row=>html`<option key=${row.model} value=${row.model}/>`)}</datalist>
+        ${catalogFailed && html`<p className="fx-hint">Modellkatalog nicht verfügbar. Gib das Modell als provider:model ein.</p>`}
+        <label>Modell-Tier<select value=${value.tier||""}
+            onChange=${e=>change({tier:e.target.value||null,...(e.target.value?{model:null}:{})})}>
+            <option value="">Kein Tier</option>
+            ${tiers.map(t=>html`<option key=${t} value=${t}>${t}</option>`)}</select></label>
+        ${withReasoning && html`<label>Reasoning<select value=${value.reasoning||""} onChange=${e=>change({reasoning:e.target.value||null})}>
+            <option value="">Host-Standard</option>
+            ${efforts.map(e=>html`<option key=${e} value=${e}>${e}</option>`)}</select></label>`}
+        ${withReasoning && knownEfforts.some(e=>efforts.includes(e)) && html`<p className="fx-hint">Vom Modell gemeldet · ${knownEfforts.filter(e=>efforts.includes(e)).join(", ")}</p>`}`;
+}
+
+export function ModelSelection({store,node,defaultId,change,manage}) {
+    const [enterLiteral,setEnterLiteral]=useState(false);
+    const inherited=defaultId ? store.items.find(p=>p.id===defaultId)?.name || "Fehlendes Modellprofil · "+defaultId : "Projekteinstellung";
+    const explicit=!!node && !node.modelProfileId && (enterLiteral || !!node.model || !!node.tier);
+    function select(value) {
+        const id=value.startsWith("id:") ? value.slice(3) : null;
+        if(!node) return change({defaultModelProfileId:id});
+        setEnterLiteral(value==="explicit");
+        if(value==="explicit") change({modelProfileId:null});
+        else change({modelProfileId:id,model:null,tier:null});
+    }
+    return html`<${ProfileSelect} store=${store} label=${node?"Modellwahl des Bausteins":"Modellstandard des Workflows"}
+        id=${node?node.modelProfileId:defaultId} emptyLabel=${node?"Vom Workflow erben · "+inherited:"Projekteinstellung verwenden"}
+        explicit=${node?explicit:undefined} change=${select}/>
+        ${explicit && html`<${ModelFields} value=${node} change=${change}/>
+            ${!node.model && !node.tier && html`<p className="fx-hint">Ohne Angabe gilt der Workflow-Standard · ${inherited}</p>`}`}
+        <button type="button" onClick=${manage}>Modellprofile verwalten</button>`;
+}
+
+export function ModelProfileManager({store,back}) {
+    const [draft,setDraft]=useState(newPreset);
+    const [busy,setBusy]=useState(false), [error,setError]=useState(""), [status,setStatus]=useState("");
+    const [confirmDelete,setConfirmDelete]=useState(false);
+    const current=store.items.find(p=>p.id===draft.id);
+    const stale=!!draft.id && draft.revision!==current?.revision;
+    const model=draft.model?.trim() || null, name=draft.name.trim();
+    const invalidModel=model && !/^[^\s@:]+:[^\s@]+$/.test(model);
+    function edit(row) {
+        setDraft(row ? {...newPreset,...row} : newPreset);
+        setError(""); setStatus(""); setConfirmDelete(false);
+    }
+    function patch(fields) {
+        setDraft(prev=>({...prev,...fields}));
+        setStatus(""); setConfirmDelete(false);
+    }
+    async function submit(deleting) {
+        if(busy || stale) return;
+        setBusy(true); setError(""); setStatus("");
+        try {
+            const {id,revision,tier,reasoning}=draft;
+            if(deleting) {
+                await store.mutate("model-profile-delete",{id,revision});
+                edit(null);
+                setStatus("Modellprofil gelöscht.");
+            } else {
+                const rows=await store.mutate("model-profile-save",{preset:{id,revision,name,model,tier,reasoning}});
+                edit(rows.find(p=>id ? p.id===id : p.name===name));
+                setStatus("Modellprofil gespeichert.");
+            }
+        } catch(e) {setError(e.message);}
+        finally {setBusy(false);setConfirmDelete(false);}
+    }
+    return html`<p className="fx-hint">Diese Modellprofile gelten für alle deine Projekte.</p>
+        <${ProfileSelect} store=${store} id=${draft.id} label="Modellprofil bearbeiten" emptyLabel="Neues Modellprofil"
+            change=${v=>edit(store.items.find(p=>"id:"+p.id===v))} disabled=${busy}/>
+        <fieldset className="fx-preset-fields" disabled=${busy}>
+            <label>Name<input value=${draft.name} onChange=${e=>patch({name:e.target.value})}/></label>
+            <${ModelFields} value=${draft} change=${patch} withReasoning/>
+        </fieldset>
+        ${!model && !draft.tier && html`<p className="fx-hint">Wähle ein Modell oder ein Modell-Tier für das Modellprofil.</p>`}
+        ${invalidModel && html`<p role="alert">Gib das Modell als provider:model ohne @ an.</p>`}
+        ${stale && html`<p role="alert">${current?"Dieses Modellprofil wurde inzwischen geändert.":"Dieses Modellprofil wurde inzwischen gelöscht."}</p>
+            <button type="button" onClick=${()=>current?edit(current):edit({...draft,id:null,revision:0})}>
+                ${current?"Aktuellen Stand übernehmen":"Als neues Modellprofil bearbeiten"}</button>`}
+        ${error && html`<p role="alert">${error}</p>`}${status && html`<p role="status">${status}</p>`}
+        <button type="button" className="primary" disabled=${busy||stale||!name||(!model&&!draft.tier)||!!invalidModel} onClick=${()=>submit(false)}>Modellprofil speichern</button>
+        ${draft.id && !stale && (confirmDelete ? html`<p>„${current.name}“ für alle Projekte löschen?</p>
+            <button type="button" disabled=${busy} onClick=${()=>submit(true)}>Löschen bestätigen</button>
+            <button type="button" disabled=${busy} onClick=${()=>setConfirmDelete(false)}>Abbrechen</button>` :
+            html`<button type="button" disabled=${busy} onClick=${()=>setConfirmDelete(true)}>Modellprofil löschen</button>`)}
+        <button type="button" disabled=${busy} onClick=${back}>Zurück zum Workflow</button>`;
+}

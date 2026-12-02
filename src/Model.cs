@@ -2,9 +2,15 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 public record Node(string Id, string Kind, double X, double Y, string? Profile = null, string? Model = null, string? Tier = null,
-    string? Mode = null, string? Prompt = null, string? Patterns = null, string? Label = null);
+    string? Mode = null, string? Prompt = null, string? Patterns = null, string? Label = null, string? ModelProfileId = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? TierReasoning { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UsesAgent => Kind is "plan" or "implement" or "review" or "check" || Kind == "decision" && Mode == "agent";
+}
 public record Edge(string From, string Port, string To);
-public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges)
+public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, string? DefaultModelProfileId = null)
 {
     // Legal targets keep human approval and the independent review on every path.
     public static readonly Dictionary<string, Dictionary<string,string>> Routes = new()
@@ -15,13 +21,23 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges)
         ["decision"] = new() { ["true"] = "", ["false"] = "" }, ["check"] = new() { ["next"] = "" },
         ["review"] = new() { ["pass"] = "end", ["rework"] = "implement" }, ["end"] = new()
     };
-    public string[] Errors(IEnumerable<string> profiles)
+    public string? EffectivePresetId(Node node)
+    {
+        if (!node.UsesAgent) return null;
+        if (!string.IsNullOrEmpty(node.ModelProfileId)) return node.ModelProfileId;
+        return string.IsNullOrWhiteSpace(node.Model) && string.IsNullOrWhiteSpace(node.Tier) ? DefaultModelProfileId : null;
+    }
+
+    public string[] Errors(IEnumerable<string> profiles, ModelPreset[]? presets = null)
     {
         var errors = new List<string>();
         if (Version != 1 || MaxRework < 0) errors.Add("Formatversion 1 und ein nichtnegatives Rundenlimit erforderlich.");
         if (Nodes == null || Edges == null || Edges.Any(e => e == null || e.Port == null) || Nodes.Any(n => n == null || n.Kind == null || string.IsNullOrWhiteSpace(n.Id)) ||
             Nodes.DistinctBy(n => n.Id).Count() != Nodes.Length) return ["Ungültige oder doppelte Block-ID."];
         if (Nodes.Count(n => n.Kind == "start") != 1) errors.Add("Genau ein Startblock erforderlich.");
+        var presetIds = (presets ?? []).Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+        if (!string.IsNullOrEmpty(DefaultModelProfileId) && !presetIds.Contains(DefaultModelProfileId))
+            errors.Add("Das Standard-Modellprofil fehlt. In den Workflow-Einstellungen ein gültiges Profil wählen.");
         foreach (var n in Nodes)
         {
             if (!Routes.TryGetValue(n.Kind, out var ports)) { errors.Add($"Unbekannter Block {n.Id}"); continue; }
@@ -31,10 +47,16 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges)
                 errors.Add($"{n.Id}: Prompt fehlt.");
             if (n.Kind == "decision" && n.Mode == "paths" && string.IsNullOrWhiteSpace(n.Patterns))
                 errors.Add($"{n.Id}: Mindestens ein Pfadmuster eingeben.");
-            if ((n.Kind is "plan" or "implement" or "review" or "check" || n.Kind == "decision" && n.Mode == "agent") && !profiles.Contains(n.Profile))
+            if (n.UsesAgent && !profiles.Contains(n.Profile))
                 errors.Add($"{n.Id}: Profil '{n.Profile}' fehlt.");
             if (!string.IsNullOrWhiteSpace(n.Model) && !string.IsNullOrWhiteSpace(n.Tier))
                 errors.Add($"{n.Id}: Modell oder Tier wählen.");
+            if (n.UsesAgent && !string.IsNullOrEmpty(n.ModelProfileId))
+            {
+                if (!presetIds.Contains(n.ModelProfileId)) errors.Add($"{n.Id}: Das gewählte Modellprofil fehlt.");
+                if (!string.IsNullOrWhiteSpace(n.Model) || !string.IsNullOrWhiteSpace(n.Tier))
+                    errors.Add($"{n.Id}: Modellprofil oder direkte Modellauswahl wählen.");
+            }
             foreach (var port in ports.Keys)
                 if (Edges.Count(e => e.From == n.Id && e.Port == port) != 1) errors.Add($"{n.Id}.{port}: genau eine Kante erforderlich.");
         }
@@ -108,6 +130,8 @@ public class Run
     public required Graph Graph { get; init; }
     public required string Task { get; init; }
     public required Profile[] Profiles { get; init; }
+    public bool PerStepSessions { get; init; }
+    public ModelPreset[] ModelPresets { get; init; } = [];
     public required string Node { get; set; }
     public int Revision { get; set; }
     public string Status { get; set; } = "active";
@@ -134,12 +158,21 @@ public class Run
     [System.Text.Json.Serialization.JsonIgnore]
     public string Title => $"Factory {Id} {Attempt}";
     [System.Text.Json.Serialization.JsonIgnore]
-    public string RoleKey => Block.Kind == "implement" ? "implement" : Node;
+    public string RoleKey => SessionKey(Block);
+    public string SessionKey(Node node) => !PerStepSessions && node.Kind == "implement" ? "implement" : node.Id;
     [System.Text.Json.Serialization.JsonIgnore]
     public Created? Actor => Sessions.GetValueOrDefault(RoleKey);
     [System.Text.Json.Serialization.JsonIgnore]
-    public Node Cast => Block with { Profile = Block.Kind switch
-        { "implement" => Plan!.ImplementProfile, "review" => Plan!.ReviewProfile, _ => Block.Profile } };
+    public Node Cast
+    {
+        get
+        {
+            var node = Block with { Profile = Block.Kind switch
+                { "implement" => Plan!.ImplementProfile, "review" => Plan!.ReviewProfile, _ => Block.Profile } };
+            var id = Graph.EffectivePresetId(node);
+            return string.IsNullOrEmpty(id) ? node : ModelPresets.Single(p => p.Id == id).Apply(node);
+        }
+    }
     public void Log(string detail, string? port = null) => History.Add(new(Node, port, Attempt, Actor?.Session, detail, Turn, Actor?.Worktree));
     public void Follow(string port, string detail)
     {

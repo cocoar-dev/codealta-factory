@@ -228,8 +228,66 @@ internal static class Tests
         }
     }
 
+    private static async Task ModelProfileRuns()
+    {
+        string userDirectory = Path.Combine(Path.GetTempPath(),"factory-models-"+Guid.NewGuid());
+        try
+        {
+            var first = new ModelPresetStore(userDirectory);
+            var second = new ModelPresetStore(userDirectory);
+            first.Save(new(null,0,"Planung","p:plan",null,"high"));
+            var planning = second.List().Single();
+            second.Save(new(null,0,"Umsetzung",null,"quick","low"));
+            var implementing = first.List().Single(p => p.Name=="Umsetzung");
+            Reject(()=>second.Save(new(null,0,"planung","p:other",null,null)));
+            Reject(()=>second.Save(new(null,0,"ungültig","p:x","standard",null)));
+            Reject(()=>second.Save(new(null,0,"ungültig",null,"adaptive",null)));
+
+            var graph = Graph with { DefaultModelProfileId = planning.Id, Nodes = Graph.Nodes.Select(n => n.Kind switch
+            {
+                "implement" => n with {ModelProfileId=implementing.Id},
+                "review" => n with {Model="p:legacy@medium"},
+                _ => n
+            }).ToArray() };
+            using var f = new Fixture();
+            f.Id = f.Engine.Start("A",graph,"Profilbindung",Profiles,modelProfiles:first.List()).Id;
+            second.Save(planning with {Name="Analyse",Model="p:replacement",Reasoning="max"});
+            Reject(()=>first.Save(planning with {Name="Veraltete Bearbeitung"}));
+            Reject(()=>first.Delete(planning.Id!,planning.Revision));
+            var changed = first.List().Single(p => p.Id==planning.Id);
+            Check(changed.Name=="Analyse" && changed.Revision==2,"Globale Umbenennung mit stabiler ID");
+            using var g = new Fixture();
+            g.Id = g.Engine.Start("B",graph,"Neuer Lauf",Profiles,modelProfiles:second.List()).Id;
+            Check(f.Run.Cast.Model=="p:plan@high" && g.Run.Cast.Model=="p:replacement@max","Start-Snapshot über Projekte");
+            await f.Until("approval"); f.Approve(); await f.Until("done");
+            var actors = f.Host.Actors;
+            Check(actors[0].Node.Model=="p:plan@high" && actors[1].Node.Tier=="quick" && actors[1].Node.TierReasoning=="low" &&
+                actors[2].Node.Model=="p:legacy@medium","Standard, Schrittprofil und ältere Direktwahl");
+            second.Delete(changed.Id!,changed.Revision);
+            Reject(()=>g.Engine.Start("B",graph,"Fehlendes Standardprofil",Profiles,modelProfiles:first.List()));
+            var missingOverride = graph with {DefaultModelProfileId=null};
+            first.Delete(implementing.Id!,implementing.Revision);
+            Reject(()=>g.Engine.Start("B",missingOverride,"Fehlendes Schrittprofil",Profiles,modelProfiles:second.List()));
+            Check(g.Run.Cast.Model=="p:replacement@max","Lauf bleibt nach Löschung wiederaufnehmbar");
+            Check(graph.Nodes.All(n=>n.Model!="p:plan@high") && first.List().Length==0,"Entwurf hält nur Referenz");
+
+            var nextImpl=Graph.Nodes.Single(n=>n.Kind=="implement") with {Id="fix",Model="p:repair"};
+            var reworkGraph=Graph with {Nodes=[..Graph.Nodes,nextImpl],Edges=[
+                ..Graph.Edges.Select(e=>e.Port=="rework"?e with {To="fix"}:e),new("fix","next","review")]};
+            using var repair=new Fixture();
+            repair.Start(reworkGraph); await repair.Until("approval"); repair.Approve(); repair.Host.Response="reject";
+            while(repair.Run.Round==0 && repair.Run.Status=="active") await repair.Engine.Tick(repair.Id);
+            repair.Host.Response="normal"; await repair.Until("done");
+            var writers=repair.Host.Actors.Where(a=>a.Node.Kind=="implement").ToArray();
+            Check(writers.Length==2 && writers[1].Node.Model=="p:repair" && writers[0].Actor.Session!=writers[1].Actor.Session &&
+                writers[0].Actor.Worktree==writers[1].Actor.Worktree,"Unterschiedliche Implementierungsschritte im gleichen Worktree");
+        }
+        finally { Directory.Delete(userDirectory,true); }
+    }
+
     public static async Task Main()
     {
+        await ModelProfileRuns(); Console.WriteLine("PASS globale Modellprofile, Umbenennen, Snapshot, Konflikte, Schrittmodell und Altbestände");
         await HostTests.Run(); Console.WriteLine("PASS 4.5.3-JSONL, Projektbindung, Modell, Tier, Worktree- und Turnbelege");
         await GatewayInputTests.Run();
         await Gateways(); Console.WriteLine("PASS Gateway-Regel, striktes Boolean, Turnbindung, Fehlerfälle und Prüfauftrag");
