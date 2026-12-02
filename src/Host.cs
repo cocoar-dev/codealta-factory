@@ -37,7 +37,7 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
         if (Field(row,"projectId") != project) throw new InvalidDataException("Projekt-ID stimmt nicht überein.");
         return directory = Path.GetFullPath(row.GetProperty("projectPath").GetString()!);
     }
-    public sealed record CatalogModel(string Model,string[] Efforts);
+    public sealed record CatalogModel(string Model,string[] Efforts,string? Name);
 
     public async Task<CatalogModel[]> ModelCatalog()
     {
@@ -45,7 +45,8 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
         return rows.Select(row => new CatalogModel(
             row.GetProperty("providerKey").GetString() + ":" + row.GetProperty("modelId").GetString(),
             row.TryGetProperty("supportedReasoningEfforts",out var efforts) && efforts.ValueKind == JsonValueKind.Array
-                ? efforts.EnumerateArray().Select(e => e.GetString()!).ToArray() : []
+                ? efforts.EnumerateArray().Select(e => e.GetString()!).ToArray() : [],
+            Field(row,"displayName")
         )).DistinctBy(entry => entry.Model).OrderBy(entry => entry.Model,StringComparer.OrdinalIgnoreCase).ToArray();
     }
 

@@ -1,4 +1,4 @@
-import {useEffect, useId, useRef, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import {html, useAlta} from "codealta";
 
 const tiers = ["quick","standard","complex"];
@@ -49,7 +49,7 @@ function ProfileSelect({store,id,label,emptyLabel,explicit,change,disabled}) {
         onKeyDown=${e=>{if([" ","Enter","ArrowDown","ArrowUp","F4"].includes(e.key)) void store.reload();}}
         onChange=${e=>change(e.target.value)}>
         <option value="">${emptyLabel}</option>
-        ${explicit!==undefined && html`<option value="explicit">Modell oder Tier direkt angeben</option>`}
+        ${explicit!==undefined && html`<option value="explicit">Modell oder Tier direkt wählen</option>`}
         ${missing && html`<option value=${"id:"+id} disabled>Fehlendes Modellprofil · ${id}</option>`}
         ${store.items.map(p=>html`<option key=${p.id} value=${"id:"+p.id}>${p.name}</option>`)}
         </select></label>
@@ -57,28 +57,61 @@ function ProfileSelect({store,id,label,emptyLabel,explicit,change,disabled}) {
 }
 
 function ModelFields({value,change,withReasoning=false}) {
-    const alta=useAlta(), listId=useId();
-    const [catalog,setCatalog]=useState([]), [catalogFailed,setCatalogFailed]=useState(false);
+    const alta=useAlta();
+    const [catalog,setCatalog]=useState(null), [error,setError]=useState(""), [refresh,setRefresh]=useState(0);
     useEffect(()=>{
         let open=true;
+        setError("");
+        setCatalog(null);
         alta.rpc.invoke("factory.model-catalog",{},{signal:alta.closed}).then(rows=>{
             if(open) setCatalog(rows);
-        }).catch(()=>{if(open && !alta.closed.aborted) setCatalogFailed(true);});
+        }).catch(e=>{if(open && !alta.closed.aborted) setError(e.message || "Modellkatalog nicht verfügbar.");});
         return ()=>{open=false;};
-    },[]);
-    const knownEfforts=catalog.find(row=>row.model===value.model)?.efforts || [];
-    return html`<label>Modell<input list=${listId} placeholder="provider:model" value=${value.model||""}
-        onChange=${e=>change({model:e.target.value||null,...(e.target.value?{tier:null}:{})})}/></label>
-        <datalist id=${listId}>${catalog.map(row=>html`<option key=${row.model} value=${row.model}/>`)}</datalist>
-        ${catalogFailed && html`<p className="fx-hint">Modellkatalog nicht verfügbar. Gib das Modell als provider:model ein.</p>`}
+    },[refresh]);
+
+    // Old direct selections use the host's provider:model@effort wire format.
+    const ref=value.model || "";
+    const at=withReasoning ? -1 : ref.lastIndexOf("@");
+    const model=at<0 ? ref : ref.slice(0,at);
+    const reasoning=withReasoning ? value.reasoning || "" : at<0 ? "" : ref.slice(at+1);
+    const byProvider=new Map();
+    for(const entry of catalog || []) {
+        const provider=entry.model.split(":",1)[0];
+        if(!byProvider.has(provider)) byProvider.set(provider,[]);
+        byProvider.get(provider).push(entry);
+    }
+    const selected=catalog?.find(row=>row.model===model);
+    const available=value.tier ? efforts : selected?.efforts || [];
+    function chooseModel(next) {
+        const supported=catalog?.find(row=>row.model===next)?.efforts || [];
+        const keep=supported.includes(reasoning) ? reasoning : "";
+        change(withReasoning ? {model:next||null,tier:null,reasoning:keep||null}
+            : {model:next ? next+(keep?"@"+keep:"") : null,tier:null});
+    }
+    function chooseEffort(next) {
+        change(withReasoning ? {reasoning:next||null} : {model:model+(next?"@"+next:"")});
+    }
+    return html`<label>Modell<select value=${model} disabled=${!catalog?.length}
+            onChange=${e=>chooseModel(e.target.value)}>
+            <option value="">${error?"Modellkatalog nicht verfügbar":catalog===null?"Modelle werden geladen …":catalog.length?"Modell auswählen":"Keine Modelle verfügbar"}</option>
+            ${model && !selected && html`<option value=${model} disabled>${model}${catalog?" · nicht im Katalog":""}</option>`}
+            ${[...byProvider].map(([provider,rows])=>html`<optgroup key=${provider} label=${provider}>
+                ${rows.map(row=>html`<option key=${row.model} value=${row.model}>${row.name || row.model.slice(provider.length+1)}</option>`)}
+            </optgroup>`)}
+        </select></label>
+        ${(error || catalog?.length===0 || catalog && model && !selected) && html`
+            <p className="fx-hint">${error || (model?"Das gespeicherte Modell fehlt im aktuellen Hostkatalog.":"Der Host meldet keine Modelle.")}</p>
+            <button type="button" onClick=${()=>setRefresh(v=>v+1)}>Modellkatalog neu laden</button>`}
         <label>Modell-Tier<select value=${value.tier||""}
             onChange=${e=>change({tier:e.target.value||null,...(e.target.value?{model:null}:{})})}>
             <option value="">Kein Tier</option>
             ${tiers.map(t=>html`<option key=${t} value=${t}>${t}</option>`)}</select></label>
-        ${withReasoning && html`<label>Reasoning<select value=${value.reasoning||""} onChange=${e=>change({reasoning:e.target.value||null})}>
+        ${(withReasoning || model) && html`<label>Reasoning<select value=${reasoning} disabled=${!available.length && !reasoning}
+            onChange=${e=>chooseEffort(e.target.value)}>
             <option value="">Host-Standard</option>
-            ${efforts.map(e=>html`<option key=${e} value=${e}>${e}</option>`)}</select></label>`}
-        ${withReasoning && knownEfforts.some(e=>efforts.includes(e)) && html`<p className="fx-hint">Vom Modell gemeldet · ${knownEfforts.filter(e=>efforts.includes(e)).join(", ")}</p>`}`;
+            ${reasoning && !available.includes(reasoning) && html`<option value=${reasoning} disabled>${reasoning} · gespeichert</option>`}
+            ${available.map(e=>html`<option key=${e} value=${e}>${e}</option>`)}</select></label>`}`;
+
 }
 
 export function ModelSelection({store,node,defaultId,change,manage}) {
