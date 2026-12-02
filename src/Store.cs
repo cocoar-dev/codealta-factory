@@ -54,6 +54,10 @@ public sealed class Store
             SELECT snapshot FROM runs WHERE id IN
                 (SELECT run FROM transitions WHERE attempt=$attempt AND session=$session)
                 OR json_extract(snapshot,'$.attempt')=$attempt
+                OR EXISTS (SELECT 1 FROM json_each(snapshot,'$.pool.items') item, json_each(item.value,'$.attempts') a
+                           WHERE json_extract(a.value,'$.id')=$attempt AND json_extract(a.value,'$.session')=$session)
+                OR EXISTS (SELECT 1 FROM json_each(snapshot,'$.poolResults') item, json_each(item.value,'$.attempts') a
+                           WHERE json_extract(a.value,'$.id')=$attempt AND json_extract(a.value,'$.session')=$session)
             """;
         cmd.Parameters.AddWithValue("$attempt",attempt);
         cmd.Parameters.AddWithValue("$session",session);

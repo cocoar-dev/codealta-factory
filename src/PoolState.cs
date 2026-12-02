@@ -1,0 +1,37 @@
+using System.Text.Json.Serialization;
+
+public sealed record PoolMember(string Profile, string? Briefing = null);
+public sealed record WorkPackage([property: JsonRequired] string Id, [property: JsonRequired] string Task,
+    [property: JsonRequired] string Expected, string? Profile, [property: JsonRequired] string[] DependsOn,
+    [property: JsonRequired] bool Writes = false, string? Specialty = null, bool NeedsReview = false);
+
+public sealed record PoolState(List<PoolResult> Items)
+{
+    public HashSet<string> FinishingSessions { get; init; } = [];
+}
+public sealed class PoolResult
+{
+    public required string Node { get; init; }
+    public required WorkPackage Package { get; init; }
+    public string Status { get; set; } = "queued";
+    public int Retries { get; set; }
+    public int Rework { get; set; }
+    public int AllowedExtra { get; set; }
+    public string? Summary { get; set; }
+    public string? Reason { get; set; }
+    public Created? Worker { get; set; }
+    public Created? Reviewer { get; set; }
+    public List<PoolAttempt> Attempts { get; set; } = [];
+}
+
+public sealed class PoolAttempt
+{
+    public string Id { get; init; } = Guid.NewGuid().ToString("N");
+    public required string Role { get; init; }
+    public string Phase { get; set; } = "ready";
+    public string? Session { get; set; }
+    public string? Turn { get; set; }
+    public bool DispatchStarted { get; set; }
+    public string? Summary { get; set; }
+    public string? Verdict { get; set; }
+}

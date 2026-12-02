@@ -120,6 +120,9 @@ public static class SessionStep
         {
             if (run.Attempt==attempt && run.Actor?.Session==session && run.Block.UsesAgent)
                 return (run,run.Node);
+            var package=(run.Pool?.Items ?? []).Concat(run.PoolResults)
+                .FirstOrDefault(i=>i.Attempts.Any(a=>a.Id==attempt && a.Session==session));
+            if (package!=null) return (run,package.Node);
             var prior=run.History.FirstOrDefault(e=>e.Attempt==attempt && e.Session==session);
             if (prior!=null && run.Graph.Nodes.Any(n=>n.Id==prior.Node && n.UsesAgent)) return (run,prior.Node);
         }
@@ -149,6 +152,7 @@ public static class SessionStep
     {
         if (string.IsNullOrWhiteSpace(reason)) throw new InvalidDataException("Hindernis angeben.");
         return Change(store,project,space,session,attempt,(run,_)=>{
+            if (run.Block.Kind=="pool") return PoolRuntime.FromSession(run,session,attempt,reason,null);
             RequireCurrent(run,session,attempt);
             if (run.Status=="blocked" && run.Reason==reason) return true;
             run.Status="blocked";
@@ -167,6 +171,12 @@ public static class SessionStep
         string answer=body.ToJsonString(Run.Json);
         return Change(store,project,space,session,attempt,(run,_)=>{
             if (run.SubmittedResults.TryGetValue(attempt,out var prior) && JsonNode.DeepEquals(body,JsonNode.Parse(prior))) return true;
+            if (run.Block.Kind=="pool")
+            {
+                bool replayed=PoolRuntime.FromSession(run,session,attempt,null,answer);
+                run.SubmittedResults[attempt]=answer;
+                return replayed;
+            }
             RequireCurrent(run,session,attempt);
             if (run.Block.Kind=="decision") throw new InvalidOperationException("Für ein Gateway factory decide verwenden.");
             run.Reason=null;

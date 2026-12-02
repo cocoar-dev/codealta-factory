@@ -4,17 +4,18 @@ import {Icon, html, useAlta, useTheme} from "codealta";
 
 import {ModelProfileManager, ModelSelection, useModelProfiles} from "./modelProfiles.js";
 import {receiveDraft, resolveDraft} from "./draft.js";
+import {PoolEditor,PoolProgress,checkBeforePool} from "./pool.js";
 import {ProposalList} from "./learning.js";
 import {styles} from "./styles.js";
 
-const ports = {start:["next"],plan:["next"],gate:["approve","revise"],implement:["next"],review:["pass","rework"],decision:["true","false"],check:["next"],end:[]};
-const names = {start:"Start",plan:"Plan-Agent",gate:"Planfreigabe",implement:"Implementierung",review:"Review-Agent",decision:"Ja/Nein-Gateway",check:"Prüfauftrag",end:"Fertig"};
+const ports = {start:["next"],analysis:["next"],pool:["next"],plan:["next"],gate:["approve","revise"],implement:["next"],review:["pass","rework"],decision:["true","false"],check:["next"],end:[]};
+const names = {start:"Start",analysis:"Analyse",pool:"Agentenpool",plan:"Plan-Agent",gate:"Planfreigabe",implement:"Implementierung",review:"Review-Agent",decision:"Ja/Nein-Gateway",check:"Prüfauftrag",end:"Fertig"};
 const labels = {true:"Ja",false:"Nein",next:"weiter",approve:"freigeben",revise:"ändern",pass:"bestanden",rework:"Nacharbeit"};
 const states = {active:"In Arbeit",blocked:"Blockiert",approval:"Plan zur Freigabe",limit:"Rundenlimit erreicht",done:"Abgeschlossen",failed:"Turn fehlgeschlagen",uncertain:"Zuordnung prüfen",invalid:"Ergebnis prüfen"};
-const agent = k => ["plan","implement","review","check"].includes(k);
-const symbols = {start:"play",plan:"list-tree",gate:"user-round-check",implement:"code-xml",review:"scan-eye",decision:"git-fork",check:"list-checks",end:"flag"};
-const tones = {start:"mint",plan:"violet",gate:"amber",implement:"blue",review:"rose",decision:"amber",check:"blue",end:"mint"};
-const descriptions = {start:"Einstieg in den Ablauf",plan:"Arbeitspaket entwerfen",gate:"Plan zur Freigabe vorlegen",implement:"Paket im Worktree umsetzen",review:"Änderungen prüfen",decision:"Eine Regel oder ein Agent wählt den Ja- oder Nein-Pfad.",check:"Ein Agent führt den angegebenen Testauftrag aus.",end:"Lauf abschließen"};
+const agent = k => ["plan","implement","review","check","analysis"].includes(k);
+const symbols = {start:"play",analysis:"search",pool:"users-round",plan:"list-tree",gate:"user-round-check",implement:"code-xml",review:"scan-eye",decision:"git-fork",check:"list-checks",end:"flag"};
+const tones = {start:"mint",analysis:"violet",pool:"blue",plan:"violet",gate:"amber",implement:"blue",review:"rose",decision:"amber",check:"blue",end:"mint"};
+const descriptions = {start:"Einstieg in den Ablauf",analysis:"Ermittelt Arbeitspakete und ihre Abhängigkeiten.",pool:"Verteilt die Pakete und wartet auf ihre Ergebnisse und Reviews.",plan:"Arbeitspaket entwerfen",gate:"Plan zur Freigabe vorlegen",implement:"Paket im Worktree umsetzen",review:"Änderungen prüfen",decision:"Eine Regel oder ein Agent wählt den Ja- oder Nein-Pfad.",check:"Ein Agent führt den angegebenen Testauftrag aus.",end:"Lauf abschließen"};
 const edgeId = e => JSON.stringify([e.from,e.port]);
 const icon = (name,size=16) => html`<${Icon} name=${name} size=${size}/>`;
 
@@ -47,7 +48,7 @@ function Block({id,data,selected}) {
     useEffect(()=>{updateNode(id);},[id,geometry,updateNode]);
     return html`<div className=${"fx-node fx-"+tones[kind]+(selected?" selected":"")+(active?" current":"")}>
         <div className="fx-node-row"><span className="fx-symbol">${icon(symbols[kind],18)}</span><div><strong title=${data.label || names[kind]}>${data.label || names[kind]}</strong>
-        <small>${kind==="decision" && data.mode==="paths"?"Pfadregel":profile || (kind==="gate"?"Manuelle Freigabe":kind==="start"?"Einstieg":"Abschluss")}</small></div></div>
+        <small>${kind==="decision" && data.mode==="paths"?"Pfadregel":kind==="pool"?(data.members?.length||0)+" Spezialisten":profile || (kind==="gate"?"Manuelle Freigabe":kind==="start"?"Einstieg":"Abschluss")}</small></div></div>
         ${Object.keys(outputs).length>1 && html`<div className="fx-ports">${Object.keys(outputs).map(p=>html`<span key=${p}>${icon(p==="revise"||p==="rework"?"corner-up-left":"arrow-right",12)}${labels[p]}</span>`)}</div>`}
         ${inputs.map(side=>html`<${Handle} key=${"in"+side} type="target" id=${"in-"+side} position=${side} style=${pinOffset(side,"in-"+side,inputs,outputs)}/>`)}
         ${Object.entries(outputs).map(([port,side])=>html`<${Handle} key=${port} id=${port} type="source" position=${side} title=${labels[port]} style=${pinOffset(side,port,inputs,outputs)}/>`)}
@@ -98,6 +99,19 @@ function Diagram({graph,setGraph,run,selected,select,flow}) {
     }
     function drop(e) {
         e.preventDefault();
+        if (run) return;
+        const profile=e.dataTransfer.getData("application/x-codealta-profile");
+        if(profile) {
+            const id=e.target.closest?.(".react-flow__node")?.dataset.id;
+            const pool=graph.nodes.find(n=>n.id===id && n.kind==="pool");
+            if(pool) {
+                const members=pool.members || [];
+                if(!members.some(m=>m.profile===profile))
+                    setGraph({...graph,nodes:graph.nodes.map(n=>n.id===id?{...n,members:[...members,{profile,briefing:""}]}:n)});
+                select(id);
+            }
+            return;
+        }
         const kind = e.dataTransfer.getData("text/plain");
         if (run || !Object.hasOwn(ports,kind) || !flow.current) return;
 
@@ -122,11 +136,11 @@ function addBlock(kind,point,graph,setGraph,select) {
     const id=kind+"-"+crypto.randomUUID().slice(0,8);
     while(graph.nodes.some(n=>Math.abs(n.x-point.x)<180 && Math.abs(n.y-point.y)<80))
         point={x:point.x+32,y:point.y+96};
-    setGraph({...graph,nodes:[...graph.nodes,{id,kind,...point,profile:kind==="decision"||agent(kind)?"factory-"+kind:null,...(kind==="decision"?{mode:"agent"}:{})}]});
+    setGraph({...graph,nodes:[...graph.nodes,{id,kind,...point,profile:kind==="analysis"?"default":kind==="decision"||agent(kind)?"factory-"+kind:null,...(kind==="pool"?{members:[],reviewMode:"off"}:{}),...(kind==="decision"?{mode:"agent"}:{})}]});
     select(id);
 }
 function arranged(graph) {
-    const order=["start","plan","gate","implement","decision","check","review","end"];
+    const order=["start","analysis","pool","plan","gate","implement","decision","check","review","end"];
     const sorted=[...graph.nodes].sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind));
     return {...graph,nodes:sorted.map((n,i)=>{
         const row=Math.floor(i/3),col=i%3;
@@ -276,7 +290,7 @@ export default function Factory() {
     function startRun() {
         return invoke("start",{graph:draft,task,baseRef,headRef,issueNumber,targetBranch:targetBranch.trim()||null});
     }
-    const needsComparison=needsChanges && (draft.nodes.some(n=>n.kind==="decision") || !(validIssue || targetBranch.trim()) || baseRef.trim());
+    const needsComparison=needsChanges && (draft.nodes.some(n=>n.kind==="decision") || !(validIssue || targetBranch.trim()) && checkBeforePool(draft) || baseRef.trim());
     const canStart=(issue ? validIssue : task.trim()) && (!needsComparison || baseRef.trim() && headRef.trim()) &&
         validation?.length===0 && !editor?.conflicts && !busy;
     const n = draft?.nodes.find(n=>n.id===selected);
@@ -300,10 +314,15 @@ export default function Factory() {
                 onChange=${e=>invoke("state",{workflow:e.target.value})}>
                 ${[...workflowOptions].map(id=>html`<option value=${id} key=${id}>${id}</option>`)}</select></label>
             <h2>Bausteine</h2><p className="fx-hint">Auf die Fläche ziehen oder anklicken.</p>
-            ${[["Ablauf",["start","gate","decision","end"]],["Agenten",["plan","implement","review","check"]]].map(([group,kinds])=>html`<section key=${group}><h3>${group}</h3>
+            ${[["Ablauf",["start","gate","decision","end"]],["Agenten",["analysis","pool","plan","implement","review","check"]]].map(([group,kinds])=>html`<section key=${group}><h3>${group}</h3>
             ${kinds.map(k=>html`<button key=${k} className=${"fx-palette fx-"+tones[k]} draggable disabled=${!draft} onDragStart=${e=>{e.dataTransfer.setData("text/plain",k);e.dataTransfer.effectAllowed="copy";}}
                 onClick=${()=>{const rect=surface.current.getBoundingClientRect();const point=flow.current?.screenToFlowPosition({x:rect.left+rect.width*.38,y:rect.top+rect.height*.42}) || {x:0,y:0};
                 addBlock(k,point,draft,setDraft,inspect);setPalette(false);}}><span className="fx-symbol">${icon(symbols[k])}</span><span>${names[k]}</span>${icon("grip-vertical",13)}</button>`)}</section>`)}
+            ${draft?.nodes.some(n=>n.kind==="pool") && html`<details className="fx-profiles"><summary>Profile für den Pool</summary>
+                <p className="fx-hint">Profil auf einen Agentenpool ziehen.</p>
+                ${profiles.map(p=>html`<div key=${p} className="fx-profile-chip" draggable onDragStart=${e=>{
+                    e.dataTransfer.setData("application/x-codealta-profile",p);e.dataTransfer.effectAllowed="copy";
+                }}>${icon("user-round",13)}${p}</div>`)}</details>`}
             <div className="fx-bottom">${actions("Einstellungen","settings-2",()=>{setDrawer("settings");setPalette(false);})}</div>`
             : html`<h2>Projektläufe</h2>${runs.length===0 && html`<p className="fx-hint">Hier erscheinen gestartete Läufe.</p>`}
                 ${runs.map(r=>html`<button className="fx-run-item" aria-pressed=${current===r.id} key=${r.id} onClick=${()=>pickRun(r.id)}><b>${r.task}</b><small>${r.workflow || "import"}${r.issue && " · #"+r.issue.number}</small>
@@ -329,16 +348,20 @@ export default function Factory() {
             ${error && html`<p role="alert" style=${{whiteSpace:"pre-wrap"}}>${error}</p>`}
             ${!draft && html`<button onClick=${()=>invoke("state")}>Erneut laden</button>`}
             ${draft && mode==="edit" && drawer==="node" && n && html`<p className="fx-hint">${descriptions[n.kind]}</p>
-                ${(n.kind==="decision" || n.kind==="check") && html`<label>Bezeichnung<input placeholder=${n.kind==="decision"?"Playwright nötig?":"Playwright ausführen"} value=${n.label||""} onChange=${e=>changeNode("label",e.target.value)}/></label>`}
+                ${["decision","check","analysis","pool"].includes(n.kind) && html`<label>Bezeichnung<input placeholder=${names[n.kind]} value=${n.label||""} onChange=${e=>changeNode("label",e.target.value)}/></label>`}
                 ${n.kind==="decision" && html`<label>Entscheidungsart<select value=${n.mode} onChange=${e=>changeNode("mode",e.target.value)}>
                     <option value="agent">Agent mit Prompt</option><option value="paths">Dateipfadregel</option></select></label>`}
                 ${n.kind==="decision" && n.mode==="paths" && html`<label>Pfadmuster · eines pro Zeile<textarea rows="3" placeholder=${"frontend/**\n**/*.css"} value=${n.patterns||""} onChange=${e=>changeNode("patterns",e.target.value)}/></label>`}
-                ${(n.kind==="check" || n.kind==="decision" && n.mode==="agent") && html`<label>${n.kind==="check"?"Prüfauftrag":"Entscheidungsfrage"}<textarea rows="4" placeholder=${n.kind==="check"?"Führe die Playwright-Suite aus.":"Beeinflusst der PR einen im Browser sichtbaren Ablauf?"} value=${n.prompt||""} onChange=${e=>changeNode("prompt",e.target.value)}/></label>`}
+                ${(n.kind==="analysis" || n.kind==="check" || n.kind==="decision" && n.mode==="agent") && html`<label>${n.kind==="analysis"?"Analyseauftrag":n.kind==="check"?"Prüfauftrag":"Entscheidungsfrage"}<textarea rows="4" placeholder=${n.kind==="analysis"?"Welche Arbeitspakete sind nötig und was hängt wovon ab?":n.kind==="check"?"Führe die Playwright-Suite aus.":"Beeinflusst der PR einen im Browser sichtbaren Ablauf?"} value=${n.prompt||""} onChange=${e=>changeNode("prompt",e.target.value)}/></label>`}
                 ${n.kind==="decision" && n.mode==="agent" && html`<label>Bei unklarer Antwort<select value=${n.fallbackDecision==null?"stop":String(n.fallbackDecision)}
                     onChange=${e=>patchNode({fallbackDecision:e.target.value==="stop"?null:e.target.value==="true"})}>
                     <option value="stop">Lauf anhalten</option><option value="true">Ja-Pfad nehmen</option><option value="false">Nein-Pfad nehmen</option></select></label>`}
                 ${(agent(n.kind) || n.kind==="decision" && n.mode==="agent") && html`<label>Schrittanweisungen<textarea rows="4" value=${n.instructions||""} onChange=${e=>changeNode("instructions",e.target.value)}/></label>
                     <${CastSelect} label="Agentenprofil (Prompt)" options=${profiles} value=${n.profile} change=${v=>changeNode("profile",v)}/>
+                    <${ModelSelection} key=${n.id} store=${modelProfiles} node=${n} defaultId=${draft.defaultModelProfileId}
+                        change=${patchNode} manage=${manageModels}/>`}
+                ${n.kind==="pool" && html`<${PoolEditor} key=${n.id} node=${n} profiles=${profiles} change=${patchNode}/>
+                    <label>Gemeinsame Pool-Anweisungen<textarea rows="3" value=${n.instructions||""} onChange=${e=>changeNode("instructions",e.target.value)}/></label>
                     <${ModelSelection} key=${n.id} store=${modelProfiles} node=${n} defaultId=${draft.defaultModelProfileId}
                         change=${patchNode} manage=${manageModels}/>`}
                 ${actions("Baustein entfernen","trash-2",()=>{setDraft({...draft,nodes:draft.nodes.filter(v=>v.id!==n.id),edges:draft.edges.filter(e=>e.from!==n.id&&e.to!==n.id)});inspect(null);})}`}
@@ -375,6 +398,7 @@ export default function Factory() {
                     ${run.status==="limit"?"Weitere Nacharbeit freigeben":"Neuen Versuch starten"}</button>`}
                 ${run.status==="uncertain" && html`<button disabled=${busy} onClick=${()=>invoke("tick",{id:current})}>Belege erneut abgleichen</button>
                     ${run.candidates.map(c=>html`<button key=${c.session} disabled=${busy} onClick=${()=>invoke("bind",{id:current,revision:run.revision,session:c.session})}>Session ${c.session} zuordnen</button>`)}`}
+                <${PoolProgress} run=${run} selected=${selected} openSession=${id=>alta.host.openSession(id)}/>
                 <${History} run=${run} selected=${selected} openSession=${id=>alta.host.openSession(id)}/>`}
         </aside>`}</main></div></section>`;
 }

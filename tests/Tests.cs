@@ -48,6 +48,7 @@ internal static class Tests
             if (Ambiguous) matches.Add(new("ambiguous",tree));
             return Task.FromResult(matches.ToArray());
         }
+        public Task<bool> IsWorking(string session) => Task.FromResult(false);
         public Task CheckActor(Node n, Created a) => Task.CompletedTask;
         public Task<string?> Send(string session,string prompt)
         {
@@ -431,6 +432,7 @@ internal static class Tests
 
     public static async Task Main()
     {
+        AnalysisTests.Run(); await PoolTests.Run(); Console.WriteLine("PASS Analyse, Poolauswahl, Paketabhängigkeiten und Reviews");
         await IssueStarts(); Console.WriteLine("PASS parallele Issue-Starts, Wiederzustellung, Ziel-SHA und Projektscope");
         LearningTests.Run(); Console.WriteLine("PASS Lernvorschläge, Freigabe und Entwurfskonflikte");
         await BlockedAgentSteps(); Console.WriteLine("PASS Blockieren und Fortsetzen für Planung, Implementierung, Prüfung und Review");

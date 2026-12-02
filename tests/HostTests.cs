@@ -45,6 +45,13 @@ internal static class HostTests
         var actor=await host.Create(node,"Factory test",null);
         api.Add(["session","create","--project","project-1","--prompt-id","expert","--title","pinned","--space","space-1","--worktree","--base","abc123","--tier","standard"],["created"]);
         await host.Create(node,"pinned",null,"abc123");
+        foreach(var kind in new[]{"pool-worker","pool-reviewer","analysis"})
+        {
+            api.Add(["session","create","--project","project-1","--prompt-id","expert","--title",kind,"--space","space-1","--worktree-path","/wt","--no-sub-sessions","--tier","standard"],["created"]);
+            await host.Create(node with {Kind=kind},kind,"/wt");
+        }
+        api.Add(["session","status","s-1"],["busyStatus"]);
+        if(!await host.IsWorking("s-1")) throw new Exception("Ein Pool muss auf aktive Turns warten");
         var fixedModel=new ModelPreset("fixed",1,"Prüfen","p:m",null,"high").Apply(node);
         api.Add(["session","create","--project","project-1","--prompt-id","expert","--title","fixed","--space","space-1","--worktree","--model-ref","p:m@high"],["createdHigh"]);
         await host.Create(fixedModel,"fixed",null);

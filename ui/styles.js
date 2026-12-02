@@ -82,6 +82,16 @@ export const styles = `
 .fx-event .fx-dot {background:var(--tone);height:6px;width:6px}
 .fx-event>div {white-space:pre-line;font-size:12px;color:var(--sub);padding:4px 0}
 .fx-inspector .fx-event button {font-size:11px;padding:3px 6px;min-height:24px;margin:6px 0}
+.fx-profiles summary {cursor:pointer;font-weight:600;padding:7px 4px}
+.fx-profiles .fx-hint {margin-bottom:6px}
+.fx-profile-chip {cursor:grab;display:flex;align-items:center;gap:6px;padding:5px 6px;overflow-wrap:anywhere;border-radius:5px}
+.fx-profile-chip:hover {background:var(--soft)}
+.fx-pool-edit {display:grid;gap:12px}
+.fx-member {border:1px solid var(--line);border-radius:8px;padding:7px;display:grid;gap:4px}
+.fx-member-head {display:flex;align-items:center;justify-content:space-between}
+.fx-member-head button {max-width:85%;overflow-wrap:anywhere}
+.fx-inspector .fx-inline-check {display:flex;align-items:center;gap:8px}
+.fx-inline-check input[type=checkbox] {width:auto;min-width:16px}
 @container (max-width:760px){.fx-header{gap:10px;padding:9px}.fx-sidebar{width:158px;padding-inline:8px}.fx-header nav button{padding:5px 7px}}
 @container (max-width:620px){.fx-sidebar{display:none}.show-palette .fx-sidebar{display:flex;position:absolute;inset:49px auto 10px 10px;width:180px;border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow)}.fx-mobiletools{display:flex}.fx-header{flex-wrap:wrap}.fx-actions{gap:4px}.fx-header nav button svg{display:none}.fx-button{padding:6px 8px}.fx-brand{font-size:15px}.fx-header nav{margin-left:auto}}
 `;

@@ -91,3 +91,11 @@ Der automatisierte Adaptertest deckt Bestätigungen mit und ohne Turn-ID ab. Der
 Am 2. Dezember 2026 startete eine Projekt-Session in einem separaten Testklon zweimal den benannten Workflow `bugfix` für Playground-Issue #1. Die beiden Belege enthielten dieselbe Lauf-ID und nacheinander `reused: false` und `reused: true`. Der Aufruf aus dem Factory-Editor mit demselben Issue öffnete anschließend denselben Lauf. Die Datenbank enthielt genau einen Lauf mit einer Planungssession am Freigabepunkt. Die Rückgabe des Startbefehls öffnete diese Laufansicht auch direkt per Canvas-Input. Auf GitHub wurden keine Tickets, Labels oder Kommentare geändert.
 
 Als Basis stand im Plan der Zielcommit `b65d632` von `origin/main`, obwohl der Checkout auf dem separaten Branch `acceptance-other-branch` bei `f64db45` stand. Automatisierte Tests prüfen zusätzlich das Holen der Basis bei abweichendem HEAD und lokalen Änderungen, die explizite SHA im Worktree-Aufruf sowie acht gleichzeitige Starts, eindeutige Registrierung und Wiederzustellung nach Abschluss.
+
+## Analyse und Agentenpool mit Factory 0.8.0
+
+Am 2. Dezember 2026 lief im isolierten Desktop-Testprojekt ein manuell gestarteter Graph aus Analyse, Agentenpool und anschließendem Quality Gate. Der Inspektor nahm ein weiteres Projektprofil per Drag-and-drop auf und entfernte es wieder. Die Analyse erzeugte drei Pakete. UI und Daten lasen unabhängig voneinander zwei Dateien. Ihre Turns überschnitten sich um rund drei Sekunden. Das zusätzliche eingeplante Profil für Architektur wurde für diesen Auftrag nicht verwendet.
+
+Nach beiden Leseergebnissen erzeugte ein temporärer Spezialist im gemeinsamen Worktree die Datei `joined.txt` mit `ImportDialog:42`. Die adaptive Poolregel verlangte für dieses Schreibpaket ein Review. Die getrennte Reviewer-Session bestätigte den Inhalt. Erst nach Ende ihres Turns startete das Quality Gate. Es führte `python3 verify.py` erfolgreich aus und der Lauf erreichte den Endblock. Die temporäre Rolle erzeugte keine Projektprofildatei.
+
+Die automatisierten Tests decken unter anderem leere Paketlisten, verbotene Profile, Zyklen, parallele Lesepakete, exklusives Schreiben, Abhängigkeiten, Review/Nacharbeit samt Rundenlimit, die Wiederaufnahme nach verlorenen Hostbelegen und das Warten auf das Ende eines Turns nach dessen expliziter Ergebnismeldung ab.

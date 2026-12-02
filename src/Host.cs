@@ -102,8 +102,9 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
             Field(choice,"modelRef")?.EndsWith("@"+n.TierReasoning,StringComparison.Ordinal) != true) return false;
         if (Field(row,"tier") is string tier && !string.IsNullOrEmpty(n.Tier) && tier != n.Tier) return false;
         var path = Field(row,"worktreeDirectory");
-        return n.Kind switch { "implement" => !string.IsNullOrEmpty(path) && path != directory && (worktree == null || path == worktree),
-            "review" => worktree != null && path == worktree,
+        return n.Kind switch { "pool-worker" or "implement" => !string.IsNullOrEmpty(path) && path != directory && (worktree == null || path == worktree),
+            "analysis" => worktree == null || path == worktree,
+            "pool-reviewer" or "review" => worktree != null && path == worktree,
             "check" => path != null && (worktree == null || path == worktree), _ => true };
     }
     public async Task<GatewayInput> ReadChanges(string baseRef,string headRef,bool includePatch) =>
@@ -113,21 +114,18 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
     {
         var args = new List<string> { "session","create","--project",project,"--prompt-id",n.Profile!,"--title",title };
         if (space != null) args.AddRange(["--space",space]);
-        if (n.Kind == "implement")
-        {
-            if (worktree == null)
-            {
-                args.Add("--worktree");
-                if (baseCommit != null) args.AddRange(["--base",baseCommit]);
-            }
-            else args.AddRange(["--worktree-path",worktree]);
-        }
-        if (n.Kind == "check")
+        if (n.Kind is "implement" or "pool-worker" or "check")
         {
             if (worktree != null) args.AddRange(["--worktree-path",worktree]);
-            else args.AddRange(["--worktree","--base",baseCommit ?? throw new InvalidDataException("PR-Head fehlt.")]);
+            else
+            {
+                args.Add("--worktree");
+                if(baseCommit!=null) args.AddRange(["--base",baseCommit]);
+            }
         }
-        if (n.Kind == "review") args.AddRange(["--worktree-path",worktree!]);
+        if (n.Kind is "review" or "pool-reviewer") args.AddRange(["--worktree-path",worktree!]);
+        if (n.Kind=="analysis" && worktree!=null) args.AddRange(["--worktree-path",worktree]);
+        if (n.Kind is "analysis" or "pool-worker" or "pool-reviewer") args.Add("--no-sub-sessions");
         if (!string.IsNullOrWhiteSpace(n.Model)) args.AddRange(["--model-ref",n.Model]);
         if (!string.IsNullOrWhiteSpace(n.Tier)) args.AddRange(["--tier",n.Tier]);
         if (n.TierReasoning != null) args.AddRange(["--reasoning",n.TierReasoning]);
@@ -168,6 +166,14 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
             Field(row,"worktreeDirectory") != actor.Worktree || row.GetProperty("isRunning").GetBoolean() ||
             row.GetProperty("queuedPromptCount").GetInt32() > 0)
             throw new InvalidDataException("Session belegt oder Projekt, Profil, Modell bzw. Worktree geändert.");
+    }
+    public async Task<bool> IsWorking(string session)
+    {
+        var row=(await Call(["session","status",session],"alta.session.status")).Single();
+        if (Field(row,"sessionId")!=session || Field(row,"projectId")!=project || space!=null && Field(row,"spaceId")!=space)
+            throw new InvalidDataException("Sessionstatus außerhalb des laufenden Pools.");
+        return row.GetProperty("isRunning").GetBoolean() || row.GetProperty("queuedPromptCount").GetInt32()>0 ||
+            row.TryGetProperty("transitionInProgress",out var transition) && transition.ValueKind==JsonValueKind.True;
     }
     public async Task<string?> Send(string session,string prompt)
     {

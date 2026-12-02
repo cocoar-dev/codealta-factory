@@ -2,28 +2,46 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 public record Node(string Id, string Kind, double X, double Y, string? Profile = null, string? Model = null, string? Tier = null,
-    string? Mode = null, string? Prompt = null, string? Patterns = null, string? Label = null, string? ModelProfileId = null, bool? FallbackDecision = null, string? Instructions = null)
+    string? Mode = null, string? Prompt = null, string? Patterns = null, string? Label = null, string? ModelProfileId = null, bool? FallbackDecision = null, string? Instructions = null,
+    PoolMember[]? Members = null, bool AllowTemporary = false, string? ReviewProfile = null, string? ReviewMode = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public string? TierReasoning { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool UsesAgent => Kind is "plan" or "implement" or "review" or "check" || Kind == "decision" && Mode == "agent";
+    public bool UsesAgent => Kind is "plan" or "implement" or "review" or "check" or "analysis" || Kind == "decision" && Mode == "agent";
 }
 public record Edge(string From, string Port, string To);
 public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, string? DefaultModelProfileId = null, string? Context = null)
 {
-    // Legal targets keep human approval and the independent review on every path.
+    // Preserve the plan/approval/implementation contract of the classic workflow.
+    // Analysis/pool pairs can also run as an independent workflow.
     public static readonly Dictionary<string, Dictionary<string,string>> Routes = new()
     {
         ["start"] = new() { ["next"] = "plan" }, ["plan"] = new() { ["next"] = "gate" },
         ["gate"] = new() { ["approve"] = "implement", ["revise"] = "plan" },
         ["implement"] = new() { ["next"] = "review" },
+        ["analysis"] = new() { ["next"] = "" }, ["pool"] = new() { ["next"] = "" },
         ["decision"] = new() { ["true"] = "", ["false"] = "" }, ["check"] = new() { ["next"] = "" },
         ["review"] = new() { ["pass"] = "end", ["rework"] = "implement" }, ["end"] = new()
     };
+    public bool HasCheckBeforePool()
+    {
+        var nodes=Nodes.ToDictionary(n=>n.Id);
+        var exits=Edges.ToLookup(e=>e.From);
+        var seen=new HashSet<string>();
+        var pending=new Stack<Node>(Nodes.Where(n=>n.Kind=="start"));
+        while(pending.TryPop(out var node))
+        {
+            if(!seen.Add(node.Id) || node.Kind=="pool") continue;
+            if(node.Kind=="check") return true;
+            foreach(var edge in exits[node.Id]) pending.Push(nodes[edge.To]);
+        }
+        return false;
+    }
+
     public string? EffectivePresetId(Node node)
     {
-        if (!node.UsesAgent) return null;
+        if (!node.UsesAgent && node.Kind!="pool") return null;
         if (!string.IsNullOrEmpty(node.ModelProfileId)) return node.ModelProfileId;
         return string.IsNullOrWhiteSpace(node.Model) && string.IsNullOrWhiteSpace(node.Tier) ? DefaultModelProfileId : null;
     }
@@ -43,7 +61,7 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
             if (!Routes.TryGetValue(n.Kind, out var ports)) { errors.Add($"Unbekannter Block {n.Id}"); continue; }
             if (n.Kind == "decision" && n.Mode is not ("agent" or "paths"))
                 errors.Add($"{n.Id}: Entscheidungsart fehlt.");
-            if ((n.Kind == "check" || n.Kind == "decision" && n.Mode == "agent") && string.IsNullOrWhiteSpace(n.Prompt))
+            if ((n.Kind is "analysis" or "check" || n.Kind == "decision" && n.Mode == "agent") && string.IsNullOrWhiteSpace(n.Prompt))
                 errors.Add($"{n.Id}: Prompt fehlt.");
             if (n.Kind == "decision" && n.Mode == "paths" && string.IsNullOrWhiteSpace(n.Patterns))
                 errors.Add($"{n.Id}: Mindestens ein Pfadmuster eingeben.");
@@ -51,7 +69,19 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
                 errors.Add($"{n.Id}: Profil '{n.Profile}' fehlt.");
             if (!string.IsNullOrWhiteSpace(n.Model) && !string.IsNullOrWhiteSpace(n.Tier))
                 errors.Add($"{n.Id}: Modell oder Tier wählen.");
-            if (n.UsesAgent && !string.IsNullOrEmpty(n.ModelProfileId))
+            if (n.Kind=="pool")
+            {
+                var members=n.Members ?? [];
+                if (members.Any(m=>m==null || string.IsNullOrWhiteSpace(m.Profile) || !profiles.Contains(m.Profile)) ||
+                    members.DistinctBy(m=>m.Profile).Count()!=members.Length)
+                    errors.Add($"{n.Id}: Vorhandene Spezialisten jeweils einmal auswählen.");
+                if (members.Length==0 && !n.AllowTemporary) errors.Add($"{n.Id}: Spezialisten auswählen oder temporäre Rollen erlauben.");
+                if (n.ReviewMode is not (null or "off" or "all" or "adaptive"))
+                    errors.Add($"{n.Id}: Unbekannte Review-Einstellung.");
+                if ((n.ReviewMode is "all" or "adaptive" || n.ReviewMode==null && n.ReviewProfile!=null) && !profiles.Contains(n.ReviewProfile))
+                    errors.Add($"{n.Id}: Reviewprofil fehlt.");
+            }
+            if ((n.UsesAgent || n.Kind=="pool") && !string.IsNullOrEmpty(n.ModelProfileId))
             {
                 if (!presetIds.Contains(n.ModelProfileId)) errors.Add($"{n.Id}: Das gewählte Modellprofil fehlt.");
                 if (!string.IsNullOrWhiteSpace(n.Model) || !string.IsNullOrWhiteSpace(n.Tier))
@@ -66,6 +96,14 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
             if (source == null || !Routes.TryGetValue(source.Kind, out var ports) || !ports.ContainsKey(edge.Port) ||
                 !Nodes.Any(n => n.Id == edge.To))
                 errors.Add($"Ungültige Kante {edge.From}.{edge.Port} → {edge.To}");
+            else
+            {
+                var target=Nodes.Single(n=>n.Id==edge.To);
+                if (target.Kind=="pool" && source.Kind!="analysis")
+                    errors.Add($"{target.Id}: Der Eingang eines Agentenpools benötigt eine Analyse.");
+                if (source.Kind=="analysis" && target.Kind is not ("pool" or "end"))
+                    errors.Add($"{source.Id}: Analyse mit Agentenpool oder Ende verbinden.");
+            }
         }
         var reachable = Nodes.Where(n => n.Kind == "start").Select(n => n.Id).ToHashSet();
         while (true)
@@ -81,7 +119,7 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
         // arms to check that no path enters implementation without an approved plan.
         var byId = Nodes.ToDictionary(n => n.Id);
         var exits = Edges.ToLookup(e => e.From);
-        foreach (var origin in Nodes.Where(n => n.Kind is not ("decision" or "check")))
+        foreach (var origin in Nodes.Where(n => n.Kind is not ("decision" or "check" or "analysis" or "pool")))
         foreach (var edge in exits[origin.Id])
         {
             string required = Routes[origin.Kind][edge.Port];
@@ -90,7 +128,7 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
             bool ValidTarget(string id, bool conditional)
             {
                 var kind = byId[id].Kind;
-                if (kind is not ("decision" or "check"))
+                if (kind is not ("decision" or "check" or "analysis" or "pool"))
                     return kind == required || conditional && kind == "end";
                 if (visiting.Contains(id)) return false;
                 if (!visited.Add(id)) return true;
@@ -118,6 +156,7 @@ public interface IFactoryHost
     Task<GatewayInput> ReadChanges(string baseRef, string headRef, bool includePatch);
     Task<Created[]> Candidates(Node node, string title, string? worktree);
     Task CheckActor(Node node, Created actor);
+    Task<bool> IsWorking(string session);
     Task<string?> Send(string session, string prompt);
     Task<Observation> Observe(string session,string attempt,string? runId,bool decision = false);
 }
@@ -134,6 +173,10 @@ public class Run
     public required Graph Graph { get; init; }
     public required string Task { get; init; }
     public required Profile[] Profiles { get; init; }
+    public WorkPackage[]? Packages { get; set; }
+    public string? AnalysisSummary { get; set; }
+    public PoolState? Pool { get; set; }
+    public List<PoolResult> PoolResults { get; set; } = [];
     public bool PerStepSessions { get; init; }
     public ModelPreset[] ModelPresets { get; init; } = [];
     public required string Node { get; set; }

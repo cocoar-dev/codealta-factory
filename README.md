@@ -54,6 +54,20 @@ Pro Projekt, Workflow und GitHub-Issue wird ein Lauf registriert. CLI und das Is
 
 Das Ergebnis enthält außerdem `open.args` und `open.stdin` für das CodeAlta-Tool. Damit kann der Agent auf Wunsch direkt die Laufansicht im Projekt öffnen. Dieser Stand startet auf Anforderung. Die Verbindung eines GitHub-Label-Ereignisses mit dem Startbefehl ist ein eigener Integrationsschritt. Starts aus Sessions mit gesperrten Untersessions oder mit Toolfreigaben, die der Factory-Worker nicht übernehmen kann, werden abgewiesen.
 
+## Arbeitspakete mit Spezialisten bearbeiten
+
+Ziehe **Analyse** und **Agentenpool** in den Workflow und verbinde sie. Der Analyseblock hat ein Agentenprofil und einen eigenen Prompt. Im Pool wählst du die verfügbaren Projektprofile aus. Über **Profile für den Pool** kannst du ein Profil auf den Pool ziehen. Im Inspektor eines Poolmitglieds ergänzt du sein Briefing, beispielsweise „Achte bei Importfehlern besonders auf die Tastaturnavigation“. Der gespeicherte Rollenprompt und sein Projekt-Memory gelten weiterhin.
+
+Die Analyse sieht den Graphen und die Besetzung des unmittelbar folgenden Pools. Sie schlägt Pakete mit Aufgabe, erwartetem Ergebnis, Profil, Schreibbedarf und Abhängigkeiten vor. Die Engine prüft die Liste vor dem Start. Sie lehnt unbekannte Profile, fehlende Vorgänger und zyklische Abhängigkeiten ab. Ein eingetragenes Profil ohne zugewiesenes Paket startet keine Session. Mit **Temporäre Spezialisten erlauben** kann die Analyse ein fehlendes Fachgebiet mit einem eigenen Paket beauftragen. Dafür erstellt die Factory eine Lauf-Session mit dem Standardprofil und dem konkreten Auftrag. Sie legt kein zusätzliches Projektprofil an.
+
+Bereite Lesepakete dürfen gleichzeitig laufen. Schreibpakete bearbeiten den gemeinsamen Worktree einzeln, damit ihre Änderungen für die nächsten Pakete und die abschließende Prüfung zusammen vorliegen. Jedes Paket erhält die Ergebnisse seiner Vorgänger. Die Einteilung in Lese- und Schreibarbeit ist Teil des Auftrags; die Session arbeitet mit den normalen Berechtigungen ihres Hosts.
+
+**Paket-Review** kennt drei Einstellungen: **Ohne Review**, **Jedes Paket prüfen** und **Adaptiv nach Paket**. Im adaptiven Modus prüft eine eigene Reviewer-Session jedes Schreibpaket sowie ausdrücklich markierte Lesepakete. Das ist eine Richtlinie dieses Plugins. Sie verwendet das im Pool gewählte Reviewprofil. Bei Nacharbeit bekommt der Spezialist den konkreten Befund. Das Rundenlimit gilt je Paket. Fehler, offene Reviews und blockierte Pakete halten den Pool-Ausgang geschlossen.
+
+Der Pool folgt seiner **weiter**-Kante erst, wenn alle Pakete einschließlich erforderlicher Reviews erledigt sind. Eine leere Paketliste geht sofort weiter. Der nächste Block erhält die Arbeitsergebnisse. Ein Prüfauftrag kann im gemeinsamen Worktree das integrierte Verhalten testen. Eine weitere Analyse kann mit einem anderen Prompt neue Pakete für einen weiteren Pool vorbereiten oder mit einer Ergebniszusammenfassung enden.
+
+Im [Demo-Workflow Teamarbeit](demo/.alta/factory/workflows/teamarbeit.json) folgen auf die erste Analyse ein Pool mit UI- und Datenspezialist sowie eine abschließende Analyse. Das Demo-Setup kopiert den Workflow und die zugehörigen Agentenprofile ins neue Testprojekt.
+
 ## Modellprofile für alle Projekte
 
 Unter **Einstellungen → Modellprofile verwalten** legst du benannte Modellprofile an. Ein Profil enthält entweder ein konkretes Modell aus der nach Provider gruppierten Auswahlliste des Hosts oder einen CodeAlta-Tier **quick**, **standard** oder **complex**. Bei einem festen Modell zeigt das Reasoning-Feld die vom Host dafür gemeldeten Stufen sowie **Host-Standard**. Der Tier greift auf die CodeAlta-Konfiguration für den jeweiligen Space und das Projekt zurück. Beim direkten Start einer Session unterstützt CodeAlta 4.5.3 diese drei Tiers. Die native Adaptive-Auswahl mit ihren Kritikern ist über diesen Startbefehl derzeit nicht verfügbar.
