@@ -196,6 +196,9 @@ internal static class Tests
             Check(valid ? branch?.Port==answer : branch==null && f.Run.Node=="choice","Bool-Vertrag: "+answer);
             Check(f.Host.Actors.Any(a=>a.Node.Kind=="check")==(answer=="true"),"Nur Ja startet Prüfung");
             var prompt=f.Host.Messages[0].Prompt;
+            Check(prompt.EndsWith("true oder false.",StringComparison.Ordinal) &&
+                prompt.LastIndexOf("gesamte Antwort",StringComparison.Ordinal)>prompt.LastIndexOf("+permission changed",StringComparison.Ordinal),
+                "Antwortformat steht nach den PR-Daten");
             Check(f.Host.Reads==2 && prompt.Contains("+permission changed") && prompt.Contains("memory review") && prompt.Contains("Browserablauf betroffen?"),"Diff, Prompt, Memory");
         }
         foreach(var pattern in new[]{"src/**","frontend/**"})
