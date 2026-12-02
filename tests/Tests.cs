@@ -83,7 +83,8 @@ internal static class Tests
     {
         private readonly string root = Path.Combine(Path.GetTempPath(),"factory-test-"+Guid.NewGuid());
         public readonly Fake Host = new();
-        public Engine Engine => new(new Store(root),Host);
+        public Store Store => new(root);
+        public Engine Engine => new(Store,Host);
         public string Id = "";
         public Run Run => new Store(root).Read(Id);
         public void Start(Graph? graph=null) => Id=Engine.Start("project",graph??Graph,"Importpfad",Profiles,baseRef:"main",headRef:"HEAD").Id;
@@ -185,6 +186,34 @@ internal static class Tests
         var decision = new Node("choice","decision",180,0,"factory-review",Mode:"agent",Prompt:"Browserablauf betroffen?");
         Graph Build(Node n) => new(1,1,[new("s","start",0,0),n,new("test","check",420,0,"factory-review",Prompt:"Playwright ausführen"),new("e","end",670,0)],
             [new("s","next","choice"),new("choice","true","test"),new("choice","false","e"),new("test","next","e")]);
+        using (var f=new Fixture())
+        {
+            f.Host.Decision="Bitte den offenen Punkt klären.";
+            f.Start(Build(decision)); await f.Until("invalid");
+            var waiting=f.Run;
+            string attempt=waiting.Attempt, session=waiting.Actor!.Session;
+            Reject(()=>SessionDecision.Submit(f.Store,"project",null,"other",attempt,"true"));
+            Reject(()=>SessionDecision.Submit(f.Store,"another",null,session,attempt,"true"));
+            Reject(()=>SessionDecision.Submit(f.Store,"project","other-space",session,attempt,"true"));
+            Reject(()=>SessionDecision.Submit(f.Store,"project",null,session,attempt,"yes"));
+            Check(f.Run.Revision==waiting.Revision,"Zurückgewiesener Befehl verändert keinen Lauf");
+            var receipts=await Task.WhenAll(Enumerable.Range(0,2).Select(_=>Task.Run(()=>
+                SessionDecision.Submit(f.Store,"project",null,session,attempt,"true"))));
+            Check(receipts.Count(r=>!r.Replayed)==1 && receipts.All(r=>r.Run==waiting.Id && r.Step=="choice"),"Genau eine Sessionentscheidung");
+            await f.Until("done");
+            Check(f.Run.History.Count(e=>e.ViaSessionCommand && e.Port=="true")==1 && f.Host.Actors.Count(a=>a.Node.Kind=="check")==1,"Folgeschritt einmal ausgeführt");
+            Check(SessionDecision.Submit(f.Store,"project",null,session,attempt,"true").Replayed,"Bestätigung nach Wiederöffnung");
+            Reject(()=>SessionDecision.Submit(f.Store,"project",null,session,attempt,"false"));
+        }
+        using (var f=new Fixture())
+        {
+            f.Host.Decision="unklar"; f.Start(Build(decision)); await f.Until("invalid");
+            var old=f.Run; f.Engine.Resume(f.Id,old.Revision); await f.Until("invalid");
+            Reject(()=>SessionDecision.Submit(f.Store,"project",null,old.Actor!.Session,old.Attempt,"false"));
+            var current=f.Run;
+            SessionDecision.Submit(f.Store,"project",null,current.Actor!.Session,current.Attempt,"false");
+            Check(f.Run.Status=="done" && f.Host.Actors.Count==1,"Veralteter Versuch bleibt gesperrt, Nein beendet denselben Lauf");
+        }
         foreach (var answer in new[]{"true","false","True","null","1","\"false\"","false, weil…","""{"decision":true}""","true false",""})
         {
             using var f=new Fixture();

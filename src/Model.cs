@@ -110,7 +110,7 @@ public record Profile(string Id, string Briefing, string Memory);
 public record Created(string Session, string? Worktree);
 public record Plan(string Goal, string[] Criteria, string ImplementProfile, string ReviewProfile);
 public record Finding(string Criterion, string Detail);
-public record Entry(string Node, string? Port, string Attempt, string? Session, string Detail, string? Turn, string? Worktree);
+public record Entry(string Node, string? Port, string Attempt, string? Session, string Detail, string? Turn, string? Worktree, bool ViaSessionCommand = false);
 public record Observation(string Status, string? Answer, string? Error, string? RunId = null);
 public interface IFactoryHost
 {
@@ -173,10 +173,10 @@ public class Run
             return string.IsNullOrEmpty(id) ? node : ModelPresets.Single(p => p.Id == id).Apply(node);
         }
     }
-    public void Log(string detail, string? port = null) => History.Add(new(Node, port, Attempt, Actor?.Session, detail, Turn, Actor?.Worktree));
-    public void Follow(string port, string detail)
+    public void Log(string detail, string? port = null, bool viaSessionCommand = false) => History.Add(new(Node, port, Attempt, Actor?.Session, detail, Turn, Actor?.Worktree, viaSessionCommand));
+    public void Follow(string port, string detail, bool viaSessionCommand = false)
     {
-        Log(detail, port);
+        Log(detail, port, viaSessionCommand);
         Node = Graph.Edges.Single(e => e.From == Node && e.Port == port).To;
         Attempt = Guid.NewGuid().ToString("N");
         Turn = null;

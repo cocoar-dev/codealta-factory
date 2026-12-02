@@ -69,3 +69,7 @@ Die automatisierten Tests prüfen zusätzlich falsche Antworttypen, unvollständ
 Am 2. Dezember 2026 wurden im Desktop zwei benutzerweite Modellprofile angelegt. Das Gateway erbte den Workflow-Standard mit festem Opus-Modell und geringem Reasoning-Aufwand. Der nachfolgende Playwright-Prüfauftrag verwendete eine eigene Zuweisung zum Quick-Tier mit mittlerem Aufwand. Der Lauf erreichte den Endblock. Die Hostabfrage `session model` der beiden echten Sessions bestätigte `claude-code-mm:opus@low` und `claude-code-mm:sonnet@medium`.
 
 Ein zweiter Projekt-Canvas zeigte beide Profile. Eine dort vorgenommene Umbenennung und Modelländerung wurde im ersten Canvas unter derselben Workflow-Referenz angezeigt. Der abgeschlossene Lauf enthielt weiterhin die ursprünglich verwendeten Profilrevisionen.
+
+## Gateway-Entscheidung aus dem Gespräch mit Factory 0.5.0
+
+Am 2. Dezember 2026 hielt ein Agenten-Gateway beim fehlenden Freigabevermerk in Revision 8. Über **In Session besprechen** wurde die zugewiesene Session geöffnet. Der Agent erklärte auf Rückfrage die Auswirkungen auf den Kaufbutton. Nachdem der Tester die Prüfung ausdrücklich verlangte, rief der Agent über sein CodeAlta-MCP-Tool `factory decide` mit der Versuchskennung und `true` auf. Die gespeicherte Historie wies genau einen ausdrücklich aus der Session gemeldeten Ja-Übergang aus. Der Playwright-Schritt lief anschließend im ursprünglichen Lauf, der in Revision 14 den Endblock erreichte.

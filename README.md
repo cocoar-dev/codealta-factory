@@ -53,6 +53,16 @@ Beim Start eines solchen Workflows sind **PR-Basis** und **PR-Head** lokal verf�
 
 Der [Beispielgraph für Playwright](examples/pr-gateway.json) verwendet die mitgelieferten Profile `factory-decision` und `factory-check`. Für ein neues Demo-Projekt den Beispielgraphen als `.alta/factory/workflows/import.json` verwenden. Der zu prüfende Checkout muss die gewünschte Testsuite enthalten.
 
+### Eine Entscheidung in der Session besprechen
+
+Wähle am Agenten-Gateway **Bei unklarer Antwort → Lauf anhalten**. Über **In Session besprechen** gelangst du direkt zum zuständigen Agenten. Ihr könnt mehrere Nachrichten austauschen. Sobald ihr euch entschieden habt, kann der Agent über das CodeAlta-MCP-Tool `alta` genau diesen Versuch abschließen:
+
+```text
+alta factory decide --attempt <Kennung aus dem Factory-Auftrag> --value true
+```
+
+Für den Nein-Pfad verwendet er `--value false`. Die Kennung steht im ursprünglichen Auftrag der Session. Der Host identifiziert die aufrufende Session. Die Factory prüft Projekt, Space, Session und Versuch, protokolliert die explizite Entscheidung und setzt denselben Lauf fort, auch bei geschlossenem Canvas. Eine wiederholte Übermittlung desselben Ergebnisses bestätigt die erste Entscheidung. Ein neuer Versuch, ein bereits genommener Fallback oder eine fremde Session können den alten Schritt nicht nachträglich umleiten.
+
 ## Entwurf, Verlauf und Wiederaufnahme
 
 Im Tab **Workflow** einen Baustein aus der Palette ziehen oder anklicken. Ein Klick auf einen Block öffnet seine Eigenschaften. Eine Verbindung von einem Ausgang zum Eingang des Zielblocks ziehen. Pfeilspitzen zeigen die Richtung, gestrichelte Verbindungen führen zur Überarbeitung zurück. **Blöcke anordnen** sortiert den Entwurf auf der Fläche. Jeder Ausgang hat genau ein Ziel. Eine neue Verbindung am selben Ausgang ersetzt die vorherige. Der Inspektor eines Agentenblocks nimmt Profil und wahlweise Modellreferenz oder Tier auf. Die Graphprüfung zeigt fehlende Profile, unerreichbare Blöcke und ungültige Verbindungen an. Sie sichert die Reihenfolge von Freigabe, Schreibvorgang und Review. Mehrere Blöcke derselben Rolle sind möglich.

@@ -21,6 +21,7 @@ public sealed class Store
                 attempt TEXT, phase TEXT NOT NULL, status TEXT NOT NULL,
                 session TEXT, turn TEXT, worktree TEXT, reason TEXT,
                 PRIMARY KEY(run,revision));
+            CREATE INDEX IF NOT EXISTS transitions_attempt ON transitions(attempt,session);
             """;
         cmd.ExecuteNonQuery();
     }
@@ -40,6 +41,19 @@ public sealed class Store
         var runs = new List<Run>();
         while (rows.Read()) runs.Add(JsonSerializer.Deserialize<Run>(rows.GetString(0), Run.Json)!);
         return runs.ToArray();
+    }
+    public Run? FindDecisionAttempt(string attempt,string session)
+    {
+        using var db = Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = """
+            SELECT snapshot FROM runs WHERE id IN
+                (SELECT run FROM transitions WHERE attempt=$attempt AND session=$session)
+                OR json_extract(snapshot,'$.attempt')=$attempt
+            """;
+        cmd.Parameters.AddWithValue("$attempt",attempt);
+        cmd.Parameters.AddWithValue("$session",session);
+        return cmd.ExecuteScalar() is string json ? JsonSerializer.Deserialize<Run>(json,Run.Json) : null;
     }
     public Run Read(string id) => List(id).Single();
     public void Write(Run r)

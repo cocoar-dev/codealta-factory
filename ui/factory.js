@@ -233,7 +233,7 @@ export default function Factory() {
         return ()=>{cancel=true;clearTimeout(t);};
     },[draft,!!run,modelIds]);
     useEffect(()=>{
-        if (!runs.some(r=>r.status==="active")) return;
+        if (!runs.some(r=>r.status==="active" || (r.status==="invalid" && r.graph.nodes.some(n=>n.id===r.node && n.kind==="decision" && n.mode==="agent")))) return;
         const t=setInterval(()=>{if(!lock.current) void invoke("refresh");},2000);
         return ()=>clearInterval(t);
     },[runs]);
@@ -303,6 +303,10 @@ export default function Factory() {
                 ${run.plan && html`<details className="fx-plan" open=${run.status==="approval"}><summary>${run.approvedRevision?"Freigegebener Plan":"Plan prüfen"}</summary><p>${run.plan.goal}</p><ul>${run.plan.criteria.map((c,i)=>html`<li key=${i}>${c}</li>`)}</ul></details>`}
                 ${run.reason && html`<p style=${{whiteSpace:"pre-wrap"}}>${run.reason}</p>`}
                 ${run.status==="approval" && html`<${Approval} key=${run.revision} run=${run} profiles=${profiles} busy=${busy} invoke=${invoke}/>`}
+                ${run.status==="invalid" && run.graph.nodes.some(n=>n.id===run.node && n.kind==="decision" && n.mode==="agent") && run.sessions[run.node] &&
+                    html`<button onClick=${()=>alta.host.openSession(run.sessions[run.node].session)}>${icon("messages-square",15)}In Session besprechen</button>
+                    <p className="fx-hint">Besprich offene Fragen mit dem Agenten. Er kann die Entscheidung direkt an diesen Lauf senden.</p><details><summary>Befehl für diesen Versuch</summary>
+                    <code>alta factory decide --attempt ${run.attempt} --value true</code><p>Für den Nein-Pfad false einsetzen.</p></details>`}
                 ${["limit","failed","invalid"].includes(run.status) && html`<button disabled=${busy} onClick=${()=>invoke("resume",{id:current,revision:run.revision})}>
                     ${run.status==="limit"?"Weitere Nacharbeit freigeben":"Neuen Versuch starten"}</button>`}
                 ${run.status==="uncertain" && html`<button disabled=${busy} onClick=${()=>invoke("tick",{id:current})}>Belege erneut abgleichen</button>

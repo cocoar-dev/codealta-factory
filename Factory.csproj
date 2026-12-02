@@ -12,6 +12,7 @@
     <Compile Include="$(PackedSource)" Condition="'$(PackedSource)' != ''" />
     <Compile Include="tests/*.cs" Condition="'$(Tests)' == 'true'" />
     <Reference Include="CodeAlta.Plugins.Abstractions" HintPath="$(CodeAltaHome)/CodeAlta.Plugins.Abstractions.dll"/>
+    <Reference Include="XenoAtom.CommandLine" HintPath="$(CodeAltaHome)/XenoAtom.CommandLine.dll"/>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15"/>
   </ItemGroup>
 </Project>
