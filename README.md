@@ -37,6 +37,12 @@ Das Skript kopiert die Demo samt versteckter Projektdateien und initialisiert da
 4. Den Testauftrag aus der Demo-README einfügen und **Lauf starten** wählen. Im Plan Ziel, Kriterien und Profile prüfen. Für die Rückgabe einen Änderungswunsch eintragen. **Revision freigeben** startet die Umsetzung dieser Planfassung.
 5. Unter **Läufe** den Auftrag auswählen. Die hervorgehobenen Kanten zeigen den durchlaufenen Pfad. Unter **Verlauf** lassen sich Versuche, Ergebnisse und Sessions öffnen. Bei einem negativen Review geht der konkrete Befund mit Kriterium in den bisherigen Worktree. Am Rundenlimit entscheidet die Person über eine weitere Nacharbeit.
 
+## Projekt-Workflows verwalten
+
+Öffne **Factory** im Projektmenü. In einem leeren Projekt wähle **Workflow anlegen**, gib einen Namen ein und klicke auf **Anlegen**. Wähle anschließend **Start** in der Palette, füge die weiteren Bausteine hinzu, verbinde sie und speichere den Ablauf.
+
+Das Auswahlfeld wechselt zwischen den gespeicherten Workflows dieses Projekts. **Workflows verwalten** bietet Anlegen, Umbenennen, Duplizieren und Archivieren. Die Kopie übernimmt den aktuellen Entwurf einschließlich lokaler Änderungen. Ein neuer Workflow erhält aus seinem Namen eine feste ID für CLI-Aufrufe und die Zuordnung seiner Läufe und Lernvorschläge. Umbenennen ändert den Anzeigenamen. Archivierte Workflows lassen sich in der Verwaltung wiederherstellen. Ihre früheren Läufe bleiben unter **Läufe** verfügbar.
+
 ## Workflows aus der Projekt-Session starten
 
 Frage zum Beispiel „Welche Workflows gibt es hier?“ oder „Starte den Bugfix-Workflow für Issue #3 auf main“. Der Agent kann über sein CodeAlta-Tool die gespeicherten Abläufe auflisten und einen davon starten:

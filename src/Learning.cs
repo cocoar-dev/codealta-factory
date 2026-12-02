@@ -52,12 +52,13 @@ internal sealed class Learning
         return File.Exists(draft) ? File.ReadAllText(draft) : null;
     }
 
-    private void ReplaceFile(string body)
+    private void ReplaceFile(string body, bool overwrite = true)
     {
+        if (File.Exists(files.Archived)) throw new InvalidOperationException("Dieser Workflow ist archiviert.");
         var draft = files.Draft;
         Directory.CreateDirectory(Path.GetDirectoryName(draft)!);
         var temp = draft + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try { File.WriteAllText(temp, body); File.Move(temp, draft, true); }
+        try { File.WriteAllText(temp, body); File.Move(temp, draft, overwrite); }
         finally { File.Delete(temp); }
     }
 
@@ -152,6 +153,46 @@ internal sealed class Learning
 
     internal void Save(Graph graph, string? expected) =>
         WithDraft(expected, () => ReplaceFile(JsonSerializer.Serialize(graph, Run.Json)));
+
+    internal static string Title(string? input)
+    {
+        var title = input?.Trim();
+        if (string.IsNullOrEmpty(title) || title.Length > 100 || title.Any(char.IsControl))
+            throw new InvalidDataException("Einen Namen mit 1 bis 100 Zeichen angeben.");
+        return title;
+    }
+
+    internal static string Create(string directory, string project, string? space, string? name, Graph? template)
+    {
+        var title = Title(name);
+        string normalized = title.Normalize(NormalizationForm.FormD);
+        var letters = normalized.Where(c => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) !=
+            System.Globalization.UnicodeCategory.NonSpacingMark).ToArray();
+        var id = System.Text.RegularExpressions.Regex.Replace(new string(letters).ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
+        if (id.Length == 0) id = "workflow-" + Guid.NewGuid().ToString("N")[..8];
+        var target = new Learning(directory, project, space, id);
+        var graph = (template ?? new Graph(1, 2, [], [])) with { DisplayName = title };
+        target.Locked(cmd => {
+            if (File.Exists(target.files.Draft) || File.Exists(target.files.Archived))
+                throw new InvalidOperationException($"Die Workflow-ID '{id}' ist bereits vergeben. Einen anderen Namen wählen.");
+            target.ReplaceFile(JsonSerializer.Serialize(graph, Run.Json), overwrite: false);
+            return true;
+        });
+        return id;
+    }
+
+    internal void Rename(string? name, string? expected) => WithDraft(expected, () => {
+        var document = JsonNode.Parse(ReadFile() ?? throw new InvalidOperationException("Workflow fehlt."))!.AsObject();
+        document["displayName"] = Title(name);
+        ReplaceFile(document.ToJsonString(Run.Json));
+    });
+
+    internal void Archive(string? expected) => WithDraft(expected, () => File.Move(files.Draft, files.Archived));
+
+    internal void Restore() => Locked(cmd => {
+        File.Move(files.Archived, files.Draft);
+        return true;
+    });
 
     internal void Review(string id, bool accept)
     {

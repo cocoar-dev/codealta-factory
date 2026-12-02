@@ -94,7 +94,26 @@ public static class LearningTests
         var dir = Directory.CreateTempSubdirectory("factory-learning-").FullName;
         try
         {
-            Check(WorkflowFiles.Names(dir).SequenceEqual(["import"]), "Empty project lost default editor");
+            Check(WorkflowFiles.Names(dir).Length==0, "Empty project listed a placeholder");
+            var manager = new Learning(dir,"project",null);
+            manager.Read();
+            Check(WorkflowFiles.Names(dir).Length==0,"Opening a canvas created a phantom import");
+            var created=Learning.Create(dir,"project",null,"UI prüfen",null);
+            var flow=new Learning(dir,"project",null,created);
+            Check(created=="ui-prufen" && flow.Read().Graph.DisplayName=="UI prüfen","Named creation");
+            Conflict(()=>Learning.Create(dir,"project",null,"UI prüfen",null));
+            var before=flow.Read();
+            flow.Rename("UI Review",before.Version);
+            Conflict(()=>flow.Archive(before.Version));
+            flow.Archive(flow.Read().Version);
+            Check(WorkflowFiles.Names(dir).Length==0 && WorkflowFiles.Catalog(dir).Single().Archived,"Archive listing");
+            Conflict(()=>Learning.Create(dir,"project",null,"UI prüfen",null));
+            Conflict(()=>flow.Save(before.Graph,"missing"));
+            flow.Restore();
+            Check(flow.Read().Graph.DisplayName=="UI Review","Restored name");
+            var duplicate=Learning.Create(dir,"project",null,"Mobile UI",flow.Read().Graph);
+            new Learning(dir,"project",null,duplicate).Archive(new Learning(dir,"project",null,duplicate).Read().Version);
+            flow.Archive(flow.Read().Version);
             var root = Path.Combine(dir, ".alta", "factory");
             var file = Path.Combine(root, "workflows", "import.json");
             var store = new Store(Path.Combine(root, "state"));

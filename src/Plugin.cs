@@ -1,7 +1,7 @@
 using CodeAlta.Plugins.Abstractions;
 using System.Text.Json;
 
-[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.10.0")]
+[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review im Projekt-Canvas.", Icon = "workflow", Version = "0.11.0")]
 public sealed partial class FactoryPlugin : PluginBase
 {
     private readonly Dictionary<(string Project,string? Space,string Run),PluginTaskHandle> workers = new();
@@ -71,7 +71,7 @@ public sealed partial class FactoryPlugin : PluginBase
     }
     public record Request(string? Id = null, int Revision = 0, Graph? Graph = null, string? Task = null, bool Approve = false,
         string? Reason = null, string? ImplementProfile = null, string? ReviewProfile = null, string? Session = null, string? BaseRef = null, string? HeadRef = null, ModelPreset? Preset = null,
-        string? DraftVersion = null, string? ProposalId = null, string? Workflow = null, int? IssueNumber = null, string? TargetBranch = null);
+        string? DraftVersion = null, string? ProposalId = null, string? Workflow = null, int? IssueNumber = null, string? TargetBranch = null, string? Name = null);
     public override IEnumerable<PluginCanvasContribution> GetCanvases()
     {
         yield return new PluginCanvasContribution {
@@ -117,8 +117,9 @@ public sealed partial class FactoryPlugin : PluginBase
                     req.Graph!.Errors((await host.Profiles(false)).Select(p => p.Id),presets.List()));
                 async ValueTask<JsonElement> Handle(string action,Request req)
                 {
-                    var workflow=req.Workflow??"import";
-                    var learning=new Learning(directory,project,canvas.SpaceId,workflow);
+                    var workflow=req.Workflow;
+                    Learning Selected() => new(directory,project,canvas.SpaceId,
+                        workflow ?? throw new InvalidOperationException("Zuerst einen Workflow wählen."));
                     string? startedRunId=null;
                     if (req.Id != null)
                     {
@@ -126,15 +127,24 @@ public sealed partial class FactoryPlugin : PluginBase
                         if(target.Graph.UsesElsa && target.ElsaOwner!=elsaOwner) throw new InvalidOperationException("Der Elsa-Lauf gehört zu einer anderen CodeAlta-Instanz.");
                         if (target.Project != project || target.Space != canvas.SpaceId) throw new InvalidDataException("Projekt oder Space des Laufs stimmt nicht überein.");
                     }
-                    var profiles = action is "state" or "save" ? await host.Profiles(false) : null;
+                    var profiles = action is "state" or "save" or "create" or "restore" or "archive" ? await host.Profiles(false) : null;
                     var modelProfiles = profiles == null ? null : presets.List();
                     switch (action)
                     {
-                        case "save":
-                            learning.Save(req.Graph!,req.DraftVersion);
+                        case "create":
+                            workflow=Learning.Create(directory,project,canvas.SpaceId,req.Name,req.Graph);
                             break;
-                        case "accept-proposal": learning.Review(req.ProposalId!,true); break;
-                        case "reject-proposal": learning.Review(req.ProposalId!,false); break;
+                        case "rename": Selected().Rename(req.Name,req.DraftVersion); break;
+                        case "archive":
+                            Selected().Archive(req.DraftVersion);
+                            workflow=null;
+                            break;
+                        case "restore": Selected().Restore(); break;
+                        case "save":
+                            Selected().Save(req.Graph!,req.DraftVersion);
+                            break;
+                        case "accept-proposal": Selected().Review(req.ProposalId!,true); break;
+                        case "reject-proposal": Selected().Review(req.ProposalId!,false); break;
                         case "start":
                             startedRunId=(await Launch(directory,project,canvas.SpaceId,host,store,req,canvas.Closed)).Run.Id;
                             break;
@@ -145,14 +155,18 @@ public sealed partial class FactoryPlugin : PluginBase
                     }
                     if (action is "decide" or "resume" or "bind" or "restart" or "tick")
                         Attach(project,canvas.SpaceId,store);
-                    var snapshot = learning.Read();
-                    var graph = snapshot.Graph;
-                    return JsonSerializer.SerializeToElement(new { graph, workflow,workflows=WorkflowFiles.Names(directory),startedRunId,draftVersion = snapshot.Version, snapshot.Proposals, migrationErrors, modelProfiles, workerError = WorkerError(project,canvas.SpaceId), profiles = profiles?.Select(p => p.Id),
-                        errors = profiles == null ? null : graph.Errors(profiles.Select(p => p.Id),modelProfiles),
+                    var catalog = WorkflowFiles.Catalog(directory);
+                    var workflows = catalog.Where(item => !item.Archived).Select(item => item.Id).ToArray();
+                    if (workflow == null || !workflows.Contains(workflow))
+                        workflow = workflows.Contains("import") ? "import" : workflows.FirstOrDefault();
+                    var snapshot = workflow == null ? null : Selected().Read();
+                    var graph = snapshot?.Graph;
+                    return JsonSerializer.SerializeToElement(new { graph, workflow,workflows,catalog,startedRunId,draftVersion = snapshot?.Version, proposals = snapshot?.Proposals ?? [], migrationErrors, modelProfiles, workerError = WorkerError(project,canvas.SpaceId), profiles = profiles?.Select(p => p.Id),
+                        errors = profiles == null ? null : graph?.Errors(profiles.Select(p => p.Id),modelProfiles),
                         runs = store.List().Where(r => r.Project == project && r.Space == canvas.SpaceId).Select(r => new { r.Workflow,issue=r.Issue==null?null:new {r.Issue.Number,r.Issue.Url,r.Issue.Title},r.TargetBranch,r.TargetCommit,runtime=r.Graph.UsesElsa?"Elsa":null,r.ElsaOutput,r.Id,r.Revision,r.Status,r.Phase,r.Node,r.Attempt,r.Plan,r.Reason,r.Round,r.Worktree,
                             actorSession = r.Actor?.Session,r.AnalysisSummary,r.Packages,r.Pool,r.PoolResults,r.GateExecutions,r.Task,r.Candidates,r.Graph,r.History,r.ApprovedRevision,r.Sessions,r.Turn }) },Run.Json);
                 }
-                foreach (var action in new[]{"state","refresh","restart","save","start","tick","decide","resume","bind","accept-proposal","reject-proposal"})
+                foreach (var action in new[]{"state","refresh","restart","create","rename","archive","restore","save","start","tick","decide","resume","bind","accept-proposal","reject-proposal"})
                     canvas.Rpc.Handle<Request,JsonElement>("factory."+action,(req,_) => Handle(action,req));
                 return PluginCanvasView.Html("<p>Factory wird geöffnet …</p>") with { Script = PluginScript.File("ui/factory.js") };
             }

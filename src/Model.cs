@@ -12,7 +12,7 @@ public record Node(string Id, string Kind, double X, double Y, string? Profile =
     public bool UsesAgent => Kind is "prompt" or "plan" or "implement" or "review" or "check" or "analysis" || Kind == "decision" && Mode == "agent";
 }
 public record Edge(string From, string Port, string To);
-public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, string? DefaultModelProfileId = null, string? Context = null)
+public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, string? DefaultModelProfileId = null, string? Context = null, string? DisplayName = null)
 {
     // Preserve the plan/approval/implementation contract of the classic workflow.
     // Analysis/pool pairs can also run as an independent workflow.

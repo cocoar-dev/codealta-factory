@@ -42,7 +42,7 @@ public sealed partial class FactoryPlugin
                     throw new InvalidOperationException("factory list in einer Projekt-Session aufrufen.");
                 var host=new FactoryHost(Services.Alta,project,context.CancellationToken);
                 string directory=await host.DirectoryPath();
-                var workflows=WorkflowFiles.Names(directory).Where(name=>File.Exists(new WorkflowFiles(directory,name).Draft));
+                var workflows=WorkflowFiles.Names(directory);
                 context.Stdout.WriteLine(JsonSerializer.Serialize(new{type="factory.workflows",project,workflows},Run.Json));
                 return 0;
             }
@@ -116,6 +116,7 @@ public sealed partial class FactoryPlugin
         string? target=req.TargetBranch?.Trim();
         string? commit=null;
         var task=req.Task?.Trim();
+        if (File.Exists(files.Archived)) throw new InvalidDataException("Der Workflow ist archiviert.");
         GithubIssue? issue=null;
         if(req.IssueNumber is int number)
         {

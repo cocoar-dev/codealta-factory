@@ -190,7 +190,10 @@ function History({run,selected,openSession}) {
 export default function Factory() {
     const alta = useAlta(), theme = useTheme();
     const initialRunId=useRef(alta.context.input?.runId);
-    const [workflow,setWorkflow] = useState(alta.context.input?.workflow ?? "import"), [workflows,setWorkflows] = useState([]);
+    const [workflow,setWorkflow] = useState(alta.context.input?.workflow ?? null), [workflows,setWorkflows] = useState([]);
+    const [catalog,setCatalog] = useState([]);
+    const [loaded,setLoaded] = useState(false);
+    const [form,setForm] = useState(""), [title,setTitle] = useState("");
     const [editors,setEditors] = useState(()=>new Map()), [proposals,setProposals] = useState([]);
     const editor = editors.get(workflow), draft = editor?.graph;
     function updateEditor(name,change) {
@@ -217,7 +220,14 @@ export default function Factory() {
     }
     const modified=e=>e.conflicts || JSON.stringify(e.graph)!==JSON.stringify(e.base);
     const dirty=draft && modified(editor);
-    const workflowOptions=new Set([workflow,...workflows]);
+    const orphaned=draft && !workflows.includes(workflow);
+    const workflowOptions=new Set(workflows);
+    const workflowTitle=id=>catalog.find(item=>item.id===id)?.title || id;
+    function openManager(next="") {
+        setDrawer("workflows");setPalette(false);setForm(next);
+        setTitle(next==="rename"?workflowTitle(workflow):next==="copy"?workflowTitle(workflow)+" Kopie":"");
+        setError("");
+    }
     for (const [name,e] of editors) if (!workflowOptions.has(name) && modified(e)) workflowOptions.add(name);
     const refreshInFlight=useRef(false), sequence=useRef(0);
     function inspect(id) {select(id);setDrawer(id?"node":"");}
@@ -248,11 +258,19 @@ export default function Factory() {
             if (request!==sequence.current) return;
             setWorkerError(result.workerError);
             setMigrationErrors(result.migrationErrors || []);
-            const name=result.workflow ?? input.workflow;
-            updateEditor(name,prev=>receiveDraft(prev,result,action==="save"?input.graph:null));
-            setWorkflows(result.workflows || [name]);
-            setWorkflow(name);
-            if (name!==workflow) {inspect(null);setPalette(false);}
+            const name=result.workflow;
+            if (name && result.graph) updateEditor(name,prev=>receiveDraft(prev,result,action==="save"?input.graph:null));
+            setCatalog(result.catalog || []);
+            setLoaded(true);
+            setWorkflows(result.workflows || []);
+            const local=editors.get(input.workflow);
+            const preserveLocal=(refresh || action==="state") && input.workflow && local && modified(local) &&
+                !result.workflows.includes(input.workflow);
+            const selectedWorkflow=preserveLocal?input.workflow:name;
+            setWorkflow(selectedWorkflow);
+            if (selectedWorkflow!==workflow || ["create","archive","restore","rename"].includes(action)) {
+                inspect(null);setPalette(false);setForm("");
+            }
             setRuns(result.runs); setProposals(result.proposals);
             if (Array.isArray(result.modelProfiles) && modelProfiles.version.current===modelVersion) modelProfiles.replace(result.modelProfiles);
             if (result.profiles) setProfiles(result.profiles);
@@ -282,11 +300,11 @@ export default function Factory() {
         return ()=>{cancel=true;clearTimeout(t);};
     },[workflow,draft,!!run,modelIds]);
     useEffect(()=>{
-        if (!editor) return;
+        if (!loaded) return;
         const waiting=runs.some(r=>["active","blocked","invalid","failed","approval","uncertain","limit"].includes(r.status));
         const t=setInterval(()=>void invoke("refresh"),waiting?2000:5000);
         return ()=>clearInterval(t);
-    },[workflow,!!editor,runs]);
+    },[workflow,loaded,runs]);
     function startRun() {
         return invoke("start",{graph:draft,task,baseRef,headRef,issueNumber,targetBranch:targetBranch.trim()||null});
     }
@@ -306,14 +324,17 @@ export default function Factory() {
         <style>${styles}</style>
         <header className="fx-header"><div className="fx-brand"><span>${icon("workflow",20)}</span>Factory</div>
             <nav aria-label="Factory-Ansicht">${[["edit","Workflow","workflow"],["runs","Läufe","history"]].map(([key,title,glyph])=>html`<button key=${key} aria-pressed=${mode===key} onClick=${()=>switchMode(key)}>${icon(glyph)}${title}</button>`)}</nav>
-            <div className="fx-actions">${proposals.length>0 && actions("Vorschläge ("+proposals.length+")","inbox",()=>setDrawer("proposals"))}${mode==="edit" && draft && html`${actions(dirty?"Änderungen speichern":"Speichern","save",()=>invoke("save",{graph:draft}),busy||!dirty||!!editor.conflicts)}
-                ${actions("Lauf starten","play",()=>{setDrawer("start");setPalette(false);},busy,true)}`}</div>
+            <div className="fx-actions">${proposals.length>0 && actions("Vorschläge ("+proposals.length+")","inbox",()=>setDrawer("proposals"))}${mode==="edit" && draft && html`${actions(dirty?"Änderungen speichern":"Speichern","save",()=>invoke("save",{graph:draft}),busy||orphaned||!dirty||!!editor.conflicts)}
+                ${actions("Lauf starten","play",()=>{setDrawer("start");setPalette(false);},busy || orphaned,true)}`}</div>
         </header>
         <div className=${"fx-work "+(palette?"show-palette":"")}>
           <div className="fx-mobiletools">${tool(mode==="edit"?"Bausteine anzeigen":"Läufe anzeigen","panel-left",()=>setPalette(!palette))}</div>
-          <div className="fx-sidebar">${mode==="edit" ? html`<label className="fx-form">Workflow<select value=${workflow} disabled=${busy}
+          <div className="fx-sidebar">${mode==="edit" ? html`${workflowOptions.size>0 && html`<label className="fx-form">Workflow<select value=${workflow} disabled=${busy}
                 onChange=${e=>invoke("state",{workflow:e.target.value})}>
-                ${[...workflowOptions].map(id=>html`<option value=${id} key=${id}>${id}</option>`)}</select></label>
+                ${[...workflowOptions].map(id=>html`<option value=${id} key=${id}>${workflowTitle(id)}</option>`)}</select></label>`}
+            ${actions("Workflows verwalten","folders",()=>openManager(),busy || !loaded)}
+            ${orphaned && html`<p className="fx-hint">Dieser Entwurf hat lokale Änderungen. Über „Duplizieren“ kannst du sie in einem neuen Workflow sichern.</p>`}
+            ${draft && html`
             <h2>Bausteine</h2><p className="fx-hint">Auf die Fläche ziehen oder anklicken.</p>
             ${[["Ablauf",["start","gate","decision","quality","end"]],["Agenten",["prompt","analysis","pool","plan","implement","review","check"]]].map(([group,kinds])=>html`<section key=${group}><h3>${group}</h3>
             ${kinds.map(k=>html`<button key=${k} className=${"fx-palette fx-"+tones[k]} draggable disabled=${!draft} onDragStart=${e=>{e.dataTransfer.setData("text/plain",k);e.dataTransfer.effectAllowed="copy";}}
@@ -324,21 +345,24 @@ export default function Factory() {
                 ${profiles.map(p=>html`<div key=${p} className="fx-profile-chip" draggable onDragStart=${e=>{
                     e.dataTransfer.setData("application/x-codealta-profile",p);e.dataTransfer.effectAllowed="copy";
                 }}>${icon("user-round",13)}${p}</div>`)}</details>`}
-            <div className="fx-bottom">${actions("Einstellungen","settings-2",()=>{setDrawer("settings");setPalette(false);})}</div>`
+            <div className="fx-bottom">${actions("Einstellungen","settings-2",()=>{setDrawer("settings");setPalette(false);})}</div>`}`
             : html`<h2>Projektläufe</h2>${runs.length===0 && html`<p className="fx-hint">Hier erscheinen gestartete Läufe.</p>`}
-                ${runs.map(r=>html`<button className="fx-run-item" aria-pressed=${current===r.id} key=${r.id} onClick=${()=>pickRun(r.id)}><b>${r.task}</b><small>${r.workflow || "import"}${r.issue && " · #"+r.issue.number}</small>
+                ${runs.map(r=>html`<button className="fx-run-item" aria-pressed=${current===r.id} key=${r.id} onClick=${()=>pickRun(r.id)}><b>${r.task}</b><small>${workflowTitle(r.workflow || "import")}${r.issue && " · #"+r.issue.number}</small>
                     ${r.targetBranch && html`<small title=${r.targetBranch}>${r.targetBranch}</small>`}
                     ${r.targetCommit && html`<small title=${r.targetCommit}>${r.targetCommit.slice(0,12)}</small>`}
                     <small>${states[r.status]}</small></button>`)}
                 <div className="fx-bottom">${actions("Aktualisieren","refresh-cw",()=>invoke("refresh"),busy)}</div>`}</div>
           <main className="fx-board" ref=${surface}>
-            ${draft && (mode==="edit" || run) && html`<${Diagram} key=${current || workflow} graph=${run?.graph || draft} setGraph=${setDraft} flow=${flow} run=${run} selected=${selected} select=${run?id=>{select(id);setDrawer(id?"details":"");}:inspect}/>`}
-            <div className="fx-board-tools">${tool("Gesamten Ablauf anzeigen","scan",fit)}
+            ${(mode==="edit" ? draft : run) && html`<${Diagram} key=${current || workflow} graph=${run?.graph || draft} setGraph=${setDraft} flow=${flow} run=${run} selected=${selected} select=${run?id=>{select(id);setDrawer(id?"details":"");}:inspect}/>`}
+            ${(draft || run) && html`<div className="fx-board-tools">${tool("Gesamten Ablauf anzeigen","scan",fit)}
             ${mode==="edit" && draft?.nodes.length>0 && tool("Blöcke anordnen","layout-grid",()=>{setDraft(arranged(draft));fit();})}
-            ${run && tool("Laufdetails","panel-right-open",()=>setDrawer("details"))}</div>
+            ${run && tool("Laufdetails","panel-right-open",()=>setDrawer("details"))}</div>`}
+            ${mode==="edit" && loaded && !draft && !drawer && html`<div className="fx-empty fx-welcome">${icon("workflow",30)}
+                <strong>${catalog.length?"Alle Workflows sind archiviert":"Noch kein Workflow in diesem Projekt"}</strong>
+                ${actions("Workflow anlegen","plus",()=>openManager("new"),busy,true)}</div>`}
             ${draft && mode==="edit" && !draft.nodes.length && html`<div className="fx-empty">${icon("mouse-pointer-2",24)}<strong>Ersten Baustein hinzufügen</strong><span>Wähle „Start“ in der Palette.</span></div>`}
-            ${(drawer && (mode==="edit" || run || drawer==="proposals") || error || editor?.conflicts || workerError || migrationErrors.length>0 || !draft) && html`<aside className="fx-inspector">
-              <div className="fx-inspect-head"><h2>${drawer==="proposals"?"Änderungsvorschläge · "+workflow:drawer==="node"?names[n?.kind]||"Baustein":drawer==="start"?"Neuer Lauf":drawer==="settings"?"Workflow-Einstellungen":drawer==="modelProfiles"?"Modellprofile":run?(selected?names[run.graph.nodes.find(v=>v.id===selected)?.kind]:"Laufdetails"):"Status"}</h2>
+            ${(drawer && (mode==="edit" || run || drawer==="proposals") || error || editor?.conflicts || workerError || migrationErrors.length>0) && html`<aside className="fx-inspector">
+              <div className="fx-inspect-head"><h2>${drawer==="workflows"?"Workflows verwalten":drawer==="proposals"?"Änderungsvorschläge · "+workflow:drawer==="node"?names[n?.kind]||"Baustein":drawer==="start"?"Neuer Lauf":drawer==="settings"?"Workflow-Einstellungen":drawer==="modelProfiles"?"Modellprofile":run?(selected?names[run.graph.nodes.find(v=>v.id===selected)?.kind]:"Laufdetails"):"Status"}</h2>
                 ${tool("Schließen","x",()=>{setDrawer("");select(null);setError("");})}</div>
             ${editor?.conflicts && html`<div role="alert">Diese Felder wurden im Editor und im gespeicherten Entwurf geändert: ${editor.conflicts.join(", ")}.</div>
                 <button onClick=${()=>updateEditor(workflow,prev=>resolveDraft(prev,true))}>Gespeicherte Konfliktwerte übernehmen</button>
@@ -347,7 +371,32 @@ export default function Factory() {
             ${migrationErrors.map(msg=>html`<p key=${msg} role="alert">${msg}</p>`)}
             ${workerError && html`<p role="alert">${workerError}</p><button disabled=${busy} onClick=${()=>invoke("restart")}>Worker neu starten</button>`}
             ${error && html`<p role="alert" style=${{whiteSpace:"pre-wrap"}}>${error}</p>`}
-            ${!draft && html`<button onClick=${()=>invoke("state")}>Erneut laden</button>`}
+            ${error && !draft && html`<button onClick=${()=>invoke("state")}>Erneut laden</button>`}
+            ${drawer==="workflows" && html`
+                ${form==="archive" ? html`<p>„${workflowTitle(workflow)}“ archivieren? Bisherige Läufe bleiben abrufbar.</p>
+                    ${actions("Archivieren bestätigen","archive",()=>invoke("archive",{draftVersion:editor.version}),busy)}
+                    ${actions("Abbrechen","x",()=>openManager())}` :
+                form ? html`<form className="fx-form" onSubmit=${e=>{
+                    e.preventDefault();
+                    if (!title.trim() || busy) return;
+                    void invoke(form==="rename"?"rename":"create",{name:title.trim(),
+                        graph:form==="copy"?draft:null,draftVersion:form==="rename"?editor.version:null});
+                }}>
+                    <label>${form==="copy"?"Name der Kopie":form==="rename"?"Neuer Anzeigename":"Workflow-Name"}
+                        <input autoFocus maxLength="100" placeholder="z. B. PR-Review" value=${title} onChange=${e=>setTitle(e.target.value)}/></label>
+                    <button className="fx-button primary" type="submit" disabled=${busy || !title.trim()}>${form==="rename"?"Namen speichern":form==="copy"?"Kopie anlegen":"Anlegen"}</button>
+                    <button type="button" onClick=${()=>openManager()}>Abbrechen</button>
+                </form>` : html`
+                    ${actions("Workflow anlegen","plus",()=>openManager("new"),busy,true)}
+                    ${workflow && draft && html`<h3>${workflowTitle(workflow)}</h3><small>Workflow-ID · ${workflow}</small>
+                        ${actions("Umbenennen","pencil",()=>openManager("rename"),busy || orphaned)}
+                        ${actions("Duplizieren","copy",()=>openManager("copy"),busy)}
+                        ${actions("Archivieren","archive",()=>openManager("archive"),busy || dirty || orphaned)}
+                        ${dirty && html`<small>Vor dem Archivieren die Änderungen speichern.</small>`}`}
+                    ${catalog.some(item=>item.archived) && html`<h3>Archiv</h3>
+                        ${catalog.filter(item=>item.archived).map(item=>html`<div className="fx-archive-item" key=${item.id}>
+                            <strong>${item.title}</strong>${actions("Wiederherstellen","archive-restore",()=>invoke("restore",{workflow:item.id}),busy)}</div>`)}`}
+                `}`}
             ${draft && mode==="edit" && drawer==="node" && n && html`<p className="fx-hint">${descriptions[n.kind]}</p>
                 ${["decision","check","analysis","pool","quality","prompt"].includes(n.kind) && html`<label>Bezeichnung<input placeholder=${names[n.kind]} value=${n.label||""} onChange=${e=>changeNode("label",e.target.value)}/></label>`}
                 ${n.kind==="decision" && html`<label>Entscheidungsart<select value=${n.mode} onChange=${e=>changeNode("mode",e.target.value)}>

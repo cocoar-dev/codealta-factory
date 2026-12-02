@@ -59,6 +59,8 @@ export const styles = `
 .fx-inspector summary {cursor:pointer;padding:5px 0}.fx-inspector details details {padding-inline-start:10px}
 .fx-inspector ul {padding-inline-start:18px;margin:0}.fx-inspector li+li {margin-top:5px}
 .fx-inspector [role=alert] {padding:8px 10px;border-left:3px solid var(--amber);background:var(--soft);border-radius:4px}
+.fx-welcome button {pointer-events:auto;margin-top:8px}
+.fx-inspector form.fx-form,.fx-archive-item {display:grid;gap:8px}
 .fx-empty {pointer-events:none;position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;color:var(--sub)}
 .fx-palette {padding-inline:4px;gap:6px;white-space:nowrap;font-size:12px}
 .fx-palette>span:nth-child(2) {flex:1}

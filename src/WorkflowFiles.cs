@@ -44,20 +44,38 @@ internal sealed class WorkflowFiles
         return database;
     }
 
-    internal static string[] Names(string directory)
+    internal string Archived => Child(Path.GetDirectoryName(Draft)!, name + ".json.archived");
+
+    internal sealed record Entry(string Id, string Title, bool Archived);
+
+    internal static string[] Names(string directory) =>
+        Catalog(directory).Where(entry => !entry.Archived).Select(entry => entry.Id).ToArray();
+
+    internal static Entry[] Catalog(string directory)
     {
-        var root = Root(Path.GetFullPath(directory));
-        var folder = Child(root, "workflows");
-        var names = new SortedSet<string>(StringComparer.Ordinal);
-        if (Directory.Exists(folder))
-            foreach (var file in Directory.EnumerateFiles(folder, "*.json"))
+        var folder = Child(Root(Path.GetFullPath(directory)), "workflows");
+        if (!Directory.Exists(folder)) return [];
+        var entries = new List<Entry>();
+        foreach (var file in Directory.EnumerateFiles(folder))
+        {
+            var filename = Path.GetFileName(file);
+            bool archived = filename.EndsWith(".json.archived", StringComparison.Ordinal);
+            if (!archived && !filename.EndsWith(".json", StringComparison.Ordinal)) continue;
+            var id = archived ? filename[..^14] : filename[..^5];
+            if (!IsName(id) || IsLink(file)) continue;
+            string title = id;
+            try
             {
-                var name = Path.GetFileNameWithoutExtension(file);
-                if (Path.GetExtension(file) == ".json" && IsName(name) && !IsLink(file)) names.Add(name);
+                using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
+                var root = document.RootElement;
+                if (root.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                    root.TryGetProperty("displayName", out var label) && label.ValueKind == System.Text.Json.JsonValueKind.String &&
+                    label.GetString() is { Length: > 0 } value) title = value;
             }
-        // The default editor and older installations can have a queue before their first save.
-        if (!IsLink(Path.Combine(folder, "import.json")) &&
-            (names.Count == 0 || File.Exists(Child(Child(root, "state"), "learning.db")))) names.Add("import");
-        return names.ToArray();
+            catch (FileNotFoundException) { continue; } // A concurrent archive or restore moved it.
+            catch (System.Text.Json.JsonException) { } // Keep malformed files discoverable by ID.
+            entries.Add(new(id, title, archived));
+        }
+        return entries.OrderBy(entry => entry.Id, StringComparer.Ordinal).ToArray();
     }
 }
