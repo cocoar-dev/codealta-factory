@@ -16,7 +16,7 @@ public static class QualityTool
         ArgumentException.ThrowIfNullOrWhiteSpace(program);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(timeoutSeconds);
         checkout = Path.GetFullPath(checkout);
-        if (program.Contains('\0')) throw new ArgumentException("Tool name contains NUL.", nameof(program));
+        if (program.Contains('\0')) throw new ArgumentException(FactoryLanguage.Text("Der Toolname enthält ein NUL-Zeichen.", "Tool name contains NUL."), nameof(program));
         var start = new ProcessStartInfo {
             WorkingDirectory = checkout,
             UseShellExecute = false,
@@ -28,7 +28,7 @@ public static class QualityTool
         foreach (var argument in arguments)
         {
             if (argument is null || argument.Contains('\0'))
-                throw new ArgumentException("Tool arguments must be non-null strings without NUL characters.", nameof(arguments));
+                throw new ArgumentException(FactoryLanguage.Text("Toolargumente müssen Zeichenfolgen ohne NUL-Zeichen sein.", "Tool arguments must be non-null strings without NUL characters."), nameof(arguments));
             start.ArgumentList.Add(argument);
         }
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -68,9 +68,9 @@ public static class QualityTool
             }
 
             if (token.IsCancellationRequested)
-                throw new OperationCanceledException($"Tool '{program}' was cancelled.", cleanupError, token);
+                throw new OperationCanceledException(FactoryLanguage.Text($"Tool '{program}' wurde abgebrochen.", $"Tool '{program}' was cancelled."), cleanupError, token);
             if (deadline.IsCancellationRequested)
-                throw new TimeoutException($"Tool '{program}' timed out after {timeoutSeconds} seconds.", cleanupError);
+                throw new FactoryMessage($"Tool '{program}' hat das Zeitlimit von {timeoutSeconds} Sekunden überschritten.", $"Tool '{program}' timed out after {timeoutSeconds} seconds.").AsException(m=>new TimeoutException(m,cleanupError));
             throw;
         }
     }
@@ -90,7 +90,7 @@ public static class QualityTool
                 if (extension.Length == 0) candidate += ".exe";
                 if (extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||
                     extension.Equals(".bat", StringComparison.OrdinalIgnoreCase))
-                    throw new IOException($"Tool '{program}' requires a command shell. Specify a direct executable.");
+                    throw new FactoryMessage($"Tool '{program}' benötigt eine Shell. Ein direkt ausführbares Programm angeben.", $"Tool '{program}' requires a command shell. Specify a direct executable.").AsException(m=>new IOException(m));
             }
             if (!explicitPath && !File.Exists(candidate)) continue;
             process.StartInfo.FileName = candidate;
@@ -106,7 +106,9 @@ public static class QualityTool
                 if (explicitPath || error.NativeErrorCode != (OperatingSystem.IsWindows() ? 5 : 13)) break;
             }
         }
-        throw new IOException($"Could not start '{program}' in '{checkout}': {lastError?.Message ?? "executable missing from PATH"}.", lastError);
+        throw new FactoryMessage($"'{program}' konnte in '{checkout}' nicht gestartet werden: {lastError?.Message ?? "Programm nicht im PATH gefunden"}.",
+            $"Could not start '{program}' in '{checkout}': {lastError?.Message ?? "executable missing from PATH"}.")
+            .AsException(m=>new IOException(m,lastError));
     }
 
     private static async Task<(string Text, bool Truncated)> ReadTail(Stream stream, CancellationToken token)

@@ -36,7 +36,7 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
     internal string[] ElsaSequence()
     {
         if(Nodes.Any(n=>n.Kind is not ("start" or "prompt" or "end")))
-            throw new InvalidDataException("Ein Elsa-Ablauf verbindet Start, Modell-Prompts und Ende. Andere Blocktypen benötigen einen eigenen Ablauf.");
+            throw FactoryLanguage.InvalidData("Ein Elsa-Ablauf verbindet Start, Modell-Prompts und Ende. Andere Blocktypen benötigen einen eigenen Ablauf.", "An Elsa workflow connects Start, model prompts and End. Other block types require a separate workflow.");
         var node=Nodes.Single(n=>n.Kind=="start");
         var byId=Nodes.ToDictionary(n=>n.Id);
         var next=Edges.ToDictionary(e=>e.From,e=>e.To);
@@ -45,11 +45,11 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
         while(node.Kind!="end")
         {
             node=byId[next[node.Id]];
-            if(!visited.Add(node.Id)) throw new InvalidDataException("Die Elsa-Promptfolge enthält einen Zyklus.");
+            if(!visited.Add(node.Id)) throw FactoryLanguage.InvalidData("Die Elsa-Promptfolge enthält einen Zyklus.", "The Elsa prompt sequence contains a cycle.");
             if(node.Kind=="prompt") prompts.Add(node.Id);
         }
         if(visited.Count!=Nodes.Length || prompts.Count==0)
-            throw new InvalidDataException("Alle Blöcke müssen in einer durchgehenden Elsa-Promptfolge liegen.");
+            throw FactoryLanguage.InvalidData("Alle Blöcke müssen in einer durchgehenden Elsa-Promptfolge liegen.", "All blocks must form a single continuous Elsa prompt sequence.");
         return prompts.ToArray();
     }
 
@@ -78,58 +78,58 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
     public string[] Errors(IEnumerable<string> profiles, ModelPreset[]? presets = null)
     {
         var errors = new List<string>();
-        if (Version != 1 || MaxRework < 0) errors.Add("Formatversion 1 und ein nichtnegatives Rundenlimit erforderlich.");
+        if (Version != 1 || MaxRework < 0) errors.Add(FactoryLanguage.Text("Formatversion 1 und ein nichtnegatives Rundenlimit erforderlich.", "Use format version 1 and a nonnegative round limit."));
         if (Nodes == null || Edges == null || Edges.Any(e => e == null || e.Port == null) || Nodes.Any(n => n == null || n.Kind == null || string.IsNullOrWhiteSpace(n.Id)) ||
-            Nodes.DistinctBy(n => n.Id).Count() != Nodes.Length) return ["Ungültige oder doppelte Block-ID."];
-        if (Nodes.Count(n => n.Kind == "start") != 1) errors.Add("Genau ein Startblock erforderlich.");
+            Nodes.DistinctBy(n => n.Id).Count() != Nodes.Length) return [FactoryLanguage.Text("Ungültige oder doppelte Block-ID.", "Invalid or duplicate block ID.")];
+        if (Nodes.Count(n => n.Kind == "start") != 1) errors.Add(FactoryLanguage.Text("Genau ein Startblock erforderlich.", "Exactly one start block is required."));
         var presetIds = (presets ?? []).Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
         if (!ToolsOnly && !string.IsNullOrEmpty(DefaultModelProfileId) && !presetIds.Contains(DefaultModelProfileId))
-            errors.Add("Das Standard-Modellprofil fehlt. In den Workflow-Einstellungen ein gültiges Profil wählen.");
+            errors.Add(FactoryLanguage.Text("Das Standard-Modellprofil fehlt. In den Workflow-Einstellungen ein gültiges Profil wählen.", "The default model profile is missing. Select a valid profile in the workflow settings."));
         foreach (var n in Nodes)
         {
-            if (!Routes.TryGetValue(n.Kind, out var ports)) { errors.Add($"Unbekannter Block {n.Id}"); continue; }
+            if (!Routes.TryGetValue(n.Kind, out var ports)) { errors.Add(FactoryLanguage.Text($"Unbekannter Block {n.Id}", $"Unknown block {n.Id}")); continue; }
             if (n.Kind == "decision" && n.Mode is not ("agent" or "paths"))
-                errors.Add($"{n.Id}: Entscheidungsart fehlt.");
+                errors.Add(FactoryLanguage.Text($"{n.Id}: Entscheidungsart fehlt.", $"{n.Id}: select a decision mode."));
             if ((n.Kind is "prompt" or "analysis" or "check" || n.Kind == "decision" && n.Mode == "agent") && string.IsNullOrWhiteSpace(n.Prompt))
-                errors.Add($"{n.Id}: Prompt fehlt.");
+                errors.Add(FactoryLanguage.Text($"{n.Id}: Prompt fehlt.", $"{n.Id}: enter a prompt."));
             if (n.Kind == "decision" && n.Mode == "paths" && string.IsNullOrWhiteSpace(n.Patterns))
-                errors.Add($"{n.Id}: Mindestens ein Pfadmuster eingeben.");
+                errors.Add(FactoryLanguage.Text($"{n.Id}: Mindestens ein Pfadmuster eingeben.", $"{n.Id}: enter at least one path pattern."));
             if (n.UsesAgent && !profiles.Contains(n.Profile))
-                errors.Add($"{n.Id}: Profil '{n.Profile}' fehlt.");
+                errors.Add(FactoryLanguage.Text($"{n.Id}: Profil '{n.Profile}' fehlt.", $"{n.Id}: profile '{n.Profile}' is missing."));
             if (!string.IsNullOrWhiteSpace(n.Model) && !string.IsNullOrWhiteSpace(n.Tier))
-                errors.Add($"{n.Id}: Modell oder Tier wählen.");
+                errors.Add(FactoryLanguage.Text($"{n.Id}: Modell oder Tier wählen.", $"{n.Id}: select a model or a tier."));
             if (n.Kind=="pool")
             {
                 var members=n.Members ?? [];
                 if (members.Any(m=>m==null || string.IsNullOrWhiteSpace(m.Profile) || !profiles.Contains(m.Profile)) ||
                     members.DistinctBy(m=>m.Profile).Count()!=members.Length)
-                    errors.Add($"{n.Id}: Vorhandene Spezialisten jeweils einmal auswählen.");
-                if (members.Length==0 && !n.AllowTemporary) errors.Add($"{n.Id}: Spezialisten auswählen oder temporäre Rollen erlauben.");
+                    errors.Add(FactoryLanguage.Text($"{n.Id}: Vorhandene Spezialisten jeweils einmal auswählen.", $"{n.Id}: select each specialist once from the available profiles."));
+                if (members.Length==0 && !n.AllowTemporary) errors.Add(FactoryLanguage.Text($"{n.Id}: Spezialisten auswählen oder temporäre Rollen erlauben.", $"{n.Id}: select specialists or allow temporary roles."));
                 if (n.ReviewMode is not (null or "off" or "all" or "adaptive"))
-                    errors.Add($"{n.Id}: Unbekannte Review-Einstellung.");
+                    errors.Add(FactoryLanguage.Text($"{n.Id}: Unbekannte Review-Einstellung.", $"{n.Id}: unknown review setting."));
                 if ((n.ReviewMode is "all" or "adaptive" || n.ReviewMode==null && n.ReviewProfile!=null) && !profiles.Contains(n.ReviewProfile))
-                    errors.Add($"{n.Id}: Reviewprofil fehlt.");
+                    errors.Add(FactoryLanguage.Text($"{n.Id}: Reviewprofil fehlt.", $"{n.Id}: review profile is missing."));
             }
             if ((n.UsesAgent || n.Kind=="pool") && !string.IsNullOrEmpty(n.ModelProfileId))
             {
-                if (!presetIds.Contains(n.ModelProfileId)) errors.Add($"{n.Id}: Das gewählte Modellprofil fehlt.");
+                if (!presetIds.Contains(n.ModelProfileId)) errors.Add(FactoryLanguage.Text($"{n.Id}: Das gewählte Modellprofil fehlt.", $"{n.Id}: the selected model profile is missing."));
                 if (!string.IsNullOrWhiteSpace(n.Model) || !string.IsNullOrWhiteSpace(n.Tier))
-                    errors.Add($"{n.Id}: Modellprofil oder direkte Modellauswahl wählen.");
+                    errors.Add(FactoryLanguage.Text($"{n.Id}: Modellprofil oder direkte Modellauswahl wählen.", $"{n.Id}: select a model profile or choose the model directly."));
             }
             if (n.Kind=="quality")
             {
                 if (string.IsNullOrWhiteSpace(n.Program) || n.Program.Any(char.IsControl))
-                    errors.Add($"{n.Id}: Ausführbares Programm angeben.");
+                    errors.Add(FactoryLanguage.Text($"{n.Id}: Ausführbares Programm angeben.", $"{n.Id}: specify an executable program."));
                 if (n.Arguments?.Any(a=>a==null || a.Contains('\0'))==true)
-                    errors.Add($"{n.Id}: Ungültiges Programmargument.");
+                    errors.Add(FactoryLanguage.Text($"{n.Id}: Ungültiges Programmargument.", $"{n.Id}: invalid program argument."));
                 if (n.TimeoutSeconds<=0 || n.TimeoutSeconds>4294967)
-                    errors.Add($"{n.Id}: Ungültiges Zeitlimit in Sekunden.");
+                    errors.Add(FactoryLanguage.Text($"{n.Id}: Ungültiges Zeitlimit in Sekunden.", $"{n.Id}: invalid time limit in seconds."));
             }
             foreach (var port in ports.Keys)
             {
                 int count=Edges.Count(e=>e.From==n.Id && e.Port==port);
                 if (n.Kind=="quality" && port=="fail" && count==0) continue;
-                if (count!=1) errors.Add($"{n.Id}.{port}: genau eine Kante erforderlich.");
+                if (count!=1) errors.Add(FactoryLanguage.Text($"{n.Id}.{port}: genau eine Kante erforderlich.", $"{n.Id}.{port}: exactly one edge is required."));
             }
         }
         foreach (var edge in Edges)
@@ -137,14 +137,14 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
             var source = Nodes.FirstOrDefault(n => n.Id == edge.From);
             if (source == null || !Routes.TryGetValue(source.Kind, out var ports) || !ports.ContainsKey(edge.Port) ||
                 !Nodes.Any(n => n.Id == edge.To))
-                errors.Add($"Ungültige Kante {edge.From}.{edge.Port} → {edge.To}");
+                errors.Add(FactoryLanguage.Text($"Ungültige Kante {edge.From}.{edge.Port} → {edge.To}", $"Invalid edge {edge.From}.{edge.Port} → {edge.To}"));
             else
             {
                 var target=Nodes.Single(n=>n.Id==edge.To);
                 if (target.Kind=="pool" && source.Kind!="analysis")
-                    errors.Add($"{target.Id}: Der Eingang eines Agentenpools benötigt eine Analyse.");
+                    errors.Add(FactoryLanguage.Text($"{target.Id}: Der Eingang eines Agentenpools benötigt eine Analyse.", $"{target.Id}: an agent pool requires an incoming analysis step."));
                 if (source.Kind=="analysis" && target.Kind is not ("pool" or "end"))
-                    errors.Add($"{source.Id}: Analyse mit Agentenpool oder Ende verbinden.");
+                    errors.Add(FactoryLanguage.Text($"{source.Id}: Analyse mit Agentenpool oder Ende verbinden.", $"{source.Id}: connect the analysis to an agent pool or end block."));
             }
         }
         var reachable = Nodes.Where(n => n.Kind == "start").Select(n => n.Id).ToHashSet();
@@ -154,7 +154,7 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
             reachable.UnionWith(Edges.Where(e => reachable.Contains(e.From)).Select(e => e.To).ToArray());
             if (before == reachable.Count) break;
         }
-        errors.AddRange(Nodes.Where(n => !reachable.Contains(n.Id)).Select(n => $"Unerreichbarer Block {n.Id}"));
+        errors.AddRange(Nodes.Where(n => !reachable.Contains(n.Id)).Select(n => FactoryLanguage.Text($"Unerreichbarer Block {n.Id}", $"Unreachable block {n.Id}")));
         if (errors.Count != 0) return errors.ToArray();
 
         if (UsesElsa)
@@ -179,7 +179,7 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
             complete.Add(id);
             return cycle;
         }
-        if (Nodes.Any(n=>UnboundedCycle(n.Id))) errors.Add("Zyklus ohne begrenzte Nacharbeitskante.");
+        if (Nodes.Any(n=>UnboundedCycle(n.Id))) errors.Add(FactoryLanguage.Text("Zyklus ohne begrenzte Nacharbeitskante.", "Cycle without a bounded rework edge."));
         foreach (var origin in Nodes.Where(n=>!Intermediate(n.Kind)))
         foreach (var edge in exits[origin.Id])
         {
@@ -195,7 +195,7 @@ public record Graph(int Version, int MaxRework, Node[] Nodes, Edge[] Edges, stri
                 return exits[id].All(next=>ValidTarget(next.To,true,repairing || kind=="quality" && next.Port=="fail"));
             }
             if (!ValidTarget(edge.To,false,false))
-                errors.Add($"Ungültiger Pfad ab {origin.Id}.{edge.Port}: {required} erwartet.");
+                errors.Add(FactoryLanguage.Text($"Ungültiger Pfad ab {origin.Id}.{edge.Port}: {required} erwartet.", $"Invalid path from {origin.Id}.{edge.Port}: expected {required}."));
         }
         return errors.ToArray();
     }
@@ -205,8 +205,18 @@ public record Profile(string Id, string Briefing, string Memory);
 public record Created(string Session, string? Worktree);
 public record Plan(string Goal, string[] Criteria, string ImplementProfile, string ReviewProfile);
 public record Finding(string Criterion, string Detail);
-public record Entry(string Node, string? Port, string Attempt, string? Session, string Detail, string? Turn, string? Worktree, bool ViaSessionCommand = false);
-public record Observation(string Status, string? Answer, string? Error, string? RunId = null);
+public record Entry(string Node, string? Port, string Attempt, string? Session, string Detail, string? Turn, string? Worktree, bool ViaSessionCommand = false)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FactoryMessage? DetailMessage { get; init; }
+    internal Entry Display(string locale) => DetailMessage == null ? this : this with {Detail = DetailMessage.In(locale), DetailMessage = null};
+}
+public record Observation(string Status, string? Answer, string? Error, string? RunId = null)
+{
+    internal FactoryMessage? ErrorMessage { get; init; }
+    internal static Observation Unknown(string de,string en) =>
+        new("unknown",null,FactoryLanguage.Text(de,en)) { ErrorMessage = new(de,en) };
+}
 public interface IFactoryHost
 {
     Task<Created> Create(Node node, string title, string? worktree, string? baseCommit = null);
@@ -224,6 +234,7 @@ public class Run
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public required string Project { get; init; }
     public string? Space { get; set; }
+    public string Locale { get; init; } = "de";
     public string? ElsaOwner { get; init; }
     public string? ElsaState { get; set; }
     public string? ElsaBookmark { get; set; }
@@ -252,7 +263,26 @@ public class Run
     public string? HeadRef { get; init; }
     public GatewayInput? Changes { get; set; }
     public string? Feedback { get; set; }
-    public string? Reason { get; set; }
+    public string? Reason { get; set { field = value; ReasonMessage = null; } }
+    [System.Text.Json.Serialization.JsonPropertyOrder(1)]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FactoryMessage? ReasonMessage { get; set; }
+    internal void SetReason(string? reason, FactoryMessage? message)
+    {
+        Reason = reason;
+        ReasonMessage = message;
+    }
+    internal void SetReason(FactoryMessage message)
+    {
+        Reason = message.In(Locale);
+        ReasonMessage = message;
+    }
+    internal void LogReason()
+    {
+        if (ReasonMessage is {} message) Log(message);
+        else Log(Reason!);
+    }
+    internal string? DisplayReason(string locale) => ReasonMessage?.In(locale) ?? Reason;
     public string? Worktree { get; set; }
     public int Round { get; set; }
     public int ApprovedRevision { get; set; }
@@ -285,10 +315,22 @@ public class Run
             return string.IsNullOrEmpty(id) ? node : ModelPresets.Single(p => p.Id == id).Apply(node);
         }
     }
-    public void Log(string detail, string? port = null, bool viaSessionCommand = false) => History.Add(new(Node, port, Attempt, Actor?.Session, detail, Turn, Actor?.Worktree, viaSessionCommand));
+    internal void Log(FactoryMessage message, string? port = null, bool viaSessionCommand = false) =>
+        History.Add(new Entry(Node, port, Attempt, Actor?.Session, message.In(Locale), Turn, Actor?.Worktree, viaSessionCommand) { DetailMessage = message });
+    public void Log(string detail, string? port = null, bool viaSessionCommand = false) =>
+        History.Add(new(Node, port, Attempt, Actor?.Session, detail, Turn, Actor?.Worktree, viaSessionCommand));
     public void Follow(string port, string detail, bool viaSessionCommand = false)
     {
         Log(detail, port, viaSessionCommand);
+        Advance(port);
+    }
+    internal void Follow(string port, FactoryMessage message, bool viaSessionCommand = false)
+    {
+        Log(message, port, viaSessionCommand);
+        Advance(port);
+    }
+    private void Advance(string port)
+    {
         Node = Graph.Edges.Single(e => e.From == Node && e.Port == port).To;
         Attempt = Guid.NewGuid().ToString("N");
         Turn = null;

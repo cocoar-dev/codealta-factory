@@ -1,3 +1,4 @@
+import {t} from "./i18n.js";
 import {html} from "codealta";
 
 function matches(graph,p) {
@@ -8,20 +9,20 @@ function matches(graph,p) {
 
 export function ProposalList({items,editor,busy,invoke}) {
     return html`<section className="fx-proposals">
-        ${items.length===0 && html`<p>Keine offenen Vorschläge.</p>`}
+        ${items.length===0 && html`<p>${t("No pending proposals.")}</p>`}
         ${items.map(p=>{
             const savedMatches = editor.version!=="missing" && matches(editor.remote || editor.base,p);
             const editorMatches = matches(editor.graph,p);
             return html`<article key=${p.id}>
-                <h3>${p.scope==="workflow"?"Workflow-Kontext":p.field==="prompt"?"Schritt-Prompt":"Schrittanweisungen"}</h3>
-                <small>Lauf „${p.task}“ · Quellschritt ${p.stepId}</small>
+                <h3>${p.scope==="workflow"?t("Workflow context"):p.field==="prompt"?t("Step prompt"):t("Step instructions")}</h3>
+                <small>${t("Run “{task}” · Source step {stepId}", {task: p.task, stepId: p.stepId})}</small>
                 <p>${p.reason}</p>
-                <div><b>Bisher</b><pre>${p.before || "—"}</pre></div>
-                <div><b>Vorschlag</b><pre>${p.after || "—"}</pre></div>
-                ${!savedMatches ? html`<p className="fx-hint">Das Zielfeld im gespeicherten Entwurf stimmt nicht mehr mit dem Lauf überein.</p>` :
-                    !editorMatches && html`<p className="fx-hint">Im Editor liegen Änderungen am Zielfeld vor. Gleiche sie vor der Übernahme ab.</p>`}
-                <div className="fx-proposal-actions"><button disabled=${busy || !savedMatches || !editorMatches || !!editor.conflicts} onClick=${()=>invoke("accept-proposal",{proposalId:p.id})}>Für künftige Läufe übernehmen</button>
-                <button disabled=${busy} onClick=${()=>invoke("reject-proposal",{proposalId:p.id})}>Ablehnen</button></div>
+                <div><b>${t("Current text")}</b><pre>${p.before || "—"}</pre></div>
+                <div><b>${t("Proposed text")}</b><pre>${p.after || "—"}</pre></div>
+                ${!savedMatches ? html`<p className="fx-hint">${t("The target field in the saved draft has changed since the run.")}</p>` :
+                    !editorMatches && html`<p className="fx-hint">${t("The target field has local edits. Reconcile them before accepting the proposal.")}</p>`}
+                <div className="fx-proposal-actions"><button disabled=${busy || !savedMatches || !editorMatches || !!editor.conflicts} onClick=${()=>invoke("accept-proposal",{proposalId:p.id})}>${t("Accept for future runs")}</button>
+                <button disabled=${busy} onClick=${()=>invoke("reject-proposal",{proposalId:p.id})}>${t("Reject")}</button></div>
             </article>`;
         })}
     </section>`;

@@ -4,32 +4,32 @@ public static class PoolRuntime
 {
     public static void ValidatePackages(WorkPackage[] packages, Node pool)
     {
-        if (packages == null) throw new InvalidDataException("Arbeitspakete fehlen.");
+        if (packages == null) throw FactoryLanguage.InvalidData("Arbeitspakete fehlen.", "Work packages are missing.");
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var members = (pool.Members ?? []).Select(m => m.Profile).ToHashSet(StringComparer.Ordinal);
         foreach (var p in packages)
         {
             if (p == null || string.IsNullOrWhiteSpace(p.Id) || !ids.Add(p.Id))
-                throw new InvalidDataException("Fehlende oder doppelte Paket-ID.");
+                throw FactoryLanguage.InvalidData("Fehlende oder doppelte Paket-ID.", "Missing or duplicate package ID.");
             if (string.IsNullOrWhiteSpace(p.Task) || string.IsNullOrWhiteSpace(p.Expected))
-                throw new InvalidDataException($"{p.Id}: Auftrag und erwartetes Ergebnis erforderlich.");
+                throw FactoryLanguage.InvalidData($"{p.Id}: Auftrag und erwartetes Ergebnis erforderlich.", $"{p.Id}: provide a task and an expected result.");
             if (p.Profile == null)
             {
                 if (!pool.AllowTemporary || string.IsNullOrWhiteSpace(p.Specialty))
-                    throw new InvalidDataException($"{p.Id}: Temporäres Fachgebiet fehlt oder ist nicht erlaubt.");
+                    throw FactoryLanguage.InvalidData($"{p.Id}: Temporäres Fachgebiet fehlt oder ist nicht erlaubt.", $"{p.Id}: the temporary specialty is missing or is not allowed.");
             }
             else if (!members.Contains(p.Profile))
-                throw new InvalidDataException($"{p.Id}: Profil '{p.Profile}' gehört nicht zum Pool.");
+                throw FactoryLanguage.InvalidData($"{p.Id}: Profil '{p.Profile}' gehört nicht zum Pool.", $"{p.Id}: profile '{p.Profile}' does not belong to the pool.");
             if (p.DependsOn == null || p.DependsOn.Any(string.IsNullOrWhiteSpace) ||
                 p.DependsOn.Distinct(StringComparer.Ordinal).Count() != p.DependsOn.Length)
-                throw new InvalidDataException($"{p.Id}: Ungültige Abhängigkeiten.");
+                throw FactoryLanguage.InvalidData($"{p.Id}: Ungültige Abhängigkeiten.", $"{p.Id}: invalid dependencies.");
         }
 
         // Topological validation also catches a cycle in a disconnected component.
         var remaining = packages.ToDictionary(p => p.Id, p => p.DependsOn.Length);
         var children = packages.SelectMany(p => p.DependsOn.Select(parent => (parent, p.Id))).ToLookup(e => e.parent, e => e.Id);
         if (children.Any(group => !ids.Contains(group.Key)))
-            throw new InvalidDataException("Abhängigkeit verweist auf ein unbekanntes Paket.");
+            throw FactoryLanguage.InvalidData("Abhängigkeit verweist auf ein unbekanntes Paket.", "A dependency references an unknown package.");
         var ready = new Queue<string>(packages.Where(p => remaining[p.Id] == 0).Select(p => p.Id));
         int visited = 0;
         while (ready.TryDequeue(out var id))
@@ -38,7 +38,7 @@ public static class PoolRuntime
             foreach (var child in children[id])
                 if (--remaining[child] == 0) ready.Enqueue(child);
         }
-        if (visited != packages.Length) throw new InvalidDataException("Zyklus in den Paketabhängigkeiten.");
+        if (visited != packages.Length) throw FactoryLanguage.InvalidData("Zyklus in den Paketabhängigkeiten.", "Cycle in package dependencies.");
     }
 
     private static bool NeedsReview(Node pool, WorkPackage p) => pool.ReviewMode switch
@@ -47,7 +47,7 @@ public static class PoolRuntime
         "off" => false,
         "all" => true,
         "adaptive" => p.Writes || p.NeedsReview,
-        _ => throw new InvalidDataException("Unbekannte Review-Richtlinie.")
+        _ => throw new InvalidDataException(FactoryLanguage.Text("Unbekannte Review-Richtlinie.", "Unknown review policy."))
     };
 
     private static void Start(PoolResult item, string role)
@@ -62,7 +62,7 @@ public static class PoolRuntime
     public static void Resume(Run r)
     {
         var item = r.Pool?.Items.FirstOrDefault(i => i.Status == r.Status && i.Status is "failed" or "invalid" or "blocked" or "limit")
-            ?? throw new InvalidOperationException("Kein Paket zur Wiederaufnahme.");
+            ?? throw new InvalidOperationException(FactoryLanguage.Text("Kein Paket zur Wiederaufnahme.", "No package to resume."));
         string role = item.Attempts[^1].Role;
         if (item.Status == "limit")
         {
@@ -73,7 +73,7 @@ public static class PoolRuntime
         item.Retries++;
         Start(item,role);
         SetRunStatus(r);
-        r.Log($"Paket {item.Package.Id} wird erneut bearbeitet.");
+        r.Log(new FactoryMessage($"Paket {item.Package.Id} wird erneut bearbeitet.", $"Retrying package {item.Package.Id}."));
     }
 
     public static async Task Tick(Store store, IFactoryHost host, Run r)
@@ -81,7 +81,7 @@ public static class PoolRuntime
         if (r.Status is not ("active" or "uncertain")) return;
         if (r.Pool == null)
         {
-            var packages = r.Packages ?? throw new InvalidDataException("Der Pool benötigt die Pakete der Aufgabenanalyse.");
+            var packages = r.Packages ?? throw FactoryLanguage.InvalidData("Der Pool benötigt die Pakete der Aufgabenanalyse.", "The pool requires work packages from the analysis step.");
             ValidatePackages(packages,r.Block);
             r.Pool = new(packages.Select(p => new PoolResult { Node = r.Node, Package = p }).ToList());
             r.Packages = null;
@@ -112,7 +112,7 @@ public static class PoolRuntime
             r.PoolResults.AddRange(items);
             r.Pool = null;
             r.Reason = null;
-            r.Follow("next",$"{done.Count} Arbeitspakete abgeschlossen.");
+            r.Follow("next",new FactoryMessage($"{done.Count} Arbeitspakete abgeschlossen.", $"Completed {done.Count} work packages."));
             store.Write(r);
             return;
         }
@@ -143,7 +143,7 @@ public static class PoolRuntime
                 if (attempt.Phase == "creating")
                 {
                     var found = await host.Candidates(node,title,r.Worktree);
-                    if (found.Length != 1) throw new InvalidDataException($"{found.Length} passende Sessions gefunden.");
+                    if (found.Length != 1) throw FactoryLanguage.InvalidData($"{found.Length} passende Sessions gefunden.", $"Found {found.Length} matching sessions.");
                     actor = found[0];
                 }
                 else
@@ -156,7 +156,7 @@ public static class PoolRuntime
                     r.Worktree != null && r.Worktree != actor.Worktree ||
                     r.Pool!.Items.Concat(r.PoolResults).Any(i => i.Worker?.Session == actor.Session || i.Reviewer?.Session == actor.Session) ||
                     r.Sessions.Values.Any(a => a.Session == actor.Session))
-                    throw new InvalidDataException("Session oder Worktree passt nicht zum Poolauftrag.");
+                    throw FactoryLanguage.InvalidData("Session oder Worktree passt nicht zum Poolauftrag.", "The session or worktree does not match the pool task.");
                 if (worker) item.Worker = actor;
                 else item.Reviewer = actor;
                 r.Worktree ??= actor.Worktree;
@@ -180,7 +180,7 @@ public static class PoolRuntime
             {
                 var report = await host.Observe(actor.Session,attempt.Id,attempt.Turn,decision:true);
                 if (attempt.Turn != null && report.RunId != null && attempt.Turn != report.RunId)
-                    throw new InvalidDataException("Bericht gehört zu einem anderen Turn.");
+                    throw FactoryLanguage.InvalidData("Bericht gehört zu einem anderen Turn.", "The report belongs to another turn.");
                 if (report.Status == "running")
                 {
                     if (r.Status == "active" && (attempt.Turn != null || report.RunId == null)) return;
@@ -190,7 +190,8 @@ public static class PoolRuntime
                 else if (report.Status == "failed" && (attempt.Phase == "waiting" || report.RunId != null))
                 {
                     attempt.Turn ??= report.RunId;
-                    Stop(r,item,attempt,"failed",report.Error ?? "Turn fehlgeschlagen.");
+                    var message=report.Error == null ? new FactoryMessage("Turn fehlgeschlagen.", "Turn failed.") : report.ErrorMessage;
+                    Stop(r,item,attempt,"failed",report.Error ?? message!.In(r.Locale),message);
                 }
                 else if (report.Status == "completed" && report.Answer != null)
                 {
@@ -198,10 +199,18 @@ public static class PoolRuntime
                     try { Apply(r,item,attempt,report.Answer,fromCommand:false); }
                     catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or InvalidDataException)
                     {
-                        Stop(r,item,attempt,"invalid",ex.Message);
+                        Stop(r,item,attempt,"invalid",ex.Message,FactoryLanguage.MessageOf(ex));
                     }
                 }
-                else throw new IOException(report.Error ?? "Ausführung ist nicht nachweisbar.");
+                else
+                {
+                    var message=report.Error == null ? new FactoryMessage("Ausführung ist nicht nachweisbar.", "Cannot verify execution.") : report.ErrorMessage;
+                    item.Reason=report.Error ?? message!.In(r.Locale);
+                    item.ReasonMessage=message;
+                    SetRunStatus(r);
+                    store.Write(r);
+                    return;
+                }
             }
             if (item.Status is "worker" or "reviewer" or "done")
                 item.Reason = null;
@@ -209,22 +218,28 @@ public static class PoolRuntime
         catch (Exception ex) when (ex is not RevisionConflict and not OperationCanceledException)
         {
             if (attempt.Phase == "ready" || ex is ModelSelectionException)
-                Stop(r,item,attempt,"failed",ex.Message);
+                Stop(r,item,attempt,"failed",ex.Message,FactoryLanguage.MessageOf(ex));
             else
             {
                 item.Reason = ex.Message;
+                item.ReasonMessage = FactoryLanguage.MessageOf(ex);
             }
         }
         SetRunStatus(r);
         store.Write(r);
     }
 
-    private static void Stop(Run r, PoolResult item, PoolAttempt attempt, string status, string reason)
+    private static void Stop(Run r, PoolResult item, PoolAttempt attempt, string status, string reason, FactoryMessage? message=null)
     {
         attempt.Phase = item.Status = status;
         item.Reason = attempt.Summary = reason;
-        r.Log($"{item.Package.Id}: {reason}");
+        item.ReasonMessage = attempt.SummaryMessage = message;
+        if (message != null) r.Log(PackageReason(item,message));
+        else r.Log($"{item.Package.Id}: {reason}");
     }
+
+    private static FactoryMessage PackageReason(PoolResult item,FactoryMessage message) =>
+        new($"{item.Package.Id}: {message.De}", $"{item.Package.Id}: {message.En}");
 
     private static void SetRunStatus(Run r)
     {
@@ -237,23 +252,24 @@ public static class PoolRuntime
             "worker" or "reviewer" => "uncertain",
             _ => hold.Status
         };
-        r.Reason = hold == null ? null : $"{hold.Package.Id}: {hold.Reason}";
+        if (hold?.ReasonMessage is {} message) r.SetReason(PackageReason(hold,message));
+        else r.Reason = hold == null ? null : $"{hold.Package.Id}: {hold.Reason}";
     }
 
     public static bool FromSession(Run r, string session, string attempt, string? blockReason, string? answer)
     {
         if (r.Block.Kind != "pool" || r.Pool == null || string.IsNullOrWhiteSpace(session) ||
             string.IsNullOrWhiteSpace(attempt) || (blockReason == null) == (answer == null))
-            throw new InvalidOperationException("Kein aktiver Poolauftrag für diese Aktion.");
+            throw FactoryLanguage.InvalidOperation("Kein aktiver Poolauftrag für diese Aktion.", "No active pool task for this action.");
         var item = r.Pool.Items.SingleOrDefault(i => i.Node == r.Node && i.Attempts.LastOrDefault()?.Id == attempt);
         var current = item?.Attempts[^1];
         if (current == null || item == null || (item.Status != current.Role && item.Status is not ("blocked" or "failed" or "invalid")) ||
             (current.Phase is not ("sending" or "waiting" or "blocked") && !(current.DispatchStarted && current.Phase is "failed" or "invalid")) ||
             current.Session != session || Actor(item,current.Role)?.Session != session)
-            throw new InvalidOperationException("Kein aktueller Paketversuch dieser Session.");
+            throw FactoryLanguage.InvalidOperation("Kein aktueller Paketversuch dieser Session.", "No current package attempt for this session.");
         if (blockReason != null)
         {
-            if (string.IsNullOrWhiteSpace(blockReason)) throw new InvalidDataException("Hindernis angeben.");
+            if (string.IsNullOrWhiteSpace(blockReason)) throw FactoryLanguage.InvalidData("Hindernis angeben.", "Describe the blocker.");
             if (item.Status == "blocked" && item.Reason == blockReason) return true;
             Stop(r,item,current,"blocked",blockReason);
         }
@@ -272,12 +288,12 @@ public static class PoolRuntime
         using var doc = AgentResult.Parse(answer);
         var body = doc.RootElement;
         if (body.GetProperty("attempt").GetString() != attempt.Id)
-            throw new InvalidDataException("Ergebnis gehört zu einem anderen Paketversuch.");
+            throw FactoryLanguage.InvalidData("Ergebnis gehört zu einem anderen Paketversuch.", "The result belongs to another package attempt.");
         var summary = body.GetProperty("summary").GetString();
-        if (string.IsNullOrWhiteSpace(summary)) throw new InvalidDataException("Ergebnistext fehlt.");
+        if (string.IsNullOrWhiteSpace(summary)) throw FactoryLanguage.InvalidData("Ergebnistext fehlt.", "Result text is missing.");
         if (body.TryGetProperty("blocked",out var blocked) && blocked.GetBoolean())
         {
-            if (fromCommand) throw new InvalidDataException("Für ein Hindernis factory block verwenden.");
+            if (fromCommand) throw FactoryLanguage.InvalidData("Für ein Hindernis factory block verwenden.", "Use factory block to report a blocker.");
             Stop(r,item,attempt,"blocked",summary);
             return;
         }
@@ -291,7 +307,7 @@ public static class PoolRuntime
         else
         {
             string? verdict = body.GetProperty("verdict").GetString();
-            if (verdict is not ("pass" or "rework")) throw new InvalidDataException("Review erwartet pass oder rework.");
+            if (verdict is not ("pass" or "rework")) throw FactoryLanguage.InvalidData("Review erwartet pass oder rework.", "Review expects pass or rework.");
             attempt.Verdict = verdict;
             if (verdict == "pass") item.Status = "done";
             else
@@ -307,6 +323,7 @@ public static class PoolRuntime
         }
         attempt.Phase = "completed";
         attempt.Summary = summary;
+        attempt.SummaryMessage = null;
     }
 
     private static string Prompt(Run r, PoolResult item, PoolAttempt attempt, Node node)
@@ -320,6 +337,18 @@ public static class PoolRuntime
             r.AnalysisSummary, r.Issue, r.Plan, r.Feedback, r.TargetBranch, r.TargetCommit, package, dependencies = deps,
             briefing = profile?.Briefing, memory = profile?.Memory, memberBriefing = member?.Briefing,
             previousAttempts = item.Attempts.Where(a => a.Id != attempt.Id).Select(a => new { a.Role, a.Phase, a.Summary, a.Verdict }) };
+        if (r.Locale == "en")
+        {
+            string assignment = attempt.Role == "reviewer"
+                ? "Review the package in the shared worktree without editing files. Return verdict (pass or rework) and specific evidence or rework instructions in summary."
+                : "Work only on the assigned package. Provide evidence of completion in summary. " +
+                    (package.Writes ? "Leave all changes in the shared worktree." : "Leave all worktree files untouched.");
+            return $"Factory attempt {attempt.Id}\n{assignment}\nDo not start additional sessions. " +
+                $"Respond only with a JSON object containing attempt = {attempt.Id} and the requested fields. " +
+                $"If blocked, use alta factory block --attempt {attempt.Id} --reason \"<blocker>\". " +
+                $"Resolve the issue in this session, then send the JSON result with alta factory complete --attempt {attempt.Id} --stdin. " +
+                "You can also report the blocker in JSON using blocked = true and summary.\n" + JsonSerializer.Serialize(job,Run.Json);
+        }
         string task = attempt.Role == "reviewer"
             ? "Prüfe das Paket am aktuellen Stand des gemeinsamen Worktrees. Verändere keine Dateien. Gib verdict (pass oder rework) sowie konkrete Belege oder Nacharbeitsaufträge in summary an."
             : "Bearbeite nur das zugewiesene Paket. Gib den Arbeitsnachweis in summary an. " +

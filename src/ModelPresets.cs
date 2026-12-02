@@ -7,19 +7,19 @@ public sealed record ModelPreset(string? Id, int Revision, string Name, string? 
     {
         static string? Optional(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
         var normalized = this with { Name = Name?.Trim() ?? "", Model = Optional(Model), Tier = Optional(Tier), Reasoning = Optional(Reasoning) };
-        if (normalized.Name.Length == 0) throw new InvalidDataException("Profilname fehlt.");
+        if (normalized.Name.Length == 0) throw FactoryLanguage.InvalidData("Profilname fehlt.", "Enter a profile name.");
         if ((normalized.Model == null) == (normalized.Tier == null))
-            throw new InvalidDataException("Genau ein Modell oder einen CodeAlta-Tier wählen.");
+            throw FactoryLanguage.InvalidData("Genau ein Modell oder einen CodeAlta-Tier wählen.", "Select exactly one model or CodeAlta tier.");
         if (normalized.Model is string model)
         {
             int colon = model.IndexOf(':');
             if (colon < 1 || colon == model.Length - 1 || model.Contains('@') || model.Any(char.IsWhiteSpace))
-                throw new InvalidDataException("Modell als provider:modell angeben. Reasoning separat wählen.");
+                throw FactoryLanguage.InvalidData("Modell als provider:modell angeben. Reasoning separat wählen.", "Enter a model as provider:model. Select reasoning separately.");
         }
         if (normalized.Tier is not (null or "quick" or "standard" or "complex"))
-            throw new InvalidDataException("Unbekannter Session-Tier. Quick, Standard oder Complex wählen.");
+            throw FactoryLanguage.InvalidData("Unbekannter Session-Tier. Quick, Standard oder Complex wählen.", "Unknown session tier. Select Quick, Standard or Complex.");
         if (normalized.Reasoning is not (null or "minimal" or "none" or "low" or "medium" or "high" or "xhigh" or "max"))
-            throw new InvalidDataException("Unbekannter Reasoning-Aufwand.");
+            throw FactoryLanguage.InvalidData("Unbekannter Reasoning-Aufwand.", "Unknown reasoning effort.");
         return normalized;
     }
 
@@ -74,7 +74,7 @@ public sealed class ModelPresetStore
         var preset = input.Normalize();
         bool create = string.IsNullOrEmpty(preset.Id);
         if (create && preset.Revision != 0 || !create && preset.Revision < 1)
-            throw new InvalidDataException("Ungültige Modellprofil-Revision.");
+            throw FactoryLanguage.InvalidData("Ungültige Modellprofil-Revision.", "Invalid model profile revision.");
         using var db = Open();
         using var cmd = db.CreateCommand();
         cmd.CommandText = create
@@ -91,7 +91,7 @@ public sealed class ModelPresetStore
         cmd.Parameters.AddWithValue("$reasoning",(object?)preset.Reasoning ?? DBNull.Value);
         try { RequireChange(cmd.ExecuteNonQuery()); }
         catch (SqliteException ex) when (ex.SqliteExtendedErrorCode == 2067)
-        { throw new InvalidDataException("Dieser Modellprofilname ist bereits vergeben.",ex); }
+        { throw new InvalidDataException(FactoryLanguage.Text("Dieser Modellprofilname ist bereits vergeben.", "A model profile with this name already exists."),ex); }
     }
 
     public void Delete(string id,int revision)
@@ -106,6 +106,6 @@ public sealed class ModelPresetStore
 
     private static void RequireChange(int count)
     {
-        if (count != 1) throw new InvalidOperationException("Modellprofil inzwischen geändert oder gelöscht. Liste neu laden.");
+        if (count != 1) throw FactoryLanguage.InvalidOperation("Modellprofil inzwischen geändert oder gelöscht. Liste neu laden.", "The model profile was changed or deleted. Reload the list.");
     }
 }

@@ -474,6 +474,10 @@ internal static class Tests
             f.Start(graph with {Nodes=[graph.Nodes[0],gate with {Program=Path.Combine(dir.FullName,"missing-tool")},graph.Nodes[2]],
                 Edges=[..graph.Edges,new("q","fail","e")]});
             await f.Until("failed"); Check(f.Run.Node=="q" && f.Run.GateExecutions.Single().Error!=null,"Startfehler ist kein Toolurteil");
+            var failure=f.Run;
+            Check(failure.DisplayReason("en")!.StartsWith("Could not start") &&
+                failure.GateExecutions.Single().Display("en").Error==failure.DisplayReason("en") &&
+                failure.History[^1].Display("en").Detail==failure.DisplayReason("en"),"Tool launch diagnostics follow display language");
         }
         finally {dir.Delete(true);}
     }
@@ -536,8 +540,61 @@ internal static class Tests
               done.Sessions.Values.Select(s=>s.Worktree).Distinct().Single()=="/demo/worktree","Genau eine Session und ein Auftrag pro Schritt im gemeinsamen Worktree");
     }
 
+    private static async Task LocalizedRuns()
+    {
+        const string userText="Auftrag gesendet.";
+        var graph=new Graph(1,1,[new("s","start",0,0),
+            new("choice","decision",0,0,"factory-review",Mode:"agent",Prompt:userText),new("e","end",0,0)],
+            [new("s","next","choice"),new("choice","true","e"),new("choice","false","e")]);
+
+        async Task VerifyLanguage(string locale)
+        {
+            using var f=new Fixture();
+            var request=JsonSerializer.Deserialize<FactoryPlugin.Request>("{\"locale\":\""+locale+"\"}",Run.Json)!;
+            using (FactoryLanguage.Use(request.Locale))
+            {
+                await Task.Yield();
+                var invalid=graph with { Nodes=[graph.Nodes[0],graph.Nodes[1] with {Profile=userText},graph.Nodes[2]] };
+                string expected=locale=="en" ? $"choice: profile '{userText}' is missing." : $"choice: Profil '{userText}' fehlt.";
+                Check(invalid.Errors(Profiles.Select(p=>p.Id)).Contains(expected),"Interpolated request validation");
+                f.Id=f.Engine.Start("project",graph,userText,Profiles,baseRef:"main",headRef:"HEAD").Id;
+            }
+
+            // A reloaded engine receives the tick in a different request language.
+            using var otherRequest=FactoryLanguage.Use(locale=="en"?"de":"en");
+            f.Host.Decision=userText;
+            await f.Until("invalid");
+            var run=f.Run;
+            Check(run.Locale==locale && run.Status=="invalid" && run.Task==userText,"Run language survives reload");
+            var prompt=f.Host.Messages.Single().Prompt;
+            Check(prompt.StartsWith("Factory attempt "+run.Attempt+"\n") && prompt.Contains(userText) &&
+                prompt.EndsWith(locale=="en"?"true or false.":"true oder false."),"Prompt language, marker and user input");
+            foreach (var display in new[]{"de","en"})
+            {
+                var view=JsonSerializer.SerializeToElement(FactoryPlugin.DisplayRun(run,display),Run.Json);
+                var reason=view.GetProperty("reason").GetString()!;
+                Check(reason.StartsWith(display=="en"?"Gateway expects":"Gateway erwartet") && reason.EndsWith(userText),
+                    "Gateway reason must translate its own text and preserve the answer");
+                var details=view.GetProperty("history").EnumerateArray().Select(e=>e.GetProperty("detail").GetString()).ToArray();
+                Check(details[0]==userText && details.Contains(display=="en"?"Task sent.":"Auftrag gesendet.") &&
+                    details[^1]==reason && view.GetProperty("task").GetString()==userText,"History provenance");
+            }
+            SessionStep.Block(f.Store,"project",null,run.Actor!.Session,run.Attempt,userText);
+            Check(f.Run.DisplayReason("en")==userText && f.Run.History[^1].Display("en").Detail==userText,
+                "User reason supersedes Factory reason even when it matches a translation");
+
+            var legacy=System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(f.Run,Run.Json))!.AsObject();
+            legacy.Remove("locale");
+            foreach (var entry in legacy["history"]!.AsArray()) entry!.AsObject().Remove("detailMessage");
+            var restored=legacy.Deserialize<Run>(Run.Json)!;
+            Check(restored.Locale=="de" && restored.History[0].Display("en").Detail==userText,"Legacy free text");
+        }
+        await Task.WhenAll(VerifyLanguage("de"),VerifyLanguage("en"));
+    }
+
     public static async Task Main()
     {
+        await LocalizedRuns(); Console.WriteLine("PASS concurrent DE/EN requests, persisted run language and raw history");
         await EmbeddedElsaTests.Run(); Console.WriteLine("PASS eingebettete Elsa-Sequenz, Bookmarks, parallele Instanzen und Reload");
         await ElsaModelSessions(); Console.WriteLine("PASS Elsa mit Modell-Sessions, Ergebnisübergabe und geklärtem Blocker nach Reload");
         await QualityToolTests.Run(); await DeterministicGate(); Console.WriteLine("PASS deterministische Quality Gates, Fehlerkanten, Wiederaufnahme und Prozessausgaben");

@@ -1,7 +1,12 @@
 using System.Diagnostics;
 
 public sealed record GateExecution(string Node,string Attempt,string Program,string[] Arguments,string? Directory,
-    DateTimeOffset StartedAt,long DurationMs,ToolResult? Result,string? Error);
+    DateTimeOffset StartedAt,long DurationMs,ToolResult? Result,string? Error)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FactoryMessage? ErrorMessage { get; init; }
+    internal GateExecution Display(string locale) => ErrorMessage == null ? this : this with { Error=ErrorMessage.In(locale), ErrorMessage=null };
+}
 
 internal static class QualityGate
 {
@@ -9,7 +14,8 @@ internal static class QualityGate
     {
         if (run.Worktree!=null)
         {
-            if (!Directory.Exists(run.Worktree)) throw new DirectoryNotFoundException("Arbeitskopie fehlt: "+run.Worktree);
+            if (!Directory.Exists(run.Worktree)) throw new FactoryMessage("Arbeitskopie fehlt: " + run.Worktree,
+                "Worktree missing: " + run.Worktree).AsException(m=>new DirectoryNotFoundException(m));
             return run.Worktree;
         }
         var commit=run.Changes?.HeadCommit ?? run.TargetCommit;
@@ -28,7 +34,7 @@ internal static class QualityGate
         if (!File.Exists(Path.Combine(checkout,".git")) ||
             await GatewayInput.Git(checkout,cancellation,"rev-parse","--path-format=absolute","--git-common-dir")!=common ||
             GatewayInput.CommitId(await GatewayInput.Git(checkout,cancellation,"rev-parse","HEAD"))!=commit)
-            throw new InvalidDataException("Quality-Gate-Worktree gehört nicht zum erwarteten Zielstand.");
+            throw FactoryLanguage.InvalidData("Quality-Gate-Worktree gehört nicht zum erwarteten Zielstand.", "The quality gate worktree does not match the expected target revision.");
         run.Worktree=checkout;
         return checkout;
     }
@@ -41,7 +47,9 @@ internal static class QualityGate
         if (store.Read(run.Id).Revision!=run.Revision) return;
         if (run.Phase=="executing")
         {
-            Stop(run,"Für den unterbrochenen Toolaufruf fehlt der Abschlussbeleg. Vor einem neuen Versuch den Arbeitsstand prüfen.");
+            run.SetReason(new("Für den unterbrochenen Toolaufruf fehlt der Abschlussbeleg. Vor einem neuen Versuch den Arbeitsstand prüfen.",
+                "The interrupted tool call has no completion receipt. Check the worktree before retrying."));
+            Stop(run);
             store.Write(run);
             return;
         }
@@ -65,25 +73,27 @@ internal static class QualityGate
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            error="Toolausführung abgebrochen.";
+            run.SetReason(new("Toolausführung abgebrochen.", "Tool execution cancelled."));
+            error=run.Reason;
         }
-        catch (Exception ex) when (ex is not RevisionConflict) { error=ex.Message; }
+        catch (Exception ex) when (ex is not RevisionConflict) { error=ex.Message; run.SetReason(error,FactoryLanguage.MessageOf(ex)); }
 
-        run.GateExecutions.Add(new(node.Id,run.Attempt,node.Program!,args,cwd,started,clock.ElapsedMilliseconds,result,error));
-        if (error!=null) Stop(run,error);
+        run.GateExecutions.Add(new GateExecution(node.Id,run.Attempt,node.Program!,args,cwd,started,clock.ElapsedMilliseconds,result,error)
+            { ErrorMessage = error == null ? null : run.ReasonMessage });
+        if (error!=null) Stop(run);
         else if (result!.ExitCode==0)
         {
             run.Reason=null;
-            run.Follow("pass",$"{node.Program}: Exit-Code 0.");
+            run.Follow("pass",ExitMessage(node.Program!,0));
         }
         else
         {
-            string reason=$"{node.Program}: Exit-Code {result.ExitCode}.";
-            if (!run.Graph.Edges.Any(e=>e.From==node.Id && e.Port=="fail")) Stop(run,reason);
+            var reason=ExitMessage(node.Program!,result.ExitCode);
+            run.SetReason(reason);
+            if (!run.Graph.Edges.Any(e=>e.From==node.Id && e.Port=="fail")) Stop(run);
             else
             {
-                run.Reason=reason;
-                run.Feedback=reason+"\n"+result.Stdout+"\n"+result.Stderr;
+                run.Feedback=run.Reason+"\n"+result.Stdout+"\n"+result.Stderr;
                 if (run.Round>=run.Graph.MaxRework+run.AllowedExtra)
                 {
                     run.Status="limit";
@@ -100,11 +110,13 @@ internal static class QualityGate
         store.Write(run);
     }
 
-    private static void Stop(Run run,string reason)
+    private static FactoryMessage ExitMessage(string program,int code) =>
+        new($"{program}: Exit-Code {code}.", $"{program}: exit code {code}.");
+
+    private static void Stop(Run run)
     {
         run.Status="failed";
         run.Phase="finished";
-        run.Reason=reason;
-        run.Log(reason);
+        run.LogReason();
     }
 }

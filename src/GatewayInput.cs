@@ -13,7 +13,7 @@ public sealed record GatewayInput(string BaseCommit, string HeadCommit, string[]
         async Task<string> Resolve(string reference)
         {
             if (string.IsNullOrWhiteSpace(reference) || reference.StartsWith('-') || reference.Contains('\0'))
-                throw new InvalidDataException("A Git commit reference is required.");
+                throw FactoryLanguage.InvalidData("Eine Git-Commit-Referenz ist erforderlich.", "A Git commit reference is required.");
             var result = await Git(projectDirectory, token, "rev-parse", "--verify", "--end-of-options", reference + "^{commit}");
             return CommitId(result);
         }
@@ -27,7 +27,7 @@ public sealed record GatewayInput(string BaseCommit, string HeadCommit, string[]
         // Listing deletions and additions separately retains both names of a rename.
         string names = await Git(projectDirectory, token, [.. diff, "--name-only", "--no-renames", "-z", ancestor, headCommit, "--"]);
         if (names.Length > 0 && names[^1] != '\0')
-            throw new InvalidDataException("Git returned an incomplete path list.");
+            throw FactoryLanguage.InvalidData("Git hat eine unvollständige Pfadliste geliefert.", "Git returned an incomplete path list.");
         string[] paths = names.Split('\0', StringSplitOptions.RemoveEmptyEntries);
 
         if (!includePatch) return new(baseCommit, headCommit, paths, null);
@@ -36,7 +36,7 @@ public sealed record GatewayInput(string BaseCommit, string HeadCommit, string[]
             "--src-prefix=a/", "--dst-prefix=b/", ancestor, headCommit, "--"]);
         if ((paths.Length == 0) != (patch.Length == 0) || patch.Contains('\0') ||
             patch.Contains("\nBinary files ", StringComparison.Ordinal))
-            throw new InvalidDataException("A complete textual Git diff is unavailable.");
+            throw FactoryLanguage.InvalidData("Ein vollständiger Git-Diff in Textform ist nicht verfügbar.", "A complete textual Git diff is unavailable.");
         return new(baseCommit, headCommit, paths, patch);
     }
 
@@ -44,7 +44,7 @@ public sealed record GatewayInput(string BaseCommit, string HeadCommit, string[]
     {
         string id = result.TrimEnd('\r', '\n');
         if (id.Length is not (40 or 64) || !id.All(Uri.IsHexDigit))
-            throw new InvalidDataException("Git did not identify a unique commit.");
+            throw FactoryLanguage.InvalidData("Git hat keinen eindeutigen Commit ermittelt.", "Git did not identify a unique commit.");
         return id;
     }
 
@@ -62,7 +62,7 @@ public sealed record GatewayInput(string BaseCommit, string HeadCommit, string[]
         start.ArgumentList.Add("--no-lazy-fetch");
         start.ArgumentList.Add("--no-replace-objects");
         foreach (string arg in args) start.ArgumentList.Add(arg);
-        using var process = Process.Start(start) ?? throw new IOException("Could not start Git.");
+        using var process = Process.Start(start) ?? throw new IOException(FactoryLanguage.Text("Git konnte nicht gestartet werden.", "Could not start Git."));
 
         void Stop()
         {
@@ -79,7 +79,7 @@ public sealed record GatewayInput(string BaseCommit, string HeadCommit, string[]
                 while ((count = await stream.ReadAsync(buffer, token)) > 0)
                 {
                     if (output.Length + count > limit)
-                        throw new InvalidDataException($"Git output exceeds {limit} bytes.");
+                        throw FactoryLanguage.InvalidData($"Die Git-Ausgabe überschreitet {limit} Bytes.", $"Git output exceeds {limit} bytes.");
                     output.Write(buffer, 0, count);
                 }
                 return StrictUtf8.GetString(output.GetBuffer(), 0, (int)output.Length);

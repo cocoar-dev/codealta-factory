@@ -1,4 +1,5 @@
-import {useEffect, useRef, useState} from "react";
+import {t, language, watchLanguage} from "./i18n.js";
+import {useEffect, useRef, useState, useSyncExternalStore} from "react";
 import {Background, Controls, Handle, MarkerType, Position, ReactFlow, useNodesState, useNodesInitialized, useReactFlow, useUpdateNodeInternals} from "@xyflow/react";
 import {Icon, html, useAlta, useTheme} from "codealta";
 
@@ -9,13 +10,13 @@ import {ProposalList} from "./learning.js";
 import {styles} from "./styles.js";
 
 const ports = {start:["next"],prompt:["next"],analysis:["next"],pool:["next"],plan:["next"],gate:["approve","revise"],implement:["next"],review:["pass","rework"],decision:["true","false"],check:["next"],quality:["pass","fail"],end:[]};
-const names = {start:"Start",prompt:"Modell-Prompt",analysis:"Analyse",pool:"Agentenpool",plan:"Plan-Agent",gate:"Planfreigabe",implement:"Implementierung",review:"Review-Agent",decision:"Ja/Nein-Gateway",check:"Prüfagent",quality:"Quality Gate",end:"Fertig"};
-const labels = {true:"Ja",false:"Nein",next:"weiter",approve:"freigeben",revise:"ändern",pass:"bestanden",fail:"fehlgeschlagen",rework:"Nacharbeit"};
-const states = {active:"In Arbeit",blocked:"Blockiert",approval:"Plan zur Freigabe",limit:"Rundenlimit erreicht",done:"Abgeschlossen",failed:"Schritt fehlgeschlagen",uncertain:"Zuordnung prüfen",invalid:"Ergebnis prüfen"};
+const names = {start:"Start",prompt:"Model prompt",analysis:"Analysis",pool:"Agent pool",plan:"Planning agent",gate:"Plan approval",implement:"Implementation",review:"Review agent",decision:"Yes/no gateway",check:"Test agent",quality:"Quality gate",end:"End"};
+const labels = {true:"Yes",false:"No",next:"next",approve:"approve",revise:"revise",pass:"pass",fail:"fail",rework:"Rework"};
+const states = {active:"In progress",blocked:"Blocked",approval:"Awaiting plan approval",limit:"Round limit reached",done:"Completed",failed:"Step failed",uncertain:"Check session assignment",invalid:"Check result"};
 const agent = k => ["plan","implement","review","check","analysis","prompt"].includes(k);
 const symbols = {start:"play",prompt:"message-square",analysis:"search",pool:"users-round",plan:"list-tree",gate:"user-round-check",implement:"code-xml",review:"scan-eye",decision:"git-fork",check:"list-checks",quality:"terminal",end:"flag"};
 const tones = {start:"mint",prompt:"violet",analysis:"violet",pool:"blue",plan:"violet",gate:"amber",implement:"blue",review:"rose",decision:"amber",check:"blue",quality:"mint",end:"mint"};
-const descriptions = {start:"Einstieg in den Ablauf",prompt:"Elsa führt diesen Prompt mit dem gewählten CodeAlta-Modell aus. Eine Promptfolge verbindet Start, Modell-Prompts und Ende.",analysis:"Ermittelt Arbeitspakete und ihre Abhängigkeiten.",pool:"Verteilt die Pakete und wartet auf ihre Ergebnisse und Reviews.",plan:"Arbeitspaket entwerfen",gate:"Plan zur Freigabe vorlegen",implement:"Paket im Worktree umsetzen",review:"Änderungen prüfen",decision:"Eine Regel oder ein Agent wählt den Ja- oder Nein-Pfad.",quality:"Führt ein Programm direkt aus. Exit-Code 0 gibt den nächsten Schritt frei.",check:"Ein Agent führt den angegebenen Testauftrag aus.",end:"Lauf abschließen"};
+const descriptions = {start:"Entry point for the workflow",prompt:"Elsa runs this prompt with the selected CodeAlta model. Connect Start, one or more model prompts, and End to build a sequence.",analysis:"Identifies work packages and their dependencies.",pool:"Assigns the packages and waits for their results and reviews.",plan:"Draft a work package",gate:"Submit the plan for approval",implement:"Implement the package in the worktree",review:"Review the changes",decision:"A rule or an agent chooses the yes or no path.",quality:"Runs a program directly. Exit code 0 allows the workflow to continue.",check:"An agent carries out the specified test task.",end:"Finish the run"};
 const edgeId = e => JSON.stringify([e.from,e.port]);
 const icon = (name,size=16) => html`<${Icon} name=${name} size=${size}/>`;
 
@@ -47,11 +48,11 @@ function Block({id,data,selected}) {
     const geometry = JSON.stringify([inputs,outputs]);
     useEffect(()=>{updateNode(id);},[id,geometry,updateNode]);
     return html`<div className=${"fx-node fx-"+tones[kind]+(selected?" selected":"")+(active?" current":"")}>
-        <div className="fx-node-row"><span className="fx-symbol">${icon(symbols[kind],18)}</span><div><strong title=${data.label || names[kind]}>${data.label || names[kind]}</strong>
-        <small>${kind==="decision" && data.mode==="paths"?"Pfadregel":kind==="quality"?(data.program || "Programm wählen"):kind==="pool"?(data.members?.length||0)+" Spezialisten":profile || (kind==="gate"?"Manuelle Freigabe":kind==="start"?"Einstieg":"Abschluss")}</small></div></div>
-        ${Object.keys(outputs).length>1 && html`<div className="fx-ports">${Object.keys(outputs).map(p=>html`<span key=${p}>${icon(p==="revise"||p==="rework"?"corner-up-left":"arrow-right",12)}${labels[p]}</span>`)}</div>`}
+        <div className="fx-node-row"><span className="fx-symbol">${icon(symbols[kind],18)}</span><div><strong title=${data.label || t(names[kind])}>${data.label || t(names[kind])}</strong>
+        <small>${kind==="decision" && data.mode==="paths"?t("Path rule"):kind==="quality"?(data.program || t("Choose a program")):kind==="pool"?t(data.members?.length===1?"{count} specialist":"{count} specialists",{count:data.members?.length||0}):profile || (kind==="gate"?t("Manual approval"):kind==="start"?t("Entry"):t("Finish"))}</small></div></div>
+        ${Object.keys(outputs).length>1 && html`<div className="fx-ports">${Object.keys(outputs).map(p=>html`<span key=${p}>${icon(p==="revise"||p==="rework"?"corner-up-left":"arrow-right",12)}${t(labels[p])}</span>`)}</div>`}
         ${inputs.map(side=>html`<${Handle} key=${"in"+side} type="target" id=${"in-"+side} position=${side} style=${pinOffset(side,"in-"+side,inputs,outputs)}/>`)}
-        ${Object.entries(outputs).map(([port,side])=>html`<${Handle} key=${port} id=${port} type="source" position=${side} title=${labels[port]} style=${pinOffset(side,port,inputs,outputs)}/>`)}
+        ${Object.entries(outputs).map(([port,side])=>html`<${Handle} key=${port} id=${port} type="source" position=${side} title=${t(labels[port])} style=${pinOffset(side,port,inputs,outputs)}/>`)}
     </div>`;
 }
 const types = {factory:Block};
@@ -69,7 +70,7 @@ function InitialViewport() {
     },[ready,flow]);
     return null;
 }
-function Diagram({graph,setGraph,run,selected,select,flow}) {
+function Diagram({graph,setGraph,run,selected,select,flow,locale}) {
     const theme = useTheme();
 
     const [nodes,setNodes,onNodesChange] = useNodesState([]);
@@ -79,14 +80,14 @@ function Diagram({graph,setGraph,run,selected,select,flow}) {
                 const source=graph.nodes.find(v=>v.id===e.from);
                 return source ? targetSide(e.port,pins(source,graph)[e.port]) : Position.Left;
             })])],active:n.id===run?.node}})));
-    },[graph,selected,run?.node]);
+    },[graph,selected,run?.node,locale]);
     const edges = graph.edges.map(e => {
         const used = run?.history.some(h => h.node === e.from && h.port === e.port);
         const source = graph.nodes.find(n=>n.id===e.from);
         const back = e.port==="fail" || e.port==="revise" || e.port==="rework";
         const stroke = used ? theme.series[1] : back ? (theme.dark?"#bc9769":"#996328") : (theme.dark?"#71929c":"#667f88");
-        return {id:edgeId(e),source:e.from,sourceHandle:e.port,target:e.to,targetHandle:"in-"+targetSide(e.port,source && pins(source,graph)[e.port]),type:"smoothstep",
-            label:source?.kind==="decision" || source?.kind==="quality"?labels[e.port]:undefined,labelStyle:{fill:theme.text,fontSize:11,fontWeight:600},
+        return {id:edgeId(e),source:e.from,sourceHandle:e.port,target:e.to,ariaLabel:t("Connection from {from} to {to}",{from:e.from,to:e.to}),targetHandle:"in-"+targetSide(e.port,source && pins(source,graph)[e.port]),type:"smoothstep",
+            label:source?.kind==="decision" || source?.kind==="quality"?t(labels[e.port]):undefined,labelStyle:{fill:theme.text,fontSize:11,fontWeight:600},
             labelBgStyle:{fill:theme.surface},labelBgBorderRadius:5,labelBgPadding:[5,3],
             pathOptions:{borderRadius:12,offset:back?35:18},markerEnd:{type:MarkerType.ArrowClosed,color:stroke,width:15,height:15},
             style:{stroke,strokeWidth:used?2.6:1.7,strokeDasharray:back?"5 4":undefined}};
@@ -119,7 +120,15 @@ function Diagram({graph,setGraph,run,selected,select,flow}) {
         addBlock(kind,point,graph,setGraph,select);
     }
     return html`<div style=${{height:"100%",minWidth:0}} onDrop=${drop} onDragOver=${e=>e.preventDefault()}>
-        <${ReactFlow} nodes=${nodes} edges=${edges} nodeTypes=${types} fitView minZoom=${0.15} onInit=${instance=>flow.current=instance}
+        <${ReactFlow} ariaLabelConfig=${{
+            "handle.ariaLabel":t("Connection handle"),
+            "node.a11yDescription.default":t("Press Enter or Space to select a block. Press Escape to cancel."),
+            "node.a11yDescription.keyboardDisabled":t("Press Enter or Space to select a block. Use the arrow keys to move it. Press Escape to cancel."),
+            "node.a11yDescription.ariaLiveMessage":({x,y})=>t("Block moved to {x}, {y}.",{x,y}),
+            "edge.a11yDescription.default":t("Press Enter or Space to select a connection. Press Escape to cancel."),
+            "controls.ariaLabel":t("Workflow controls"),"controls.zoomIn.ariaLabel":t("Zoom in"),
+            "controls.zoomOut.ariaLabel":t("Zoom out"),"controls.fitView.ariaLabel":t("Fit view")
+        }} nodes=${nodes} edges=${edges} nodeTypes=${types} fitView minZoom=${0.15} onInit=${instance=>flow.current=instance}
             onNodesChange=${onNodesChange} onNodeClick=${(_,n)=>select(n.id)} onPaneClick=${()=>select(null)}
             nodesDraggable=${!run} nodesConnectable=${!run} edgesReconnectable=${!run} deleteKeyCode=${run ? null : ["Backspace","Delete"]}
             onConnect=${c=>connect(c,null)} onReconnect=${(old,c)=>connect(c,old.id)}
@@ -149,7 +158,7 @@ function arranged(graph) {
 }
 function CastSelect({label,value,options,change}) {
     return html`<label className="fx-form">${label}<select value=${value || ""} onChange=${e=>change(e.target.value)}>
-        <option value="">Profil wählen</option>
+        <option value="">${t("Choose a profile")}</option>
         ${options.map(x=>html`<option key=${x} value=${x}>${x}</option>`)}</select></label>`;
 }
 function Approval({run,profiles,invoke,busy}) {
@@ -157,11 +166,11 @@ function Approval({run,profiles,invoke,busy}) {
     const [impl,setImpl] = useState(run.plan.implementProfile);
     const [rev,setRev] = useState(run.plan.reviewProfile);
     const decide = approve=>invoke("decide",{id:run.id,revision:run.revision,approve,reason,implementProfile:impl,reviewProfile:rev});
-    return html`<div className="fx-form"><${CastSelect} label="Implementierer" options=${profiles} value=${impl} change=${setImpl}/>
-        <${CastSelect} label="Reviewer" options=${profiles} value=${rev} change=${setRev}/>
-        <button disabled=${busy} onClick=${()=>decide(true)}>Revision ${run.revision} freigeben</button>
-        <label>Änderungswunsch<textarea rows="3" value=${reason} onChange=${e=>setReason(e.target.value)}/></label>
-        <button disabled=${busy || !reason.trim()} onClick=${()=>decide(false)}>Zur Planung zurückgeben</button></div>`;
+    return html`<div className="fx-form"><${CastSelect} label=${t("Implementer")} options=${profiles} value=${impl} change=${setImpl}/>
+        <${CastSelect} label=${t("Reviewer")} options=${profiles} value=${rev} change=${setRev}/>
+        <button disabled=${busy} onClick=${()=>decide(true)}>${t("Approve revision {revision}", {revision: run.revision})}</button>
+        <label>${t("Requested changes")}<textarea rows="3" value=${reason} onChange=${e=>setReason(e.target.value)}/></label>
+        <button disabled=${busy || !reason.trim()} onClick=${()=>decide(false)}>${t("Return to planning")}</button></div>`;
 }
 function History({run,selected,openSession}) {
     const entries=run.history.filter(h=>(h.port || h.session) && (!selected || h.node===selected));
@@ -170,25 +179,26 @@ function History({run,selected,openSession}) {
             const result=JSON.parse(entry.detail);
             if(result.goal) return result.goal;
             if(result.summary) return result.summary;
-            if(result.verdict==="pass") return "Prüfung bestanden";
+            if(result.verdict==="pass") return t("Review passed");
             if(result.findings?.length) return result.findings.map(f=>f.detail).join("\n");
         } catch { /* Session events also contain plain text. */ }
         return entry.detail;
     }
-    return html`<section className="fx-history"><h3>Verlauf</h3>
-        ${!entries.length && html`<p className="fx-hint">Für diesen Block liegt noch kein Ergebnis vor.</p>`}
+    return html`<section className="fx-history"><h3>${t("History")}</h3>
+        ${!entries.length && html`<p className="fx-hint">${t("No results yet for this block.")}</p>`}
         ${entries.map((h,i)=>{
             const node=run.graph.nodes.find(n=>n.id===h.node);
             const kind=node?.kind;
             return html`<details key=${i} className=${"fx-event fx-"+tones[kind]}>
-                <summary><span className="fx-dot"></span>${node?.label || names[kind] || h.node}<small>${labels[h.port] || "Session"}</small></summary>
+                <summary><span className="fx-dot"></span>${node?.label || t(names[kind]) || h.node}<small>${t(labels[h.port]) || t("Session")}</small></summary>
                 <div>${describe(h)}</div>
-                ${h.session && html`<button onClick=${()=>openSession(h.session)}>${icon("external-link",13)}Session öffnen</button>`}</details>`;
+                ${h.session && html`<button onClick=${()=>openSession(h.session)}>${icon("external-link",13)}${t("Open session")}</button>`}</details>`;
         })}
     </section>`;
 }
 export default function Factory() {
     const alta = useAlta(), theme = useTheme();
+    const locale=useSyncExternalStore(watchLanguage,language);
     const initialRunId=useRef(alta.context.input?.runId);
     const [workflow,setWorkflow] = useState(alta.context.input?.workflow ?? null), [workflows,setWorkflows] = useState([]);
     const [catalog,setCatalog] = useState([]);
@@ -225,7 +235,7 @@ export default function Factory() {
     const workflowTitle=id=>catalog.find(item=>item.id===id)?.title || id;
     function openManager(next="") {
         setDrawer("workflows");setPalette(false);setForm(next);
-        setTitle(next==="rename"?workflowTitle(workflow):next==="copy"?workflowTitle(workflow)+" Kopie":"");
+        setTitle(next==="rename"?workflowTitle(workflow):next==="copy"?t("{name} copy",{name:workflowTitle(workflow)}):"");
         setError("");
     }
     for (const [name,e] of editors) if (!workflowOptions.has(name) && modified(e)) workflowOptions.add(name);
@@ -250,7 +260,7 @@ export default function Factory() {
         const request=++sequence.current;
         if (refresh) refreshInFlight.current=true;
         else {lock.current=true; setBusy(true);}
-        input={workflow,...input};
+        input={workflow,...input,locale:language()};
         if (action==="save" || action==="start") input={...input,draftVersion:editor.version};
         try {
             const modelVersion=modelProfiles.version.current;
@@ -281,30 +291,30 @@ export default function Factory() {
                 if (result.runs.some(r=>r.id===requestedRun)) {
                     pickRun(requestedRun);
                     setMode("runs");
-                } else setError("Der angeforderte Lauf wurde im Projekt nicht gefunden.");
+                } else setError(t("The requested run could not be found in this project."));
             }
         } catch(e) { if(request===sequence.current && !alta.closed.aborted) setError(e.message); }
         finally {if(refresh) refreshInFlight.current=false; else {lock.current=false;setBusy(false);}}
     }
-    useEffect(()=>{void invoke("state");},[]);
+    useEffect(()=>{void invoke("state");},[locale]);
     useEffect(()=>{
         if (!draft || run) return;
         let cancel=false;
         setValidation(null);
-        const t=setTimeout(async ()=>{
+        const timer=setTimeout(async ()=>{
             try {
-                const errors=await alta.rpc.invoke("factory.validate",{workflow,graph:draft},{signal:alta.closed});
+                const errors=await alta.rpc.invoke("factory.validate",{workflow,graph:draft,locale},{signal:alta.closed});
                 if(!cancel) setValidation(errors);
             } catch(e) { if(!cancel && !alta.closed.aborted) setValidation([e.message]); }
         },250);
-        return ()=>{cancel=true;clearTimeout(t);};
-    },[workflow,draft,!!run,modelIds]);
+        return ()=>{cancel=true;clearTimeout(timer);};
+    },[workflow,draft,!!run,modelIds,locale]);
     useEffect(()=>{
         if (!loaded) return;
         const waiting=runs.some(r=>["active","blocked","invalid","failed","approval","uncertain","limit"].includes(r.status));
-        const t=setInterval(()=>void invoke("refresh"),waiting?2000:5000);
-        return ()=>clearInterval(t);
-    },[workflow,loaded,runs]);
+        const timer=setInterval(()=>void invoke("refresh"),waiting?2000:5000);
+        return ()=>clearInterval(timer);
+    },[workflow,loaded,runs,locale]);
     function startRun() {
         return invoke("start",{graph:draft,task,baseRef,headRef,issueNumber,targetBranch:targetBranch.trim()||null});
     }
@@ -323,147 +333,147 @@ export default function Factory() {
     return html`<section className=${"fx-app "+(theme.dark?"fx-dark":"fx-light")} style=${{fontFamily:theme.fontFamily}}>
         <style>${styles}</style>
         <header className="fx-header"><div className="fx-brand"><span>${icon("workflow",20)}</span>Factory</div>
-            <nav aria-label="Factory-Ansicht">${[["edit","Workflow","workflow"],["runs","Läufe","history"]].map(([key,title,glyph])=>html`<button key=${key} aria-pressed=${mode===key} onClick=${()=>switchMode(key)}>${icon(glyph)}${title}</button>`)}</nav>
-            <div className="fx-actions">${proposals.length>0 && actions("Vorschläge ("+proposals.length+")","inbox",()=>setDrawer("proposals"))}${mode==="edit" && draft && html`${actions(dirty?"Änderungen speichern":"Speichern","save",()=>invoke("save",{graph:draft}),busy||orphaned||!dirty||!!editor.conflicts)}
-                ${actions("Lauf starten","play",()=>{setDrawer("start");setPalette(false);},busy || orphaned,true)}`}</div>
+            <nav aria-label=${t("Factory view")}>${[["edit","Workflow","workflow"],["runs",t("Runs"),"history"]].map(([key,title,glyph])=>html`<button key=${key} aria-pressed=${mode===key} onClick=${()=>switchMode(key)}>${icon(glyph)}${title}</button>`)}</nav>
+            <div className="fx-actions">${proposals.length>0 && actions(t("Proposals ({count})",{count:proposals.length}),"inbox",()=>setDrawer("proposals"))}${mode==="edit" && draft && html`${actions(dirty?t("Save changes"):t("Save"),"save",()=>invoke("save",{graph:draft}),busy||orphaned||!dirty||!!editor.conflicts)}
+                ${actions(t("Start run"),"play",()=>{setDrawer("start");setPalette(false);},busy || orphaned,true)}`}</div>
         </header>
         <div className=${"fx-work "+(palette?"show-palette":"")}>
-          <div className="fx-mobiletools">${tool(mode==="edit"?"Bausteine anzeigen":"Läufe anzeigen","panel-left",()=>setPalette(!palette))}</div>
+          <div className="fx-mobiletools">${tool(mode==="edit"?t("Show blocks"):t("Show runs"),"panel-left",()=>setPalette(!palette))}</div>
           <div className="fx-sidebar">${mode==="edit" ? html`${workflowOptions.size>0 && html`<label className="fx-form">Workflow<select value=${workflow} disabled=${busy}
                 onChange=${e=>invoke("state",{workflow:e.target.value})}>
                 ${[...workflowOptions].map(id=>html`<option value=${id} key=${id}>${workflowTitle(id)}</option>`)}</select></label>`}
-            ${actions("Workflows verwalten","folders",()=>openManager(),busy || !loaded)}
-            ${orphaned && html`<p className="fx-hint">Dieser Entwurf hat lokale Änderungen. Über „Duplizieren“ kannst du sie in einem neuen Workflow sichern.</p>`}
+            ${actions(t("Manage workflows"),"folders",()=>openManager(),busy || !loaded)}
+            ${orphaned && html`<p className="fx-hint">${t("This draft has local changes. Use Duplicate to save them in a new workflow.")}</p>`}
             ${draft && html`
-            <h2>Bausteine</h2><p className="fx-hint">Auf die Fläche ziehen oder anklicken.</p>
-            ${[["Ablauf",["start","gate","decision","quality","end"]],["Agenten",["prompt","analysis","pool","plan","implement","review","check"]]].map(([group,kinds])=>html`<section key=${group}><h3>${group}</h3>
+            <h2>${t("Blocks")}</h2><p className="fx-hint">${t("Drag a block onto the canvas or click to add it.")}</p>
+            ${[[t("Flow"),["start","gate","decision","quality","end"]],[t("Agents"),["prompt","analysis","pool","plan","implement","review","check"]]].map(([group,kinds])=>html`<section key=${group}><h3>${group}</h3>
             ${kinds.map(k=>html`<button key=${k} className=${"fx-palette fx-"+tones[k]} draggable disabled=${!draft} onDragStart=${e=>{e.dataTransfer.setData("text/plain",k);e.dataTransfer.effectAllowed="copy";}}
                 onClick=${()=>{const rect=surface.current.getBoundingClientRect();const point=flow.current?.screenToFlowPosition({x:rect.left+rect.width*.38,y:rect.top+rect.height*.42}) || {x:0,y:0};
-                addBlock(k,point,draft,setDraft,inspect);setPalette(false);}}><span className="fx-symbol">${icon(symbols[k])}</span><span>${names[k]}</span>${icon("grip-vertical",13)}</button>`)}</section>`)}
-            ${draft?.nodes.some(n=>n.kind==="pool") && html`<details className="fx-profiles"><summary>Profile für den Pool</summary>
-                <p className="fx-hint">Profil auf einen Agentenpool ziehen.</p>
+                addBlock(k,point,draft,setDraft,inspect);setPalette(false);}}><span className="fx-symbol">${icon(symbols[k])}</span><span>${t(names[k])}</span>${icon("grip-vertical",13)}</button>`)}</section>`)}
+            ${draft?.nodes.some(n=>n.kind==="pool") && html`<details className="fx-profiles"><summary>${t("Pool profiles")}</summary>
+                <p className="fx-hint">${t("Drag a profile onto an agent pool.")}</p>
                 ${profiles.map(p=>html`<div key=${p} className="fx-profile-chip" draggable onDragStart=${e=>{
                     e.dataTransfer.setData("application/x-codealta-profile",p);e.dataTransfer.effectAllowed="copy";
                 }}>${icon("user-round",13)}${p}</div>`)}</details>`}
-            <div className="fx-bottom">${actions("Einstellungen","settings-2",()=>{setDrawer("settings");setPalette(false);})}</div>`}`
-            : html`<h2>Projektläufe</h2>${runs.length===0 && html`<p className="fx-hint">Hier erscheinen gestartete Läufe.</p>`}
+            <div className="fx-bottom">${actions(t("Settings"),"settings-2",()=>{setDrawer("settings");setPalette(false);})}</div>`}`
+            : html`<h2>${t("Project runs")}</h2>${runs.length===0 && html`<p className="fx-hint">${t("Runs appear here after they start.")}</p>`}
                 ${runs.map(r=>html`<button className="fx-run-item" aria-pressed=${current===r.id} key=${r.id} onClick=${()=>pickRun(r.id)}><b>${r.task}</b><small>${workflowTitle(r.workflow || "import")}${r.issue && " · #"+r.issue.number}</small>
                     ${r.targetBranch && html`<small title=${r.targetBranch}>${r.targetBranch}</small>`}
                     ${r.targetCommit && html`<small title=${r.targetCommit}>${r.targetCommit.slice(0,12)}</small>`}
-                    <small>${states[r.status]}</small></button>`)}
-                <div className="fx-bottom">${actions("Aktualisieren","refresh-cw",()=>invoke("refresh"),busy)}</div>`}</div>
+                    <small>${t(states[r.status])}</small></button>`)}
+                <div className="fx-bottom">${actions(t("Refresh"),"refresh-cw",()=>invoke("refresh"),busy)}</div>`}</div>
           <main className="fx-board" ref=${surface}>
-            ${(mode==="edit" ? draft : run) && html`<${Diagram} key=${current || workflow} graph=${run?.graph || draft} setGraph=${setDraft} flow=${flow} run=${run} selected=${selected} select=${run?id=>{select(id);setDrawer(id?"details":"");}:inspect}/>`}
-            ${(draft || run) && html`<div className="fx-board-tools">${tool("Gesamten Ablauf anzeigen","scan",fit)}
-            ${mode==="edit" && draft?.nodes.length>0 && tool("Blöcke anordnen","layout-grid",()=>{setDraft(arranged(draft));fit();})}
-            ${run && tool("Laufdetails","panel-right-open",()=>setDrawer("details"))}</div>`}
+            ${(mode==="edit" ? draft : run) && html`<${Diagram} locale=${locale} key=${current || workflow} graph=${run?.graph || draft} setGraph=${setDraft} flow=${flow} run=${run} selected=${selected} select=${run?id=>{select(id);setDrawer(id?"details":"");}:inspect}/>`}
+            ${(draft || run) && html`<div className="fx-board-tools">${tool(t("Fit workflow to view"),"scan",fit)}
+            ${mode==="edit" && draft?.nodes.length>0 && tool(t("Arrange blocks"),"layout-grid",()=>{setDraft(arranged(draft));fit();})}
+            ${run && tool(t("Run details"),"panel-right-open",()=>setDrawer("details"))}</div>`}
             ${mode==="edit" && loaded && !draft && !drawer && html`<div className="fx-empty fx-welcome">${icon("workflow",30)}
-                <strong>${catalog.length?"Alle Workflows sind archiviert":"Noch kein Workflow in diesem Projekt"}</strong>
-                ${actions("Workflow anlegen","plus",()=>openManager("new"),busy,true)}</div>`}
-            ${draft && mode==="edit" && !draft.nodes.length && html`<div className="fx-empty">${icon("mouse-pointer-2",24)}<strong>Ersten Baustein hinzufügen</strong><span>Wähle „Start“ in der Palette.</span></div>`}
+                <strong>${catalog.length?t("All workflows are archived"):t("No workflows in this project yet")}</strong>
+                ${actions(t("Create workflow"),"plus",()=>openManager("new"),busy,true)}</div>`}
+            ${draft && mode==="edit" && !draft.nodes.length && html`<div className="fx-empty">${icon("mouse-pointer-2",24)}<strong>${t("Add your first block")}</strong><span>${t("Choose Start from the palette.")}</span></div>`}
             ${(drawer && (mode==="edit" || run || drawer==="proposals") || error || editor?.conflicts || workerError || migrationErrors.length>0) && html`<aside className="fx-inspector">
-              <div className="fx-inspect-head"><h2>${drawer==="workflows"?"Workflows verwalten":drawer==="proposals"?"Änderungsvorschläge · "+workflow:drawer==="node"?names[n?.kind]||"Baustein":drawer==="start"?"Neuer Lauf":drawer==="settings"?"Workflow-Einstellungen":drawer==="modelProfiles"?"Modellprofile":run?(selected?names[run.graph.nodes.find(v=>v.id===selected)?.kind]:"Laufdetails"):"Status"}</h2>
-                ${tool("Schließen","x",()=>{setDrawer("");select(null);setError("");})}</div>
-            ${editor?.conflicts && html`<div role="alert">Diese Felder wurden im Editor und im gespeicherten Entwurf geändert: ${editor.conflicts.join(", ")}.</div>
-                <button onClick=${()=>updateEditor(workflow,prev=>resolveDraft(prev,true))}>Gespeicherte Konfliktwerte übernehmen</button>
-                <button onClick=${()=>updateEditor(workflow,prev=>resolveDraft(prev,false))}>Eigene Konfliktwerte behalten</button>`}
+              <div className="fx-inspect-head"><h2>${drawer==="workflows"?t("Manage workflows"):drawer==="proposals"?t("Proposals · {workflow}",{workflow}):drawer==="node"?t(names[n?.kind])||t("Block"):drawer==="start"?t("New run"):drawer==="settings"?t("Workflow settings"):drawer==="modelProfiles"?t("Model profiles"):run?(selected?t(names[run.graph.nodes.find(v=>v.id===selected)?.kind]):t("Run details")):"Status"}</h2>
+                ${tool(t("Close"),"x",()=>{setDrawer("");select(null);setError("");})}</div>
+            ${editor?.conflicts && html`<div role="alert">${t("These fields changed both in the editor and in the saved draft: {fields}.", {fields: editor.conflicts.join(", ")})}</div>
+                <button onClick=${()=>updateEditor(workflow,prev=>resolveDraft(prev,true))}>${t("Use saved values for conflicts")}</button>
+                <button onClick=${()=>updateEditor(workflow,prev=>resolveDraft(prev,false))}>${t("Keep my values for conflicts")}</button>`}
             ${drawer==="proposals" && editor && html`<${ProposalList} items=${proposals} editor=${editor} busy=${busy} invoke=${invoke}/>`}
             ${migrationErrors.map(msg=>html`<p key=${msg} role="alert">${msg}</p>`)}
-            ${workerError && html`<p role="alert">${workerError}</p><button disabled=${busy} onClick=${()=>invoke("restart")}>Worker neu starten</button>`}
+            ${workerError && html`<p role="alert">${workerError}</p><button disabled=${busy} onClick=${()=>invoke("restart")}>${t("Restart worker")}</button>`}
             ${error && html`<p role="alert" style=${{whiteSpace:"pre-wrap"}}>${error}</p>`}
-            ${error && !draft && html`<button onClick=${()=>invoke("state")}>Erneut laden</button>`}
+            ${error && !draft && html`<button onClick=${()=>invoke("state")}>${t("Reload")}</button>`}
             ${drawer==="workflows" && html`
-                ${form==="archive" ? html`<p>„${workflowTitle(workflow)}“ archivieren? Bisherige Läufe bleiben abrufbar.</p>
-                    ${actions("Archivieren bestätigen","archive",()=>invoke("archive",{draftVersion:editor.version}),busy)}
-                    ${actions("Abbrechen","x",()=>openManager())}` :
+                ${form==="archive" ? html`<p>${t("Archive “{name}”? Previous runs will remain available.", {name: workflowTitle(workflow)})}</p>
+                    ${actions(t("Confirm archive"),"archive",()=>invoke("archive",{draftVersion:editor.version}),busy)}
+                    ${actions(t("Cancel"),"x",()=>openManager())}` :
                 form ? html`<form className="fx-form" onSubmit=${e=>{
                     e.preventDefault();
                     if (!title.trim() || busy) return;
                     void invoke(form==="rename"?"rename":"create",{name:title.trim(),
                         graph:form==="copy"?draft:null,draftVersion:form==="rename"?editor.version:null});
                 }}>
-                    <label>${form==="copy"?"Name der Kopie":form==="rename"?"Neuer Anzeigename":"Workflow-Name"}
-                        <input autoFocus maxLength="100" placeholder="z. B. PR-Review" value=${title} onChange=${e=>setTitle(e.target.value)}/></label>
-                    <button className="fx-button primary" type="submit" disabled=${busy || !title.trim()}>${form==="rename"?"Namen speichern":form==="copy"?"Kopie anlegen":"Anlegen"}</button>
-                    <button type="button" onClick=${()=>openManager()}>Abbrechen</button>
+                    <label>${form==="copy"?t("Name of the copy"):form==="rename"?t("New display name"):t("Workflow name")}
+                        <input autoFocus maxLength="100" placeholder=${t("e.g. PR review")} value=${title} onChange=${e=>setTitle(e.target.value)}/></label>
+                    <button className="fx-button primary" type="submit" disabled=${busy || !title.trim()}>${form==="rename"?t("Save name"):form==="copy"?t("Create copy"):t("Create")}</button>
+                    <button type="button" onClick=${()=>openManager()}>${t("Cancel")}</button>
                 </form>` : html`
-                    ${actions("Workflow anlegen","plus",()=>openManager("new"),busy,true)}
-                    ${workflow && draft && html`<h3>${workflowTitle(workflow)}</h3><small>Workflow-ID · ${workflow}</small>
-                        ${actions("Umbenennen","pencil",()=>openManager("rename"),busy || orphaned)}
-                        ${actions("Duplizieren","copy",()=>openManager("copy"),busy)}
-                        ${actions("Archivieren","archive",()=>openManager("archive"),busy || dirty || orphaned)}
-                        ${dirty && html`<small>Vor dem Archivieren die Änderungen speichern.</small>`}`}
-                    ${catalog.some(item=>item.archived) && html`<h3>Archiv</h3>
+                    ${actions(t("Create workflow"),"plus",()=>openManager("new"),busy,true)}
+                    ${workflow && draft && html`<h3>${workflowTitle(workflow)}</h3><small>${t("Workflow ID · {workflow}", {workflow: workflow})}</small>
+                        ${actions(t("Rename"),"pencil",()=>openManager("rename"),busy || orphaned)}
+                        ${actions(t("Duplicate"),"copy",()=>openManager("copy"),busy)}
+                        ${actions(t("Archive workflow"),"archive",()=>openManager("archive"),busy || dirty || orphaned)}
+                        ${dirty && html`<small>${t("Save your changes before archiving.")}</small>`}`}
+                    ${catalog.some(item=>item.archived) && html`<h3>${t("Archive")}</h3>
                         ${catalog.filter(item=>item.archived).map(item=>html`<div className="fx-archive-item" key=${item.id}>
-                            <strong>${item.title}</strong>${actions("Wiederherstellen","archive-restore",()=>invoke("restore",{workflow:item.id}),busy)}</div>`)}`}
+                            <strong>${item.title}</strong>${actions(t("Restore"),"archive-restore",()=>invoke("restore",{workflow:item.id}),busy)}</div>`)}`}
                 `}`}
-            ${draft && mode==="edit" && drawer==="node" && n && html`<p className="fx-hint">${descriptions[n.kind]}</p>
-                ${["decision","check","analysis","pool","quality","prompt"].includes(n.kind) && html`<label>Bezeichnung<input placeholder=${names[n.kind]} value=${n.label||""} onChange=${e=>changeNode("label",e.target.value)}/></label>`}
-                ${n.kind==="decision" && html`<label>Entscheidungsart<select value=${n.mode} onChange=${e=>changeNode("mode",e.target.value)}>
-                    <option value="agent">Agent mit Prompt</option><option value="paths">Dateipfadregel</option></select></label>`}
-                ${n.kind==="decision" && n.mode==="paths" && html`<label>Pfadmuster · eines pro Zeile<textarea rows="3" placeholder=${"frontend/**\n**/*.css"} value=${n.patterns||""} onChange=${e=>changeNode("patterns",e.target.value)}/></label>`}
-                ${(n.kind==="prompt" || n.kind==="analysis" || n.kind==="check" || n.kind==="decision" && n.mode==="agent") && html`<label>${n.kind==="prompt"?"Prompt":n.kind==="analysis"?"Analyseauftrag":n.kind==="check"?"Prüfauftrag":"Entscheidungsfrage"}<textarea rows="4" placeholder=${n.kind==="prompt"?"Was soll das Modell bearbeiten?":n.kind==="analysis"?"Welche Arbeitspakete sind nötig und was hängt wovon ab?":n.kind==="check"?"Führe die Playwright-Suite aus.":"Beeinflusst der PR einen im Browser sichtbaren Ablauf?"} value=${n.prompt||""} onChange=${e=>changeNode("prompt",e.target.value)}/></label>`}
-                ${n.kind==="decision" && n.mode==="agent" && html`<label>Bei unklarer Antwort<select value=${n.fallbackDecision==null?"stop":String(n.fallbackDecision)}
+            ${draft && mode==="edit" && drawer==="node" && n && html`<p className="fx-hint">${t(descriptions[n.kind])}</p>
+                ${["decision","check","analysis","pool","quality","prompt"].includes(n.kind) && html`<label>${t("Label")}<input placeholder=${t(names[n.kind])} value=${n.label||""} onChange=${e=>changeNode("label",e.target.value)}/></label>`}
+                ${n.kind==="decision" && html`<label>${t("Decision method")}<select value=${n.mode} onChange=${e=>changeNode("mode",e.target.value)}>
+                    <option value="agent">${t("Agent with a prompt")}</option><option value="paths">${t("File path rule")}</option></select></label>`}
+                ${n.kind==="decision" && n.mode==="paths" && html`<label>${t("Path patterns · one per line")}<textarea rows="3" placeholder=${"frontend/**\n**/*.css"} value=${n.patterns||""} onChange=${e=>changeNode("patterns",e.target.value)}/></label>`}
+                ${(n.kind==="prompt" || n.kind==="analysis" || n.kind==="check" || n.kind==="decision" && n.mode==="agent") && html`<label>${n.kind==="prompt"?"Prompt":n.kind==="analysis"?t("Analysis task"):n.kind==="check"?t("Test task"):t("Decision question")}<textarea rows="4" placeholder=${n.kind==="prompt"?t("What should the model work on?"):n.kind==="analysis"?t("Which work packages are needed, and how do they depend on each other?"):n.kind==="check"?t("Run the Playwright suite."):t("Does the PR affect a flow visible in the browser?")} value=${n.prompt||""} onChange=${e=>changeNode("prompt",e.target.value)}/></label>`}
+                ${n.kind==="decision" && n.mode==="agent" && html`<label>${t("If the answer is unclear")}<select value=${n.fallbackDecision==null?"stop":String(n.fallbackDecision)}
                     onChange=${e=>patchNode({fallbackDecision:e.target.value==="stop"?null:e.target.value==="true"})}>
-                    <option value="stop">Lauf anhalten</option><option value="true">Ja-Pfad nehmen</option><option value="false">Nein-Pfad nehmen</option></select></label>`}
-                ${(agent(n.kind) || n.kind==="decision" && n.mode==="agent") && html`<label>Schrittanweisungen<textarea rows="4" value=${n.instructions||""} onChange=${e=>changeNode("instructions",e.target.value)}/></label>
-                    <${CastSelect} label="Agentenprofil (Prompt)" options=${profiles} value=${n.profile} change=${v=>changeNode("profile",v)}/>
+                    <option value="stop">${t("Pause the run")}</option><option value="true">${t("Take the yes path")}</option><option value="false">${t("Take the no path")}</option></select></label>`}
+                ${(agent(n.kind) || n.kind==="decision" && n.mode==="agent") && html`<label>${t("Step instructions")}<textarea rows="4" value=${n.instructions||""} onChange=${e=>changeNode("instructions",e.target.value)}/></label>
+                    <${CastSelect} label=${t("Agent profile (prompt)")} options=${profiles} value=${n.profile} change=${v=>changeNode("profile",v)}/>
                     <${ModelSelection} key=${n.id} store=${modelProfiles} node=${n} defaultId=${draft.defaultModelProfileId}
                         change=${patchNode} manage=${manageModels}/>`}
-                ${n.kind==="quality" && html`<label>Programm<input placeholder="dotnet" value=${n.program||""} onChange=${e=>changeNode("program",e.target.value)}/></label>
-                    <label>Argumente · eins pro Zeile<textarea rows="4" placeholder=${"format\n--verify-no-changes"} value=${(n.arguments||[]).join("\n")}
+                ${n.kind==="quality" && html`<label>${t("Program")}<input placeholder="dotnet" value=${n.program||""} onChange=${e=>changeNode("program",e.target.value)}/></label>
+                    <label>${t("Arguments · one per line")}<textarea rows="4" placeholder=${"format\n--verify-no-changes"} value=${(n.arguments||[]).join("\n")}
                         onChange=${e=>patchNode({arguments:e.target.value?e.target.value.split("\n"):[]})}/></label>
-                    <label>Zeitlimit in Sekunden<input type="number" min="1" value=${n.timeoutSeconds??600} onChange=${e=>patchNode({timeoutSeconds:Number(e.target.value)})}/></label>
-                    <p className="fx-hint">Ohne Fehlerkante hält ein fehlgeschlagenes Gate den Lauf an.</p>`}
+                    <label>${t("Timeout in seconds")}<input type="number" min="1" value=${n.timeoutSeconds??600} onChange=${e=>patchNode({timeoutSeconds:Number(e.target.value)})}/></label>
+                    <p className="fx-hint">${t("A failed gate pauses the run unless a failure path is connected.")}</p>`}
                 ${n.kind==="pool" && html`<${PoolEditor} key=${n.id} node=${n} profiles=${profiles} change=${patchNode}/>
-                    <label>Gemeinsame Pool-Anweisungen<textarea rows="3" value=${n.instructions||""} onChange=${e=>changeNode("instructions",e.target.value)}/></label>
+                    <label>${t("Shared pool instructions")}<textarea rows="3" value=${n.instructions||""} onChange=${e=>changeNode("instructions",e.target.value)}/></label>
                     <${ModelSelection} key=${n.id} store=${modelProfiles} node=${n} defaultId=${draft.defaultModelProfileId}
                         change=${patchNode} manage=${manageModels}/>`}
-                ${n.kind==="check" && actions("In Quality Gate umwandeln","terminal",()=>setDraft(g=>({...g,
+                ${n.kind==="check" && actions(t("Convert to quality gate"),"terminal",()=>setDraft(g=>({...g,
                     nodes:g.nodes.map(v=>v.id===n.id?{id:v.id,kind:"quality",label:v.label,x:v.x,y:v.y,program:"",arguments:[],timeoutSeconds:600}:v),
                     edges:g.edges.map(e=>e.from===n.id && e.port==="next"?{...e,port:"pass"}:e)
                 })))}
-                ${actions("Baustein entfernen","trash-2",()=>{setDraft({...draft,nodes:draft.nodes.filter(v=>v.id!==n.id),edges:draft.edges.filter(e=>e.from!==n.id&&e.to!==n.id)});inspect(null);})}`}
-            ${draft && mode==="edit" && drawer==="settings" && html`<label>Workflow-Kontext<textarea rows="5" value=${draft.context||""} onChange=${e=>setDraft({...draft,context:e.target.value||null})}/></label>
-                <label>Maximale Nacharbeitsrunden<input type="number" min="0" value=${draft.maxRework} onChange=${e=>setDraft({...draft,maxRework:Number(e.target.value)})}/></label>
+                ${actions(t("Remove block"),"trash-2",()=>{setDraft({...draft,nodes:draft.nodes.filter(v=>v.id!==n.id),edges:draft.edges.filter(e=>e.from!==n.id&&e.to!==n.id)});inspect(null);})}`}
+            ${draft && mode==="edit" && drawer==="settings" && html`<label>${t("Workflow context")}<textarea rows="5" value=${draft.context||""} onChange=${e=>setDraft({...draft,context:e.target.value||null})}/></label>
+                <label>${t("Maximum rework rounds")}<input type="number" min="0" value=${draft.maxRework} onChange=${e=>setDraft({...draft,maxRework:Number(e.target.value)})}/></label>
                 <${ModelSelection} store=${modelProfiles} defaultId=${draft.defaultModelProfileId}
                     change=${fields=>setDraft(prev=>({...prev,...fields}))} manage=${manageModels}/>`}
             ${mode==="edit" && drawer==="modelProfiles" && html`<${ModelProfileManager} store=${modelProfiles} back=${()=>setDrawer(returnDrawer)}/>`}
-            ${draft && mode==="edit" && drawer==="start" && html`<label>GitHub-Issue (optional)<input inputMode="numeric" placeholder="42" value=${issue} onChange=${e=>setIssue(e.target.value.trim())}/></label>
-                ${issue && !validIssue && html`<p role="alert">Eine positive Issue-Nummer eingeben.</p>`}
-                <label>${issue || toolsOnly?"Zusätzlicher Arbeitsauftrag (optional)":needsChanges?"Arbeitsauftrag / PR-Beschreibung":"Arbeitsauftrag"}<textarea rows="4" placeholder="Was soll das Team umsetzen?" value=${task} onChange=${e=>setTask(e.target.value)}/></label>
-                <label>Zielbranch (optional)<input placeholder="main" value=${targetBranch} onChange=${e=>setTargetBranch(e.target.value)}/></label>
-                ${needsChanges && html`<label>PR-Basis (lokale Git-Referenz)<input placeholder="origin/main" value=${baseRef} onChange=${e=>setBaseRef(e.target.value)}/></label>
-                    <label>PR-Head (lokale Git-Referenz)<input value=${headRef} onChange=${e=>setHeadRef(e.target.value)}/></label>`}
+            ${draft && mode==="edit" && drawer==="start" && html`<label>${t("GitHub issue (optional)")}<input inputMode="numeric" placeholder="42" value=${issue} onChange=${e=>setIssue(e.target.value.trim())}/></label>
+                ${issue && !validIssue && html`<p role="alert">${t("Enter a positive issue number.")}</p>`}
+                <label>${issue || toolsOnly?t("Additional task (optional)"):needsChanges?t("Task / PR description"):t("Task")}<textarea rows="4" placeholder=${t("What should the team implement?")} value=${task} onChange=${e=>setTask(e.target.value)}/></label>
+                <label>${t("Target branch (optional)")}<input placeholder="main" value=${targetBranch} onChange=${e=>setTargetBranch(e.target.value)}/></label>
+                ${needsChanges && html`<label>${t("PR base (local Git ref)")}<input placeholder="origin/main" value=${baseRef} onChange=${e=>setBaseRef(e.target.value)}/></label>
+                    <label>${t("PR head (local Git ref)")}<input value=${headRef} onChange=${e=>setHeadRef(e.target.value)}/></label>`}
                 ${validation?.map((e,i)=>html`<div key=${i} role="alert">${e}</div>`)}
-                ${actions("Auftrag starten","play",startRun,!canStart,true)}`}
-            ${run && drawer!=="proposals" && html`<div className="fx-state"><span></span>${states[run.status]}</div><p>${run.task}</p>
-                <div className="fx-meta">${run.runtime && html`<span>${run.runtime}</span>`}<span>${names[run.graph.nodes.find(v=>v.id===run.node)?.kind] || run.node}</span><span>Nacharbeit · ${run.round}</span></div>
-                ${(run.graph.context || runNode?.instructions || runNode?.prompt) && html`<details className="fx-briefing"><summary>Anweisungen dieses Laufs</summary>
-                    ${run.graph.context && html`<h3>Workflow-Kontext</h3><p>${run.graph.context}</p>`}
-                    ${runNode?.instructions && html`<h3>Schrittanweisungen · ${runNode.id}</h3><p>${runNode.instructions}</p>`}
+                ${actions(t("Start task"),"play",startRun,!canStart,true)}`}
+            ${run && drawer!=="proposals" && html`<div className="fx-state"><span></span>${t(states[run.status])}</div><p>${run.task}</p>
+                <div className="fx-meta">${run.runtime && html`<span>${run.runtime}</span>`}<span>${t(names[run.graph.nodes.find(v=>v.id===run.node)?.kind]) || run.node}</span><span>${t("Rework · {round}", {round: run.round})}</span></div>
+                ${(run.graph.context || runNode?.instructions || runNode?.prompt) && html`<details className="fx-briefing"><summary>${t("Instructions for this run")}</summary>
+                    ${run.graph.context && html`<h3>${t("Workflow context")}</h3><p>${run.graph.context}</p>`}
+                    ${runNode?.instructions && html`<h3>${t("Step instructions · {id}", {id: runNode.id})}</h3><p>${runNode.instructions}</p>`}
                     ${runNode?.prompt && html`<h3>Prompt · ${runNode.id}</h3><p>${runNode.prompt}</p>`}</details>`}
-                ${run.runtime==="Elsa" && run.elsaOutput && html`<details className="fx-briefing" open><summary>Modellergebnis</summary><p>${run.elsaOutput}</p></details>`}
-                ${run.plan && html`<details className="fx-plan" open=${run.status==="approval"}><summary>${run.approvedRevision?"Freigegebener Plan":"Plan prüfen"}</summary><p>${run.plan.goal}</p><ul>${run.plan.criteria.map((c,i)=>html`<li key=${i}>${c}</li>`)}</ul></details>`}
+                ${run.runtime==="Elsa" && run.elsaOutput && html`<details className="fx-briefing" open><summary>${t("Model output")}</summary><p>${run.elsaOutput}</p></details>`}
+                ${run.plan && html`<details className="fx-plan" open=${run.status==="approval"}><summary>${run.approvedRevision?t("Approved plan"):t("Review plan")}</summary><p>${run.plan.goal}</p><ul>${run.plan.criteria.map((c,i)=>html`<li key=${i}>${c}</li>`)}</ul></details>`}
                 ${run.reason && html`<p style=${{whiteSpace:"pre-wrap"}}>${run.reason}</p>`}
                 ${run.status==="approval" && html`<${Approval} key=${run.revision} run=${run} profiles=${profiles} busy=${busy} invoke=${invoke}/>`}
                 ${["blocked","invalid","failed"].includes(run.status) && run.actorSession &&
-                    html`<button onClick=${()=>alta.host.openSession(run.actorSession)}>${icon("messages-square",15)}In Session besprechen</button>
-                    <p className="fx-hint">Kläre die offene Frage in der zugewiesenen Session. Der Agent kann das Ergebnis für diesen Versuch senden.</p>
-                    <details><summary>Befehl für diesen Versuch</summary>
+                    html`<button onClick=${()=>alta.host.openSession(run.actorSession)}>${icon("messages-square",15)}${t("Discuss in session")}</button>
+                    <p className="fx-hint">${t("Discuss the open question in the assigned session. The agent can submit the result for this attempt.")}</p>
+                    <details><summary>${t("Command for this attempt")}</summary>
                     ${run.graph.nodes.some(n=>n.id===run.node && n.kind==="decision") ?
-                        html`<code>alta factory decide --attempt ${run.attempt} --value true</code><p>Für den Nein-Pfad false einsetzen.</p>` :
-                        html`<code>alta factory complete --attempt ${run.attempt} --stdin</code><p>Das Ergebnis als JSON für diesen Schritt übergeben.</p>`}</details>`}
+                        html`<code>alta factory decide --attempt ${run.attempt} --value true</code><p>${t("Use false for the no path.")}</p>` :
+                        html`<code>alta factory complete --attempt ${run.attempt} --stdin</code><p>${t("Pass the result as JSON for this step.")}</p>`}</details>`}
                 ${["limit","blocked","failed","invalid"].includes(run.status) && html`<button disabled=${busy} onClick=${()=>invoke("resume",{id:current,revision:run.revision})}>
-                    ${run.status==="limit"?"Weitere Nacharbeit freigeben":"Neuen Versuch starten"}</button>`}
-                ${run.status==="uncertain" && html`<button disabled=${busy} onClick=${()=>invoke("tick",{id:current})}>Belege erneut abgleichen</button>
-                    ${run.candidates.map(c=>html`<button key=${c.session} disabled=${busy} onClick=${()=>invoke("bind",{id:current,revision:run.revision,session:c.session})}>Session ${c.session} zuordnen</button>`)}`}
+                    ${run.status==="limit"?t("Allow another rework round"):t("Retry step")}</button>`}
+                ${run.status==="uncertain" && html`<button disabled=${busy} onClick=${()=>invoke("tick",{id:current})}>${t("Check dispatch records again")}</button>
+                    ${run.candidates.map(c=>html`<button key=${c.session} disabled=${busy} onClick=${()=>invoke("bind",{id:current,revision:run.revision,session:c.session})}>${t("Assign session {session}", {session: c.session})}</button>`)}`}
                 ${(run.gateExecutions||[]).filter(g=>!selected || selected===g.node).map(g=>html`<details className="fx-briefing" key=${g.attempt} open=${!!g.error || g.result?.exitCode!==0}>
-                    <summary>${g.program} · ${g.result ? "Exit-Code "+g.result.exitCode : "Fehler"}</summary>
+                    <summary>${g.program} · ${g.result ? t("Exit code {code}",{code:g.result.exitCode}) : t("Error")}</summary>
                     <p>${g.directory}</p><pre>${JSON.stringify([g.program,...g.arguments])}</pre>
                     ${g.error && html`<p>${g.error}</p>`}${g.result?.stdout && html`<strong>stdout</strong><pre>${g.result.stdout}</pre>`}
                     ${g.result?.stderr && html`<strong>stderr</strong><pre>${g.result.stderr}</pre>`}
-                    ${g.result?.truncated && html`<small>Ausgabe gekürzt</small>`}</details>`)}
+                    ${g.result?.truncated && html`<small>${t("Output truncated")}</small>`}</details>`)}
                 <${PoolProgress} run=${run} selected=${selected} openSession=${id=>alta.host.openSession(id)}/>
                 <${History} run=${run} selected=${selected} openSession=${id=>alta.host.openSession(id)}/>`}
         </aside>`}</main></div></section>`;

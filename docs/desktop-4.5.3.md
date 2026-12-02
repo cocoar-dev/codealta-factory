@@ -115,3 +115,9 @@ Am 2. Dezember 2026 startete im Dev-Canvas der Lauf `0d9397f1c2764871b1882cfe5eb
 Die Turnliste enthielt je Session genau einen Turn. In Elsas gespeichertem Output standen beim ersten Schritt `ELSA-42` und beim zweiten `Empfangen: ELSA-42`. Der Lauf erreichte den Endblock. Die Integrationstests prüfen zusätzlich die Wiederaufnahme nach einem Gespräch in der blockierten Session, wiederholte Ergebniszustellung und den Abbruch während der Plugin-Deaktivierung.
 
 Ein früherer Lauf mit erschöpfter Providerquote zeigte eine Grenze der Turnzuordnung. CodeAlta markierte den ersten Turn als fehlgeschlagen und beantwortete den Auftrag mit einem neuen Fallback-Turn. Der Workflow hielt am fehlgeschlagenen Turn. Die Antwort des Ersatzmodells ließ sich dem erwarteten Turn nicht zuordnen.
+
+## German and English in Factory 0.12.0
+
+In the December 2 desktop check, the gateway inspector, palette, graph labels and validation messages followed changes to the window language. A custom label containing the German word “Nacharbeit” and the unsaved draft survived the switch.
+
+The English **Release notes** example completed in run `8b69bf230cb94d6caa557601df4bf3b1`. Its two prompt steps used separate `claude-code:sonnet@medium` sessions and produced “Members can now complete checkout from their cart.” Switching the completed run to German displayed “Abgeschlossen” and “Auftrag gesendet.” Switching back displayed “Completed” and “Task sent.” The model output kept its original wording in both views.

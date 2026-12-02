@@ -54,7 +54,7 @@ internal sealed class Learning
 
     private void ReplaceFile(string body, bool overwrite = true)
     {
-        if (File.Exists(files.Archived)) throw new InvalidOperationException("Dieser Workflow ist archiviert.");
+        if (File.Exists(files.Archived)) throw FactoryLanguage.InvalidOperation("Dieser Workflow ist archiviert.", "This workflow is archived.");
         var draft = files.Draft;
         Directory.CreateDirectory(Path.GetDirectoryName(draft)!);
         var temp = draft + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -104,13 +104,13 @@ internal sealed class Learning
         string attempt, string scope, string reason, string text)
     {
         if (scope is not ("step" or "workflow") || string.IsNullOrWhiteSpace(reason) || text == null)
-            throw new InvalidDataException("Geltungsbereich, Begründung und Ersatztext angeben.");
+            throw FactoryLanguage.InvalidData("Geltungsbereich, Begründung und Ersatztext angeben.", "Provide the scope, reason and replacement text.");
         var node = run.Graph.Nodes.Single(n => n.Id == stepId);
-        if (!node.UsesAgent && node.Kind!="pool") throw new InvalidDataException("Der Quellschritt benötigt einen Agenten.");
+        if (!node.UsesAgent && node.Kind!="pool") throw FactoryLanguage.InvalidData("Der Quellschritt benötigt einen Agenten.", "The source step requires an agent.");
         var field = scope == "workflow" ? "context" : node.Kind is "prompt" or "decision" or "check" or "analysis" ? "prompt" : "instructions";
         var before = field switch { "context" => run.Graph.Context, "prompt" => node.Prompt, _ => node.Instructions };
-        if ((before ?? "") == text) throw new InvalidDataException("Das Zielfeld enthält bereits diesen Text.");
-        if (field == "prompt" && string.IsNullOrWhiteSpace(text)) throw new InvalidDataException("Der Prompt darf nicht leer sein.");
+        if ((before ?? "") == text) throw FactoryLanguage.InvalidData("Das Zielfeld enthält bereits diesen Text.", "The target field already contains this text.");
+        if (field == "prompt" && string.IsNullOrWhiteSpace(text)) throw FactoryLanguage.InvalidData("Der Prompt darf nicht leer sein.", "The prompt cannot be empty.");
         // A retried CLI submission gets the same receipt, including after review.
         var id = Version(JsonSerializer.Serialize(new { run.Project, run.Space, run.Id, stepId, session, attempt, scope, text }));
         var proposal = new LearningProposal(id, run.Id, run.Task, stepId, node.Kind,
@@ -135,7 +135,7 @@ internal sealed class Learning
     internal Snapshot Read() => Locked(cmd => {
         var body = ReadFile();
         var graph = body == null ? new Graph(1,2,[],[]) :
-            JsonSerializer.Deserialize<Graph>(body, Run.Json) ?? throw new InvalidDataException("Workflow-Entwurf fehlt.");
+            JsonSerializer.Deserialize<Graph>(body, Run.Json) ?? throw FactoryLanguage.InvalidData("Workflow-Entwurf fehlt.", "Workflow draft is missing.");
         cmd.CommandText = "SELECT body FROM proposals WHERE project=$project AND space IS $space AND status='pending' ORDER BY rowid";
         BindScope(cmd);
         using var rows = cmd.ExecuteReader();
@@ -146,7 +146,7 @@ internal sealed class Learning
 
     internal void WithDraft(string? expected, Action action) => Locked(cmd => {
         if (expected != Version(ReadFile()))
-            throw new InvalidOperationException("Der gespeicherte Entwurf wurde geändert. Änderungen im Editor abgleichen.");
+            throw FactoryLanguage.InvalidOperation("Der gespeicherte Entwurf wurde geändert. Änderungen im Editor abgleichen.", "The saved draft has changed. Reconcile the changes in the editor.");
         action();
         return true;
     });
@@ -158,7 +158,7 @@ internal sealed class Learning
     {
         var title = input?.Trim();
         if (string.IsNullOrEmpty(title) || title.Length > 100 || title.Any(char.IsControl))
-            throw new InvalidDataException("Einen Namen mit 1 bis 100 Zeichen angeben.");
+            throw FactoryLanguage.InvalidData("Einen Namen mit 1 bis 100 Zeichen angeben.", "Enter a name between 1 and 100 characters long.");
         return title;
     }
 
@@ -174,7 +174,7 @@ internal sealed class Learning
         var graph = (template ?? new Graph(1, 2, [], [])) with { DisplayName = title };
         target.Locked(cmd => {
             if (File.Exists(target.files.Draft) || File.Exists(target.files.Archived))
-                throw new InvalidOperationException($"Die Workflow-ID '{id}' ist bereits vergeben. Einen anderen Namen wählen.");
+                throw FactoryLanguage.InvalidOperation($"Die Workflow-ID '{id}' ist bereits vergeben. Einen anderen Namen wählen.", $"The workflow ID '{id}' is already in use. Choose another name.");
             target.ReplaceFile(JsonSerializer.Serialize(graph, Run.Json), overwrite: false);
             return true;
         });
@@ -182,7 +182,7 @@ internal sealed class Learning
     }
 
     internal void Rename(string? name, string? expected) => WithDraft(expected, () => {
-        var document = JsonNode.Parse(ReadFile() ?? throw new InvalidOperationException("Workflow fehlt."))!.AsObject();
+        var document = JsonNode.Parse(ReadFile() ?? throw new InvalidOperationException(FactoryLanguage.Text("Workflow fehlt.", "Workflow is missing.")))!.AsObject();
         document["displayName"] = Title(name);
         ReplaceFile(document.ToJsonString(Run.Json));
     });
@@ -201,13 +201,13 @@ internal sealed class Learning
             cmd.Parameters.AddWithValue("$id", id);
             cmd.CommandText = "SELECT body FROM proposals WHERE id=$id AND project=$project AND space IS $space AND status='pending'";
             if (cmd.ExecuteScalar() is not string json)
-                throw new InvalidOperationException("Dieser Vorschlag ist hier nicht zur Prüfung offen.");
+                throw FactoryLanguage.InvalidOperation("Dieser Vorschlag ist hier nicht zur Prüfung offen.", "This proposal is not open for review here.");
             if (!accept)
                 cmd.CommandText = "UPDATE proposals SET status='rejected' WHERE id=$id";
             else
             {
                 var proposal = JsonSerializer.Deserialize<LearningProposal>(json, Run.Json)!;
-                var body = ReadFile() ?? throw new InvalidOperationException("Zuerst den Workflow-Entwurf speichern.");
+                var body = ReadFile() ?? throw FactoryLanguage.InvalidOperation("Zuerst den Workflow-Entwurf speichern.", "Save the workflow draft first.");
                 var graph = JsonNode.Parse(body, NodeOptions)!.AsObject();
                 JsonObject? target = graph;
                 if (proposal.Scope == "step")
@@ -217,7 +217,7 @@ internal sealed class Learning
                         (proposal.Kind != "decision" || (string?)n["mode"] == "agent"));
                 }
                 if (target == null || (string?)target[proposal.Field] != proposal.Before)
-                    throw new InvalidOperationException("Das Zielfeld wurde seit dem Lauf geändert. Vorschlag erneut prüfen.");
+                    throw FactoryLanguage.InvalidOperation("Das Zielfeld wurde seit dem Lauf geändert. Vorschlag erneut prüfen.", "The target field has changed since the run. Review the proposal again.");
                 target[proposal.Field] = proposal.After;
                 cmd.CommandText = "INSERT INTO draft_write VALUES(1,$id,$expected,$replacement)";
                 cmd.Parameters.AddWithValue("$expected", Version(body));
@@ -232,6 +232,6 @@ internal sealed class Learning
             cmd.CommandText = "SELECT status FROM proposals WHERE id=$id";
             return (string?)cmd.ExecuteScalar() == "accepted";
         });
-        if (!applied) throw new InvalidOperationException("Der gespeicherte Entwurf wurde während der Übernahme geändert.");
+        if (!applied) throw FactoryLanguage.InvalidOperation("Der gespeicherte Entwurf wurde während der Übernahme geändert.", "The saved draft changed while the proposal was being applied.");
     }
 }

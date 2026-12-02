@@ -1,7 +1,7 @@
 using Microsoft.Data.Sqlite;
 using System.Text.Json;
 
-public sealed class RevisionConflict() : InvalidOperationException("Revision überholt. Ansicht aktualisieren.");
+public sealed class RevisionConflict() : InvalidOperationException(FactoryLanguage.Text("Revision überholt. Ansicht aktualisieren.", "This revision is out of date. Refresh the view."));
 
 // Each operation opens its own connection. A revision comparison commits all fields of
 // the aggregate together, including the outbox and the path actually traversed.
@@ -95,9 +95,9 @@ public sealed class Store
         cmd.Parameters.AddWithValue("$url",url);
         if (cmd.ExecuteScalar() is not string body) return null;
         var run = JsonSerializer.Deserialize<Run>(body,Run.Json)!;
-        if (run.Space != space) throw new InvalidOperationException("Dieses Issue hat für diesen Workflow bereits einen Lauf in einem anderen Space.");
+        if (run.Space != space) throw FactoryLanguage.InvalidOperation("Dieses Issue hat für diesen Workflow bereits einen Lauf in einem anderen Space.", "This issue already has a run for this workflow in another space.");
         if (run.Graph.UsesElsa && run.ElsaOwner != elsaOwner)
-            throw new InvalidOperationException("Dieses Issue hat für diesen Workflow bereits einen Lauf in einer anderen CodeAlta-Instanz.");
+            throw FactoryLanguage.InvalidOperation("Dieses Issue hat für diesen Workflow bereits einen Lauf in einer anderen CodeAlta-Instanz.", "This issue already has a run for this workflow in another CodeAlta instance.");
         return run;
     }
 
@@ -111,7 +111,8 @@ public sealed class Store
             return new(existing,true);
         }
     }
-    public Run Read(string id) => List(id).Single();
+    public Run Read(string id) => List(id).SingleOrDefault() ?? throw new InvalidOperationException(
+        FactoryLanguage.Text($"Lauf '{id}' fehlt.", $"Run '{id}' is missing."));
     public void Write(Run r)
     {
         int expected = r.Revision++;

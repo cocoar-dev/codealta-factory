@@ -10,7 +10,7 @@ public sealed partial class FactoryPlugin
     {
         yield return new PluginAltaCommandContribution {
             Path = "factory",
-            Description = "Projekt-Workflow starten, einen Agentenschritt anhalten, sein Ergebnis übermitteln oder eine Änderung zur Freigabe vorschlagen.",
+            Description = new FactoryMessage("Projekt-Workflow starten, einen Agentenschritt anhalten, sein Ergebnis übermitteln oder eine Änderung zur Freigabe vorschlagen.", "Start a project workflow, pause an agent step, submit its result or propose a change for approval.").In(FactoryLanguage.Host),
             Policy = new PluginAltaCommandPolicy { IsMutating = true },
             CreateCommandNode = CreateFactoryCommands
         };
@@ -18,13 +18,14 @@ public sealed partial class FactoryPlugin
 
     private AltaCommand CreateFactoryCommands(PluginAltaCommandContext context)
     {
-        var root = new AltaCommand("factory","Steuert den Factory-Lauf der aufrufenden Session.") { new CommandUsage(),new HelpOption() };
+        using var language = FactoryLanguage.Use(FactoryLanguage.Host);
+        var root = new AltaCommand("factory",FactoryLanguage.Text("Steuert den Factory-Lauf der aufrufenden Session.", "Control the Factory run of the calling session.")) { new CommandUsage(),new HelpOption() };
         root.Add(ListCommand(context));
         root.Add(StartCommand(context));
-        root.Add(Action("decide","Übermittelt die endgültige Ja/Nein-Entscheidung."));
-        root.Add(Action("block","Hält den eigenen Schritt für ein Gespräch an."));
-        root.Add(Action("complete","Übermittelt das geprüfte Schrittergebnis als JSON."));
-        root.Add(Action("propose","Schlägt eine Änderung der Schrittanweisung oder des Workflow-Kontexts vor."));
+        root.Add(Action("decide",FactoryLanguage.Text("Übermittelt die endgültige Ja/Nein-Entscheidung.", "Submit the final yes/no decision.")));
+        root.Add(Action("block",FactoryLanguage.Text("Hält den eigenen Schritt für ein Gespräch an.", "Pause the current step for discussion.")));
+        root.Add(Action("complete",FactoryLanguage.Text("Übermittelt das geprüfte Schrittergebnis als JSON.", "Submit the verified step result as JSON.")));
+        root.Add(Action("propose",FactoryLanguage.Text("Schlägt eine Änderung der Schrittanweisung oder des Workflow-Kontexts vor.", "Propose a change to the step instructions or workflow context.")));
         return root;
 
         AltaCommand Action(string action,string description)
@@ -32,33 +33,35 @@ public sealed partial class FactoryPlugin
             string? attempt = null, value = null, reason = null, scope = null;
             bool stdin = false;
             var command = new AltaCommand(action,description) { new CommandUsage(),new HelpOption() };
-            command.Add("attempt=", "Versuchskennung aus dem Auftrag.", input => attempt = input);
-            if (action == "decide") command.Add("value=", "Entscheidung: true oder false.", input => value = input);
-            if (action is "block" or "propose") command.Add("reason=", "Grund für den Halt oder den Vorschlag.", input => reason = input);
-            if (action == "propose") command.Add("scope=", "step oder workflow.", input => scope = input);
-            if (action is "complete" or "propose") command.Add("stdin","JSON-Ergebnis bzw. vollständiger neuer Text aus der Standardeingabe.",_=>stdin=true);
+            command.Add("attempt=", FactoryLanguage.Text("Versuchskennung aus dem Auftrag.", "Attempt ID from the task."), input => attempt = input);
+            if (action == "decide") command.Add("value=", FactoryLanguage.Text("Entscheidung: true oder false.", "Decision: true or false."), input => value = input);
+            if (action is "block" or "propose") command.Add("reason=", FactoryLanguage.Text("Grund für den Halt oder den Vorschlag.", "Reason for pausing or proposing a change."), input => reason = input);
+            if (action == "propose") command.Add("scope=", FactoryLanguage.Text("step oder workflow.", "step or workflow."), input => scope = input);
+            if (action is "complete" or "propose") command.Add("stdin",FactoryLanguage.Text("JSON-Ergebnis bzw. vollständiger neuer Text aus der Standardeingabe.", "Read the JSON result or full replacement text from standard input."),_=>stdin=true);
             command.Add(async (_,_) =>
             {
                 try
                 {
+                    using var language = FactoryLanguage.Use(FactoryLanguage.Host);
                     if (context.SourceSessionId is not string session || context.SourceProjectId is not string project)
-                        throw new InvalidOperationException("Eine zugewiesene Agenten-Session muss diesen Befehl aufrufen.");
-                    if (!Guid.TryParseExact(attempt,"N",out var attemptId)) throw new InvalidDataException("Gültige Versuchskennung angeben.");
-                    if (action is "complete" or "propose" && !stdin) throw new InvalidDataException("--stdin angeben.");
+                        throw FactoryLanguage.InvalidOperation("Eine zugewiesene Agenten-Session muss diesen Befehl aufrufen.", "Run this command from the assigned agent session.");
+                    if (!Guid.TryParseExact(attempt,"N",out var attemptId)) throw FactoryLanguage.InvalidData("Gültige Versuchskennung angeben.", "Enter a valid attempt ID.");
+                    if (action is "complete" or "propose" && !stdin) throw FactoryLanguage.InvalidData("--stdin angeben.", "Specify --stdin.");
                     var token = context.CancellationToken;
                     string id = attemptId.ToString("N");
                     var space = context.ResolveSourceSpaceIdAsync == null ? null : await context.ResolveSourceSpaceIdAsync(token);
                     var host = new FactoryHost(Services.Alta,project,token,space);
                     var directory = await host.DirectoryPath();
                     var folder = Path.Combine(directory,".alta","factory","state");
-                    if (!File.Exists(Path.Combine(folder,"runs.db"))) throw new InvalidOperationException("Kein Factory-Lauf in diesem Projekt.");
+                    if (!File.Exists(Path.Combine(folder,"runs.db"))) throw FactoryLanguage.InvalidOperation("Kein Factory-Lauf in diesem Projekt.", "No Factory run in this project.");
                     var store = new Store(folder);
                     object response;
                     if (action == "propose")
                     {
                         if (scope is not ("step" or "workflow") || string.IsNullOrWhiteSpace(reason))
-                            throw new InvalidDataException("--scope step oder workflow und --reason angeben.");
+                            throw FactoryLanguage.InvalidData("--scope step oder workflow und --reason angeben.", "Specify --scope step or workflow and --reason.");
                         var owned = SessionStep.Owned(store,project,space,session,id);
+                        using var runLanguage = FactoryLanguage.Use(owned.Run.Locale);
                         string text = await context.Stdin.ReadToEndAsync(token);
                         var proposal = Learning.Propose(directory,owned.Run,owned.Step,session,id,scope,reason,text);
                         response = new {type="factory.proposal",proposal,run=owned.Run.Id,step=owned.Step,attempt=id};
@@ -92,20 +95,20 @@ public static class SessionDecision
     public sealed record Receipt(string Run,string Step,bool Replayed);
     public static Receipt Submit(Store store,string project,string? space,string session,string attempt,string value)
     {
-        if (value is not ("true" or "false")) throw new InvalidDataException("Gültige Entscheidungen sind true und false.");
+        if (value is not ("true" or "false")) throw FactoryLanguage.InvalidData("Gültige Entscheidungen sind true und false.", "Valid decisions are true and false.");
         return SessionStep.Change(store,project,space,session,attempt,(run,step) =>
         {
             var prior = run.History.FirstOrDefault(e=>e.ViaSessionCommand && e.Attempt==attempt && e.Session==session && e.Port is "true" or "false");
             if (prior != null)
             {
-                if (prior.Port != value) throw new InvalidOperationException("Für diesen Versuch wurde bereits anders entschieden.");
+                if (prior.Port != value) throw FactoryLanguage.InvalidOperation("Für diesen Versuch wurde bereits anders entschieden.", "A different decision was already submitted for this attempt.");
                 return true;
             }
             SessionStep.RequireCurrent(run,session,attempt);
             if (run.Block.Kind != "decision" || run.Block.Mode != "agent" || run.Changes?.Diff == null)
-                throw new InvalidOperationException("Dieser Versuch ist kein Agenten-Gateway mit vollständigem Diff.");
+                throw FactoryLanguage.InvalidOperation("Dieser Versuch ist kein Agenten-Gateway mit vollständigem Diff.", "This attempt is not an agent gateway with a complete diff.");
             run.Reason = null;
-            run.Follow(value,$"Entscheidung aus der Gateway-Session: {value}",viaSessionCommand:true);
+            run.Follow(value,new FactoryMessage($"Entscheidung aus der Gateway-Session: {value}", $"Decision from the gateway session: {value}"),viaSessionCommand:true);
             return false;
         });
     }
@@ -126,14 +129,14 @@ public static class SessionStep
             var prior=run.History.FirstOrDefault(e=>e.Attempt==attempt && e.Session==session);
             if (prior!=null && run.Graph.Nodes.Any(n=>n.Id==prior.Node && n.UsesAgent)) return (run,prior.Node);
         }
-        throw new InvalidOperationException("Kein zugehöriger Agentenversuch im Projekt und Space dieser Session.");
+        throw FactoryLanguage.InvalidOperation("Kein zugehöriger Agentenversuch im Projekt und Space dieser Session.", "No matching agent attempt in the project and space of this session.");
     }
 
     internal static void RequireCurrent(Run run,string session,string attempt)
     {
         if (run.Attempt!=attempt || run.Actor?.Session!=session || !run.Block.UsesAgent ||
             run.Status is not ("active" or "invalid" or "failed" or "blocked") || run.Phase is not ("sending" or "waiting"))
-            throw new InvalidOperationException("Dieser Versuch nimmt von dieser Session kein Ergebnis mehr an.");
+            throw FactoryLanguage.InvalidOperation("Dieser Versuch nimmt von dieser Session kein Ergebnis mehr an.", "This attempt no longer accepts results from this session.");
     }
 
     internal static SessionDecision.Receipt Change(Store store,string project,string? space,string session,string attempt,Func<Run,string,bool> apply)
@@ -141,6 +144,7 @@ public static class SessionStep
         for(int retry=0;;retry++)
         {
             var (run,step)=Owned(store,project,space,session,attempt);
+            using var language = FactoryLanguage.Use(run.Locale);
             if (apply(run,step)) return new(run.Id,step,true);
             try { store.Write(run); }
             catch (RevisionConflict) when (retry<3) { continue; }
@@ -150,7 +154,7 @@ public static class SessionStep
 
     public static SessionDecision.Receipt Block(Store store,string project,string? space,string session,string attempt,string reason)
     {
-        if (string.IsNullOrWhiteSpace(reason)) throw new InvalidDataException("Hindernis angeben.");
+        if (string.IsNullOrWhiteSpace(reason)) throw FactoryLanguage.InvalidData("Hindernis angeben.", "Describe the blocker.");
         return Change(store,project,space,session,attempt,(run,_)=>{
             if (run.Block.Kind=="pool") return PoolRuntime.FromSession(run,session,attempt,reason,null);
             RequireCurrent(run,session,attempt);
@@ -164,9 +168,9 @@ public static class SessionStep
 
     public static SessionDecision.Receipt Complete(Store store,string project,string? space,string session,string attempt,string json)
     {
-        var body=JsonNode.Parse(json) as JsonObject ?? throw new InvalidDataException("Ein JSON-Objekt im Ergebnisformat des Schritts angeben.");
+        var body=JsonNode.Parse(json) as JsonObject ?? throw FactoryLanguage.InvalidData("Ein JSON-Objekt im Ergebnisformat des Schritts angeben.", "Provide a JSON object in the result format for this step.");
         if (body.ContainsKey("attempt") && body["attempt"]?.GetValue<string>()!=attempt)
-            throw new InvalidDataException("Ergebnis gehört zu einem anderen Versuch.");
+            throw FactoryLanguage.InvalidData("Ergebnis gehört zu einem anderen Versuch.", "The result belongs to another attempt.");
         body["attempt"]=attempt;
         string answer=body.ToJsonString(Run.Json);
         return Change(store,project,space,session,attempt,(run,_)=>{
@@ -178,7 +182,7 @@ public static class SessionStep
                 return replayed;
             }
             RequireCurrent(run,session,attempt);
-            if (run.Block.Kind=="decision") throw new InvalidOperationException("Für ein Gateway factory decide verwenden.");
+            if (run.Block.Kind=="decision") throw FactoryLanguage.InvalidOperation("Für ein Gateway factory decide verwenden.", "Use factory decide for a gateway.");
             run.Reason=null;
             Engine.Apply(run,answer,viaSessionCommand:true);
             run.SubmittedResults[attempt]=answer;

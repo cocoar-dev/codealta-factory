@@ -33,7 +33,7 @@ internal sealed class EmbeddedElsa : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(orderedNodeIds);
         var steps = orderedNodeIds.ToArray();
         if (steps.Any(string.IsNullOrWhiteSpace) || steps.Distinct(StringComparer.Ordinal).Count() != steps.Length)
-            throw new ArgumentException("Prompt node IDs must be nonempty and unique.", nameof(orderedNodeIds));
+            throw new ArgumentException(FactoryLanguage.Text("Prompt-Block-IDs müssen eindeutig sein und dürfen nicht leer sein.", "Prompt node IDs must be nonempty and unique."), nameof(orderedNodeIds));
 
         // The sequence and its activity identities must be reproducible from the parent's definition.
         var digest = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(steps));
@@ -59,7 +59,7 @@ internal sealed class EmbeddedElsa : IAsyncDisposable
         if (serializedState == null)
         {
             if (bookmarkId != null || answer != null)
-                throw new InvalidOperationException("Starting a workflow requires an empty bookmark and answer.");
+                throw FactoryLanguage.InvalidOperation("Zum Starten eines Workflows müssen Bookmark und Antwort leer sein.", "Starting a workflow requires an empty bookmark and answer.");
             state = (await runner.RunAsync(graph, options, token)).WorkflowState;
         }
         else
@@ -67,21 +67,21 @@ internal sealed class EmbeddedElsa : IAsyncDisposable
             state = serializer.Deserialize(serializedState);
             if (state.Id != runId || state.DefinitionId != definition ||
                 state.DefinitionVersionId != definition || state.DefinitionVersion != 1)
-                throw new InvalidOperationException("The saved workflow belongs to another run or prompt definition.");
+                throw FactoryLanguage.InvalidOperation("Der gespeicherte Workflow gehört zu einem anderen Lauf oder einer anderen Promptdefinition.", "The saved workflow belongs to another run or prompt definition.");
             var (pending, prompt) = PendingPrompt(state, prompts);
             if (string.IsNullOrEmpty(bookmarkId) || bookmarkId != pending.Id || answer == null)
-                throw new InvalidOperationException("Resuming requires the current bookmark ID and a prompt answer.");
+                throw FactoryLanguage.InvalidOperation("Zur Fortsetzung sind die aktuelle Bookmark-ID und eine Promptantwort erforderlich.", "Resuming requires the current bookmark ID and a prompt answer.");
             options.BookmarkId = bookmarkId;
             options.Input = new Dictionary<string, object> { [CodeAltaPrompt.AnswerKey] = answer };
             state = (await runner.RunAsync(graph, state, options, token)).WorkflowState;
             if (state.Incidents.Count == 0 &&
                 (!state.Output.TryGetValue(prompt.Node, out var output) || !Equals(output, answer)))
-                throw new InvalidOperationException($"Elsa did not record the answer for {prompt.Node}.");
+                throw FactoryLanguage.InvalidOperation($"Elsa hat die Antwort für {prompt.Node} nicht gespeichert.", $"Elsa did not record the answer for {prompt.Node}.");
         }
 
         token.ThrowIfCancellationRequested();
         if (state.Incidents.FirstOrDefault() is { } incident)
-            throw new InvalidOperationException($"Elsa activity {incident.ActivityId} failed: {incident.Message}");
+            throw FactoryLanguage.InvalidOperation($"Elsa-Aktivität {incident.ActivityId} fehlgeschlagen: {incident.Message}", $"Elsa activity {incident.ActivityId} failed: {incident.Message}");
         if (state.SubStatus == WorkflowSubStatus.Finished && state.Bookmarks.Count == 0)
             return new ElsaCheckpoint(serializer.Serialize(state), null, null, true);
 
@@ -92,13 +92,13 @@ internal sealed class EmbeddedElsa : IAsyncDisposable
     private static (Bookmark, CodeAltaPrompt) PendingPrompt(WorkflowState state, CodeAltaPrompt[] prompts)
     {
         if (state.SubStatus != WorkflowSubStatus.Suspended || state.Bookmarks.Count != 1)
-            throw new InvalidOperationException($"Expected one pending Elsa bookmark, found {state.Bookmarks.Count} in {state.SubStatus}.");
+            throw FactoryLanguage.InvalidOperation($"Ein ausstehendes Elsa-Bookmark erwartet, {state.Bookmarks.Count} in {state.SubStatus} gefunden.", $"Expected one pending Elsa bookmark, found {state.Bookmarks.Count} in {state.SubStatus}.");
         var bookmark = state.Bookmarks.Single();
         var prompt = prompts.SingleOrDefault(activity => activity.Id == bookmark.ActivityId);
         if (prompt == null || prompt.NodeId != bookmark.ActivityNodeId || string.IsNullOrEmpty(bookmark.Id) ||
             !state.ActivityExecutionContexts.Any(activity => activity.Id == bookmark.ActivityInstanceId &&
                 activity.ScheduledActivityNodeId == bookmark.ActivityNodeId && activity.Status == ActivityStatus.Running))
-            throw new InvalidOperationException("The saved bookmark does not identify a pending prompt activity.");
+            throw FactoryLanguage.InvalidOperation("Das gespeicherte Bookmark gehört zu keiner ausstehenden Promptaktivität.", "The saved bookmark does not identify a pending prompt activity.");
         return (bookmark, prompt);
     }
 
@@ -114,7 +114,7 @@ internal sealed class EmbeddedElsa : IAsyncDisposable
         private ValueTask OnAnswer(ActivityExecutionContext context)
         {
             if (!context.TryGetWorkflowInput<string>(AnswerKey, out var answer))
-                throw new InvalidOperationException($"Missing answer for {Node}.");
+                throw FactoryLanguage.InvalidOperation($"Antwort für {Node} fehlt.", $"Missing answer for {Node}.");
             context.WorkflowExecutionContext.Output.Add(Node, answer);
             return context.CompleteActivityAsync();
         }

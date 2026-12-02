@@ -46,7 +46,7 @@ public sealed partial class FactoryPlugin
 
     private async Task RegisterElsaProject(string project,string? space,string directory,CancellationToken token)
     {
-        if(elsaOwner==null) throw new InvalidOperationException("Für einen Elsa-Lauf wird der lokale Desktop-Speicher benötigt.");
+        if(elsaOwner==null) throw FactoryLanguage.InvalidOperation("Für einen Elsa-Lauf wird der lokale Desktop-Speicher benötigt.", "An Elsa run requires local Desktop storage.");
         var db=Services.Database;
         await db.WriteAsync(async (connection,ct)=>{
             using var cmd=connection.CreateCommand();

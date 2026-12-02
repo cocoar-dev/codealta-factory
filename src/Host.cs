@@ -25,17 +25,20 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
                 string? code = Field(diagnostic,"code");
                 string message = $"{code}: {Field(diagnostic,"message")}";
                 if (args is ["session","create",..] && code is ("model.notFound" or "provider.notFound" or "usage.noTier" or "tier.unavailable" or "usage.unsupportedReasoning" or "usage.invalidModelRef"))
-                    throw new ModelSelectionException("Sessionstart wegen der Modellauswahl abgelehnt. " + message);
+                    throw new FactoryMessage("Sessionstart wegen der Modellauswahl abgelehnt. " + message,
+                        "Session creation was refused because of the model selection. " + message).AsException(m=>new ModelSelectionException(m));
                 throw new IOException(message);
             }
-            throw new IOException(result.Error ?? $"{args[0]} {args[1]}: Fehler oder unvollständige Antwort.");
+            if (result.Error != null) throw new IOException(result.Error);
+            throw new FactoryMessage($"{args[0]} {args[1]}: Fehler oder unvollständige Antwort.",
+                $"{args[0]} {args[1]}: command failed or returned an incomplete response.").AsException(m=>new IOException(m));
         }
         return rows.Where(r => Field(r,"type") == type).ToArray();
     }
     public async Task<string> DirectoryPath()
     {
         var row = (await Call(["project","show",project],"alta.project.detail")).Single();
-        if (Field(row,"projectId") != project) throw new InvalidDataException("Projekt-ID stimmt nicht überein.");
+        if (Field(row,"projectId") != project) throw FactoryLanguage.InvalidData("Projekt-ID stimmt nicht überein.", "Project ID mismatch.");
         DefaultBranch = Field(row,"defaultBranch");
         return directory = Path.GetFullPath(row.GetProperty("projectPath").GetString()!);
     }
@@ -46,7 +49,7 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
         if (Field(row,"tracker") != "github" || Field(row,"kind") != "issue" ||
             Field(row,"id") != number.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
             !string.Equals(Field(row,"url"),expectedUrl,StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Das gelesene Issue gehört nicht zum erwarteten GitHub-Repository.");
+            throw FactoryLanguage.InvalidData("Das gelesene Issue gehört nicht zum erwarteten GitHub-Repository.", "The issue does not belong to the expected GitHub repository.");
         return new(number,expectedUrl,row.GetProperty("title").GetString()!,Field(row,"description"),Field(row,"state"),
             row.TryGetProperty("labels",out var labels) ? labels.Deserialize<string[]>() ?? [] : [],
             row.TryGetProperty("comments",out var comments) ? comments.Deserialize<JsonElement[]>() ?? [] : []);
@@ -56,10 +59,10 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
     {
         var row = (await Call(["session","status",session],"alta.session.status")).Single();
         if (Field(row,"projectId") != project || Field(row,"sessionId") != session || Field(row,"spaceId") != space)
-            throw new InvalidOperationException("Der Start muss aus einer Session dieses Projekts und Spaces kommen.");
+            throw FactoryLanguage.InvalidOperation("Der Start muss aus einer Session dieses Projekts und Spaces kommen.", "Start the run from a session in this project and space.");
         if (row.TryGetProperty("options",out var options) && options.ValueKind == JsonValueKind.Object &&
             options.TryGetProperty("subSessions",out var sub) && sub.ValueKind == JsonValueKind.False)
-            throw new InvalidOperationException("Diese Session darf keine weiteren Sessions starten.");
+            throw FactoryLanguage.InvalidOperation("Diese Session darf keine weiteren Sessions starten.", "This session cannot start additional sessions.");
     }
 
     public sealed record CatalogModel(string Model,string[] Efforts,string? Name);
@@ -133,7 +136,7 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
         if (!string.IsNullOrWhiteSpace(n.Tier)) args.AddRange(["--tier",n.Tier]);
         if (n.TierReasoning != null) args.AddRange(["--reasoning",n.TierReasoning]);
         var row = (await Call(args.ToArray(),"alta.session.created")).Single();
-        if (!Matches(row,n,worktree)) throw new InvalidDataException("Host lieferte anderes Projekt, Profil oder Worktree.");
+        if (!Matches(row,n,worktree)) throw FactoryLanguage.InvalidData("Host lieferte anderes Projekt, Profil oder Worktree.", "The host returned a different project, profile or worktree.");
         return Actor(row);
     }
     public async Task<Created[]> Candidates(Node n,string title,string? worktree)
@@ -148,15 +151,15 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
             var id = run.Sessions.Values.First().Session;
             var row = (await Call(["session","status",id],"alta.session.status")).Single();
             if (Field(row,"sessionId") != id || Field(row,"projectId") != project)
-                throw new InvalidDataException("Kein eindeutiger Projektbeleg.");
-            return Field(row,"spaceId") ?? throw new InvalidDataException("Session ohne Spacebeleg.");
+                throw FactoryLanguage.InvalidData("Kein eindeutiger Projektbeleg.", "Cannot uniquely identify the project.");
+            return Field(row,"spaceId") ?? throw FactoryLanguage.InvalidData("Session ohne Spacebeleg.", "No space recorded for this session.");
         }
         if (run.Phase == "creating")
         {
             var rows = await Call(["session","list","--project",project,"--state","all","--limit","1000"],"alta.session.item");
             var spaces = rows.Where(r => Field(r,"projectId") == project && Field(r,"title") == run.Title)
                 .Select(r => Field(r,"spaceId")).Distinct().ToArray();
-            if (spaces.Length > 0) return spaces.Single() ?? throw new InvalidDataException("Startbeleg ohne Space.");
+            if (spaces.Length > 0) return spaces.Single() ?? throw FactoryLanguage.InvalidData("Startbeleg ohne Space.", "No space on the start receipt.");
         }
         // The first package scoped runs by project. Before any evidenced session start,
         // bind the old run to the opening project canvas. Its outbox still prevents replay.
@@ -168,26 +171,26 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
         if (!Matches(row,node,actor.Worktree) || Field(row,"sessionId") != actor.Session ||
             Field(row,"worktreeDirectory") != actor.Worktree || row.GetProperty("isRunning").GetBoolean() ||
             row.GetProperty("queuedPromptCount").GetInt32() > 0)
-            throw new InvalidDataException("Session belegt oder Projekt, Profil, Modell bzw. Worktree geändert.");
+            throw FactoryLanguage.InvalidData("Session belegt oder Projekt, Profil, Modell bzw. Worktree geändert.", "The session is busy or its project, profile, model or worktree has changed.");
     }
     public async Task<bool> IsWorking(string session)
     {
         var row=(await Call(["session","status",session],"alta.session.status")).Single();
         if (Field(row,"sessionId")!=session || Field(row,"projectId")!=project || space!=null && Field(row,"spaceId")!=space)
-            throw new InvalidDataException("Sessionstatus außerhalb des laufenden Pools.");
+            throw FactoryLanguage.InvalidData("Sessionstatus außerhalb des laufenden Pools.", "The session status does not belong to this pool.");
         return row.GetProperty("isRunning").GetBoolean() || row.GetProperty("queuedPromptCount").GetInt32()>0 ||
             row.TryGetProperty("transitionInProgress",out var transition) && transition.ValueKind==JsonValueKind.True;
     }
     public async Task<string?> Send(string session,string prompt)
     {
         var row = (await Call(["session","send",session,"--stdin","--no-wait"],"alta.session.submitted",prompt)).Single();
-        if (Field(row,"sessionId") != session) throw new InvalidDataException("Unerwarteter Sendebeleg.");
+        if (Field(row,"sessionId") != session) throw FactoryLanguage.InvalidData("Unerwarteter Sendebeleg.", "Unexpected send receipt.");
         return Field(row,"runId");
     }
     public async Task<Observation> Observe(string session,string attempt,string? runId,bool decision = false)
     {
         var status = (await Call(["session","status",session],"alta.session.status")).Single();
-        if (Field(status,"projectId") != project || Field(status,"sessionId") != session) throw new InvalidDataException("Unpassende Session.");
+        if (Field(status,"projectId") != project || Field(status,"sessionId") != session) throw FactoryLanguage.InvalidData("Unpassende Session.", "Session mismatch.");
         bool busy = status.GetProperty("isRunning").GetBoolean() || status.GetProperty("queuedPromptCount").GetInt32() > 0;
         if (busy && runId != null) return new("running",null,null);
 
@@ -198,17 +201,17 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
             (runId != null ? Field(turn,"runId") == runId : Field(turn,"prompt")?.StartsWith("Factory attempt "+attempt+"\n",StringComparison.Ordinal) == true);
         if (busy) return new("running",null,null,matches ? Field(turn,"runId") : null);
         if (!matches)
-            return new("unknown",null,"Zuordnung prüfen: letzter Turn gehört nicht nachweislich zu diesem Auftrag.");
+            return Observation.Unknown("Zuordnung prüfen: letzter Turn gehört nicht nachweislich zu diesem Auftrag.", "Check the session assignment. The last turn could not be linked to this task.");
         // 4.5.3 may still report the previous successful answer after an immediate
         // abort with zero assistant messages. The matched turn owns this decision.
         if (Field(turn,"status") is "failed" or "cancelled")
             return new("failed",null,$"Turn {Field(turn,"runId")}: {Field(turn,"status")}.",Field(turn,"runId"));
         var row = (await Call(["session","report",session,"--include","result"],"alta.session.report.item")).Single();
-        if (Field(row,"sessionId") != session) throw new InvalidDataException("Unpassender Bericht.");
+        if (Field(row,"sessionId") != session) throw FactoryLanguage.InvalidData("Unpassender Bericht.", "Report mismatch.");
         var state = Field(row,"status");
         var answer = row.TryGetProperty("finalAnswer",out var f) && f.ValueKind == JsonValueKind.Object ? Field(f,"text") : null;
         if (state == "completed" && Field(turn,"status") != "completed")
-            return new("unknown",null,"Widersprüchliche Turn- und Berichtsstände.");
+            return Observation.Unknown("Widersprüchliche Turn- und Berichtsstände.", "Conflicting turn and report statuses.");
         // Gateway answers (including abstentions) carry no attempt id. Bracket the
         // latest-answer query so a different turn cannot supply the decision.
         if (state == "completed" && decision)
@@ -216,11 +219,11 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
             if (f.ValueKind != JsonValueKind.Object || answer == null ||
                 f.TryGetProperty("truncated",out var truncated) && truncated.ValueKind == JsonValueKind.True ||
                 f.TryGetProperty("characters",out var length) && length.GetInt32() != answer.Length)
-                return new("unknown",null,"Antwort wurde unvollständig übertragen.");
+                return Observation.Unknown("Antwort wurde unvollständig übertragen.", "The answer was incomplete.");
             var latest = (await Call(["session","turns",session,"--last","1"],"alta.session.turn",lastTurn:true)).SingleOrDefault();
             if (latest.ValueKind != JsonValueKind.Object || Field(latest,"sessionId") != session || Field(latest,"runId") != Field(turn,"runId") ||
                 Field(latest,"status") != "completed" || !latest.TryGetProperty("assistantMessages",out var count) || count.GetInt32() < 1)
-                return new("unknown",null,"Antwort keinem abgeschlossenen Turn zugeordnet.");
+                return Observation.Unknown("Antwort keinem abgeschlossenen Turn zugeordnet.", "The answer could not be linked to a completed turn.");
         }
         return new(state is "cancelled" or "failed" ? "failed" : state ?? "unknown",answer,Field(row,"finalError") ?? state,Field(turn,"runId"));
     }

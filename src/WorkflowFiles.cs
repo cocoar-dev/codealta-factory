@@ -7,7 +7,7 @@ internal sealed class WorkflowFiles
 
     internal WorkflowFiles(string directory, string name)
     {
-        if (!IsName(name)) throw new InvalidDataException("Ungültige Workflow-ID. Kleinbuchstaben, Ziffern und Bindestriche verwenden.");
+        if (!IsName(name)) throw FactoryLanguage.InvalidData("Ungültige Workflow-ID. Kleinbuchstaben, Ziffern und Bindestriche verwenden.", "Invalid workflow ID. Use lowercase letters, digits and hyphens.");
         this.directory = Path.GetFullPath(directory);
         this.name = name;
         _ = Draft;
@@ -27,7 +27,7 @@ internal sealed class WorkflowFiles
     private static string Child(string parent, string child)
     {
         var path = Path.Combine(parent, child);
-        if (IsLink(path)) throw new InvalidDataException($"Symbolischer Link im Workflow-Pfad: {path}");
+        if (IsLink(path)) throw FactoryLanguage.InvalidData($"Symbolischer Link im Workflow-Pfad: {path}", $"Symbolic link in workflow path: {path}");
         return path;
     }
 

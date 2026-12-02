@@ -1,4 +1,21 @@
-# Factory für CodeAlta Desktop 4.5.3
+# Factory for CodeAlta Desktop
+
+## English quick start
+
+Factory adds a project workflow editor to CodeAlta Desktop. Build a workflow from model prompts, specialist pools, decisions and command-line quality gates. The editor follows the Desktop display language. German and English are supported, with English as the fallback. You can switch languages while editing. Workflow names, your prompts, model output and tool logs keep their original text. New runs use their launch language for generated agent instructions. From a project session you can choose it explicitly with `alta factory start --workflow release-notes --locale en --stdin`.
+
+For a demo on Desktop 4.5.3:
+
+1. Build the plugin with `./scripts/verify.sh` (requires the .NET 10 SDK, CodeAlta Desktop assemblies, Python 3 and Node.js). Extract `dist/factory.zip` into `~/.alta/plugins/` and load it with `alta plugin reload factory --global`.
+2. Run `./scripts/prepare-demo.sh /tmp/factory-demo` with a new directory. Make an initial Git commit there so CodeAlta can create a worktree. Open that project in CodeAlta with an available model provider.
+3. In **Settings → General → Language**, choose **English**. In the project menu open **Factory**, select **Release notes** and click **Start run**. Try “Members can now complete checkout from their cart.”
+4. Open **Runs** to inspect the two model sessions and the final text. Each step receives the previous result. To build a different workflow, choose **Manage workflows**.
+
+[English example workflow](demo/.alta/factory/workflows/release-notes.json)
+
+## Deutsche Anleitung
+
+Der Editor folgt **Einstellungen → Allgemein → Sprache**. Der Sprachwechsel erhält offene Entwürfe. Der Lauf merkt sich seine Startsprache für die generierten Agentenaufträge. Über die CLI lässt sie sich mit `--locale de` oder `--locale en` festlegen. Ältere freie Verlaufs- und Sitzungstexte werden im Original angezeigt.
 
 Im Projektmenü öffnet **Factory** einen grafischen Ablauf für einen Softwareauftrag. Der Plan-Agent formuliert Ziel, Kriterien und Besetzung. Eine Person gibt die gezeigte Revision frei. Der Implementierer arbeitet in einem eigenen Git-Worktree. Ein Reviewer prüft ihn in einer separaten Session. Ein Befund geht mit dem zugehörigen Kriterium an denselben Implementierer zurück.
 

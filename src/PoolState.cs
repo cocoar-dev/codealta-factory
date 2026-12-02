@@ -18,7 +18,17 @@ public sealed class PoolResult
     public int Rework { get; set; }
     public int AllowedExtra { get; set; }
     public string? Summary { get; set; }
-    public string? Reason { get; set; }
+    public string? Reason { get; set { field=value; ReasonMessage=null; } }
+    [JsonPropertyOrder(1),JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public FactoryMessage? ReasonMessage { get; set; }
+
+    internal PoolResult Display(string locale)
+    {
+        var copy=(PoolResult)MemberwiseClone();
+        copy.Reason=ReasonMessage?.In(locale) ?? Reason;
+        copy.Attempts=Attempts.Select(a=>a.Display(locale)).ToList();
+        return copy;
+    }
     public Created? Worker { get; set; }
     public Created? Reviewer { get; set; }
     public List<PoolAttempt> Attempts { get; set; } = [];
@@ -34,4 +44,14 @@ public sealed class PoolAttempt
     public bool DispatchStarted { get; set; }
     public string? Summary { get; set; }
     public string? Verdict { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public FactoryMessage? SummaryMessage { get; set; }
+    internal PoolAttempt Display(string locale)
+    {
+        if (SummaryMessage == null) return this;
+        var copy=(PoolAttempt)MemberwiseClone();
+        copy.Summary=SummaryMessage.In(locale);
+        copy.SummaryMessage=null;
+        return copy;
+    }
 }
