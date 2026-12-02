@@ -15,7 +15,11 @@ dotnet build Factory.csproj
 
 Der zweite Befehl prüft die JavaScript-Syntax, erzeugt **dist/factory.zip** und kompiliert den darin enthaltenen C#-Quelltext gegen die installierte API. Anschließend laufen die Vertragstests und die SQLite-Integrationstests. Zum reinen Paketieren genügt `python3 scripts/package.py`. Das Archiv enthält das C#-Plugin und die JavaScript-Module unter `factory/ui/`. Die entpackte Kopie liegt in `dist/factory/`.
 
-## Demo im Testhost installieren
+## Factory global installieren
+
+Entpacke `dist/factory.zip` unter `~/.alta/plugins/`. Dadurch liegt der Einstiegspunkt unter `~/.alta/plugins/factory/plugin.cs`. Aktualisiere das Paket künftig an dieser Stelle. In CodeAlta Desktop lädt `alta plugin reload factory --global` das Plugin. Mit `alta plugin status factory --global` prüfst du Version und Verzeichnis. Projekt-Workflows, Rollen, Memory und bestehende Läufe bleiben beim jeweiligen Repository.
+
+## Demo-Projekt einrichten
 
 Ein neuer Demo-Checkout braucht einen ersten Git-Commit, damit CodeAlta den Implementierungs-Worktree anlegen kann. Für einen frischen, noch nicht existierenden Zielordner:
 
@@ -25,10 +29,10 @@ cd /tmp/factory-demo
 git add . && git commit -m "Importformular für den Factory-Test"
 ```
 
-Das Skript kopiert die Demo samt versteckter Projektdateien, installiert das Paket unter `.alta/plugins/factory/` und initialisiert das Repository. Den ersten Commit erstellt der separate Git-Befehl. In einer bereits vorbereiteten Testumgebung genügt es, das ZIP in den **projektlokalen** Ordner `.alta/plugins/` zu entpacken. Für den Beispielauftrag müssen auch die Projektprofile, die Memory-Dateien, der Workflow und das Importformular aus `demo/` im Testprojekt liegen.
+Das Skript kopiert die Demo samt versteckter Projektdateien und initialisiert das Repository. Den ersten Commit erstellt der separate Git-Befehl. Für den Beispielauftrag müssen auch die Projektprofile, die Memory-Dateien, der Workflow und das Importformular aus `demo/` im Testprojekt liegen.
 
 1. Die Desktop-Testinstanz aus dem Demo-Verzeichnis starten. Das Projekt im Katalog des Testhosts registrieren und im gewünschten Space öffnen. Für die drei Agenten wird ein einsatzbereiter Provider benötigt.
-2. Im Host `alta plugin status factory --project` prüfen. Bei laufendem Host lädt `alta plugin refresh` eine neue Installation. Nach einem Update des Pakets `alta plugin reload factory --project` ausführen.
+2. Den Status der globalen Factory-Installation prüfen.
 3. Im Projektmenü **Factory** öffnen. Nach einem Reload unter **4.5.3** kann der offene Tab **„The RPC connection closed“** anzeigen. Den Tab schließen und im selben Projekt und Space erneut öffnen. Die gespeicherten Läufe erscheinen wieder.
 4. Den Testauftrag aus der Demo-README einfügen und **Lauf starten** wählen. Im Plan Ziel, Kriterien und Profile prüfen. Für die Rückgabe einen Änderungswunsch eintragen. **Revision freigeben** startet die Umsetzung dieser Planfassung.
 5. Unter **Läufe** den Auftrag auswählen. Die hervorgehobenen Kanten zeigen den durchlaufenen Pfad. Unter **Verlauf** lassen sich Versuche, Ergebnisse und Sessions öffnen. Bei einem negativen Review geht der konkrete Befund mit Kriterium in den bisherigen Worktree. Am Rundenlimit entscheidet die Person über eine weitere Nacharbeit.
