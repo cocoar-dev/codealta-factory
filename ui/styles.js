@@ -62,6 +62,9 @@ export const styles = `
 .fx-ports span {display:flex;align-items:center;gap:3px}
 .fx-node .react-flow__handle {background:var(--sheet);border:2px solid var(--tone);height:8px;width:8px}
 .fx-inspector {position:absolute;top:54px;right:12px;max-height:calc(100% - 68px);width:min(326px,calc(100% - 24px));padding:16px;display:flex;flex-direction:column;gap:var(--form-gap);z-index:2;background:var(--sheet);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow-y:scroll;overflow-wrap:anywhere}
+.fx-inspector.fx-report {width:min(560px,calc(100% - 24px))}
+.fx-report-section {display:grid;gap:4px}
+.fx-report-section p,.fx-report-section li {white-space:pre-wrap}
 .fx-inspect-head {display:flex;justify-content:space-between;align-items:center;gap:10px}
 .fx-inspector>*, .fx-sidebar>* {flex-shrink:0;min-width:0}
 .fx-app :is(.fx-inspector,.fx-sidebar) label {

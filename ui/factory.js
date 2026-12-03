@@ -6,6 +6,7 @@ import {Icon, html, useAlta, useTheme} from "codealta";
 import {ModelProfileManager, ModelSelection, useModelProfiles} from "./modelProfiles.js";
 import {receiveDraft, resolveDraft} from "./draft.js";
 import {PoolEditor,PoolProgress,checkBeforePool} from "./pool.js";
+import {Report} from "./report.js";
 import {ProposalList} from "./learning.js";
 import {questionsByStep} from "./attention.js";
 import {styles} from "./styles.js";
@@ -408,8 +409,8 @@ export default function Factory() {
                 <strong>${catalog.length?t("All workflows are archived"):t("No workflows in this project yet")}</strong>
                 ${actions(t("Create workflow"),"plus",()=>openManager("new"),busy,true)}</div>`}
             ${draft && mode==="edit" && !draft.nodes.length && html`<div className="fx-empty">${icon("mouse-pointer-2",24)}<strong>${t("Add your first block")}</strong><span>${t("Choose Start from the palette.")}</span></div>`}
-            ${(drawer && (mode==="edit" || run || drawer==="proposals") || error || editor?.conflicts || workerError || migrationErrors.length>0) && html`<aside className="fx-inspector">
-              <div className="fx-inspect-head"><h2>${drawer==="questions"?t("Needs your input"):drawer==="workflows"?t("Manage workflows"):drawer==="proposals"?t("Proposals · {workflow}",{workflow}):drawer==="node"?t(names[n?.kind])||t("Block"):drawer==="start"?t("New run"):drawer==="settings"?t("Workflow settings"):drawer==="modelProfiles"?t("Model profiles"):run?(selected?t(names[run.graph.nodes.find(v=>v.id===selected)?.kind]):t("Run details")):"Status"}</h2>
+            ${(drawer && (mode==="edit" || run || drawer==="proposals") || error || editor?.conflicts || workerError || migrationErrors.length>0) && html`<aside className=${drawer==="report"?"fx-inspector fx-report":"fx-inspector"}>
+              <div className="fx-inspect-head"><h2>${drawer==="report"?t("Completion report"):drawer==="questions"?t("Needs your input"):drawer==="workflows"?t("Manage workflows"):drawer==="proposals"?t("Proposals · {workflow}",{workflow}):drawer==="node"?t(names[n?.kind])||t("Block"):drawer==="start"?t("New run"):drawer==="settings"?t("Workflow settings"):drawer==="modelProfiles"?t("Model profiles"):run?(selected?t(names[run.graph.nodes.find(v=>v.id===selected)?.kind]):t("Run details")):"Status"}</h2>
                 ${tool(t("Close"),"x",()=>{setDrawer("");select(null);setError("");})}</div>
             ${drawer==="questions" && (questions || []).map(item=>html`<section className="fx-step-question" key=${item.runId+":"+item.attempt}>
                 <strong>${item.task}</strong><small>${item.step}</small>
@@ -496,7 +497,9 @@ export default function Factory() {
                     <label>${t("PR head (local Git ref)")}<input value=${headRef} onChange=${e=>setHeadRef(e.target.value)}/></label>`}
                 ${validation?.map((e,i)=>html`<div key=${i} role="alert">${e}</div>`)}
                 ${actions(t("Start task"),"play",startRun,!canStart,true)}`}
-            ${run && drawer!=="proposals" && drawer!=="questions" && html`<div className="fx-state"><span></span>${t(states[run.status])}</div><p>${run.task}</p>
+            ${run && drawer==="report" && html`<${Report} key=${run.id+locale} id=${run.id} locale=${locale}/>`}
+            ${run && drawer!=="proposals" && drawer!=="questions" && drawer!=="report" && html`<div className="fx-state"><span></span>${t(states[run.status])}</div><p>${run.task}</p>
+                ${run.status==="done" && actions(t("Completion report"),"file-text",()=>setDrawer("report"),false,true)}
                 <div className="fx-meta">${run.runtime && html`<span>${run.runtime}</span>`}<span>${t(names[run.graph.nodes.find(v=>v.id===run.node)?.kind]) || run.node}</span><span>${t("Rework · {round}", {round: run.round})}</span></div>
                 ${(run.graph.context || runNode?.instructions || runNode?.prompt) && html`<details className="fx-briefing"><summary>${t("Instructions for this run")}</summary>
                     ${run.graph.context && html`<h3>${t("Workflow context")}</h3><p>${run.graph.context}</p>`}

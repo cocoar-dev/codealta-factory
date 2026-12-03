@@ -9,7 +9,7 @@ for (const [en,de] of Object.entries(german)) {
     assert.equal(translate("en",en),en);
     assert.equal(translate("de",en),de);
 }
-for (const file of ["factory","pool","modelProfiles","learning"]) {
+for (const file of ["factory","pool","modelProfiles","learning","report"]) {
     const source=readFileSync(new URL("../ui/"+file+".js",import.meta.url),"utf8");
     for (const [,key] of source.matchAll(/\bt\("([^"]+)"/g))
         assert.ok(Object.hasOwn(german,key), "Missing German translation in "+file+": "+key);

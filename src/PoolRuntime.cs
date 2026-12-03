@@ -306,6 +306,8 @@ public static class PoolRuntime
         if (attempt.Role == "worker")
         {
             bool review = NeedsReview(r.Block,item.Package);
+            var facts=CompletionReport.Facts(body);
+            if(facts.Count>0) attempt.ReportFacts=facts;
             item.Summary = summary;
             if (review) Start(item,"reviewer");
             else item.Status = "done";
@@ -347,7 +349,7 @@ public static class PoolRuntime
         {
             string assignment = attempt.Role == "reviewer"
                 ? "Review the package in the shared worktree without editing files. Return verdict (pass or rework) and specific evidence or rework instructions in summary."
-                : "Work only on the assigned package. Provide evidence of completion in summary. " +
+                : "Work only on the assigned package. Provide evidence of completion in summary. " + CompletionReport.Instructions(true) + " " +
                     (package.Writes ? "Leave all changes in the shared worktree." : "Leave all worktree files untouched.");
             return $"Factory attempt {attempt.Id}\n{assignment}\nDo not start additional sessions. " +
                 $"Respond only with a JSON object containing attempt = {attempt.Id} and the requested fields. " +
@@ -357,7 +359,7 @@ public static class PoolRuntime
         }
         string task = attempt.Role == "reviewer"
             ? "Prüfe das Paket am aktuellen Stand des gemeinsamen Worktrees. Verändere keine Dateien. Gib verdict (pass oder rework) sowie konkrete Belege oder Nacharbeitsaufträge in summary an."
-            : "Bearbeite nur das zugewiesene Paket. Gib den Arbeitsnachweis in summary an. " +
+            : "Bearbeite nur das zugewiesene Paket. Gib den Arbeitsnachweis in summary an. " + CompletionReport.Instructions(false) + " " +
                 (package.Writes ? "Belasse alle Änderungen im gemeinsamen Worktree." : "Verändere keine Dateien im Worktree.");
         return $"Factory attempt {attempt.Id}\n{task}\nStarte keine weiteren Sessions. " +
             $"Antworte ausschließlich mit einem JSON-Objekt mit attempt = {attempt.Id} und den verlangten Feldern. " +

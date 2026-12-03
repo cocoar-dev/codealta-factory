@@ -77,10 +77,10 @@ internal static class PoolTests
             if (Lose == "send") { Lose = null; throw new IOException("lost send receipt"); }
             return Task.FromResult<string?>(turn);
         }
-        public void Answer(string package, string role = "worker", string summary = "complete", string verdict = "pass", bool blocked = false)
+        public void Answer(string package, string role = "worker", string summary = "complete", string verdict = "pass", bool blocked = false, string? fixLocation=null)
         {
             var send = Sent.Last(s => s.Package == package && s.Role == role);
-            reports[send.Attempt] = new("completed",JsonSerializer.Serialize(new { attempt = send.Attempt, summary, verdict, blocked }),null,send.Turn);
+            reports[send.Attempt] = new("completed",JsonSerializer.Serialize(new { attempt = send.Attempt, summary, verdict, blocked, fixLocation }),null,send.Turn);
         }
         public void Fail(string package)
         {
@@ -135,7 +135,7 @@ internal static class PoolTests
         Check(f.Sent.Count == 4 && f.Sent[^1].Package == "write", "writer dispatched");
         await f.Tick();
         Check(f.Sent.Count == 4 && f.Snapshot.Node == "pool","writer excludes other jobs");
-        f.Answer("write",summary:"shared change");
+        f.Answer("write",summary:"shared change",fixLocation:"Application workaround");
         await f.Tick(); await f.Tick();
         Check(f.Sent[^1].Package == "write" && f.Sent[^1].Role == "reviewer","adaptive write mandatory review");
         f.Answer("write","reviewer");
@@ -149,6 +149,19 @@ internal static class PoolTests
         var run = f.Snapshot;
         Check(run.Status == "done" && run.Pool == null && run.PoolResults.Count == 4 &&
             run.PoolResults.All(i => i.Status == "done") && run.Worktree == "/shared", "completed join and retained worktree");
+        var report=CompletionReport.For(run,run.Project,run.Space);
+        Check(report.Sections.Any(section=>section.Lines.Contains("Application workaround")),"Retain observed worker evidence for report");
+        var worker=run.PoolResults.Single(i=>i.Package.Id=="write").Attempts.Single(a=>a.Role=="worker");
+        worker.ReportFacts=null;
+        run.SubmittedResults[worker.Id]="""{"checks":["browser test"],"pushed":false,"missingPrerequisites":"No backend"}""";
+        using(var language=FactoryLanguage.Use("en"))
+        {
+            var lines=CompletionReport.For(run,run.Project,run.Space).Sections.SelectMany(s=>s.Lines).ToArray();
+            Check(lines.Contains("browser test") && lines.Contains("No backend") && lines.Contains("Push: no"),"Legacy report evidence");
+            Check(!lines.Contains("Commit: no"),"Absence of evidence is not a negative result");
+        }
+        try { CompletionReport.For(run,"another-project",run.Space); throw new Exception("Leaked report"); }
+        catch(InvalidOperationException) { }
         Check(f.Actors.All(a => a.Node.Profile != "unused") && f.Actors.Count == 6 &&
             f.Sent.Select(s => s.Session).Distinct().Count() == 6,"only required, distinct actors");
     }

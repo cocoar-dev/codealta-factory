@@ -1,7 +1,7 @@
 using CodeAlta.Plugins.Abstractions;
 using System.Text.Json;
 
-[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review / Plan approval, implementation and review.", Icon = "workflow", Version = "0.14.1")]
+[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review / Plan approval, implementation and review.", Icon = "workflow", Version = "0.15.0")]
 public sealed partial class FactoryPlugin : PluginBase
 {
     private readonly Dictionary<(string Project,string? Space,string Run),PluginTaskHandle> workers = new();
@@ -153,6 +153,7 @@ public sealed partial class FactoryPlugin : PluginBase
                     presets.Delete(req.Id ?? throw FactoryLanguage.InvalidData("Modellprofil-ID fehlt.", "Model profile ID is missing."),req.Revision);
                     return ValueTask.FromResult(presets.List());
                 });
+                Rpc<CompletionReport>("report",req => ValueTask.FromResult(CompletionReport.For(store.Read(req.RequireRunId()),project,canvas.SpaceId)));
                 Rpc<ProjectWorkItem[]>("work-items",async _ => await host.WorkItems());
                 Rpc<FactoryHost.CatalogModel[]>("model-catalog",async _ => await host.ModelCatalog());
                 Rpc<string[]>("validate",async req =>

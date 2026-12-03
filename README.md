@@ -54,6 +54,8 @@ Das Skript kopiert die Demo samt versteckter Projektdateien und initialisiert da
 4. Den Testauftrag aus der Demo-README einfügen und **Lauf starten** wählen. Im Plan Ziel, Kriterien und Profile prüfen. Für die Rückgabe einen Änderungswunsch eintragen. **Revision freigeben** startet die Umsetzung dieser Planfassung.
 5. Unter **Läufe** den Auftrag auswählen. Die hervorgehobenen Kanten zeigen den durchlaufenen Pfad. Unter **Verlauf** lassen sich Versuche, Ergebnisse und Sessions öffnen. Bei einem negativen Review geht der konkrete Befund mit Kriterium in den bisherigen Worktree. Am Rundenlimit entscheidet die Person über eine weitere Nacharbeit.
 
+After a run finishes, open **Runs → Run details → Completion report**. The report combines agent-reported outcomes, evidence, limitations and Git status with recorded quality-gate results. **Copy as Markdown** prepares a draft for an issue comment or PR description. Publication is manual.
+
 If a session reports a blocker or returns text that needs clarification, a question mark on the corner of the affected block opens its outstanding questions and session links. A count appears for multiple questions. The workflow editor includes runs of the selected workflow, and the run view shows the selected run. A Desktop notification also links to that session. Answer there so the agent can submit its result for the existing attempt.
 
 ## Projekt-Workflows verwalten

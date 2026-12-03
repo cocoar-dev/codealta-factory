@@ -205,6 +205,7 @@ public sealed class Engine
         };
         var job = new { r.Task, r.Plan, r.ApprovedRevision, r.Findings, r.Feedback, context, profile.Briefing, profile.Memory,
             profiles = r.Profiles.Select(p => p.Id), suggested = r.Graph.Nodes.Where(n => n.Kind is "implement" or "review").Select(n => new { n.Kind,n.Profile }) };
+        if(r.Block.Kind=="implement") guidance+="\n"+CompletionReport.Instructions(english);
         var format = english ? $"Respond only with a JSON object containing attempt = {r.Attempt} and the specified fields."
             : $"Antworte ausschließlich mit einem JSON-Objekt mit attempt = {r.Attempt} und den genannten Feldern.";
         return $"Factory attempt {r.Attempt}\n{guidance}\n{schema}\n{format}\n{JsonSerializer.Serialize(job,Run.Json)}";

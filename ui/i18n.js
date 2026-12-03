@@ -1,5 +1,11 @@
 // English source messages also serve as the fallback for other desktop languages.
 export const german = {
+    "Completion report": "Abschlussbericht",
+    "Copy as Markdown": "Als Markdown kopieren",
+    "Copied": "Kopiert",
+    "Loading report…": "Bericht wird geladen …",
+    "Select and copy the report": "Bericht auswählen und kopieren",
+    "_Prepared by [CodeAlta](https://codealta.io)._": "_Erstellt mit [CodeAlta](https://codealta.io)._",
     "Open questions for {step}: {count}": "Offene Rückfragen für {step}: {count}",
     "Needs your input": "Klärung nötig",
     "Task source": "Auftragsquelle",

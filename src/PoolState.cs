@@ -46,11 +46,14 @@ public sealed class PoolAttempt
     public string? Verdict { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public FactoryMessage? SummaryMessage { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string,string[]>? ReportFacts { get; set; }
     internal PoolAttempt Display(string locale)
     {
-        if (SummaryMessage == null) return this;
+        if (SummaryMessage == null && ReportFacts == null) return this;
         var copy=(PoolAttempt)MemberwiseClone();
-        copy.Summary=SummaryMessage.In(locale);
+        copy.Summary=SummaryMessage?.In(locale) ?? Summary;
+        copy.ReportFacts=null;
         copy.SummaryMessage=null;
         return copy;
     }
