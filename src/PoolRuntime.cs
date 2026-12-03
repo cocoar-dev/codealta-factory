@@ -133,7 +133,7 @@ public static class PoolRuntime
         bool worker = role == "worker";
         var profile = worker ? item.Package.Profile ?? "default" : r.Block.ReviewProfile;
         var node = r.Cast with { Kind = worker ? "pool-worker" : "pool-reviewer", Profile = profile };
-        string title = $"Factory {r.Id} {attempt.Id}";
+        string title = r.SessionTitle(attempt.Id,$"{item.Package.Id} · {attempt.Role}");
         var actor = Actor(item,role);
 
         try
@@ -199,7 +199,13 @@ public static class PoolRuntime
                     try { Apply(r,item,attempt,report.Answer,fromCommand:false); }
                     catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or InvalidDataException)
                     {
-                        Stop(r,item,attempt,"invalid",ex.Message,FactoryLanguage.MessageOf(ex));
+                        if (ex is JsonException && AgentResult.PlainReply(report.Answer) != null &&
+                            await AgentResult.VerifiedReply(host,attempt.Session!,attempt.Id,attempt.Turn) is string reply)
+                        {
+                            var message=new FactoryMessage("Antwort aus der Session: "+reply,"Session reply: "+reply);
+                            Stop(r,item,attempt,"invalid",message.In(r.Locale),message);
+                        }
+                        else Stop(r,item,attempt,"invalid",ex.Message,FactoryLanguage.MessageOf(ex));
                     }
                 }
                 else

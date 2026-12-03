@@ -20,6 +20,12 @@ export const styles = `
 .fx-button.primary,.fx-inspector button.primary {background:var(--accent);color:var(--accent-ink);border-color:transparent}
 .fx-button:not(:disabled):hover,.fx-palette:hover,.fx-tool:hover,.fx-run-item:hover,.fx-inspector button:not(:disabled):hover {background:var(--soft)}
 .fx-button.primary:hover,.fx-inspector button.primary:hover {background:var(--accent);filter:brightness(.94)}
+.fx-attention {flex:none;max-height:28%;overflow:auto;background:var(--sheet);border-bottom:1px solid var(--line);border-left:3px solid var(--amber);padding:8px 14px}
+.fx-attention h2 {display:flex;align-items:center;gap:6px;margin:0;font-size:13px}
+.fx-attention-item {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;padding:6px 0}
+.fx-attention-item>div {flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+.fx-attention-item small {display:block;color:var(--sub)}
+.fx-attention-item p {margin:3px 0;white-space:pre-wrap}
 .fx-work {display:flex;flex:1;min-height:0;position:relative}
 .fx-sidebar {width:200px;flex:none;display:flex;flex-direction:column;gap:8px;padding:20px 12px 12px;background:var(--sheet);border-right:1px solid var(--line);overflow:auto;z-index:2}
 .fx-app :is(.fx-sidebar,.fx-inspector) :is(h2,h3,p) {margin:0}

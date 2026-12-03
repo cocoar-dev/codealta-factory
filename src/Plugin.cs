@@ -1,7 +1,7 @@
 using CodeAlta.Plugins.Abstractions;
 using System.Text.Json;
 
-[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review / Plan approval, implementation and review.", Icon = "workflow", Version = "0.13.0")]
+[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review / Plan approval, implementation and review.", Icon = "workflow", Version = "0.14.0")]
 public sealed partial class FactoryPlugin : PluginBase
 {
     private readonly Dictionary<(string Project,string? Space,string Run),PluginTaskHandle> workers = new();
@@ -31,9 +31,10 @@ public sealed partial class FactoryPlugin : PluginBase
                         using var language = FactoryLanguage.Use(run.Locale);
                         var host=new FactoryHost(Services.Alta,project,token,space);
                         // During startup the plugin can activate before the in-process dispatcher.
+                        string directory;
                         while(true)
                         {
-                            try { await host.DirectoryPath(); break; }
+                            try { directory=await host.DirectoryPath(); break; }
                             catch(IOException ex) when (restoreElsa && ex.Message.StartsWith("service.unavailable:",StringComparison.Ordinal))
                             { await Task.Delay(TimeSpan.FromSeconds(1),token); }
                         }
@@ -54,6 +55,7 @@ public sealed partial class FactoryPlugin : PluginBase
                             }
                             try { await engine.Tick(run.Id,token); }
                             catch(RevisionConflict) { /* Another instance committed this step. */ }
+                            await NotifyAttention(store,store.Read(run.Id),directory,token);
                             await timer.WaitForNextTickAsync(token);
                         }
                     }
@@ -86,7 +88,7 @@ public sealed partial class FactoryPlugin : PluginBase
     }
     internal static object DisplayRun(Run run,string locale) => new
     {
-        run.Workflow, workItem=run.WorkItem == null ? null : new { run.WorkItem.Id,run.WorkItem.ShortId,run.WorkItem.Title }, issue=run.Issue == null ? null : new { run.Issue.Number,run.Issue.Url,run.Issue.Title },
+        run.Workflow, attention=AttentionItem.For(run,locale).ToArray(), workItem=run.WorkItem == null ? null : new { run.WorkItem.Id,run.WorkItem.ShortId,run.WorkItem.Title }, issue=run.Issue == null ? null : new { run.Issue.Number,run.Issue.Url,run.Issue.Title },
         run.TargetBranch,run.TargetCommit,runtime=run.Graph.UsesElsa ? "Elsa" : null,run.ElsaOutput,
         run.Id,run.Revision,run.Status,run.Phase,run.Node,run.Attempt,run.Plan,reason=run.DisplayReason(locale),
         run.Round,run.Worktree,actorSession=run.Actor?.Session,run.AnalysisSummary,run.Packages,
@@ -127,6 +129,9 @@ public sealed partial class FactoryPlugin : PluginBase
                         }
                     }
                 }
+                foreach(var pending in store.List().Where(r=>r.Project==project && r.Space==canvas.SpaceId &&
+                    (!r.Graph.UsesElsa || r.ElsaOwner==elsaOwner) && AttentionItem.For(r,r.Locale).Any()))
+                    await RestoreAttention(store,host,pending,directory,canvas.Closed);
                 Attach(project,canvas.SpaceId,store);
                 var presets = new ModelPresetStore(Services.State.GetDirectory(PluginStateScope.User));
                 void Rpc<T>(string method, Func<Request,ValueTask<T>> invoke)
@@ -185,7 +190,10 @@ public sealed partial class FactoryPlugin : PluginBase
                         case "start":
                             startedRunId=(await Launch(directory,project,canvas.SpaceId,host,store,req,canvas.Closed)).Run.Id;
                             break;
-                        case "tick": await engine.Tick(req.RequireRunId()); break;
+                        case "tick":
+                            await engine.Tick(req.RequireRunId());
+                            await NotifyAttention(store,store.Read(req.RequireRunId()),directory,canvas.Closed);
+                            break;
                         case "bind": await engine.Bind(req.RequireRunId(),req.Revision,req.Session!); break;
                         case "resume": engine.Resume(req.RequireRunId(),req.Revision); break;
                         case "decide": engine.Decide(req.RequireRunId(),req.Revision,req.Approve,req.Reason,req.ImplementProfile,req.ReviewProfile); break;

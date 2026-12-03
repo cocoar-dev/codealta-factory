@@ -73,6 +73,7 @@ public sealed partial class FactoryPlugin
                             "block" => SessionStep.Block(store,project,space,session,id,reason ?? ""),
                             _ => SessionStep.Complete(store,project,space,session,id,await context.Stdin.ReadToEndAsync(token))
                         };
+                        if(action=="block") await NotifyAttention(store,store.Read(receipt.Run),directory,token);
                         Attach(project,space,store);
                         response = new {type=action=="decide"?"factory.decision":"factory."+action,receipt.Run,receipt.Step,attempt=id,value,receipt.Replayed};
                     }

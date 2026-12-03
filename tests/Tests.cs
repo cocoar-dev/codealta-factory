@@ -77,6 +77,7 @@ internal static class Tests
                 return new("completed","Antwort "+Messages.Count,null,"turn-"+Messages.Count);
             var report = Response switch {
                 "failed" => new Observation("failed",null,"Provider abgebrochen"),
+                "question" => new Observation("completed","Which login page?",null,"turn-"+Messages.Count),
                 "unknown" => new Observation("unknown",null,"Zuordnung prüfen"),
                 "running" => new Observation("running",null,null),
                 "identified" => new Observation("running",null,null,"turn-"+Messages.Count),
@@ -598,8 +599,31 @@ internal static class Tests
         await Task.WhenAll(VerifyLanguage("de"),VerifyLanguage("en"));
     }
 
+    private static async Task AttentionTests()
+    {
+        using var f=new Fixture();
+        f.Host.Response="question";
+        f.Start();
+        await f.Until("invalid");
+        var run=f.Run;
+        var entry=AttentionItem.For(run,"en").Single();
+        Check(entry.Session==run.Actor!.Session && entry.Reason=="Session reply: Which login page?", "Show the assigned question");
+        Check(f.Store.ClaimNotice(run,entry) && !f.Store.ClaimNotice(run,entry),"No duplicate after reopening the store");
+        Check(run.Title.Contains(run.Task) && run.Title.Contains(run.Node),"Readable dispatch title");
+        SessionStep.Block(f.Store,run.Project,run.Space,entry.Session,run.Attempt,"Which browser?");
+        var blocked=f.Run;
+        var updated=AttentionItem.For(blocked,"en").Single();
+        Check(updated.Reason=="Which browser?" && f.Store.ClaimNotice(blocked,updated),"Notify on a changed blocker");
+        Check(!f.Store.ClaimNotice(run,entry with {Reason="stale"}),"Ignore stale revisions");
+        SessionStep.Complete(f.Store,run.Project,run.Space,entry.Session,run.Attempt,
+            """{"goal":"Fix login","criteria":["Check autofill"],"implementProfile":"factory-implement","reviewProfile":"factory-review"}""");
+        Check(!AttentionItem.For(f.Run,"en").Any() && f.Host.Actors.Count==1,"Resolve in the same session");
+    }
+
     public static async Task Main()
     {
+        await AttentionTests();
+        Console.WriteLine("PASS session clarification, readable titles and durable notification deduplication");
         await LocalizedRuns(); Console.WriteLine("PASS concurrent DE/EN requests, persisted run language and raw history");
         await EmbeddedElsaTests.Run(); Console.WriteLine("PASS eingebettete Elsa-Sequenz, Bookmarks, parallele Instanzen und Reload");
         await ElsaModelSessions(); Console.WriteLine("PASS Elsa mit Modell-Sessions, Ergebnisübergabe und geklärtem Blocker nach Reload");

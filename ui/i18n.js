@@ -1,5 +1,6 @@
 // English source messages also serve as the fallback for other desktop languages.
 export const german = {
+    "Needs your input": "Klärung nötig",
     "Task source": "Auftragsquelle",
     "Free text": "Freitext",
     "CodeAlta work item": "CodeAlta-Workitem",

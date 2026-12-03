@@ -352,6 +352,15 @@ export default function Factory() {
             <div className="fx-actions">${proposals.length>0 && actions(t("Proposals ({count})",{count:proposals.length}),"inbox",()=>setDrawer("proposals"))}${mode==="edit" && draft && html`${actions(dirty?t("Save changes"):t("Save"),"save",()=>invoke("save",{graph:draft}),busy||orphaned||!dirty||!!editor.conflicts)}
                 ${actions(t("Start run"),"play",()=>{setDrawer("start");setPalette(false);},busy || orphaned,true)}`}</div>
         </header>
+        ${runs.some(r=>r.attention?.length) && html`<section className="fx-attention" aria-label=${t("Needs your input")}>
+            <h2>${icon("message-circle",16)}${t("Needs your input")}</h2>
+            ${runs.flatMap(r=>(r.attention||[]).map(item=>html`<div className="fx-attention-item" key=${r.id+":"+item.attempt}>
+                <div><strong>${r.workItem?r.workItem.shortId+" · "+r.workItem.title:r.issue?"#"+r.issue.number+" · "+r.issue.title:r.task}</strong>
+                    <small>${workflowTitle(r.workflow)} · ${item.step}</small>
+                    ${item.reason && html`<p>${item.reason}</p>`}</div>
+                ${actions(t("Open session"),"external-link",()=>alta.host.openSession(item.session))}
+            </div>`))}
+        </section>`}
         <div className=${"fx-work "+(palette?"show-palette":"")}>
           <div className="fx-mobiletools">${tool(mode==="edit"?t("Show blocks"):t("Show runs"),"panel-left",()=>setPalette(!palette))}</div>
           <div className="fx-sidebar">${mode==="edit" ? html`${workflowOptions.size>0 && html`<label className="fx-form">Workflow<select value=${workflow} disabled=${busy}

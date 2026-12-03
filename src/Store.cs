@@ -25,6 +25,9 @@ public sealed class Store
             CREATE UNIQUE INDEX IF NOT EXISTS work_item_start ON runs(
                 json_extract(snapshot,'$.project'), json_extract(snapshot,'$.workflow'), json_extract(snapshot,'$.workItem.id'))
                 WHERE json_extract(snapshot,'$.workItem.id') IS NOT NULL;
+            CREATE TABLE IF NOT EXISTS attention_notices(
+                run TEXT NOT NULL, attempt TEXT NOT NULL, session TEXT NOT NULL, signature TEXT NOT NULL,
+                PRIMARY KEY(run,attempt,session,signature));
             CREATE TABLE IF NOT EXISTS transitions(
                 run TEXT NOT NULL, revision INTEGER NOT NULL, block TEXT NOT NULL,
                 attempt TEXT, phase TEXT NOT NULL, status TEXT NOT NULL,
@@ -34,6 +37,23 @@ public sealed class Store
             """;
         cmd.ExecuteNonQuery();
     }
+    internal bool ClaimNotice(Run run, AttentionItem item)
+    {
+        using var db=Open();
+        using var cmd=db.CreateCommand();
+        cmd.CommandText="""
+            INSERT OR IGNORE INTO attention_notices(run,attempt,session,signature)
+            SELECT id,$attempt,$session,$signature FROM runs WHERE id=$run AND rev=$rev
+            """;
+        cmd.Parameters.AddWithValue("$run",run.Id);
+        cmd.Parameters.AddWithValue("$rev",run.Revision);
+        cmd.Parameters.AddWithValue("$attempt",item.Attempt);
+        cmd.Parameters.AddWithValue("$session",item.Session);
+        cmd.Parameters.AddWithValue("$signature",Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(item.Status+"\n"+item.Reason))));
+        return cmd.ExecuteNonQuery()==1;
+    }
+
     internal FileStream? TryGateLease(string run) => TryLease("quality-"+Guid.ParseExact(run,"N").ToString("N"));
 
     internal FileStream? TryCheckoutLease(string path)

@@ -54,6 +54,8 @@ Das Skript kopiert die Demo samt versteckter Projektdateien und initialisiert da
 4. Den Testauftrag aus der Demo-README einfügen und **Lauf starten** wählen. Im Plan Ziel, Kriterien und Profile prüfen. Für die Rückgabe einen Änderungswunsch eintragen. **Revision freigeben** startet die Umsetzung dieser Planfassung.
 5. Unter **Läufe** den Auftrag auswählen. Die hervorgehobenen Kanten zeigen den durchlaufenen Pfad. Unter **Verlauf** lassen sich Versuche, Ergebnisse und Sessions öffnen. Bei einem negativen Review geht der konkrete Befund mit Kriterium in den bisherigen Worktree. Am Rundenlimit entscheidet die Person über eine weitere Nacharbeit.
 
+If a session reports a blocker or returns text that needs clarification, **Needs your input** in the project canvas shows the work item, step and assigned session. A Desktop notification also links to that session. Answer there so the agent can submit its result for the existing attempt.
+
 ## Projekt-Workflows verwalten
 
 Öffne **Factory** im Projektmenü. In einem leeren Projekt wähle **Workflow anlegen**, gib einen Namen ein und klicke auf **Anlegen**. Wähle anschließend **Start** in der Palette, füge die weiteren Bausteine hinzu, verbinde sie und speichere den Ablauf.

@@ -29,7 +29,7 @@ public sealed class Engine
         if (compare && (string.IsNullOrWhiteSpace(baseRef) || string.IsNullOrWhiteSpace(headRef)))
             throw FactoryLanguage.InvalidData("Für den PR-Vergleich Basis und Head angeben.", "Specify base and head for the pull request comparison.");
         var used = graph.Nodes.Select(graph.EffectivePresetId).ToHashSet(StringComparer.Ordinal);
-        var r = new Run { Locale = FactoryLanguage.Current, Project = project, Space = space, Workflow = workflow, Issue = issue, WorkItem = workItem, TargetBranch = targetBranch, TargetCommit = targetCommit, BaseRef = baseRef, HeadRef = headRef, Graph = graph, Task = task, Profiles = profiles,
+        var r = new Run { NamedSessions=true, Locale = FactoryLanguage.Current, Project = project, Space = space, Workflow = workflow, Issue = issue, WorkItem = workItem, TargetBranch = targetBranch, TargetCommit = targetCommit, BaseRef = baseRef, HeadRef = headRef, Graph = graph, Task = task, Profiles = profiles,
             ElsaOwner=graph.UsesElsa?elsaOwner:null, PerStepSessions = true, ModelPresets = (modelProfiles ?? []).Where(p => used.Contains(p.Id)).ToArray(),
             Node = graph.Nodes.Single(n => n.Kind == "start").Id };
         if (graph.UsesElsa)
@@ -162,7 +162,7 @@ public sealed class Engine
             });
             var input=new {r.Task,context,profile.Briefing,profile.Memory,workflow=r.Graph,available=members,next.AllowTemporary};
             return $"Factory attempt {r.Attempt}\n{guidance}\n" +
-                (english ? $"Analysis task: {r.Block.Prompt}\n" : $"Analyseauftrag: {r.Block.Prompt}\n") + JsonSerializer.Serialize(input,Run.Json) +
+                (english ? $"First use the repository and task context. Delegate missing reproduction details as investigation steps if a package can already be defined. Only when progress requires a human answer, call alta factory block --attempt {r.Attempt} --reason with the concrete question before asking in chat.\nAnalysis task: {r.Block.Prompt}\n" : $"Nutze zuerst Repository und Auftragskontext. Kannst du ein Paket bilden, gib offene Reproduktionsdetails als Prüfauftrag mit. Nur wenn eine Antwort der Person für den nächsten Schritt unverzichtbar ist, melde zuerst die konkrete Frage per alta factory block --attempt {r.Attempt} --reason und frage dann im Chat.\nAnalyseauftrag: {r.Block.Prompt}\n") + JsonSerializer.Serialize(input,Run.Json) +
                 (english ? "\nAnalyze without editing files. The engine starts sessions in the next pool. Do not start agents yourself. " +
                 "Return only necessary packages. If End follows directly, include outstanding findings in summary and return packages=[]. " +
                 "Each package needs id, task, expected, profile (an ID from available), dependsOn (prerequisite package IDs), " +
@@ -333,7 +333,14 @@ public sealed class Engine
                     catch (Exception ex) when (ex is JsonException or InvalidDataException or KeyNotFoundException or InvalidOperationException)
                     {
                         r.Status = r.Phase == "sending" ? "uncertain" : "invalid";
-                        r.SetReason(ex.Message,FactoryLanguage.MessageOf(ex));
+                        if (ex is JsonException && AgentResult.PlainReply(report.Answer) != null &&
+                            await AgentResult.VerifiedReply(host,r.Actor!.Session,r.Attempt,r.Turn) is string reply)
+                        {
+                            r.Phase="waiting";
+                            r.Status="invalid";
+                            r.SetReason(new FactoryMessage("Antwort aus der Session: " + reply, "Session reply: " + reply));
+                        }
+                        else r.SetReason(ex.Message,FactoryLanguage.MessageOf(ex));
                         r.LogReason();
                     }
                 }

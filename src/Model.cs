@@ -299,7 +299,20 @@ public class Run
     [System.Text.Json.Serialization.JsonIgnore]
     public Node Block => Graph.Nodes.Single(n => n.Id == Node);
     [System.Text.Json.Serialization.JsonIgnore]
-    public string Title => $"Factory {Id} {Attempt}";
+    public string Title => SessionTitle(Attempt,Block.Label ?? Node);
+    public bool NamedSessions { get; init; }
+    internal string SessionTitle(string attempt,string step)
+    {
+        if (!NamedSessions) return $"Factory {Id} {attempt}";
+        static string Short(string text,int max)
+        {
+            text=Regex.Replace(text,@"\s+"," ").Trim();
+            return text.Length<=max ? text : text[..(max-1)]+"…";
+        }
+        var task=WorkItem is {} item ? $"{item.ShortId} · {item.Title}" :
+            Issue is {} issue ? $"#{issue.Number} · {issue.Title}" : Task;
+        return $"{Short(task,44)} · {Short(step,28)} · {attempt}";
+    }
     [System.Text.Json.Serialization.JsonIgnore]
     public string RoleKey => SessionKey(Block);
     public string SessionKey(Node node) => !PerStepSessions && node.Kind == "implement" ? "implement" : node.Id;
