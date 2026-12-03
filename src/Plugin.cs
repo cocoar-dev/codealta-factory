@@ -1,7 +1,7 @@
 using CodeAlta.Plugins.Abstractions;
 using System.Text.Json;
 
-[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review / Plan approval, implementation and review.", Icon = "workflow", Version = "0.12.0")]
+[Plugin("factory", DisplayName = "Factory", Description = "Planfreigabe, Implementierung und Review / Plan approval, implementation and review.", Icon = "workflow", Version = "0.13.0")]
 public sealed partial class FactoryPlugin : PluginBase
 {
     private readonly Dictionary<(string Project,string? Space,string Run),PluginTaskHandle> workers = new();
@@ -77,7 +77,7 @@ public sealed partial class FactoryPlugin : PluginBase
     }
     public record Request(string? Id = null, int Revision = 0, Graph? Graph = null, string? Task = null, bool Approve = false,
         string? Reason = null, string? ImplementProfile = null, string? ReviewProfile = null, string? Session = null, string? BaseRef = null, string? HeadRef = null, ModelPreset? Preset = null,
-        string? DraftVersion = null, string? ProposalId = null, string? Workflow = null, int? IssueNumber = null, string? TargetBranch = null, string? Name = null, string? Locale = null)
+        string? DraftVersion = null, string? ProposalId = null, string? Workflow = null, int? IssueNumber = null, string? TargetBranch = null, string? Name = null, string? Locale = null, string? WorkItemId = null)
     {
         internal Graph RequireGraph() => Graph ?? throw new InvalidDataException(
             FactoryLanguage.Text("Workflow-Entwurf fehlt.", "Workflow draft is missing."));
@@ -86,7 +86,7 @@ public sealed partial class FactoryPlugin : PluginBase
     }
     internal static object DisplayRun(Run run,string locale) => new
     {
-        run.Workflow, issue=run.Issue == null ? null : new { run.Issue.Number,run.Issue.Url,run.Issue.Title },
+        run.Workflow, workItem=run.WorkItem == null ? null : new { run.WorkItem.Id,run.WorkItem.ShortId,run.WorkItem.Title }, issue=run.Issue == null ? null : new { run.Issue.Number,run.Issue.Url,run.Issue.Title },
         run.TargetBranch,run.TargetCommit,runtime=run.Graph.UsesElsa ? "Elsa" : null,run.ElsaOutput,
         run.Id,run.Revision,run.Status,run.Phase,run.Node,run.Attempt,run.Plan,reason=run.DisplayReason(locale),
         run.Round,run.Worktree,actorSession=run.Actor?.Session,run.AnalysisSummary,run.Packages,
@@ -148,6 +148,7 @@ public sealed partial class FactoryPlugin : PluginBase
                     presets.Delete(req.Id ?? throw FactoryLanguage.InvalidData("Modellprofil-ID fehlt.", "Model profile ID is missing."),req.Revision);
                     return ValueTask.FromResult(presets.List());
                 });
+                Rpc<ProjectWorkItem[]>("work-items",async _ => await host.WorkItems());
                 Rpc<FactoryHost.CatalogModel[]>("model-catalog",async _ => await host.ModelCatalog());
                 Rpc<string[]>("validate",async req =>
                     req.RequireGraph().Errors((await host.Profiles(false)).Select(p => p.Id),presets.List()));

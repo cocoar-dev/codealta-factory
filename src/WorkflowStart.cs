@@ -6,6 +6,7 @@ using XenoAtom.CommandLine;
 using AltaCommand = XenoAtom.CommandLine.Command;
 
 public sealed record GithubIssue(int Number,string Url,string Title,string? Description,string? State,string[] Labels,JsonElement[] Comments);
+public sealed record ProjectWorkItem(string Id,string ShortId,string Title,string? Summary,string? Markdown);
 internal sealed record StartReceipt(Run Run,bool Reused);
 
 internal static class TargetRepository
@@ -59,12 +60,13 @@ public sealed partial class FactoryPlugin
     private AltaCommand StartCommand(PluginAltaCommandContext context)
     {
         string workflow="import";
-        string? issue=null, target=null, baseRef=null, headRef=null;
+        string? issue=null, workItemId=null, target=null, baseRef=null, headRef=null;
         bool stdin=false;
         string? locale=null;
         var cmd=new AltaCommand("start",FactoryLanguage.Text("Startet einen gespeicherten Projekt-Workflow für ein GitHub-Issue oder einen Arbeitsauftrag.", "Start a saved project workflow for a GitHub issue or task.")) {new CommandUsage(),new HelpOption()};
         cmd.Add("locale=",FactoryLanguage.Text("Laufsprache: de oder en.", "Run language: de or en."),s=>locale=s);
         cmd.Add("workflow=",FactoryLanguage.Text("Dateiname des Workflows ohne .json (Standard: import).", "Workflow filename without .json (default: import)."),s=>workflow=s??"");
+        cmd.Add("work-item=",FactoryLanguage.Text("CodeAlta-Aufgabe: ID oder Kurz-ID im Projekt.", "CodeAlta task ID or short ID in this project."),s=>workItemId=s);
         cmd.Add("issue=",FactoryLanguage.Text("Issue-Nummer im GitHub-Repository des Projekts.", "Issue number in the project's GitHub repository."),s=>issue=s);
         cmd.Add("target-branch=",FactoryLanguage.Text("Zielbranch auf origin. Für Issues standardmäßig der konfigurierte Standardbranch.", "Target branch on origin. For issues this defaults to the configured default branch."),s=>target=s);
         cmd.Add("base-ref=",FactoryLanguage.Text("Lokale PR-Basis für einen expliziten Git-Vergleich.", "Local pull request base for an explicit Git comparison."),s=>baseRef=s);
@@ -98,13 +100,13 @@ public sealed partial class FactoryPlugin
                 await host.CheckStartCaller(session);
                 var store=new Store(Path.Combine(directory,".alta","factory","state"));
                 var request=new Request(Task:stdin?await context.Stdin.ReadToEndAsync(token):null,BaseRef:baseRef,HeadRef:headRef,
-                    Workflow:workflow,IssueNumber:number,TargetBranch:target,Locale:FactoryLanguage.Current);
+                    Workflow:workflow,IssueNumber:number,WorkItemId:workItemId,TargetBranch:target,Locale:FactoryLanguage.Current);
                 var receipt=await Launch(directory,project,space,host,store,request,token);
                 var run=receipt.Run;
                 var args=new List<string>{"canvas","open","factory","--project",project,"--key",run.Id,"--stdin"};
                 if(space!=null) args.AddRange(["--space",space]);
                 context.Stdout.WriteLine(JsonSerializer.Serialize(new{type="factory.run",runId=run.Id,receipt.Reused,run.Workflow,run.Status,
-                    issue=run.Issue?.Url,run.TargetBranch,run.TargetCommit,open=new{args,stdin=JsonSerializer.Serialize(new{runId=run.Id,run.Workflow},Run.Json)}},Run.Json));
+                    issue=run.Issue?.Url,workItem=run.WorkItem?.Id,run.TargetBranch,run.TargetCommit,open=new{args,stdin=JsonSerializer.Serialize(new{runId=run.Id,run.Workflow},Run.Json)}},Run.Json));
                 return 0;
             }
             catch(Exception ex) when(ex is not OperationCanceledException)
@@ -124,6 +126,19 @@ public sealed partial class FactoryPlugin
         string? commit=null;
         var task=req.Task?.Trim();
         if (File.Exists(files.Archived)) throw FactoryLanguage.InvalidData("Der Workflow ist archiviert.", "The workflow is archived.");
+        ProjectWorkItem? workItem=null;
+        if(req.WorkItemId is string itemId)
+        {
+            if(req.IssueNumber!=null) throw FactoryLanguage.InvalidData("Genau eine Auftragsquelle wählen.", "Choose one task source.");
+            workItem=await host.ReadWorkItem(itemId.Trim());
+            var prior=store.ExistingWorkItem(project,workflow,workItem.Id,space,elsaOwner);
+            if(prior!=null)
+            {
+                Attach(project,space,store);
+                return new(prior,true);
+            }
+            if(string.IsNullOrWhiteSpace(task)) task=$"{workItem.ShortId} · {workItem.Title}";
+        }
         GithubIssue? issue=null;
         if(req.IssueNumber is int number)
         {
@@ -155,7 +170,7 @@ public sealed partial class FactoryPlugin
         var engine=new Engine(store,host,elsa,elsaOwner);
         StartReceipt? receipt=null;
         learning.WithDraft(req.Graph==null?snapshot.Version:req.DraftVersion,()=>
-            receipt=engine.StartWorkflow(project,graph,task,profiles,space,req.BaseRef,req.HeadRef,presets,workflow,issue,target,commit));
+            receipt=engine.StartWorkflow(project,graph,task,profiles,space,req.BaseRef,req.HeadRef,presets,workflow,issue,target,commit,workItem));
         Attach(project,space,store);
         return receipt!;
     }

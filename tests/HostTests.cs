@@ -32,6 +32,10 @@ internal static class HostTests
         api.Add(["model","list","--detailed"],["catalogModel"]);
         var catalog=(await host.ModelCatalog()).Single();
         if (catalog.Model!="p:m" || !catalog.Efforts.SequenceEqual(["low","high"])) throw new Exception("Modellkatalog");
+        api.Add(["task","list","--project","project-1"],["workItem"]);
+        var local=(await host.WorkItems()).Single();
+        api.Add(["task","show","h474","--project","project-1"],["workItem"]);
+        if((await host.ReadWorkItem("h474")).Markdown!="Acceptance criteria" || local.Id!="autofill-h474") throw new Exception("Work item snapshot");
         var issueArgs=new[]{"issue","show","3","--project","project-1","--tracker","github","--kind","issue"};
         const string issueUrl="https://github.com/demo/repo/issues/3";
         api.Add(issueArgs,["sampleIssue"]);

@@ -1,5 +1,11 @@
 // English source messages also serve as the fallback for other desktop languages.
 export const german = {
+    "Task source": "Auftragsquelle",
+    "Free text": "Freitext",
+    "CodeAlta work item": "CodeAlta-Workitem",
+    "Select a project task": "Projektaufgabe auswählen",
+    "No tasks available": "Keine Aufgaben verfügbar",
+    "Refresh tasks": "Aufgaben aktualisieren",
     "A failed gate pauses the run unless a failure path is connected.": "Ohne Fehlerkante hält ein fehlgeschlagenes Gate den Lauf an.",
     "A rule or an agent chooses the yes or no path.": "Eine Regel oder ein Agent wählt den Ja- oder Nein-Pfad.",
     "Accept for future runs": "Für künftige Läufe übernehmen",

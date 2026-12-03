@@ -217,13 +217,28 @@ export default function Factory() {
     const [error,setError] = useState(""), [busy,setBusy] = useState(false);
     const [baseRef,setBaseRef]=useState(""), [headRef,setHeadRef]=useState("HEAD");
     const [issue,setIssue]=useState(""), [targetBranch,setTargetBranch]=useState("");
-    const issueNumber=issue ? Number(issue) : null;
+    const [source,setSource]=useState("text"), [workItem,setWorkItem]=useState("");
+    const [workItems,setWorkItems]=useState([]), [itemsError,setItemsError]=useState(""), [itemsRevision,reloadItems]=useState(0);
+    const issueNumber=source==="github" && issue ? Number(issue) : null;
     const validIssue=/^[1-9][0-9]*$/.test(issue) && issueNumber<=2147483647;
     const needsChanges=draft?.nodes.some(n=>n.kind==="decision" || n.kind==="check");
     const lock = useRef(false), flow = useRef(null), surface = useRef(null);
     const [mode,setMode]=useState("edit"), [drawer,setDrawer]=useState(""), [palette,setPalette]=useState(false);
     const modelProfiles=useModelProfiles(alta,workflow);
     const [returnDrawer,setReturnDrawer]=useState("settings");
+    useEffect(()=>{
+        if (drawer!=="start" || source!=="codealta") return;
+        let current=true;
+        setItemsError("");
+        setWorkItems([]);
+        alta.rpc.invoke("factory.work-items",{locale},{signal:alta.closed}).then(rows=>{
+            if(current) {
+                setWorkItems(rows);
+                setWorkItem(id=>rows.some(row=>row.id===id)?id:"");
+            }
+        }).catch(e=>{if(current && !alta.closed.aborted) setItemsError(e.message);});
+        return ()=>{current=false;};
+    },[drawer,source,locale,itemsRevision]);
     function manageModels() {
         setReturnDrawer(drawer==="node"?"node":"settings");
         setDrawer("modelProfiles");
@@ -316,11 +331,11 @@ export default function Factory() {
         return ()=>clearInterval(timer);
     },[workflow,loaded,runs,locale]);
     function startRun() {
-        return invoke("start",{graph:draft,task,baseRef,headRef,issueNumber,targetBranch:targetBranch.trim()||null});
+        return invoke("start",{graph:draft,task,baseRef,headRef,issueNumber,workItemId:source==="codealta"?workItem:null,targetBranch:targetBranch.trim()||null});
     }
-    const needsComparison=needsChanges && (draft.nodes.some(n=>n.kind==="decision") || !(validIssue || targetBranch.trim()) && checkBeforePool(draft) || baseRef.trim());
+    const needsComparison=needsChanges && (draft.nodes.some(n=>n.kind==="decision") || !(issueNumber && validIssue || targetBranch.trim()) && checkBeforePool(draft) || baseRef.trim());
     const toolsOnly=draft?.nodes.some(n=>n.kind==="quality") && draft.nodes.every(n=>["start","quality","end"].includes(n.kind));
-    const canStart=(issue ? validIssue : task.trim() || toolsOnly) && (!needsComparison || baseRef.trim() && headRef.trim()) &&
+    const canStart=(source==="github" ? validIssue : source==="codealta" ? workItems.some(row=>row.id===workItem) : task.trim() || toolsOnly) && (!needsComparison || baseRef.trim() && headRef.trim()) &&
         validation?.length===0 && !editor?.conflicts && !busy;
     const n = draft?.nodes.find(n=>n.id===selected);
     function patchNode(fields) {
@@ -357,7 +372,7 @@ export default function Factory() {
                 }}>${icon("user-round",13)}${p}</div>`)}</details>`}
             <div className="fx-bottom">${actions(t("Settings"),"settings-2",()=>{setDrawer("settings");setPalette(false);})}</div>`}`
             : html`<h2>${t("Project runs")}</h2>${runs.length===0 && html`<p className="fx-hint">${t("Runs appear here after they start.")}</p>`}
-                ${runs.map(r=>html`<button className="fx-run-item" aria-pressed=${current===r.id} key=${r.id} onClick=${()=>pickRun(r.id)}><b>${r.task}</b><small>${workflowTitle(r.workflow || "import")}${r.issue && " · #"+r.issue.number}</small>
+                ${runs.map(r=>html`<button className="fx-run-item" aria-pressed=${current===r.id} key=${r.id} onClick=${()=>pickRun(r.id)}><b>${r.task}</b><small>${workflowTitle(r.workflow || "import")}${r.issue && " · #"+r.issue.number}${r.workItem && " · "+r.workItem.shortId}</small>
                     ${r.targetBranch && html`<small title=${r.targetBranch}>${r.targetBranch}</small>`}
                     ${r.targetCommit && html`<small title=${r.targetCommit}>${r.targetCommit.slice(0,12)}</small>`}
                     <small>${t(states[r.status])}</small></button>`)}
@@ -439,9 +454,16 @@ export default function Factory() {
                 <${ModelSelection} store=${modelProfiles} defaultId=${draft.defaultModelProfileId}
                     change=${fields=>setDraft(prev=>({...prev,...fields}))} manage=${manageModels}/>`}
             ${mode==="edit" && drawer==="modelProfiles" && html`<${ModelProfileManager} store=${modelProfiles} back=${()=>setDrawer(returnDrawer)}/>`}
-            ${draft && mode==="edit" && drawer==="start" && html`<label>${t("GitHub issue (optional)")}<input inputMode="numeric" placeholder="42" value=${issue} onChange=${e=>setIssue(e.target.value.trim())}/></label>
-                ${issue && !validIssue && html`<p role="alert">${t("Enter a positive issue number.")}</p>`}
-                <label>${issue || toolsOnly?t("Additional task (optional)"):needsChanges?t("Task / PR description"):t("Task")}<textarea rows="4" placeholder=${t("What should the team implement?")} value=${task} onChange=${e=>setTask(e.target.value)}/></label>
+            ${draft && mode==="edit" && drawer==="start" && html`<label>${t("Task source")}<select value=${source} onChange=${e=>setSource(e.target.value)}>
+                    <option value="text">${t("Free text")}</option><option value="codealta">${t("CodeAlta work item")}</option><option value="github">GitHub Issue</option></select></label>
+                ${source==="codealta" && html`<label>${t("CodeAlta work item")}<select value=${workItem} onChange=${e=>setWorkItem(e.target.value)}>
+                    <option value="">${workItems.length?t("Select a project task"):t("No tasks available")}</option>
+                    ${workItems.map(item=>html`<option value=${item.id} key=${item.id}>${item.shortId} · ${item.title}</option>`)}</select></label>
+                    ${itemsError && html`<p role="alert">${itemsError}</p>`}
+                    ${actions(t("Refresh tasks"),"refresh-cw",()=>reloadItems(n=>n+1),busy)}`}
+                ${source==="github" && html`<label>GitHub Issue #<input inputMode="numeric" placeholder="42" value=${issue} onChange=${e=>setIssue(e.target.value.trim())}/></label>
+                    ${issue && !validIssue && html`<p role="alert">${t("Enter a positive issue number.")}</p>`}`}
+                <label>${source!=="text" || toolsOnly?t("Additional task (optional)"):needsChanges?t("Task / PR description"):t("Task")}<textarea rows="4" placeholder=${t("What should the team implement?")} value=${task} onChange=${e=>setTask(e.target.value)}/></label>
                 <label>${t("Target branch (optional)")}<input placeholder="main" value=${targetBranch} onChange=${e=>setTargetBranch(e.target.value)}/></label>
                 ${needsChanges && html`<label>${t("PR base (local Git ref)")}<input placeholder="origin/main" value=${baseRef} onChange=${e=>setBaseRef(e.target.value)}/></label>
                     <label>${t("PR head (local Git ref)")}<input value=${headRef} onChange=${e=>setHeadRef(e.target.value)}/></label>`}

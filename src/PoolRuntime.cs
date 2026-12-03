@@ -334,7 +334,7 @@ public static class PoolRuntime
         var deps = r.Pool!.Items.Where(i => package.DependsOn.Contains(i.Package.Id))
             .Select(i => new { i.Package.Id, i.Package.Expected, i.Summary });
         var job = new { workflowTask = r.Task, workflowContext = r.Graph.Context, instructions = r.Block.Instructions,
-            r.AnalysisSummary, r.Issue, r.Plan, r.Feedback, r.TargetBranch, r.TargetCommit, package, dependencies = deps,
+            r.AnalysisSummary, r.Issue, r.WorkItem, r.Plan, r.Feedback, r.TargetBranch, r.TargetCommit, package, dependencies = deps,
             briefing = profile?.Briefing, memory = profile?.Memory, memberBriefing = member?.Briefing,
             previousAttempts = item.Attempts.Where(a => a.Id != attempt.Id).Select(a => new { a.Role, a.Phase, a.Summary, a.Verdict }) };
         if (r.Locale == "en")

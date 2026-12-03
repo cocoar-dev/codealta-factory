@@ -42,6 +42,26 @@ public sealed class FactoryHost(IPluginAltaService alta, string project, Cancell
         DefaultBranch = Field(row,"defaultBranch");
         return directory = Path.GetFullPath(row.GetProperty("projectPath").GetString()!);
     }
+    private ProjectWorkItem ParseWorkItem(JsonElement row)
+    {
+        if (Field(row,"projectId") != project || Field(row,"id") is not {Length:>0} id ||
+            Field(row,"shortId") is not {Length:>0} shortId || Field(row,"title") is not {Length:>0} title)
+            throw FactoryLanguage.InvalidData("Unpassendes CodeAlta-Workitem.", "Mismatched CodeAlta work item.");
+        return new(id,shortId,title,Field(row,"summary"),Field(row,"markdown"));
+    }
+    public async Task<ProjectWorkItem[]> WorkItems() =>
+        (await Call(["task","list","--project",project],"alta.task")).Select(ParseWorkItem).ToArray();
+
+    public async Task<ProjectWorkItem> ReadWorkItem(string id)
+    {
+        if (!Regex.IsMatch(id,@"\A[a-zA-Z0-9][a-zA-Z0-9-]*\z"))
+            throw FactoryLanguage.InvalidData("Ungültige Workitem-ID.", "Invalid work item ID.");
+        var item=ParseWorkItem((await Call(["task","show",id,"--project",project],"alta.task")).Single());
+        if (item.Id!=id && item.ShortId!=id)
+            throw FactoryLanguage.InvalidData("Workitem-ID stimmt nicht überein.", "Work item ID mismatch.");
+        return item;
+    }
+
     public async Task<GithubIssue> ReadIssue(int number,string expectedUrl)
     {
         var row = (await Call(["issue","show",number.ToString(System.Globalization.CultureInfo.InvariantCulture),"--project",project,

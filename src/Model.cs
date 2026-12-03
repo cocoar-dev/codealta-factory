@@ -241,6 +241,7 @@ public class Run
     public string? ElsaAnswer { get; set; }
     public string? ElsaOutput { get; set; }
     public string Workflow { get; init; } = "import";
+    public ProjectWorkItem? WorkItem { get; init; }
     public GithubIssue? Issue { get; init; }
     public string? TargetBranch { get; init; }
     public string? TargetCommit { get; init; }

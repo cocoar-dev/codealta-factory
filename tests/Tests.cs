@@ -418,6 +418,12 @@ internal static class Tests
         var original=parallel.Single(r=>!r.Reused).Run;
         f.Id=original.Id;
         Check(parallel.All(r=>r.Run.Id==f.Id) && f.Store.List().Length==1,"Parallele Zustellung startet genau einen Lauf");
+        var local=new ProjectWorkItem("test-h474","h474","Autofill","Zusammenfassung","Akzeptanzkriterien");
+        StartReceipt Local(string space)=>f.Engine.StartWorkflow("project",Graph,local.Title,Profiles,space,null,null,null,"bugfix",null,null,null,local);
+        var tasks=await Task.WhenAll(Enumerable.Range(0,4).Select(_=>Task.Run(()=>Local("A"))));
+        var stored=tasks.Single(r=>!r.Reused).Run;
+        Check(stored.Id!=original.Id && tasks.All(r=>r.Run.Id==stored.Id) && f.Store.Read(stored.Id).WorkItem==local,"Work item deduplication and snapshot");
+        Reject(()=>Local("B"));
         var replay=Start("bugfix",branch:"other");
         Check(replay.Reused && replay.Run.TargetBranch=="main" && replay.Run.TargetCommit==sha,"Wiederholung behält ursprüngliches Ziel");
         Reject(()=>Start("bugfix",space:"B"));

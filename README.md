@@ -60,7 +60,13 @@ Das Skript kopiert die Demo samt versteckter Projektdateien und initialisiert da
 
 Das Auswahlfeld wechselt zwischen den gespeicherten Workflows dieses Projekts. **Workflows verwalten** bietet Anlegen, Umbenennen, Duplizieren und Archivieren. Die Kopie übernimmt den aktuellen Entwurf einschließlich lokaler Änderungen. Ein neuer Workflow erhält aus seinem Namen eine feste ID für CLI-Aufrufe und die Zuordnung seiner Läufe und Lernvorschläge. Umbenennen ändert den Anzeigenamen. Archivierte Workflows lassen sich in der Verwaltung wiederherstellen. Ihre früheren Läufe bleiben unter **Läufe** verfügbar.
 
+## Start from a CodeAlta task or a GitHub issue
+
+In **Start run → Task source**, choose **CodeAlta work item** to select an open task from the current project, **GitHub Issue** to enter an issue number, or **Free text**. The workflow stores the selected task’s full ID, title, summary and Markdown at launch. You can also use `alta factory start --workflow ui-bugfix --work-item h474 --target-branch develop` from the project session. A local task requires no GitHub issue. As with other starts, an explicit target branch is resolved against origin. Creating the task alone does not run the workflow or change its status.
+
 ## Workflows aus der Projekt-Session starten
+
+Unter **Lauf starten → Auftragsquelle** stehen **Freitext**, **CodeAlta-Workitem** und **GitHub Issue** zur Wahl. Für eine lokale Projektaufgabe akzeptiert die CLI `--work-item` mit der vollständigen ID oder Kurz-ID. Mehrfache Starts derselben Aufgabe im selben Projekt und Workflow liefern denselben Lauf.
 
 Frage zum Beispiel „Welche Workflows gibt es hier?“ oder „Starte den Bugfix-Workflow für Issue #3 auf main“. Der Agent kann über sein CodeAlta-Tool die gespeicherten Abläufe auflisten und einen davon starten:
 
