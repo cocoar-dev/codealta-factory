@@ -1,5 +1,5 @@
 import {t, language, watchLanguage} from "./i18n.js";
-import {useEffect, useRef, useState, useSyncExternalStore} from "react";
+import {createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {Background, Controls, Handle, MarkerType, Position, ReactFlow, useNodesState, useNodesInitialized, useReactFlow, useUpdateNodeInternals} from "@xyflow/react";
 import {Icon, html, useAlta, useTheme} from "codealta";
 
@@ -7,6 +7,7 @@ import {ModelProfileManager, ModelSelection, useModelProfiles} from "./modelProf
 import {receiveDraft, resolveDraft} from "./draft.js";
 import {PoolEditor,PoolProgress,checkBeforePool} from "./pool.js";
 import {ProposalList} from "./learning.js";
+import {questionsByStep} from "./attention.js";
 import {styles} from "./styles.js";
 
 const ports = {start:["next"],prompt:["next"],analysis:["next"],pool:["next"],plan:["next"],gate:["approve","revise"],implement:["next"],review:["pass","rework"],decision:["true","false"],check:["next"],quality:["pass","fail"],end:[]};
@@ -42,12 +43,23 @@ function pinOffset(side,id,inputs,outputs) {
     if(handles.length<2) return {};
     return {[side==="top"||side==="bottom"?"left":"top"]:100*(handles.indexOf(id)+1)/(handles.length+1)+"%"};
 }
+const QuestionContext=createContext(null);
 function Block({id,data,selected}) {
+    const questions=useContext(QuestionContext);
+    const count=questions.groups.get(id)?.length || 0;
+    const questionLabel=t("Open questions for {step}: {count}",{step:data.label || t(names[data.kind]),count});
     const {kind,profile,outputs,inputs,active} = data;
     const updateNode = useUpdateNodeInternals();
     const geometry = JSON.stringify([inputs,outputs]);
     useEffect(()=>{updateNode(id);},[id,geometry,updateNode]);
     return html`<div className=${"fx-node fx-"+tones[kind]+(selected?" selected":"")+(active?" current":"")}>
+        ${count>0 && html`<button type="button" className="fx-question nodrag nopan" aria-label=${questionLabel}
+            title=${questionLabel} aria-expanded=${questions.openNode===id}
+            onPointerDown=${e=>e.stopPropagation()} onDoubleClick=${e=>e.stopPropagation()}
+            onKeyDown=${e=>{if(e.key!=="Tab")e.stopPropagation();}}
+            onClick=${e=>{e.stopPropagation();questions.open(id);}}>
+            <span aria-hidden="true">?</span>${count>1 && html`<small aria-hidden="true">${count}</small>`}
+        </button>`}
         <div className="fx-node-row"><span className="fx-symbol">${icon(symbols[kind],18)}</span><div><strong title=${data.label || t(names[kind])}>${data.label || t(names[kind])}</strong>
         <small>${kind==="decision" && data.mode==="paths"?t("Path rule"):kind==="quality"?(data.program || t("Choose a program")):kind==="pool"?t(data.members?.length===1?"{count} specialist":"{count} specialists",{count:data.members?.length||0}):profile || (kind==="gate"?t("Manual approval"):kind==="start"?t("Entry"):t("Finish"))}</small></div></div>
         ${Object.keys(outputs).length>1 && html`<div className="fx-ports">${Object.keys(outputs).map(p=>html`<span key=${p}>${icon(p==="revise"||p==="rework"?"corner-up-left":"arrow-right",12)}${t(labels[p])}</span>`)}</div>`}
@@ -269,6 +281,16 @@ export default function Factory() {
     const modelIds=JSON.stringify(modelProfiles.items.map(p=>p.id));
     const run = runs.find(r=>r.id===current);
     const runNode = run?.graph.nodes.find(n=>n.id===(selected || run.node));
+    const questionGroups=useMemo(()=>questionsByStep(runs,workflow,mode==="runs"?current:null),[runs,workflow,mode,current]);
+    const questions=questionGroups.get(selected);
+    useEffect(()=>{
+        if(drawer==="questions" && !questions?.length) setDrawer("");
+    },[drawer,questions]);
+    function openQuestions(id) {
+        setPalette(false);
+        select(id);
+        setDrawer(drawer==="questions" && selected===id?"":"questions");
+    }
     async function invoke(action,input={}) {
         const refresh=action==="refresh";
         if (lock.current || refresh && refreshInFlight.current) return;
@@ -352,15 +374,6 @@ export default function Factory() {
             <div className="fx-actions">${proposals.length>0 && actions(t("Proposals ({count})",{count:proposals.length}),"inbox",()=>setDrawer("proposals"))}${mode==="edit" && draft && html`${actions(dirty?t("Save changes"):t("Save"),"save",()=>invoke("save",{graph:draft}),busy||orphaned||!dirty||!!editor.conflicts)}
                 ${actions(t("Start run"),"play",()=>{setDrawer("start");setPalette(false);},busy || orphaned,true)}`}</div>
         </header>
-        ${runs.some(r=>r.attention?.length) && html`<section className="fx-attention" aria-label=${t("Needs your input")}>
-            <h2>${icon("message-circle",16)}${t("Needs your input")}</h2>
-            ${runs.flatMap(r=>(r.attention||[]).map(item=>html`<div className="fx-attention-item" key=${r.id+":"+item.attempt}>
-                <div><strong>${r.workItem?r.workItem.shortId+" · "+r.workItem.title:r.issue?"#"+r.issue.number+" · "+r.issue.title:r.task}</strong>
-                    <small>${workflowTitle(r.workflow)} · ${item.step}</small>
-                    ${item.reason && html`<p>${item.reason}</p>`}</div>
-                ${actions(t("Open session"),"external-link",()=>alta.host.openSession(item.session))}
-            </div>`))}
-        </section>`}
         <div className=${"fx-work "+(palette?"show-palette":"")}>
           <div className="fx-mobiletools">${tool(mode==="edit"?t("Show blocks"):t("Show runs"),"panel-left",()=>setPalette(!palette))}</div>
           <div className="fx-sidebar">${mode==="edit" ? html`${workflowOptions.size>0 && html`<label className="fx-form">Workflow<select value=${workflow} disabled=${busy}
@@ -387,7 +400,7 @@ export default function Factory() {
                     <small>${t(states[r.status])}</small></button>`)}
                 <div className="fx-bottom">${actions(t("Refresh"),"refresh-cw",()=>invoke("refresh"),busy)}</div>`}</div>
           <main className="fx-board" ref=${surface}>
-            ${(mode==="edit" ? draft : run) && html`<${Diagram} locale=${locale} key=${current || workflow} graph=${run?.graph || draft} setGraph=${setDraft} flow=${flow} run=${run} selected=${selected} select=${run?id=>{select(id);setDrawer(id?"details":"");}:inspect}/>`}
+            ${(mode==="edit" ? draft : run) && html`<${QuestionContext.Provider} value=${{groups:questionGroups,open:openQuestions,openNode:drawer==="questions"?selected:null}}><${Diagram} locale=${locale} key=${current || workflow} graph=${run?.graph || draft} setGraph=${setDraft} flow=${flow} run=${run} selected=${selected} select=${run?id=>{select(id);setDrawer(id?"details":"");}:inspect}/><//>`}
             ${(draft || run) && html`<div className="fx-board-tools">${tool(t("Fit workflow to view"),"scan",fit)}
             ${mode==="edit" && draft?.nodes.length>0 && tool(t("Arrange blocks"),"layout-grid",()=>{setDraft(arranged(draft));fit();})}
             ${run && tool(t("Run details"),"panel-right-open",()=>setDrawer("details"))}</div>`}
@@ -396,8 +409,13 @@ export default function Factory() {
                 ${actions(t("Create workflow"),"plus",()=>openManager("new"),busy,true)}</div>`}
             ${draft && mode==="edit" && !draft.nodes.length && html`<div className="fx-empty">${icon("mouse-pointer-2",24)}<strong>${t("Add your first block")}</strong><span>${t("Choose Start from the palette.")}</span></div>`}
             ${(drawer && (mode==="edit" || run || drawer==="proposals") || error || editor?.conflicts || workerError || migrationErrors.length>0) && html`<aside className="fx-inspector">
-              <div className="fx-inspect-head"><h2>${drawer==="workflows"?t("Manage workflows"):drawer==="proposals"?t("Proposals · {workflow}",{workflow}):drawer==="node"?t(names[n?.kind])||t("Block"):drawer==="start"?t("New run"):drawer==="settings"?t("Workflow settings"):drawer==="modelProfiles"?t("Model profiles"):run?(selected?t(names[run.graph.nodes.find(v=>v.id===selected)?.kind]):t("Run details")):"Status"}</h2>
+              <div className="fx-inspect-head"><h2>${drawer==="questions"?t("Needs your input"):drawer==="workflows"?t("Manage workflows"):drawer==="proposals"?t("Proposals · {workflow}",{workflow}):drawer==="node"?t(names[n?.kind])||t("Block"):drawer==="start"?t("New run"):drawer==="settings"?t("Workflow settings"):drawer==="modelProfiles"?t("Model profiles"):run?(selected?t(names[run.graph.nodes.find(v=>v.id===selected)?.kind]):t("Run details")):"Status"}</h2>
                 ${tool(t("Close"),"x",()=>{setDrawer("");select(null);setError("");})}</div>
+            ${drawer==="questions" && (questions || []).map(item=>html`<section className="fx-step-question" key=${item.runId+":"+item.attempt}>
+                <strong>${item.task}</strong><small>${item.step}</small>
+                ${item.reason && html`<p>${item.reason}</p>`}
+                ${actions(t("Open session"),"external-link",()=>alta.host.openSession(item.session))}
+            </section>`)}
             ${editor?.conflicts && html`<div role="alert">${t("These fields changed both in the editor and in the saved draft: {fields}.", {fields: editor.conflicts.join(", ")})}</div>
                 <button onClick=${()=>updateEditor(workflow,prev=>resolveDraft(prev,true))}>${t("Use saved values for conflicts")}</button>
                 <button onClick=${()=>updateEditor(workflow,prev=>resolveDraft(prev,false))}>${t("Keep my values for conflicts")}</button>`}
@@ -478,7 +496,7 @@ export default function Factory() {
                     <label>${t("PR head (local Git ref)")}<input value=${headRef} onChange=${e=>setHeadRef(e.target.value)}/></label>`}
                 ${validation?.map((e,i)=>html`<div key=${i} role="alert">${e}</div>`)}
                 ${actions(t("Start task"),"play",startRun,!canStart,true)}`}
-            ${run && drawer!=="proposals" && html`<div className="fx-state"><span></span>${t(states[run.status])}</div><p>${run.task}</p>
+            ${run && drawer!=="proposals" && drawer!=="questions" && html`<div className="fx-state"><span></span>${t(states[run.status])}</div><p>${run.task}</p>
                 <div className="fx-meta">${run.runtime && html`<span>${run.runtime}</span>`}<span>${t(names[run.graph.nodes.find(v=>v.id===run.node)?.kind]) || run.node}</span><span>${t("Rework · {round}", {round: run.round})}</span></div>
                 ${(run.graph.context || runNode?.instructions || runNode?.prompt) && html`<details className="fx-briefing"><summary>${t("Instructions for this run")}</summary>
                     ${run.graph.context && html`<h3>${t("Workflow context")}</h3><p>${run.graph.context}</p>`}
