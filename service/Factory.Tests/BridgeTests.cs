@@ -8,7 +8,8 @@ namespace Factory.Tests;
 
 public class BridgeTests
 {
-    private static AgentRequest Request(string id) => new(id, "project-1", "Factory " + id, "prompt", null, null);
+    private static AgentRequest Request(string id, string? after = null) =>
+        new(id, "project-1", null, "Factory " + id, $"Factory {id}\nprompt", null, null, null, null, "", null, false, after);
 
     [Fact]
     public void A_request_goes_only_to_the_connection_of_its_run()
@@ -16,7 +17,7 @@ public class BridgeTests
         var alta = new FakeCodeAlta();
         lock (alta.Connected) alta.Connected.Add("alta-2");
         var gateway = alta.Gateway = new AgentGateway(alta);
-        _ = gateway.Ask(Request("a"), "alta-2");
+        _ = gateway.Turn(Request("a"), "alta-2");
         Assert.Equal([("alta-2", "a")], alta.Sent.Select(s => (s.Connection, s.Request.Id)));
     }
 
@@ -26,7 +27,7 @@ public class BridgeTests
         var alta = new FakeCodeAlta();
         lock (alta.Connected) alta.Connected.Clear();
         var gateway = alta.Gateway = new AgentGateway(alta);
-        var answer = gateway.Ask(Request("a"), "alta-1");
+        var answer = gateway.Turn(Request("a"), "alta-1");
         Assert.Empty(alta.Sent);
         Assert.Equal(1, gateway.Count);
 
@@ -37,10 +38,27 @@ public class BridgeTests
         gateway.Connected("alta-1");
         Assert.Equal(2, alta.Sent.Count);
 
-        Assert.True(gateway.Complete(new AgentResult("a", true, "done", "s", null)));
-        Assert.False(gateway.Complete(new AgentResult("a", true, "again", "s", null)));
+        Assert.True(gateway.Deliver(new AgentTurn("a", "s", "t1", true, "done", null)));
+        Assert.False(gateway.Deliver(new AgentTurn("a", "s", "t2", true, "nobody waits", null)));
         Assert.Equal("done", (await answer).Text);
         Assert.Equal(0, gateway.Count);
+    }
+
+    [Fact]
+    public async Task A_request_hears_of_its_session_and_only_of_turns_after_the_one_it_has_seen()
+    {
+        var alta = new FakeCodeAlta();
+        var gateway = alta.Gateway = new AgentGateway(alta);
+        AgentSession? session = null;
+        var next = gateway.Turn(Request("a", after: "t1"), "alta-1", started => session = started);
+        gateway.Started(new AgentSession("a", "s", "/tmp/worktree"));
+        Assert.Equal("/tmp/worktree", session!.Worktree);
+        Assert.False(gateway.Deliver(new AgentTurn("a", "s", "t1", true, "seen already", null)));
+        Assert.True(gateway.Deliver(new AgentTurn("a", "s", "t2", true, "new", null)));
+        Assert.Equal("new", (await next).Text);
+
+        gateway.Stop("a", "alta-1");
+        Assert.Equal(["a"], alta.Stopped);
     }
 
     [Fact]

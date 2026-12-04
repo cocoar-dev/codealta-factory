@@ -1,0 +1,79 @@
+using System.Text.Json;
+using Factory.Contracts;
+
+namespace Factory.Service;
+
+// The completion report of a run. It says what the blocks reported and what the service saw itself:
+// an agent's summary is its own word, the exit code of a command is a fact.
+public static class CompletionReport
+{
+    private static Message M(string de, string en) => new(de, en);
+
+    // What an agent block with "report" is asked for besides its summary, and the heading each gets.
+    public static readonly (string Field, Message Heading)[] Facts =
+    [
+        ("rootCause", M("Ursache", "Root cause")), ("fixLocation", M("Ort und Art des Fixes", "Fix location and scope")),
+        ("changedFiles", M("Geänderte Dateien", "Changed files")), ("checks", M("Vom Agenten gemeldete Prüfungen", "Checks the agent reports")),
+        ("missingPrerequisites", M("Offene Prüfungen und Voraussetzungen", "Outstanding checks and prerequisites")),
+        ("upstreamFollowUp", M("Upstream-Nacharbeit", "Upstream follow-up"))
+    ];
+
+    public static readonly Message Instructions = M(
+        "Für den Abschlussbericht ergänze im JSON-Block, was zutrifft: rootCause, fixLocation (Repository oder Komponente, lokaler Workaround oder Upstream-Fix), upstreamFollowUp, changedFiles, checks (beobachtet oder simuliert) und missingPrerequisites, je als Text oder Liste von Texten. Gib committed und pushed nur bei bekanntem Stand als Boolean an.",
+        "For the completion report, add to the JSON block what applies: rootCause, fixLocation (repository or component, local workaround or upstream fix), upstreamFollowUp, changedFiles, checks (observed or simulated) and missingPrerequisites, each as a text or a list of texts. Give committed and pushed as booleans only when you know them.");
+
+    private static string[] Lines(JsonElement value) => (value.ValueKind switch
+    {
+        JsonValueKind.String => [value.GetString()],
+        JsonValueKind.Array => value.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.String).Select(v => v.GetString()).ToArray(),
+        _ => []
+    }).Where(line => !string.IsNullOrWhiteSpace(line)).Select(line => line!).ToArray();
+
+    // rows: the latest finished execution of every block, in the order they ended.
+    public static RunReport Of(RunRow run, WorkflowDefinition definition, IReadOnlyList<BlockRow> rows)
+    {
+        var source = RunEngine.SourceOf(run);
+        var sections = new List<ReportSection>();
+        void Add(Message heading, params string[] lines)
+        {
+            if (lines.Length > 0) sections.Add(new(heading, lines));
+        }
+        Message At(Message heading, string block) => new($"{heading.De} · {block}", $"{heading.En} · {block}");
+
+        Add(M("Workflow", "Workflow"), definition.DisplayName ?? run.Workflow);
+        if (source is { Kind: not "text" }) Add(M("Quelle", "Source"), source.Url == null ? $"{source.Id} · {source.Title}" : $"{source.Title} ({source.Url})");
+        Add(M("Auftrag", "Task"), run.Task);
+        if (run.TargetCommit != null) Add(M("Basis", "Base"), $"{run.TargetBranch} · {run.TargetCommit}");
+        if (run.Worktree != null) Add(M("Worktree", "Worktree"), run.Worktree);
+        foreach (var row in rows)
+        {
+            var block = definition.Block(row.BlockId);
+            using var output = JsonDocument.Parse(row.Output ?? "null");
+            var result = output.RootElement;
+            if (block.Type == "command")
+            {
+                var code = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("exitCode", out var exit) ? exit.GetRawText() : "?";
+                Add(M("Kommando", "Command") is var heading ? At(heading, row.BlockId) : null!, $"{block.Command} → Exit {code}");
+                continue;
+            }
+            if (block.Type == "wait")
+            {
+                var note = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("note", out var said) && said.ValueKind == JsonValueKind.String ? said.GetString() : null;
+                Add(At(M("Entscheidung", "Decision"), row.BlockId), string.IsNullOrWhiteSpace(note) ? row.Port! : $"{row.Port}: {note}");
+                continue;
+            }
+            if (result.ValueKind != JsonValueKind.Object) continue;
+            if (result.TryGetProperty("summary", out var summary)) Add(At(M("Ergebnis", "Result"), row.BlockId), [.. Lines(summary), .. row.Port is null or "next" ? Array.Empty<string>() : [$"→ {row.Port}"]]);
+            foreach (var (field, heading) in Facts)
+                if (result.TryGetProperty(field, out var fact)) Add(At(heading, row.BlockId), Lines(fact));
+            var git = new[] { ("committed", "Commit"), ("pushed", "Push") }
+                .Where(f => result.TryGetProperty(f.Item1, out var known) && known.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                .Select(f => (f.Item2, Yes: result.GetProperty(f.Item1).GetBoolean())).ToArray();
+            if (git.Length > 0)
+                sections.Add(new(At(M("Git-Stand laut Agent", "Git status the agent reports"), row.BlockId),
+                    git.Select(g => $"{g.Item1}: {(g.Yes ? "✓" : "–")}").ToArray()));
+        }
+        var title = source is { Kind: not "text", Title: { } named } ? (source.Kind == "issue" ? $"#{source.Id} · {named}" : $"{source.Id} · {named}") : run.Task.Split('\n', 2)[0].Trim();
+        return new RunReport(title, sections.ToArray());
+    }
+}

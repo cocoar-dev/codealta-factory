@@ -2,7 +2,10 @@
 #:include "Contracts.cs"
 #:include "Canvas.cs"
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Cocoar.SignalARRR.Client;
 using CodeAlta.Plugins.Abstractions;
 using Factory.Contracts;
@@ -11,18 +14,27 @@ using XenoAtom.CommandLine;
 using AltaCommand = XenoAtom.CommandLine.Command;
 
 // The bridge between CodeAlta and the Factory service, which runs in a process of its own.
-// The service runs the workflows. This plugin gives it agent sessions, lets sessions start and steer runs
+// The service runs the workflows. This plugin gives it what belongs to CodeAlta: agent sessions with their
+// worktrees, work items and issues, the agent prompts and the models. It lets sessions start and steer runs
 // with the alta flow commands, and shows the editor and the runs in a canvas (Canvas.cs).
 [Plugin("factory-bridge", DisplayName = "Factory Bridge", Description = "Connects CodeAlta to the local Factory service: agent sessions for its workflows, the Factory Flow canvas and the alta flow commands.")]
 public sealed partial class FactoryBridge : PluginBase
 {
     // The relaxed encoder keeps quotes and umlauts readable in what the commands print.
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web) { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-    private readonly ConcurrentDictionary<string, byte> working = new();
+    private readonly ConcurrentDictionary<string, Watch> working = new();
     private volatile IFactoryService? service;
     private volatile string state = "not connected";
 
     private sealed record ServiceFile(string Url, string Token);
+
+    // A session the plugin watches for the service. Reported is the last turn the service was told of:
+    // a request that comes again sets it back to the turn the service has really seen.
+    private sealed class Watch
+    {
+        public volatile string? Reported;
+        public readonly CancellationTokenSource Stopped = new();
+    }
 
     private static string Home => Environment.GetEnvironmentVariable("FACTORY_HOME") is { Length: > 0 } custom
         ? custom
@@ -88,10 +100,24 @@ public sealed partial class FactoryBridge : PluginBase
 
         public Task StartAgent(AgentRequest request)
         {
-            // The service sends a request again after a reconnect. The one that is being worked on goes on.
-            if (bridge.working.TryAdd(request.Id, 0)) _ = bridge.Tasks.Run("factory-agent-" + request.Id, token => bridge.RunAgent(request, token));
+            // The service sends a request again after a reconnect, and when it has read a turn and waits for
+            // the next. The session that is watched goes on being watched, from the turn the request names.
+            var watch = new Watch { Reported = request.After };
+            if (bridge.working.TryAdd(request.Id, watch)) _ = bridge.Tasks.Run("factory-agent-" + request.Id, token => bridge.RunAgent(request, watch, token));
+            else if (bridge.working.TryGetValue(request.Id, out var running)) running.Reported = request.After;
             return Task.CompletedTask;
         }
+
+        public Task StopAgent(string id)
+        {
+            if (bridge.working.TryRemove(id, out var watch)) watch.Stopped.Cancel();
+            return Task.CompletedTask;
+        }
+
+        public async Task Notify(AgentNotice notice) => await bridge.Ui.NotifyAsync(new PluginNotification
+        {
+            Title = notice.Title, Body = notice.Body.In(HostLanguage), SessionId = notice.Session, Tone = PluginNotificationTone.Warning
+        });
     }
 
     private async Task<JsonElement[]> Alta(string project, string type, string[] args, string? stdin, CancellationToken token)
@@ -114,56 +140,192 @@ public sealed partial class FactoryBridge : PluginBase
     private static string? Field(JsonElement row, string key) =>
         row.ValueKind == JsonValueKind.Object && row.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    // One request is one session with one turn. The title of the session carries the id of the request:
-    // after a reload, or when the service asks again, the session is found and neither created nor prompted twice.
-    private async ValueTask RunAgent(AgentRequest request, CancellationToken token)
+    private static bool Busy(JsonElement status) =>
+        status.GetProperty("isRunning").GetBoolean() || status.GetProperty("queuedPromptCount").GetInt32() > 0;
+
+    // The session of a request is found by its title, or created. The prompt goes into it once: its first line
+    // names the request, which is how a prompt that was sent is found again after a reload. From then on every
+    // turn that ends in the session is reported, until the service says that the conversation is over.
+    private async ValueTask RunAgent(AgentRequest request, Watch watch, CancellationToken token)
     {
-        AgentResult result;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token, watch.Stopped.Token);
         string? session = null;
         try
         {
-            var known = await Alta(request.Project, "alta.session.item", ["session", "list", "--project", request.Project, "--state", "all", "--limit", "1000"], null, token);
-            session = known.Where(r => Field(r, "title") == request.Title).Select(r => Field(r, "sessionId")).FirstOrDefault();
-            if (session == null)
+            var known = (await Alta(request.Project, "alta.session.item", ["session", "list", "--project", request.Project, "--state", "all", "--limit", "1000"], null, stop.Token))
+                .FirstOrDefault(r => Field(r, "title") == request.Title);
+            if (known.ValueKind != JsonValueKind.Object)
             {
-                var create = new List<string> { "session", "create", "--project", request.Project, "--title", request.Title, "--no-sub-sessions" };
+                var create = new List<string> { "session", "create", "--project", request.Project, "--title", request.Title };
+                if (!request.SubSessions) create.Add("--no-sub-sessions");
+                if (!string.IsNullOrEmpty(request.Space)) create.AddRange(["--space", request.Space]);
                 if (!string.IsNullOrEmpty(request.Profile)) create.AddRange(["--prompt-id", request.Profile]);
-                if (!string.IsNullOrEmpty(request.Tier)) create.AddRange(["--tier", request.Tier]);
-                session = Field((await Alta(request.Project, "alta.session.created", create.ToArray(), null, token)).Single(), "sessionId")!;
+                if (!string.IsNullOrEmpty(request.Model)) create.AddRange(["--model-ref", string.IsNullOrEmpty(request.Reasoning) ? request.Model : request.Model + "@" + request.Reasoning]);
+                else
+                {
+                    if (!string.IsNullOrEmpty(request.Tier)) create.AddRange(["--tier", request.Tier]);
+                    if (!string.IsNullOrEmpty(request.Reasoning)) create.AddRange(["--reasoning", request.Reasoning]);
+                }
+                if (request.Worktree == "new")
+                {
+                    create.Add("--worktree");
+                    if (!string.IsNullOrEmpty(request.Base)) create.AddRange(["--base", request.Base]);
+                }
+                else if (request.Worktree.Length > 0) create.AddRange(["--worktree-path", request.Worktree]);
+                else create.Add("--no-worktree");
+                known = (await Alta(request.Project, "alta.session.created", create.ToArray(), null, stop.Token)).Single();
             }
-            var turn = await LastTurn(request.Project, session, token);
-            if (turn.ValueKind != JsonValueKind.Object)
-                await Alta(request.Project, "alta.session.submitted", ["session", "send", session, "--stdin", "--no-wait"], request.Prompt, token);
-            string? status = Field(turn, "status");
-            while (status is not ("completed" or "failed" or "cancelled"))
-            {
-                await Task.Delay(TimeSpan.FromSeconds(2), token);
-                status = Field(await LastTurn(request.Project, session, token), "status");
-            }
-            if (status != "completed") throw new IOException("the turn ended as " + status);
-            var report = (await Alta(request.Project, "alta.session.report.item", ["session", "report", session, "--include", "result"], null, token)).Single();
-            result = new AgentResult(request.Id, true, report.TryGetProperty("finalAnswer", out var answer) ? Field(answer, "text") : null, session, null);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            // The plugin is being unloaded. The service asks again when the next one connects.
-            working.TryRemove(request.Id, out _);
-            return;
-        }
-        catch (Exception error) { result = new AgentResult(request.Id, false, null, session, error.Message); }
+            session = Field(known, "sessionId")!;
+            await Tell(factory => factory.AgentStarted(new AgentSession(request.Id, session, Field(known, "worktreeDirectory"))));
 
-        try { if (service is { } connected) await connected.AgentCompleted(result); }
-        catch (Exception) { /* The connection is gone: the request stays open in the service and comes again. */ }
-        finally { working.TryRemove(request.Id, out _); }
+            var marker = "Factory " + request.Id + "\n";
+            var turns = await Turns(request.Project, session, stop.Token);
+            if (!turns.Any(turn => Field(turn, "prompt")?.StartsWith(marker, StringComparison.Ordinal) == true))
+            {
+                // A session that works on something else gets the prompt when it is free.
+                while (Busy((await Alta(request.Project, "alta.session.status", ["session", "status", session], null, stop.Token)).Single()))
+                    await Task.Delay(TimeSpan.FromSeconds(2), stop.Token);
+                await Alta(request.Project, "alta.session.submitted", ["session", "send", session, "--stdin", "--no-wait"], request.Prompt, stop.Token);
+            }
+            while (true)
+            {
+                turns = await Turns(request.Project, session, stop.Token);
+                var prompt = Array.FindIndex(turns, turn => Field(turn, "prompt")?.StartsWith(marker, StringComparison.Ordinal) == true);
+                var last = turns.LastOrDefault();
+                var status = Field(last, "status");
+                var id = Field(last, "runId");
+                if (prompt >= 0 && id != null && id != watch.Reported && status is "completed" or "failed" or "cancelled" or "unfinished")
+                {
+                    string? text = null;
+                    if (status == "completed")
+                    {
+                        var report = (await Alta(request.Project, "alta.session.report.item", ["session", "report", session, "--include", "result"], null, stop.Token)).Single();
+                        text = report.TryGetProperty("finalAnswer", out var answer) ? Field(answer, "text") : null;
+                    }
+                    var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status);
+                    if (await Tell(factory => factory.AgentTurnEnded(turn))) watch.Reported = id;
+                }
+                await Task.Delay(TimeSpan.FromSeconds(2), stop.Token);
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            // The conversation is over, or the plugin is being unloaded: then the service asks again when the next one connects.
+        }
+        catch (Exception error) { await Tell(factory => factory.AgentTurnEnded(new AgentTurn(request.Id, session, null, false, null, error.Message))); }
+        finally { working.TryRemove(new KeyValuePair<string, Watch>(request.Id, watch)); }
     }
 
-    private async Task<JsonElement> LastTurn(string project, string session, CancellationToken token) =>
-        (await Alta(project, "alta.session.turn", ["session", "turns", session, "--last", "1"], null, token)).FirstOrDefault();
+    // False when the service is not connected: what was to be told is found again when it asks anew.
+    private async Task<bool> Tell(Func<IFactoryService, Task> say)
+    {
+        try
+        {
+            if (service is not { } connected) return false;
+            await say(connected);
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private async Task<JsonElement[]> Turns(string project, string session, CancellationToken token) =>
+        await Alta(project, "alta.session.turn", ["session", "turns", session, "--last", "50"], null, token);
 
     public override IEnumerable<PluginCommandContribution> GetCommands()
     {
         yield return CodeAlta.Plugins.Abstractions.Command.Prompt("factory-bridge-status", "Shows the connection to the Factory service.", (_, _) =>
-            ValueTask.FromResult(PluginCommandResult.Message($"Factory service: {state}. Agent requests in work: {working.Count}.")));
+            ValueTask.FromResult(PluginCommandResult.Message($"Factory service: {state}. Agent sessions watched: {working.Count}.")));
+    }
+
+    private sealed record ProjectFacts(string Directory, string? DefaultBranch);
+
+    private readonly ConcurrentDictionary<string, ProjectFacts> projects = new();
+
+    private async Task<ProjectFacts> ProjectOf(string project, CancellationToken token)
+    {
+        if (projects.TryGetValue(project, out var known)) return known;
+        var detail = (await Alta(project, "alta.project.detail", ["project", "show", project], null, token)).Single();
+        return projects[project] = new ProjectFacts(Path.GetFullPath(detail.GetProperty("projectPath").GetString()!), Field(detail, "defaultBranch"));
+    }
+
+    private async Task<string> ProjectDirectory(string project, CancellationToken token) => (await ProjectOf(project, token)).Directory;
+
+    private static Exception Refused(string de, string en) => new InvalidOperationException(new Message(de, en).ToWire());
+
+    [GeneratedRegex(@"\A(?:git@github\.com:|https://github\.com/|ssh://git@github\.com/)([a-z0-9._-]+)/([a-z0-9._-]+?)(?:\.git)?/?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex GithubRemote();
+
+    [GeneratedRegex(@"\A[a-zA-Z0-9][a-zA-Z0-9-]*\z")]
+    private static partial Regex WorkItemId();
+
+    private static async Task<string> Origin(string directory, CancellationToken token)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in new[] { "remote", "get-url", "origin" }) start.ArgumentList.Add(argument);
+        using var process = Process.Start(start) ?? throw new IOException("git did not start.");
+        var output = await process.StandardOutput.ReadToEndAsync(token);
+        await process.WaitForExitAsync(token);
+        return process.ExitCode == 0 ? output.Trim() : "";
+    }
+
+    // What a start names as its source, read from CodeAlta: the task of a run and where it comes from.
+    // An issue also gives the branch to work from when none is named: the default branch of the project.
+    private async Task<(string Task, RunSource? Source, string? TargetBranch)> Source(string project, string? kind, string? id, string? task, string? targetBranch, CancellationToken token)
+    {
+        task = task?.Trim();
+        targetBranch = string.IsNullOrWhiteSpace(targetBranch) ? null : targetBranch.Trim();
+        var german = HostLanguage == "de";
+        if (kind == "workItem")
+        {
+            if (id == null || !WorkItemId().IsMatch(id)) throw Refused("Die ID oder Kurz-ID des Workitems angeben.", "Give the id or short id of the work item.");
+            var row = (await Alta(project, "alta.task", ["task", "show", id, "--project", project], null, token)).Single();
+            string full = Field(row, "id")!, shortId = Field(row, "shortId") ?? full, title = Field(row, "title") ?? full;
+            if (full != id && shortId != id) throw Refused("CodeAlta lieferte ein anderes Workitem.", "CodeAlta returned another work item.");
+            var body = string.Join("\n\n", new[] { Field(row, "summary"), Field(row, "markdown") }.Where(part => !string.IsNullOrWhiteSpace(part)));
+            return (string.IsNullOrEmpty(task) ? $"{shortId} · {title}" : task, new RunSource("workItem", shortId, title, null, body, [], []), targetBranch);
+        }
+        if (kind == "issue")
+        {
+            if (!int.TryParse(id?.TrimStart('#'), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) || number <= 0)
+                throw Refused("Eine positive Issue-Nummer angeben.", "Give a positive issue number.");
+            var facts = await ProjectOf(project, token);
+            var remote = GithubRemote().Match(await Origin(facts.Directory, token));
+            if (!remote.Success) throw Refused("Für einen Start aus einem Issue muss origin auf ein GitHub-Repository zeigen.", "To start from an issue, origin must point to a GitHub repository.");
+            var url = $"https://github.com/{remote.Groups[1].Value}/{remote.Groups[2].Value}/issues/{number}";
+            var row = (await Alta(project, "alta.issue", ["issue", "show", number.ToString(), "--project", project, "--tracker", "github", "--kind", "issue"], null, token)).Single();
+            if (!string.Equals(Field(row, "url"), url, StringComparison.OrdinalIgnoreCase))
+                throw Refused("Das gelesene Issue gehört nicht zum GitHub-Repository von origin.", "The issue that was read does not belong to the GitHub repository of origin.");
+            var title = Field(row, "title") ?? "#" + number;
+            var labels = row.TryGetProperty("labels", out var named) && named.ValueKind == JsonValueKind.Array
+                ? named.EnumerateArray().Select(label => label.ValueKind == JsonValueKind.String ? label.GetString()! : label.GetRawText()).ToArray() : [];
+            var comments = row.TryGetProperty("comments", out var said) && said.ValueKind == JsonValueKind.Array
+                ? said.EnumerateArray().Select(comment => Field(comment, "body") is { } text ? (Field(comment, "author") is { } author ? author + ": " + text : text) : comment.GetRawText()).ToArray() : [];
+            targetBranch ??= facts.DefaultBranch ?? throw Refused("Das Projekt hat keinen Standardbranch. Den Zielbranch angeben.", "The project has no default branch. Name the target branch.");
+            return (string.IsNullOrEmpty(task) ? (german ? $"Bearbeite GitHub-Issue #{number}: {title} ({url})." : $"Work on GitHub issue #{number}: {title} ({url}).") : task,
+                new RunSource("issue", number.ToString(), title, url, Field(row, "description"), labels, comments), targetBranch);
+        }
+        if (string.IsNullOrEmpty(task)) throw Refused("Auftrag eingeben.", "Enter a task.");
+        return (task, null, targetBranch);
+    }
+
+    private async Task<RunInfo> StartRun(IFactoryService factory, string project, string? space, string language, string workflow,
+        string? kind, string? id, string? task, string? targetBranch, CancellationToken token)
+    {
+        var directory = await ProjectDirectory(project, token);
+        var source = await Source(project, kind, id, task, targetBranch, token);
+        var address = workflow.Contains('/') ? workflow : $"projects/{Path.GetFileName(directory)}/{workflow}";
+        return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch));
+    }
+
+    private static string Markdown(RunReport report, string language)
+    {
+        var text = new StringBuilder("# " + report.Title + "\n");
+        foreach (var section in report.Sections)
+        {
+            text.Append("\n## ").Append(section.Heading.In(language)).Append('\n');
+            foreach (var line in section.Lines) text.Append(section.Lines.Length == 1 ? "" : "- ").Append(line).Append('\n');
+        }
+        return text.ToString();
     }
 
     public override IEnumerable<PluginAltaCommandContribution> GetAltaCommands()
@@ -171,7 +333,7 @@ public sealed partial class FactoryBridge : PluginBase
         yield return new PluginAltaCommandContribution
         {
             Path = "flow",
-            Description = "Start a workflow of the Factory service for this project, read its runs, decide at a block that waits for a person, or retry a block.",
+            Description = "Start a workflow of the Factory service for this project from a text, a work item or a GitHub issue, read its runs and their completion report, decide at a block that waits for a person, or retry a block.",
             Policy = new PluginAltaCommandPolicy { IsMutating = true },
             CreateCommandNode = CreateCommands
         };
@@ -181,18 +343,33 @@ public sealed partial class FactoryBridge : PluginBase
     {
         var root = new AltaCommand("flow", "Workflows of the Factory service for the project of the calling session.") { new CommandUsage(), new HelpOption() };
 
-        string? workflow = null; var stdin = false;
-        var start = new AltaCommand("start", "Start a workflow of the project. The task is read from stdin.") { new CommandUsage(), new HelpOption() };
+        string? workflow = null, issue = null, workItem = null, target = null; var stdin = false;
+        var start = new AltaCommand("start", "Start a workflow of the project. The task comes from stdin, a work item or a GitHub issue.") { new CommandUsage(), new HelpOption() };
         start.Add("workflow=", "The address of the workflow: projects/<project>/<name>, or only <name>.", value => workflow = value);
-        start.Add("stdin", "Read the task from standard input.", _ => stdin = true);
+        start.Add("work-item=", "A task of CodeAlta in this project: its id or short id.", value => workItem = value);
+        start.Add("issue=", "The number of an issue in the GitHub repository of the project.", value => issue = value);
+        start.Add("target-branch=", "The branch of origin to work from. For an issue it defaults to the default branch of the project.", value => target = value);
+        start.Add("stdin", "Read the task, or what to add to the issue or work item, from standard input.", _ => stdin = true);
         start.Add((_, _) => Run(context, "start", async (factory, project, token) =>
         {
             if (string.IsNullOrWhiteSpace(workflow)) throw new InvalidOperationException("Name the workflow with --workflow.");
-            if (!stdin) throw new InvalidOperationException("Give the task with --stdin.");
-            var task = (await context.Stdin.ReadToEndAsync(token)).Trim();
-            var directory = await ProjectDirectory(project, token);
-            var address = workflow.Contains('/') ? workflow : $"projects/{Path.GetFileName(directory)}/{workflow}";
-            return Shown(await factory.StartRun(new StartRunRequest(address, project, directory, task)));
+            if (issue != null && workItem != null) throw new InvalidOperationException("Give one source: --issue or --work-item.");
+            if (issue == null && workItem == null && !stdin) throw new InvalidOperationException("Give the task with --stdin, or a source with --issue or --work-item.");
+            // A run starts sessions of its own: a caller that may not do that itself must not do it this way.
+            if (context.HasSourceToolGuardAsync != null && await context.HasSourceToolGuardAsync(token))
+                throw new InvalidOperationException("The tool permissions of this automated run cannot be passed on to the sessions of a workflow.");
+            if (context.ResolveSourceCommandRefusalAsync != null && await context.ResolveSourceCommandRefusalAsync("start a Factory workflow", token) is { } refusal)
+                throw new InvalidOperationException(refusal);
+            if (context.SourceSessionId is { } caller)
+            {
+                var status = (await Alta(project, "alta.session.status", ["session", "status", caller], null, token)).Single();
+                if (status.TryGetProperty("options", out var options) && options.ValueKind == JsonValueKind.Object &&
+                    options.TryGetProperty("subSessions", out var sub) && sub.ValueKind == JsonValueKind.False)
+                    throw new InvalidOperationException("This session may not start further sessions, so it cannot start a workflow.");
+            }
+            var space = context.ResolveSourceSpaceIdAsync == null ? null : await context.ResolveSourceSpaceIdAsync(token);
+            var task = stdin ? await context.Stdin.ReadToEndAsync(token) : null;
+            return Shown(await StartRun(factory, project, space, HostLanguage, workflow, issue != null ? "issue" : workItem != null ? "workItem" : "text", issue ?? workItem, task, target, token));
         }));
         root.Add(start);
 
@@ -206,6 +383,11 @@ public sealed partial class FactoryBridge : PluginBase
         show.Add((_, _) => Run(context, "show", async (factory, _, _) => Shown(await factory.GetRun(Required(runId, "the id of the run"), true))));
         root.Add(show);
 
+        var report = new AltaCommand("report", "Show the completion report of a run that has finished, as Markdown.") { new CommandUsage(), new HelpOption() };
+        report.Add("<run-id>", "The id of the run.", value => runId = value);
+        report.Add((_, _) => Run(context, "report", async (factory, _, _) => Markdown(await factory.GetReport(Required(runId, "the id of the run")), HostLanguage)));
+        root.Add(report);
+
         string? block = null, port = null, note = null;
         var decide = new AltaCommand("decide", "Choose the port of a block that waits for a person.") { new CommandUsage(), new HelpOption() };
         decide.Add("<run-id>", "The id of the run.", value => runId = value);
@@ -217,7 +399,7 @@ public sealed partial class FactoryBridge : PluginBase
         root.Add(decide);
 
         string? failed = null;
-        var retry = new AltaCommand("retry", "Run a block again that failed or was interrupted.") { new CommandUsage(), new HelpOption() };
+        var retry = new AltaCommand("retry", "Run a block again that failed or was interrupted, or let a block at its round limit run once more.") { new CommandUsage(), new HelpOption() };
         retry.Add("<run-id>", "The id of the run.", value => runId = value);
         retry.Add("block=", "The block to run again.", value => failed = value);
         retry.Add((_, _) => Run(context, "retry", async (factory, _, _) =>
@@ -237,17 +419,9 @@ public sealed partial class FactoryBridge : PluginBase
     private static object Shown(RunInfo run) => new
     {
         run.Id, run.Workflow, run.Project, run.Status, Error = run.Error?.In(HostLanguage), run.Waiting, run.Task, run.CreatedAt,
-        Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage) })
+        Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree,
+        Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question })
     };
-
-    private readonly ConcurrentDictionary<string, string> directories = new();
-
-    private async Task<string> ProjectDirectory(string project, CancellationToken token)
-    {
-        if (directories.TryGetValue(project, out var known)) return known;
-        var detail = (await Alta(project, "alta.project.detail", ["project", "show", project], null, token)).Single();
-        return directories[project] = Path.GetFullPath(detail.GetProperty("projectPath").GetString()!);
-    }
 
     private async ValueTask<int> Run(PluginAltaCommandContext context, string name, Func<IFactoryService, string, CancellationToken, Task<object>> action)
     {
@@ -256,7 +430,7 @@ public sealed partial class FactoryBridge : PluginBase
             if (context.SourceProjectId is not string project) throw new InvalidOperationException("Run this command from a session of a project.");
             var factory = service ?? throw new InvalidOperationException("The Factory service is not connected: " + state + ".");
             var result = await action(factory, project, context.CancellationToken);
-            context.Stdout.WriteLine(JsonSerializer.Serialize(new { type = "factory.flow." + name, result }, Web));
+            context.Stdout.WriteLine(result is string text ? text : JsonSerializer.Serialize(new { type = "factory.flow." + name, result }, Web));
             return 0;
         }
         catch (Exception error) when (error is not OperationCanceledException)

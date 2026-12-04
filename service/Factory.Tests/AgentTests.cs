@@ -1,0 +1,377 @@
+using System.Diagnostics;
+using Factory.Contracts;
+using Factory.Service;
+using Microsoft.Data.Sqlite;
+using static Factory.Tests.TestFactory;
+
+namespace Factory.Tests;
+
+public class AgentTests
+{
+    [Fact]
+    public async Task An_agent_block_follows_the_port_its_agent_chooses()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => Result("rework", "Der Erfolgsfall fehlt");
+        factory.Workflow("review", new { context = "Ziel ist develop." }, [Agent("review", "Prüfe den Arbeitsstand.", "pass", "rework")],
+            ["start.next -> review", "review.pass -> end", "review.rework -> end"]);
+        var run = await factory.Start("review", task: "Tooltip bleibt offen");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+
+        var block = run.Blocks.Single();
+        Assert.Equal("rework", block.Port);
+        Assert.Equal("""{"summary":"Der Erfolgsfall fehlt"}""", block.Output);
+        Assert.Equal("session-1", block.Session);
+        var request = factory.Alta.Sent.Single().Request;
+        Assert.StartsWith($"Factory {request.Id}\nZiel ist develop.\n\nPrüfe den Arbeitsstand.\n\nTask: Tooltip bleibt offen\n", request.Prompt);
+        Assert.Contains("""{"port": "pass" or "rework", "summary": "…"}""", request.Prompt);
+        Assert.Equal("Tooltip bleibt offen · review · " + run.Id, request.Title);
+        Assert.Equal([request.Id], factory.Alta.Stopped);
+    }
+
+    [Fact]
+    public async Task An_answer_without_a_result_is_a_question_and_a_later_turn_of_the_session_ends_the_block()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => "Welche iOS-Version ist betroffen?";
+        factory.Workflow("ask", [Agent("triage", "Ordne ein.")], ["start.next -> triage", "triage.next -> end"]);
+        var run = await factory.Start("ask");
+        run = await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the agent asks");
+        Assert.Equal("Welche iOS-Version ist betroffen?", run.Blocks.Single().Question);
+        Assert.Equal(RunStatus.Running, run.Status);
+        var notice = Assert.Single(factory.Alta.Notices);
+        Assert.Equal(("session-1", "Needs an answer: Welche iOS-Version ist betroffen?"), (notice.Session, notice.Body.En));
+        Assert.Contains("triage", notice.Title);
+
+        // The person answers in the session; the agent replies with a port the block does not have.
+        var id = factory.Alta.Ids.Single();
+        factory.Alta.Say(id, "Danke.\n```json\n{\"port\": \"done\"}\n```");
+        run = await factory.Until(run.Id, r => r.Blocks.Single().Reason != null, "the wrong port is named");
+        Assert.Equal(BlockStatus.Asking, run.Blocks.Single().Status);
+        Assert.Contains("'done'", run.Blocks.Single().Reason!.En);
+
+        factory.Alta.Say(id, Result("next", "iOS 18, Touch-Handler"));
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal("""{"summary":"iOS 18, Touch-Handler"}""", run.Blocks.Single().Output);
+        Assert.Null(run.Blocks.Single().Question);
+        Assert.Equal(1, factory.Alta.SessionCount);
+    }
+
+    [Fact]
+    public async Task A_question_survives_a_restart_of_the_service_without_a_second_prompt()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => "Welcher Browser?";
+        factory.Workflow("ask", [Agent("triage", "Ordne ein.")], ["start.next -> triage", "triage.next -> end"]);
+        var run = await factory.Start("ask");
+        await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the agent asks");
+
+        await factory.Restart();
+        await factory.Until(() => factory.Alta.Sent.Count == 3, "the open request is sent again");
+        var again = factory.Alta.Sent.Last().Request;
+        Assert.Equal("turn-1", again.After);
+        Assert.Single(factory.Alta.Ids);
+        Assert.Single(factory.Alta.Notices);
+        Assert.Equal(BlockStatus.Asking, (await factory.Core.Engine.Get(run.Id, false)).Blocks.Single().Status);
+
+        factory.Alta.Say(again.Id, Result("next"));
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal(1, factory.Alta.SessionCount);
+    }
+
+    [Fact]
+    public async Task A_block_that_runs_again_talks_to_the_session_it_worked_in()
+    {
+        await using var factory = new TestFactory();
+        var reviews = 0;
+        factory.Alta.Answer = request => request.Title.Contains("review") ? Result(Interlocked.Increment(ref reviews) == 1 ? "rework" : "pass") : Result("next", "umgesetzt");
+        factory.Workflow("loop", [Agent("implement", "Setze um."), Agent("review", "Prüfe.", "pass", "rework")],
+            ["start.next -> implement", "implement.next -> review", "review.rework -> implement", "review.pass -> end"]);
+        var run = await factory.Start("loop");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+
+        var implement = factory.Alta.Sent.Select(s => s.Request).Where(r => r.Title.Contains("implement")).ToArray();
+        Assert.Equal(2, implement.Select(r => r.Id).Distinct().Count());
+        Assert.Single(implement.Select(r => r.Title).Distinct());
+        Assert.Equal(2, factory.Alta.SessionCount);
+        Assert.Equal(["session-1", "session-1"], run.Blocks.Where(b => b.Block == "implement").Select(b => b.Session));
+        // The second prompt of the implementer carries what the review found.
+        Assert.Contains("\"review\":{\"summary\":\"erledigt\"}", implement.Last().Prompt);
+    }
+
+    [Fact]
+    public async Task A_script_gives_work_to_an_agent_with_the_function_the_block_uses()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => Result("b", "zwei Befunde");
+        factory.Workflow("script", [Script("judge")], ["start.next -> judge", "judge.a -> end", "judge.b -> end"], ("judge.ts", """
+            import * as agent from 'agent';
+            const r = await agent.Work("Urteile.", { ports: ["a", "b"], tier: "quick", name: "richter" });
+            export const result = { port: r.port, output: { said: r.output.summary, session: r.session } };
+            """));
+        var run = await factory.Start("script");
+        run = await factory.Until(run.Id, r => r.Status != RunStatus.Running, "the run ends");
+        Assert.Null(run.Error);
+        Assert.Equal("""{"said":"zwei Befunde","session":"session-1"}""", run.Blocks.Single().Output);
+        var request = factory.Alta.Sent.Single().Request;
+        Assert.Equal("quick", request.Tier);
+        Assert.EndsWith(" · judge/richter · " + run.Id, request.Title);
+    }
+
+    [Fact]
+    public async Task A_session_that_fails_stops_the_block_and_a_retry_asks_anew()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("fail", [Agent("fix", "Behebe es.")], ["start.next -> fix", "fix.next -> end"]);
+        var run = await factory.Start("fail");
+        await factory.Until(() => factory.Alta.Sent.Count == 1, "the agent is asked");
+        var first = factory.Alta.Ids.Single();
+        factory.Alta.Say(first, "the turn ended as failed", ok: false);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the block fails");
+        Assert.Contains("the turn ended as failed", run.Error!.En);
+
+        factory.Alta.Answer = _ => Result("next");
+        await factory.Core.Engine.Retry(run.Id, "fix");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the retry finishes the run");
+        Assert.Equal(2, factory.Alta.Ids.Length);
+        Assert.Equal(1, factory.Alta.SessionCount);
+    }
+
+    [Fact]
+    public async Task The_model_comes_from_the_block_then_from_the_workflow_and_a_profile_is_found_by_its_name()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => Result("next");
+        await factory.Core.Models.Save(new ModelProfile("schnell", null, "quick", "low"), null);
+        await factory.Core.Models.Save(new ModelProfile("gründlich", "anthropic:opus", null, "high"), null);
+        object Block(string id, string? modelProfile = null, string? model = null, string? reasoning = null) => new { id, type = "agent", prompt = "Arbeite.", modelProfile, model, reasoning };
+        factory.Workflow("models", new { defaultModelProfile = "schnell" }, [Block("standard"), Block("named", modelProfile: "gründlich"), Block("direct", model: "openai:gpt", reasoning: "medium")],
+            ["start.next -> standard", "standard.next -> named", "named.next -> direct", "direct.next -> end"]);
+        var run = await factory.Core.Engine.Start(WorkflowFiles.Load(WorkflowFiles.Folder("projects/test/models", factory.Project), await factory.Core.Models.Names()), factory.Request("models"), "alta-1");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal([(null, "quick", "low"), ("anthropic:opus", null, "high"), ("openai:gpt", null, "medium")],
+            factory.Alta.Sent.Select(s => (s.Request.Model, s.Request.Tier, s.Request.Reasoning)));
+
+        // A profile is renamed: the workflow that names it says so and does not start.
+        await factory.Core.Models.Save(new ModelProfile("eilig", null, "quick", "low"), "schnell");
+        Assert.Equal(["eilig", "gründlich"], (await factory.Core.Models.List()).Select(p => p.Name));
+        var errors = WorkflowFiles.Read(WorkflowFiles.Folder("projects/test/models", factory.Project), await factory.Core.Models.Names()).Errors;
+        Assert.Contains("'schnell'", Assert.Single(errors).En);
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Models.Save(new ModelProfile("beides", "a:b", "quick", null), null));
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Models.Save(new ModelProfile("gründlich", null, "quick", null), "eilig"));
+    }
+
+    [Fact]
+    public async Task The_agents_of_a_run_share_one_worktree_and_its_commands_run_there()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => Result("next");
+        factory.Workflow("worktree", new { worktree = true }, [Agent("backend", "Baue."), Agent("frontend", "Baue."), Command("where", "pwd", join: "all")],
+            ["start.next -> backend", "start.next -> frontend", "backend.next -> where", "frontend.next -> where", "where.pass -> end"]);
+        var run = await factory.Start("worktree");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+
+        var requests = factory.Alta.Sent.Select(s => s.Request).ToArray();
+        Assert.Single(requests, r => r.Worktree == "new");
+        Assert.Equal(run.Worktree, Assert.Single(requests, r => r.Worktree != "new").Worktree);
+        Assert.True(Directory.Exists(run.Worktree));
+        Assert.Contains(Path.GetFileName(run.Worktree)!, run.Blocks.Single(b => b.Block == "where").Output);
+    }
+
+    [Fact]
+    public async Task A_command_before_the_first_agent_of_a_worktree_run_says_that_there_is_none_yet()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("early", new { worktree = true }, [Command("install", "echo install")], ["start.next -> install", "install.pass -> end"]);
+        var run = await factory.Start("early");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the command stops");
+        Assert.Contains("no worktree yet", run.Error!.En);
+        Assert.Contains("noch keinen Worktree", run.Error.De);
+    }
+
+    [Fact]
+    public async Task A_run_keeps_its_source_and_a_second_start_for_it_is_the_same_run()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("issue", [Script("read"), Agent("fix", "Behebe es.")], ["start.next -> read", "read.next -> fix", "fix.next -> end"], ("read.ts", """
+            import * as run from 'run';
+            export const result = { port: "next", output: { title: run.Source.title, labels: run.Source.labels } };
+            """));
+        var source = new RunSource("issue", "12", "Tooltip bleibt offen", "https://github.com/acme/ui/issues/12", "Nach dem Klick.", ["bug"], ["Auch auf iOS."]);
+        var request = factory.Request("issue", "Bearbeite Issue #12") with { Source = source, Space = "work", Language = "de" };
+        var run = await factory.Core.Engine.Start(factory.Load("issue"), request, "alta-1");
+        Assert.Equal(source.Url, run.Source!.Url);
+        await factory.Until(() => factory.Alta.Sent.Count == 1, "the agent is asked");
+        Assert.Equal(run.Id, (await factory.Core.Engine.Start(factory.Load("issue"), request, "alta-1")).Id);
+
+        var asked = factory.Alta.Sent.Single().Request;
+        Assert.Equal("work", asked.Space);
+        Assert.StartsWith("#12 · Tooltip bleibt offen · fix · ", asked.Title);
+        Assert.Contains("Auftrag: Bearbeite Issue #12", asked.Prompt);
+        Assert.Contains("\"comments\":[\"Auch auf iOS.\"]", asked.Prompt);
+        Assert.Contains("Brauchst du vorher eine Antwort der Person", asked.Prompt);
+        factory.Alta.Say(asked.Id, Result("next"));
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal("""{"title":"Tooltip bleibt offen","labels":["bug"]}""", run.Blocks.Single(b => b.Block == "read").Output);
+
+        // The run has ended: the same issue starts a new one.
+        Assert.NotEqual(run.Id, (await factory.Core.Engine.Start(factory.Load("issue"), request, "alta-1")).Id);
+    }
+
+    private static string Git(string directory, params string[] arguments)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in new[] { "-c", "user.name=test", "-c", "user.email=test@example.invalid" }.Concat(arguments)) start.ArgumentList.Add(argument);
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, "git " + string.Join(' ', arguments) + ": " + process.StandardError.ReadToEnd());
+        return output.Trim();
+    }
+
+    [Fact]
+    public async Task A_target_branch_is_fetched_and_its_commit_is_the_base_of_the_worktree()
+    {
+        await using var factory = new TestFactory();
+        var origin = Path.Combine(Path.GetDirectoryName(factory.Project)!, "origin.git");
+        Directory.CreateDirectory(origin);
+        Git(origin, "init", "--quiet", "--bare", "--initial-branch=develop");
+        Git(factory.Project, "init", "--quiet", "--initial-branch=develop");
+        File.WriteAllText(factory.File("readme.txt"), "hello");
+        Git(factory.Project, "add", "readme.txt");
+        Git(factory.Project, "commit", "--quiet", "-m", "first");
+        Git(factory.Project, "remote", "add", "origin", origin);
+        Git(factory.Project, "push", "--quiet", "origin", "develop");
+        var commit = Git(factory.Project, "rev-parse", "HEAD");
+
+        factory.Alta.Answer = _ => Result("next");
+        factory.Workflow("based", new { worktree = true }, [Agent("fix", "Behebe es.")], ["start.next -> fix", "fix.next -> end"]);
+        var run = await factory.Core.Engine.Start(factory.Load("based"), factory.Request("based") with { TargetBranch = "develop" }, "alta-1");
+        Assert.Equal(("develop", commit), (run.TargetBranch, run.TargetCommit));
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        var asked = factory.Alta.Sent.Single().Request;
+        Assert.Equal(("new", commit), (asked.Worktree, asked.Base));
+        Assert.Contains($"Base: develop at {commit}", asked.Prompt);
+
+        var missing = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Start(factory.Load("based"), factory.Request("based") with { TargetBranch = "nirgends" }, "alta-1"));
+        Assert.StartsWith("git fetch", missing.Text.En);
+    }
+
+    [Fact]
+    public async Task A_loop_stops_at_the_round_limit_and_a_retry_allows_one_more_round()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("loop", [Command("work", "echo round >> rounds.txt"), Command("check", "exit 1")],
+            ["start.next -> work", "work.pass -> check", "check.fail -> work", "check.pass -> end"]);
+        var run = await factory.Start("loop");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the loop stops");
+        Assert.Equal(3, File.ReadAllLines(factory.File("rounds.txt")).Length);
+        var stopped = run.Blocks.Last();
+        Assert.Equal(("work", 3, BlockStatus.Failed), (stopped.Block, stopped.Round, stopped.Status));
+        Assert.Contains("Round limit reached", stopped.Reason!.En);
+        Assert.Contains("Rundenlimit erreicht", stopped.Reason.De);
+
+        await factory.Core.Engine.Retry(run.Id, "work");
+        run = await factory.Until(run.Id, r => r.Blocks.Last().Block == "check" && r.Status == RunStatus.Blocked, "one more round ran");
+        Assert.Equal(4, File.ReadAllLines(factory.File("rounds.txt")).Length);
+        Assert.Equal(("check", 3, BlockStatus.Failed), (run.Blocks.Last().Block, run.Blocks.Last().Round, run.Blocks.Last().Status));
+    }
+
+    [Fact]
+    public async Task A_person_who_decides_past_the_round_limit_gets_the_decision_back_after_a_retry()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("ask", new { maxRounds = 1 }, [Wait("approval", "approve", "revise")], ["start.next -> approval", "approval.revise -> approval", "approval.approve -> end"]);
+        var run = await factory.Start("ask");
+        run = await factory.Core.Engine.Decide(run.Id, "approval", "revise", null);
+        Assert.Equal(RunStatus.Blocked, run.Status);
+        run = await factory.Core.Engine.Retry(run.Id, "approval");
+        Assert.Equal(BlockStatus.Waiting, run.Blocks.Last().Status);
+        run = await factory.Core.Engine.Decide(run.Id, "approval", "approve", null);
+        Assert.Equal(RunStatus.Finished, run.Status);
+    }
+
+    [Fact]
+    public async Task The_report_of_a_finished_run_says_what_its_blocks_reported_in_both_languages()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => "Fertig.\n```json\n{\"port\": \"next\", \"summary\": \"Handler korrigiert\", \"rootCause\": \"Touch-Event wurde verschluckt\", \"changedFiles\": [\"src/tooltip.ts\", \"src/tooltip.test.ts\"], \"committed\": true, \"pushed\": false}\n```";
+        object fix = new { id = "fix", type = "agent", prompt = "Behebe es.", report = true };
+        factory.Workflow("report", new { displayName = "Bugfix" }, [fix, Command("lint", "echo ok"), Wait("approval", "approve")],
+            ["start.next -> fix", "fix.next -> lint", "lint.pass -> approval", "approval.approve -> end"]);
+        var source = new RunSource("workItem", "h474", "Tooltip schließen", null, null, [], []);
+        var run = await factory.Core.Engine.Start(factory.Load("report"), factory.Request("report", "h474 · Tooltip schließen") with { Source = source }, "alta-1");
+        await factory.Until(() => !factory.Alta.Sent.IsEmpty, "the agent is asked");
+        Assert.Contains("rootCause", factory.Alta.Sent.First().Request.Prompt);
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Report(run.Id));
+        await factory.Until(run.Id, r => r.Waiting.SequenceEqual(["approval"]), "the run waits");
+        await factory.Core.Engine.Decide(run.Id, "approval", "approve", "passt");
+
+        var report = await factory.Core.Engine.Report(run.Id);
+        Assert.Equal("h474 · Tooltip schließen", report.Title);
+        string[] Section(string heading) => report.Sections.Single(s => s.Heading.En == heading).Lines;
+        Assert.Equal(["Bugfix"], Section("Workflow"));
+        Assert.Equal(["h474 · Tooltip schließen"], Section("Source"));
+        Assert.Equal(["Handler korrigiert"], Section("Result · fix"));
+        Assert.Equal(["Touch-Event wurde verschluckt"], Section("Root cause · fix"));
+        Assert.Equal(["src/tooltip.ts", "src/tooltip.test.ts"], Section("Changed files · fix"));
+        Assert.Equal(["Commit: ✓", "Push: –"], Section("Git status the agent reports · fix"));
+        Assert.Equal(["echo ok → Exit 0"], Section("Command · lint"));
+        Assert.Equal(["approve: passt"], Section("Decision · approval"));
+        Assert.Contains(report.Sections, s => s.Heading.De == "Ursache · fix");
+    }
+
+    [Theory]
+    [InlineData("Fertig.\n```json\n{\"port\": \"pass\", \"summary\": \"ok\"}\n```", "pass", """{"summary":"ok"}""")]
+    [InlineData("{\"port\": \"pass\"}", "pass", "{}")]
+    [InlineData("Erst so:\n```json\n{\"port\": \"rework\"}\n```\nNein, doch:\n```\n{\"port\": \"pass\"}\n```", "pass", "{}")]
+    [InlineData("```json\n{\"port\": \"later\"}\n```", null, "")]
+    [InlineData("```json\n{\"summary\": \"ohne Port\"}\n```", null, "")]
+    [InlineData("Welche Version meinst du?", null, "")]
+    public void The_result_of_an_agent_is_the_last_block_that_names_one_of_its_ports(string answer, string? port, string output)
+    {
+        var read = AgentModule.Read(answer, ["pass", "rework"]);
+        Assert.Equal((port, output), (read.Port, read.Output));
+        Assert.Equal(answer.Contains("later"), read.Hint != null);
+    }
+
+    [Fact]
+    public async Task A_database_of_the_stage_before_is_brought_up_and_keeps_its_runs()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "factory-upgrade-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, "factory.db");
+        try
+        {
+            using (var old = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                old.Open();
+                using var command = old.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE runs (Id TEXT NOT NULL CONSTRAINT PK_runs PRIMARY KEY, Workflow TEXT NOT NULL, Project TEXT NOT NULL, ProjectDirectory TEXT NOT NULL,
+                        Connection TEXT NOT NULL, Task TEXT NOT NULL, Definition TEXT NOT NULL, Status TEXT NOT NULL, Error TEXT NULL, CreatedAt TEXT NOT NULL, EndedAt TEXT NULL);
+                    CREATE TABLE run_state (RunId TEXT NOT NULL CONSTRAINT PK_run_state PRIMARY KEY, State TEXT NOT NULL);
+                    CREATE TABLE outputs (Id INTEGER NOT NULL CONSTRAINT PK_outputs PRIMARY KEY AUTOINCREMENT, RunId TEXT NOT NULL, BlockId TEXT NOT NULL, Round INTEGER NOT NULL,
+                        Status TEXT NOT NULL, Port TEXT NULL, Output TEXT NULL, Reason TEXT NULL, StartedAt TEXT NOT NULL, EndedAt TEXT NULL);
+                    CREATE TABLE calls (Key TEXT NOT NULL CONSTRAINT PK_calls PRIMARY KEY, RunId TEXT NOT NULL, Name TEXT NOT NULL, Argument TEXT NOT NULL, Result TEXT NULL,
+                        StartedAt TEXT NOT NULL, EndedAt TEXT NULL);
+                    INSERT INTO runs VALUES ('old', 'projects/p/w', 'project-1', '/tmp/p', 'alta-1', 'Alter Auftrag', '{"version":2,"blocks":[],"connections":[]}', 'finished', NULL, '2026-12-04 10:00:00', NULL);
+                    """;
+                command.ExecuteNonQuery();
+            }
+            await using var core = new FactoryCore(path, new FakeCodeAlta());
+            var run = Assert.Single(await core.Engine.List("project-1"));
+            Assert.Equal(("old", "Alter Auftrag"), (run.Id, run.Task));
+            Assert.Null(run.Source);
+            Assert.Empty(await core.Models.List());
+            // Opening it once more finds it current.
+            await using var again = new FactoryCore(path, new FakeCodeAlta());
+            Assert.Single(await again.Engine.List("project-1"));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(folder, true); } catch (IOException) { }
+        }
+    }
+}

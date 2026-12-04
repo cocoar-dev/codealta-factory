@@ -28,7 +28,7 @@ public class EngineTests
         Assert.All(factory.Alta.Sent, sent => Assert.Equal("quick", sent.Request.Tier));
         File.WriteAllText(factory.File("go.txt"), "");
 
-        foreach (var (_, request) in factory.Alta.Sent) factory.Core.Agents.Complete(new AgentResult(request.Id, true, "ok " + request.Id, "s", null));
+        foreach (var (_, request) in factory.Alta.Sent) factory.Alta.Say(request.Id, "ok " + request.Id);
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
         Assert.Equal(["lint", "security", "slow", "usability"], run.Blocks.Select(b => b.Block).Order());
         Assert.Contains("lint ok", run.Blocks.Single(b => b.Block == "lint").Output);
@@ -86,7 +86,7 @@ public class EngineTests
         Assert.Single(factory.Alta.Ids);
         Assert.Single(File.ReadAllLines(factory.File("marker.txt")));
 
-        factory.Core.Agents.Complete(new AgentResult(factory.Alta.Ids[0], true, "fixed", "s", null));
+        factory.Alta.Say(factory.Alta.Ids[0], "fixed");
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
         Assert.Equal("\"fixed\"", run.Blocks.Single().Output);
     }

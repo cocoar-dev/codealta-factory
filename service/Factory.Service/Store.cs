@@ -16,6 +16,17 @@ public sealed class RunRow
     public string? Error { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? EndedAt { get; set; }
+    // The space of CodeAlta the run was started in: its sessions are created there.
+    public string? Space { get; set; }
+    public string Language { get; set; } = "en";
+    // The RunSource as JSON, and what tells two starts for the same issue or work item apart from others.
+    public string? Source { get; set; }
+    public string? SourceKey { get; set; }
+    public string? TargetBranch { get; set; }
+    public string? TargetCommit { get; set; }
+    // The worktree the run works in, and the agent request that creates it.
+    public string? Worktree { get; set; }
+    public string? WorktreeOwner { get; set; }
 }
 
 public sealed class RunStateRow
@@ -37,6 +48,9 @@ public sealed class BlockRow
     public string? Reason { get; set; }
     public DateTime StartedAt { get; set; }
     public DateTime? EndedAt { get; set; }
+    // The agent session of the block, and what the agent asked there while the block is asking.
+    public string? Session { get; set; }
+    public string? Question { get; set; }
 }
 
 // A call a module made for a block, written before the call and completed with its result.
@@ -47,13 +61,23 @@ public sealed class CallRow
     public string Name { get; set; } = "";
     public string Argument { get; set; } = "";
     public string? Result { get; set; }
+    // How far a call that is still open has come: the last turn of its agent session that was read.
+    public string? State { get; set; }
     public DateTime StartedAt { get; set; }
     public DateTime? EndedAt { get; set; }
 }
 
 public static class RunStatus { public const string Running = "running", Blocked = "blocked", Finished = "finished"; }
 
-public static class BlockStatus { public const string Running = "running", Waiting = "waiting", Failed = "failed", Done = "done"; }
+public static class BlockStatus { public const string Running = "running", Asking = "asking", Waiting = "waiting", Failed = "failed", Done = "done"; }
+
+public sealed class ModelProfileRow
+{
+    public string Name { get; set; } = "";
+    public string? Model { get; set; }
+    public string? Tier { get; set; }
+    public string? Reasoning { get; set; }
+}
 
 public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(options)
 {
@@ -61,6 +85,7 @@ public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(o
     public DbSet<RunStateRow> States => Set<RunStateRow>();
     public DbSet<BlockRow> Blocks => Set<BlockRow>();
     public DbSet<CallRow> Calls => Set<CallRow>();
+    public DbSet<ModelProfileRow> ModelProfiles => Set<ModelProfileRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -76,12 +101,26 @@ public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(o
             call.ToTable("calls").HasKey(c => c.Key);
             call.HasIndex(c => c.RunId);
         });
+        model.Entity<ModelProfileRow>().ToTable("model_profiles").HasKey(p => p.Name);
     }
 }
 
 // Opens the database. Every operation uses a context of its own.
 public sealed class FactoryStore
 {
+    // What a database of an earlier version needs to become the current one, by the version it has.
+    private static readonly string[][] Upgrades =
+    [
+        [
+            "ALTER TABLE runs ADD COLUMN Space TEXT NULL", "ALTER TABLE runs ADD COLUMN Language TEXT NOT NULL DEFAULT 'en'",
+            "ALTER TABLE runs ADD COLUMN Source TEXT NULL", "ALTER TABLE runs ADD COLUMN SourceKey TEXT NULL",
+            "ALTER TABLE runs ADD COLUMN TargetBranch TEXT NULL", "ALTER TABLE runs ADD COLUMN TargetCommit TEXT NULL",
+            "ALTER TABLE runs ADD COLUMN Worktree TEXT NULL", "ALTER TABLE runs ADD COLUMN WorktreeOwner TEXT NULL",
+            "ALTER TABLE outputs ADD COLUMN Session TEXT NULL", "ALTER TABLE outputs ADD COLUMN Question TEXT NULL", "ALTER TABLE calls ADD COLUMN State TEXT NULL",
+            "CREATE TABLE model_profiles (Name TEXT NOT NULL CONSTRAINT PK_model_profiles PRIMARY KEY, Model TEXT NULL, Tier TEXT NULL, Reasoning TEXT NULL)"
+        ]
+    ];
+
     private readonly DbContextOptions<FactoryDb> options;
 
     public FactoryStore(string path)
@@ -89,7 +128,14 @@ public sealed class FactoryStore
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         options = new DbContextOptionsBuilder<FactoryDb>().UseSqlite($"Data Source={path}").Options;
         using var db = Open();
-        db.Database.EnsureCreated();
+        var created = db.Database.EnsureCreated();
+        // A new database has the current tables. One that was there is brought up from the version it says it has.
+        var version = created ? Upgrades.Length : db.Database.SqlQueryRaw<int>("SELECT user_version AS Value FROM pragma_user_version").AsEnumerable().Single();
+        for (; version < Upgrades.Length; version++)
+            foreach (var statement in Upgrades[version]) db.Database.ExecuteSqlRaw(statement);
+#pragma warning disable EF1003 // A number of our own; a PRAGMA takes no parameter.
+        db.Database.ExecuteSqlRaw("PRAGMA user_version = " + Upgrades.Length);
+#pragma warning restore EF1003
         // Scripts of parallel blocks write their calls at the same time.
         db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
     }

@@ -22,10 +22,21 @@ public sealed class FactoryException(Message text) : InvalidOperationException(t
     public Message Text { get; } = text;
 }
 
+// What the work of a block tells its run, and what it asks of it.
 public interface IBlockResults
 {
     Task Completed(BlockExecution execution, string port, JsonElement output);
     Task Failed(BlockExecution execution, Message reason);
+    // An agent of the block has its session. The request that creates the worktree of the run reports it here.
+    Task Session(BlockExecution execution, AgentSession session);
+    // The agent of the block asks the person something in its session, or (null) works again.
+    // hint says what was wrong with an answer that looked like a result.
+    Task Asking(BlockExecution execution, string? question, Message? hint);
+    // Where an agent of the run works: "" for the folder of the project, the path of the worktree of the run
+    // once there is one, or "new" for the one request that creates it. The others wait until it is there.
+    Task<string> Worktree(string runId, string request, CancellationToken cancellation);
+    // The request that was to create the worktree failed before there was one: another one may try.
+    Task ReleaseWorktree(string runId, string request);
 }
 
 // Keeps the runs: asks Elsa for the next blocks, saves where a run stands together with the output that
@@ -46,6 +57,17 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     public async Task<RunInfo> Start(WorkflowDefinition definition, StartRunRequest request, string connection)
     {
         if (string.IsNullOrWhiteSpace(request.Task)) throw new WorkflowException([M("Auftrag eingeben.", "Enter a task.")]);
+        // A second start for the same issue or work item is the run that is on its way.
+        var sourceKey = request.Source is { Kind: not "text" } source ? $"{source.Kind}:{source.Url ?? source.Id}" : null;
+        if (sourceKey != null)
+        {
+            await using var db = store.Open();
+            var known = await db.Runs.AsNoTracking().Where(r => r.Project == request.Project && r.Workflow == request.Workflow && r.SourceKey == sourceKey && r.Status != RunStatus.Finished)
+                .OrderByDescending(r => r.CreatedAt).FirstOrDefaultAsync();
+            if (known != null) return await Get(known.Id, true);
+        }
+        var branch = string.IsNullOrWhiteSpace(request.TargetBranch) ? null : request.TargetBranch.Trim();
+        var commit = branch == null ? null : await Git.FetchCommit(request.ProjectDirectory, branch);
         var id = Guid.NewGuid().ToString("N")[..12];
         var position = await flow.Start(id, definition);
         List<BlockExecution> started;
@@ -55,7 +77,10 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             {
                 Id = id, Workflow = request.Workflow, Project = request.Project, ProjectDirectory = request.ProjectDirectory,
                 Connection = connection, Task = request.Task, CreatedAt = DateTime.UtcNow,
-                Definition = JsonSerializer.Serialize(definition, WorkflowDefinition.Json)
+                Definition = JsonSerializer.Serialize(definition, WorkflowDefinition.Json),
+                Space = request.Space, Language = request.Language == "de" ? "de" : "en",
+                Source = request.Source == null ? null : JsonSerializer.Serialize(request.Source, WorkflowDefinition.Json), SourceKey = sourceKey,
+                TargetBranch = branch, TargetCommit = commit
             };
             db.Runs.Add(run);
             db.States.Add(new RunStateRow { RunId = id, State = position.State });
@@ -76,19 +101,28 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             var open = rows.Count(r => r.BlockId == waiting.Key && r.Status != BlockStatus.Done);
             for (var i = open; i < waiting.Count(); i++)
             {
+                var round = rows.Count(r => r.BlockId == waiting.Key);
+                // A loop that does not end by itself stops here; a retry of the block lets it go round once more.
+                var over = definition.RoundLimit > 0 && round >= definition.RoundLimit;
                 var row = new BlockRow
                 {
-                    RunId = run.Id, BlockId = waiting.Key, Round = rows.Count(r => r.BlockId == waiting.Key), StartedAt = DateTime.UtcNow,
-                    Status = definition.Block(waiting.Key).Type == "wait" ? BlockStatus.Waiting : BlockStatus.Running
+                    RunId = run.Id, BlockId = waiting.Key, Round = round, StartedAt = DateTime.UtcNow,
+                    Status = over ? BlockStatus.Failed : Idle(definition, waiting.Key),
+                    Reason = !over ? null : M($"Rundenlimit erreicht: Der Baustein ist in diesem Lauf {round}-mal gelaufen. Ein neuer Versuch erlaubt eine weitere Runde.",
+                        $"Round limit reached: the block ran {round} times in this run. A retry allows one more round.").ToWire()
                 };
                 db.Blocks.Add(row);
                 rows.Add(row);
-                started.Add(new BlockExecution(run.Id, row.BlockId, row.Round));
+                if (!over) started.Add(new BlockExecution(run.Id, row.BlockId, row.Round));
             }
         }
         SetStatus(run, rows, position.Finished, position.Incident);
         return started;
     }
+
+    // What a block is while it has not ended: a wait block waits for a person, the others work.
+    private static string Idle(WorkflowDefinition definition, string block) =>
+        definition.Block(block).Type == "wait" ? BlockStatus.Waiting : BlockStatus.Running;
 
     private static void SetStatus(RunRow run, List<BlockRow> rows, bool finished, string? incident)
     {
@@ -129,6 +163,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 row.Port = port;
                 row.Output = output.GetRawText();
                 row.Reason = null;
+                row.Question = null;
                 row.EndedAt = DateTime.UtcNow;
                 state.State = position.State;
             }
@@ -154,9 +189,79 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             if (run == null || row == null || row.Status == BlockStatus.Done) return;
             row.Status = BlockStatus.Failed;
             row.Reason = reason.ToWire();
+            row.Question = null;
             SetStatus(run, rows, false, null);
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
+        }
+        finally { gate.Release(); }
+    }
+
+    // Changes the row of a block that has not ended, and what the change means for its run.
+    private async Task Change(BlockExecution execution, Action<RunRow, BlockRow> change)
+    {
+        var gate = gates.GetOrAdd(execution.RunId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
+        {
+            await using var db = store.Open();
+            var run = await db.Runs.FindAsync(execution.RunId);
+            var row = await db.Blocks.SingleOrDefaultAsync(b => b.RunId == execution.RunId && b.BlockId == execution.BlockId && b.Round == execution.Round);
+            if (run == null || row == null || row.Status is BlockStatus.Done or BlockStatus.Failed) return;
+            change(run, row);
+            if (await db.SaveChangesAsync() > 0) changed?.Invoke(run.Connection, run.Id, run.Project);
+        }
+        finally { gate.Release(); }
+    }
+
+    public Task Session(BlockExecution execution, AgentSession session) => Change(execution, (run, row) =>
+    {
+        row.Session = session.Session;
+        if (run.Worktree == null && run.WorktreeOwner == session.Id && !string.IsNullOrEmpty(session.Worktree)) run.Worktree = session.Worktree;
+    });
+
+    public Task Asking(BlockExecution execution, string? question, Message? hint) => Change(execution, (_, row) =>
+    {
+        row.Status = question == null ? BlockStatus.Running : BlockStatus.Asking;
+        row.Question = question;
+        row.Reason = hint?.ToWire();
+    });
+
+    public async Task<string> Worktree(string runId, string request, CancellationToken cancellation)
+    {
+        var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
+        while (true)
+        {
+            await gate.WaitAsync(cancellation);
+            try
+            {
+                await using var db = store.Open();
+                var run = await db.Runs.FindAsync([runId], cancellation) ?? throw NoRun(runId);
+                if (Definition(run).Worktree != true) return "";
+                if (run.Worktree != null) return run.Worktree;
+                if (run.WorktreeOwner == null)
+                {
+                    run.WorktreeOwner = request;
+                    await db.SaveChangesAsync(cancellation);
+                }
+                if (run.WorktreeOwner == request) return "new";
+            }
+            finally { gate.Release(); }
+            await Task.Delay(200, cancellation);
+        }
+    }
+
+    public async Task ReleaseWorktree(string runId, string request)
+    {
+        var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
+        {
+            await using var db = store.Open();
+            var run = await db.Runs.FindAsync(runId);
+            if (run == null || run.Worktree != null || run.WorktreeOwner != request) return;
+            run.WorktreeOwner = null;
+            await db.SaveChangesAsync();
         }
         finally { gate.Release(); }
     }
@@ -198,7 +303,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             var calls = await db.Calls.Where(c => c.RunId == runId && c.Key.StartsWith(prefix)).ToListAsync();
             var interrupted = calls.Where(c => c.Result == null).ToList();
             db.Calls.RemoveRange(interrupted.Count > 0 ? interrupted : calls);
-            row.Status = BlockStatus.Running;
+            row.Status = Idle(Definition(run), block);
             row.Reason = null;
             SetStatus(run, rows, false, null);
             await db.SaveChangesAsync();
@@ -214,7 +319,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     {
         List<BlockExecution> running;
         await using (var db = store.Open())
-            running = (await db.Blocks.Where(b => b.Status == BlockStatus.Running).ToListAsync())
+            running = (await db.Blocks.Where(b => b.Status == BlockStatus.Running || b.Status == BlockStatus.Asking).ToListAsync())
                 .Select(b => new BlockExecution(b.RunId, b.BlockId, b.Round)).ToList();
         foreach (var execution in running) Runner.Start(execution);
     }
@@ -247,6 +352,20 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         run.Error == null ? null : Message.FromWire(run.Error),
         blocks.Where(b => b.Status != BlockStatus.Done).Select(b => b.BlockId).Distinct().Order().ToArray(),
         blocks.OrderBy(b => b.Id).Select(b => new BlockInfo(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
-            b.Reason == null ? null : Message.FromWire(b.Reason))).ToArray(),
-        run.CreatedAt.ToString("O"), run.Task, definition);
+            b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question)).ToArray(),
+        run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit);
+
+    internal static RunSource? SourceOf(RunRow run) =>
+        run.Source == null ? null : JsonSerializer.Deserialize<RunSource>(run.Source, WorkflowDefinition.Json);
+
+    // What a finished run did, from what is saved of it: its source and base, and for every block its latest result.
+    public async Task<RunReport> Report(string runId)
+    {
+        await using var db = store.Open();
+        var run = await db.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == runId) ?? throw NoRun(runId);
+        if (run.Status != RunStatus.Finished)
+            throw new FactoryException(M("Den Abschlussbericht gibt es, wenn der Lauf beendet ist.", "The completion report is there once the run has finished."));
+        var rows = await db.Blocks.AsNoTracking().Where(b => b.RunId == runId && b.Status == BlockStatus.Done).OrderBy(b => b.Id).ToListAsync();
+        return CompletionReport.Of(run, Definition(run), rows.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.Id).ToList());
+    }
 }

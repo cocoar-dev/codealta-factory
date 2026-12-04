@@ -5,7 +5,8 @@ using Factory.Contracts;
 
 // The Factory Flow canvas: the editor of the workflows of a project and the view of their runs.
 // Its script (ui/flow.js) asks the plugin, and the plugin asks the service: the plugin knows neither the
-// format of a workflow nor how a run is kept.
+// format of a workflow nor how a run is kept. What belongs to CodeAlta (the agent prompts, the models,
+// the work items) the plugin answers itself.
 public sealed partial class FactoryBridge
 {
     private const int ShownOutput = 200 * 1024;
@@ -26,11 +27,22 @@ public sealed partial class FactoryBridge
     }
 
     private sealed record FlowRequest(string? Name = null, string? Definition = null, string? ExpectedVersion = null, bool Force = false,
-        string? RunId = null, string? Block = null, int Round = 0, string? Port = null, string? Note = null, string? Task = null, string? RequestId = null);
+        string? RunId = null, string? Block = null, int Round = 0, string? Port = null, string? Note = null, string? Task = null, string? RequestId = null,
+        string? SourceKind = null, string? SourceId = null, string? TargetBranch = null, string? Language = null,
+        ModelProfile? Profile = null, string? Previous = null);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
     private sealed record OutputText(string? Text, bool Shortened);
+
+    private sealed record AgentProfile(string Id, string? Name, string? Description);
+
+    private sealed record CatalogModel(string Model, string? Name, string[] Efforts);
+
+    // What an agent block can be given: the agent prompts of the project and the models of this CodeAlta.
+    private sealed record Catalog(AgentProfile[] Profiles, CatalogModel[] Models);
+
+    private sealed record WorkItem(string Id, string ShortId, string Title);
 
     // Tells the open canvases of a project (or all of them) that something changed. A canvas that is not
     // listening misses it and reads again when it is shown.
@@ -38,6 +50,18 @@ public sealed partial class FactoryBridge
     {
         foreach (var canvas in canvases.Values.Where(c => c.IsOpen && (project == null || c.ProjectId == project)))
             _ = canvas.Rpc.PublishAsync(name, value).AsTask().ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
+    }
+
+    private async Task<Catalog> ReadCatalog(string project, CancellationToken token)
+    {
+        var prompts = await Alta(project, "alta.prompt", ["prompt", "list", "--project", project], null, token);
+        var models = await Alta(project, "alta.model.item", ["model", "list", "--detailed"], null, token);
+        return new Catalog(
+            prompts.Where(p => !(p.TryGetProperty("shadowed", out var shadowed) && shadowed.ValueKind == JsonValueKind.True) && Field(p, "promptKind") is null or "agent")
+                .Select(p => new AgentProfile(Field(p, "id")!, Field(p, "name"), Field(p, "description"))).DistinctBy(p => p.Id).ToArray(),
+            models.Select(m => new CatalogModel(Field(m, "providerKey") + ":" + Field(m, "modelId"), Field(m, "displayName"),
+                    m.TryGetProperty("supportedReasoningEfforts", out var efforts) && efforts.ValueKind == JsonValueKind.Array ? efforts.EnumerateArray().Select(e => e.GetString()!).ToArray() : []))
+                .DistinctBy(m => m.Model).OrderBy(m => m.Model, StringComparer.OrdinalIgnoreCase).ToArray());
     }
 
     public override IEnumerable<PluginCanvasContribution> GetCanvases()
@@ -55,18 +79,25 @@ public sealed partial class FactoryBridge
                 canvases[canvas.InstanceId] = canvas;
                 canvas.Closed.Register(() => canvases.TryRemove(new KeyValuePair<string, PluginCanvasContext>(canvas.InstanceId, canvas)));
 
-                void Handle<T>(string name, Func<IFactoryService, string, FlowRequest, CancellationToken, Task<T>> call) =>
+                // A call the plugin answers from CodeAlta alone. What went wrong reaches the script as its message,
+                // which has both languages in it when the service or the plugin wrote it.
+                void Local<T>(string name, Func<FlowRequest, CancellationToken, Task<T>> call) =>
                     canvas.Rpc.Handle<FlowRequest, T>(name, async (request, token) =>
+                    {
+                        try { return await call(request ?? new FlowRequest(), token); }
+                        catch (Exception error) when (error is not (OperationCanceledException or PluginRpcException))
+                        {
+                            throw new PluginRpcException("refused", error.Message);
+                        }
+                    });
+
+                // A call that goes on to the service.
+                void Handle<T>(string name, Func<IFactoryService, string, FlowRequest, CancellationToken, Task<T>> call) =>
+                    Local(name, (request, token) =>
                     {
                         var factory = service ?? throw new PluginRpcException("not_connected",
                             new Message("Der Factory-Service ist nicht verbunden.", "The Factory service is not connected.").ToWire(), true);
-                        request ??= new FlowRequest();
-                        try { return await Once(request.RequestId, async once => await call(factory, await ProjectDirectory(project, once), request, once), token); }
-                        catch (Exception error) when (error is not (OperationCanceledException or PluginRpcException))
-                        {
-                            // The message of the service has both languages in it; the script shows the one of its window.
-                            throw new PluginRpcException("refused", error.Message);
-                        }
+                        return Once(request.RequestId, async once => await call(factory, await ProjectDirectory(project, once), request, once), token);
                     });
 
                 canvas.Rpc.Handle<FlowRequest, FlowState>("state", async (_, token) =>
@@ -75,10 +106,17 @@ public sealed partial class FactoryBridge
                     try { return new FlowState(true, state, await factory.ListWorkflows(await ProjectDirectory(project, token))); }
                     catch (Exception error) when (error is not OperationCanceledException) { return new FlowState(false, error.Message, []); }
                 });
+                Local("catalog", (_, token) => ReadCatalog(project, token));
+                Local("workitems", async (_, token) => (await Alta(project, "alta.task", ["task", "list", "--project", project], null, token))
+                    .Where(row => Field(row, "status") is not ("done" or "completed" or "declined" or "dismissed"))
+                    .Select(row => new WorkItem(Field(row, "id")!, Field(row, "shortId") ?? Field(row, "id")!, Field(row, "title") ?? "")).ToArray());
                 Handle("workflow.read", async (factory, directory, request, _) =>
                     request.Name == null ? null : await factory.ReadWorkflow(directory, request.Name));
                 Handle("workflow.save", (factory, directory, request, _) =>
                     factory.SaveWorkflow(directory, request.Name ?? "", request.Definition ?? "", request.Force ? null : request.ExpectedVersion ?? ""));
+                Handle("models.list", (factory, _, _, _) => factory.ListModelProfiles());
+                Handle("models.save", (factory, _, request, _) => factory.SaveModelProfile(request.Profile ?? new ModelProfile("", null, null, null), request.Previous));
+                Handle("models.delete", (factory, _, request, _) => factory.DeleteModelProfile(request.Name ?? ""));
                 Handle("runs.list", (factory, _, _, _) => factory.ListRuns(project));
                 Handle("runs.get", async (factory, _, request, _) => request.RunId == null ? null : await factory.GetRun(request.RunId, false));
                 Handle("runs.output", async (factory, _, request, _) =>
@@ -87,8 +125,10 @@ public sealed partial class FactoryBridge
                     var text = await factory.GetBlockOutput(request.RunId ?? "", request.Block ?? "", request.Round);
                     return text is { Length: > ShownOutput } ? new OutputText(text[..ShownOutput], true) : new OutputText(text, false);
                 });
-                Handle("runs.start", (factory, directory, request, _) => factory.StartRun(
-                    new StartRunRequest($"projects/{Path.GetFileName(directory)}/{request.Name}", project, directory, request.Task ?? "")));
+                Handle("runs.report", (factory, _, request, _) => factory.GetReport(request.RunId ?? ""));
+                // The sessions of the run belong to the space of this tab, and its agents are written to in the language of the window.
+                Handle("runs.start", (factory, _, request, token) => StartRun(factory, project, canvas.SpaceId, request.Language == "de" ? "de" : "en",
+                    request.Name ?? "", request.SourceKind, request.SourceId, request.Task, request.TargetBranch, token));
                 Handle("runs.decide", (factory, _, request, _) => factory.Decide(request.RunId ?? "", request.Block ?? "", request.Port ?? "", request.Note));
                 Handle("runs.retry", (factory, _, request, _) => factory.Retry(request.RunId ?? "", request.Block ?? ""));
 

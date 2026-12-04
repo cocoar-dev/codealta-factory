@@ -10,24 +10,32 @@ public interface IClientTransport
 {
     // False when that CodeAlta is not connected now.
     bool TrySend(string connection, AgentRequest request);
-    // Says that what is saved of a run changed. Nothing is kept for a CodeAlta that is not connected.
+    // The three below are told once. Nothing is kept for a CodeAlta that is not connected: a session that is
+    // still watched reports turns nobody waits for, a notice is also a question in the canvas, and a canvas
+    // reads a run again when it is shown.
+    void Stop(string connection, string id);
+    void Notify(string connection, AgentNotice notice);
     void RunChanged(string connection, string runId, string project);
 }
 
-// The agent turns the service waits for. A request goes to the CodeAlta that started its run, and to no other.
-// It stays open until its result arrives: a CodeAlta that connects again is sent what is still open for it.
+// The agent sessions the service waits for. A request goes to the CodeAlta that started its run, and to no
+// other. It stays open until the next turn of its session arrives: a CodeAlta that connects again is sent
+// what is still open for it, and reports from the turn the request names.
 public sealed class AgentGateway(IClientTransport transport)
 {
-    private sealed record Open(AgentRequest Request, string Connection, TaskCompletionSource<AgentResult> Completion);
+    private sealed record Open(AgentRequest Request, string Connection, Action<AgentSession>? Started, TaskCompletionSource<AgentTurn> Turn);
     private readonly ConcurrentDictionary<string, Open> open = new();
 
     public int Count => open.Count;
 
-    public Task<AgentResult> Ask(AgentRequest request, string connection)
+    // Sends the request and waits for the turn of its session that ends next, after request.After.
+    // started is told the session as soon as it is there, and again whenever the request is sent again.
+    public Task<AgentTurn> Turn(AgentRequest request, string connection, Action<AgentSession>? started = null)
     {
-        var entry = open.GetOrAdd(request.Id, _ => new Open(request, connection, new(TaskCreationOptions.RunContinuationsAsynchronously)));
-        transport.TrySend(entry.Connection, entry.Request);
-        return entry.Completion.Task;
+        var entry = new Open(request, connection, started, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        open[request.Id] = entry;
+        transport.TrySend(connection, request);
+        return entry.Turn.Task;
     }
 
     public void Connected(string connection)
@@ -35,12 +43,28 @@ public sealed class AgentGateway(IClientTransport transport)
         foreach (var entry in open.Values.Where(e => e.Connection == connection)) transport.TrySend(connection, entry.Request);
     }
 
-    public bool Complete(AgentResult result)
+    public void Started(AgentSession session)
     {
-        if (!open.TryRemove(result.Id, out var entry)) return false;
-        entry.Completion.SetResult(result);
+        if (open.TryGetValue(session.Id, out var entry)) entry.Started?.Invoke(session);
+    }
+
+    // False for a turn nobody waits for, and for the one the request has seen already.
+    public bool Deliver(AgentTurn turn)
+    {
+        if (!open.TryGetValue(turn.Id, out var entry) || turn.Turn != null && turn.Turn == entry.Request.After) return false;
+        if (!open.TryRemove(new KeyValuePair<string, Open>(turn.Id, entry))) return false;
+        entry.Turn.SetResult(turn);
         return true;
     }
+
+    // The conversation is over: its CodeAlta need not watch the session any longer.
+    public void Stop(string id, string connection)
+    {
+        open.TryRemove(id, out _);
+        transport.Stop(connection, id);
+    }
+
+    public void Notify(string connection, AgentNotice notice) => transport.Notify(connection, notice);
 }
 
 // Which CodeAlta is behind which connection. A CodeAlta keeps its name over reloads and restarts.
@@ -82,16 +106,19 @@ public sealed class SignalRClientTransport(ClientManager clients, ConnectionRegi
         catch (Exception error) { logger.LogWarning("Agent request {Id} was not delivered: {Reason}", request.Id, error.Message); }
     }
 
-    public void RunChanged(string connection, string runId, string project)
-    {
-        if (registry.ConnectionOf(connection) is { } connectionId) _ = Tell(connectionId, runId, project);
-    }
+    public void Stop(string connection, string id) => Tell(connection, client => client.StopAgent(id));
+    public void Notify(string connection, AgentNotice notice) => Tell(connection, client => client.Notify(notice));
+    public void RunChanged(string connection, string runId, string project) => Tell(connection, client => client.RunChanged(runId, project));
 
-    private async Task Tell(string connectionId, string runId, string project)
+    private void Tell(string connection, Func<IFactoryClient, Task> say)
     {
-        // A canvas reads a run again when it is shown or reconnects, so a lost notice is not sent again.
-        try { await clients.GetTypedMethods<IFactoryClient>(connectionId).RunChanged(runId, project); }
-        catch (Exception error) { logger.LogDebug("Run {Id}: the change was not announced: {Reason}", runId, error.Message); }
+        if (registry.ConnectionOf(connection) is { } connectionId) _ = Send();
+
+        async Task Send()
+        {
+            try { await say(clients.GetTypedMethods<IFactoryClient>(connectionId)); }
+            catch (Exception error) { logger.LogDebug("A message to {Connection} was not delivered: {Reason}", connection, error.Message); }
+        }
     }
 }
 
@@ -117,33 +144,48 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         return Task.CompletedTask;
     }
 
-    public Task AgentCompleted(AgentResult result)
+    public Task AgentStarted(AgentSession session)
     {
-        core.Agents.Complete(result);
+        core.Agents.Started(session);
         return Task.CompletedTask;
     }
 
-    public Task<RunInfo> StartRun(StartRunRequest request) => Answer(() =>
-        core.Engine.Start(WorkflowFiles.Load(WorkflowFiles.Folder(request.Workflow, request.ProjectDirectory)), request, Instance));
+    public Task AgentTurnEnded(AgentTurn turn)
+    {
+        core.Agents.Deliver(turn);
+        return Task.CompletedTask;
+    }
+
+    public Task<RunInfo> StartRun(StartRunRequest request) => Answer(async () =>
+        await core.Engine.Start(WorkflowFiles.Load(WorkflowFiles.Folder(request.Workflow, request.ProjectDirectory), await core.Models.Names()), request, Instance));
 
     public Task<RunInfo[]> ListRuns(string project) => Answer(() => core.Engine.List(project));
     public Task<RunInfo> GetRun(string runId, bool includeOutputs) => Answer(() => core.Engine.Get(runId, includeOutputs));
     public Task<string?> GetBlockOutput(string runId, string block, int round) => Answer(() => core.Engine.GetBlockOutput(runId, block, round));
 
-    public Task<WorkflowSummary[]> ListWorkflows(string projectDirectory) => Answer(() => Task.FromResult(WorkflowFiles.Names(projectDirectory).Select(name =>
+    public Task<WorkflowSummary[]> ListWorkflows(string projectDirectory) => Answer(async () =>
     {
-        var (definition, errors, _, _) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name));
-        return new WorkflowSummary(name, definition.DisplayName, errors.Length);
-    }).ToArray()));
+        var profiles = await core.Models.Names();
+        return WorkflowFiles.Names(projectDirectory).Select(name =>
+        {
+            var (definition, errors, _, _) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name), profiles);
+            return new WorkflowSummary(name, definition.DisplayName, errors.Length);
+        }).ToArray();
+    });
 
-    public Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name) => Answer(() =>
+    public Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name) => Answer(async () =>
     {
-        var (_, errors, version, text) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name));
-        return Task.FromResult(new WorkflowDocument(name, version, text, errors, ModuleTypes.Declarations));
+        var (_, errors, version, text) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name), await core.Models.Names());
+        return new WorkflowDocument(name, version, text, errors, ModuleTypes.Declarations);
     });
 
     public Task<SaveResult> SaveWorkflow(string projectDirectory, string name, string definition, string? expectedVersion) =>
-        Answer(() => Task.FromResult(WorkflowFiles.Save(projectDirectory, name, definition, expectedVersion)));
+        Answer(async () => WorkflowFiles.Save(projectDirectory, name, definition, expectedVersion, await core.Models.Names()));
+
+    public Task<ModelProfile[]> ListModelProfiles() => Answer(() => core.Models.List());
+    public Task<ModelProfile[]> SaveModelProfile(ModelProfile profile, string? previous) => Answer(() => core.Models.Save(profile, previous));
+    public Task<ModelProfile[]> DeleteModelProfile(string name) => Answer(() => core.Models.Delete(name));
+    public Task<RunReport> GetReport(string runId) => Answer(() => core.Engine.Report(runId));
     public Task<RunInfo> Decide(string runId, string block, string port, string? note) => Answer(() => core.Engine.Decide(runId, block, port, note));
     public Task<RunInfo> Retry(string runId, string block) => Answer(() => core.Engine.Retry(runId, block));
 

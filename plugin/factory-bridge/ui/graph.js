@@ -14,6 +14,7 @@ export function portsOf(id, definition) {
     if (block.type === "command") return ["pass", "fail"];
     if (block.ports) return block.ports;
     if (block.type === "wait") return [];
+    if (block.type === "agent") return ["next"];
     // A script of the first stage names no ports: it has the ones its connections use.
     return [...new Set(definition.connections.filter(c => c.from === id).map(c => c.port))];
 }
@@ -53,6 +54,7 @@ export function addBlock(definition, type) {
     const id = type + "-" + number;
     const block = type === "script" ? {id, type, file: id + ".ts", ports: ["next"]}
         : type === "wait" ? {id, type, ports: ["approve", "revise"]}
+        : type === "agent" ? {id, type, prompt: "", ports: ["next"]}
         : {id, type, command: ""};
     const layout = layoutOf(definition);
     const others = Object.entries(layout).filter(([key]) => key !== END).map(([, at]) => at);
@@ -91,6 +93,13 @@ export function updateBlock(definition, id, patch) {
     const ports = portsOf(id, next);
     const named = blocks.find(b => b.id === id)?.ports;
     return named ? {...next, connections: next.connections.filter(c => c.from !== id || ports.includes(c.port))} : next;
+}
+
+// What the workflow says besides its blocks. A value that is empty is left out of the file.
+export function updateWorkflow(definition, patch) {
+    const next = {...definition, ...patch};
+    for (const key of Object.keys(patch)) if (next[key] == null || next[key] === "" || next[key] === false) delete next[key];
+    return next;
 }
 
 export const validId = id => /^[A-Za-z][A-Za-z0-9_-]*$/.test(id) && id !== START && id !== END;

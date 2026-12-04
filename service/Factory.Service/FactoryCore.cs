@@ -7,6 +7,7 @@ public sealed class FactoryCore : IAsyncDisposable
     public FlowRunner Flow { get; } = new();
     public ScriptHost Scripts { get; } = new();
     public AgentGateway Agents { get; }
+    public ModelProfiles Models { get; }
     public RunEngine Engine { get; }
     public BlockRunner Runner { get; }
 
@@ -14,8 +15,9 @@ public sealed class FactoryCore : IAsyncDisposable
     {
         Store = new FactoryStore(databasePath);
         Agents = new AgentGateway(transport);
+        Models = new ModelProfiles(Store);
         Engine = new RunEngine(Store, Flow, transport.RunChanged);
-        Runner = new BlockRunner(Store, Scripts, Agents, Engine);
+        Runner = new BlockRunner(Store, Scripts, Agents, Models, Engine);
         Engine.Runner = Runner;
     }
 

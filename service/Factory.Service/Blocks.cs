@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Cocoar.JsEval.Engine;
 using Cocoar.JsEval.TypeScript;
 using Factory.Contracts;
@@ -13,35 +14,88 @@ public sealed class InterruptedException(Message text) : Exception(text.En), IHa
     public Message Text { get; } = text;
 }
 
+// A call a module makes for a block. Key is its place in the block (run/block/round/number). Id also says
+// which attempt it is: it stays the same when the service restarts, and is new after a retry of the block.
+public sealed record Call(string Key, string Id);
+
 // What a block works with: its run, the outputs so far, and the record of the calls its modules make.
-public sealed class BlockContext(FactoryStore store, AgentGateway agents, BlockExecution execution, RunRow run, IReadOnlyDictionary<string, string> outputs, CancellationToken cancellation)
+public sealed partial class BlockContext(FactoryStore store, AgentGateway agents, IBlockResults results, ModelProfiles models, BlockExecution execution,
+    RunRow run, WorkflowDefinition definition, IReadOnlyDictionary<string, string> outputs, CancellationToken cancellation)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private int calls;
 
     public BlockExecution Execution => execution;
     public AgentGateway Agents => agents;
+    public IBlockResults Results => results;
+    public ModelProfiles Models => models;
+    public WorkflowDefinition Definition => definition;
     public string Task => run.Task;
     public string Project => run.Project;
     public string Directory => run.ProjectDirectory;
     public string Connection => run.Connection;
+    public string? Space => run.Space;
+    public string Language => run.Language;
+    public RunSource? Source { get; } = RunEngine.SourceOf(run);
+    public string? TargetBranch => run.TargetBranch;
+    public string? TargetCommit => run.TargetCommit;
     public IReadOnlyDictionary<string, string> Outputs => outputs;
     public CancellationToken Cancellation => cancellation;
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Spaces();
+
+    private static string Short(string text, int length)
+    {
+        text = Spaces().Replace(text, " ").Trim();
+        return text.Length <= length ? text : text[..(length - 1)] + "…";
+    }
+
+    // What the run is about, in a few words: for the titles of its sessions and its notices.
+    public string Label => Short(Source switch
+    {
+        { Kind: "issue", Title: { } title } issue => $"#{issue.Id} · {title}",
+        { Kind: "workItem", Title: { } title } item => $"{item.Id} · {title}",
+        _ => run.Task
+    }, 44);
+
+    // The title is how a session is found again, so it names the run and the block. One block, one session.
+    public string SessionTitle(string name) =>
+        $"{Label} · {Short(name.Length == 0 ? execution.BlockId : execution.BlockId + "/" + name, 28)} · {execution.RunId}";
+
+    // The worktree of the run once an agent has created it, or null.
+    public string? Worktree()
+    {
+        using var db = store.Open();
+        return db.Runs.AsNoTracking().Where(r => r.Id == execution.RunId).Select(r => r.Worktree).Single();
+    }
+
+    // Where the commands of the block run: in the worktree of a run that has one, else in the folder of the project.
+    public async Task<string> WorkDirectory()
+    {
+        if (definition.Worktree != true) return run.ProjectDirectory;
+        await using var db = store.Open();
+        return await db.Runs.AsNoTracking().Where(r => r.Id == execution.RunId).Select(r => r.Worktree).SingleAsync(cancellation)
+            ?? throw new FactoryException(new("Der Lauf hat noch keinen Worktree: Ihn legt der erste Agent an. Ein Kommando kann erst danach laufen.",
+                "The run has no worktree yet: the first agent creates it. A command can only run after that."));
+    }
 
     // Makes a call with an effect outside the service exactly once for this block.
     // The intent is saved before the call and the result after it. When the block runs again after a
     // restart, a call that has a result returns it; one without a result is taken up again when that is
     // safe (resumable), and stops the block otherwise.
-    public async Task<T> Recorded<T>(string name, string argument, Func<string, Task<T>> action, bool resumable = false)
+    public async Task<T> Recorded<T>(string name, string argument, Func<Call, Task<T>> action, bool resumable = false)
     {
         var index = Interlocked.Increment(ref calls) - 1;
         var key = $"{execution.Key}/{index}";
+        DateTime started;
         await using (var db = store.Open())
         {
             var known = await db.Calls.FindAsync(key);
             if (known == null)
             {
-                db.Calls.Add(new CallRow { Key = key, RunId = execution.RunId, Name = name, Argument = argument, StartedAt = DateTime.UtcNow });
+                known = new CallRow { Key = key, RunId = execution.RunId, Name = name, Argument = argument, StartedAt = DateTime.UtcNow };
+                db.Calls.Add(known);
                 await db.SaveChangesAsync();
             }
             else if (known.Name != name || known.Argument != argument)
@@ -52,8 +106,9 @@ public sealed class BlockContext(FactoryStore store, AgentGateway agents, BlockE
             else if (!resumable)
                 throw new InterruptedException(new($"Der Service endete, während '{name}' lief, und es gibt kein Ergebnis. Prüfen, was der Aufruf hinterlassen hat, dann den Baustein erneut ausführen.",
                     $"The service ended while '{name}' was running, and there is no result. Check what it left behind, then retry the block."));
+            started = known.StartedAt;
         }
-        var result = await action(key);
+        var result = await action(new Call(key, $"{key.Replace('/', '-')}-{started.Ticks:x}"));
         await using (var db = store.Open())
         {
             var row = (await db.Calls.FindAsync(key))!;
@@ -62,6 +117,21 @@ public sealed class BlockContext(FactoryStore store, AgentGateway agents, BlockE
             await db.SaveChangesAsync();
         }
         return result;
+    }
+
+    // How far a call that is still open has come.
+    public async Task<string?> CallState(Call call)
+    {
+        await using var db = store.Open();
+        return (await db.Calls.FindAsync(call.Key))?.State;
+    }
+
+    public async Task CallState(Call call, string? state)
+    {
+        await using var db = store.Open();
+        if (await db.Calls.FindAsync(call.Key) is not { } row) return;
+        row.State = state;
+        await db.SaveChangesAsync();
     }
 }
 
@@ -98,7 +168,7 @@ public sealed class ScriptHost : IAsyncDisposable
 }
 
 // Does the work of a block beside Elsa and reports its port and output when it is done.
-public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGateway agents, IBlockResults results) : IBlockRunner, IAsyncDisposable
+public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGateway agents, ModelProfiles models, IBlockResults results) : IBlockRunner, IAsyncDisposable
 {
     private readonly ConcurrentDictionary<string, Task> active = new();
     private readonly CancellationTokenSource stopping = new();
@@ -134,15 +204,21 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             outputs = (await db.Blocks.AsNoTracking().Where(b => b.RunId == execution.RunId && b.Status == BlockStatus.Done && b.Output != null).OrderBy(b => b.Id).ToListAsync())
                 .GroupBy(b => b.BlockId).ToDictionary(g => g.Key, g => g.Last().Output!);
         }
-        var block = JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!.Block(execution.BlockId);
-        var context = new BlockContext(store, agents, execution, run, outputs, stopping.Token);
+        var definition = JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
+        var block = definition.Block(execution.BlockId);
+        var context = new BlockContext(store, agents, results, models, execution, run, definition, outputs, stopping.Token);
         switch (block.Type)
         {
             case "wait":
                 return;
             case "command":
-                var tool = await context.Recorded("cli.run", block.Command!, _ => Cli.RunAsync(context.Directory, block.Command!, context.Cancellation));
+                var tool = await context.Recorded("cli.run", block.Command!, async _ => await Cli.RunAsync(await context.WorkDirectory(), block.Command!, context.Cancellation));
                 await results.Completed(execution, tool.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(tool, WorkflowDefinition.Json));
+                return;
+            case "agent":
+                var outcome = await AgentModule.Work(context, new AgentSettings(block.Prompt!, definition.PortsOf(block), block.Profile, block.ModelProfile, block.Model, block.Tier,
+                    block.Reasoning, block.Report == true, block.SubSessions == true, ""));
+                using (var result = JsonDocument.Parse(outcome.Output)) await results.Completed(execution, outcome.Port, result.RootElement.Clone());
                 return;
             default:
                 var json = await scripts.Run(block.Script!, block.File!.EndsWith(".ts", StringComparison.OrdinalIgnoreCase), context);

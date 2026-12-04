@@ -30,17 +30,43 @@ public sealed record Message(string De, string En)
     }
 }
 
-public sealed record AgentRequest(string Id, string Project, string Title, string Prompt, string? Profile, string? Tier);
+// A prompt for an agent session. The title names the session: the same title is the same session, so a block
+// that runs again talks on where it worked. The prompt begins with "Factory <Id>" on a line of its own, which
+// is how a prompt that was sent is found again. Model is provider:model, Tier is quick, standard or complex.
+// Worktree is "" for the folder of the project, "new" for a worktree of its own (from Base, a commit, or from
+// where the project stands), or the path of an existing one. After is the last turn the service has seen.
+public sealed record AgentRequest(string Id, string Project, string? Space, string Title, string Prompt,
+    string? Profile, string? Model, string? Tier, string? Reasoning, string Worktree, string? Base, bool SubSessions, string? After);
 
-public sealed record AgentResult(string Id, bool Ok, string? Text, string? Session, string? Error);
+public sealed record AgentSession(string Id, string Session, string? Worktree);
 
-public sealed record StartRunRequest(string Workflow, string Project, string ProjectDirectory, string Task);
+// A turn of the session ended, or the session could not be created or prompted (Session and Turn are null then).
+public sealed record AgentTurn(string Id, string? Session, string? Turn, bool Ok, string? Text, string? Error);
 
-public sealed record BlockInfo(string Block, int Round, string Status, string? Port, string? Output, Message? Reason);
+public sealed record AgentNotice(string Session, string Title, Message Body);
+
+// Where the task of a run comes from: text (typed), workItem (a task of CodeAlta) or issue (GitHub).
+public sealed record RunSource(string Kind, string? Id, string? Title, string? Url, string? Body, string[] Labels, string[] Comments);
+
+// Language is the language of the texts the service writes for agents, de or en.
+public sealed record StartRunRequest(string Workflow, string Project, string ProjectDirectory, string Task,
+    string? Space = null, string Language = "en", RunSource? Source = null, string? TargetBranch = null);
+
+// Status is running, asking (an agent needs an answer: Question, in its Session), waiting (for a decision), failed or done.
+public sealed record BlockInfo(string Block, int Round, string Status, string? Port, string? Output, Message? Reason,
+    string? Session = null, string? Question = null);
 
 // Definition is the workflow as it was when the run started, without the text of its scripts; a list of runs leaves it out.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
-    string CreatedAt, string Task, string? Definition);
+    string CreatedAt, string Task, string? Definition, RunSource? Source = null, string? Worktree = null,
+    string? TargetBranch = null, string? TargetCommit = null);
+
+// A name for a model (provider:model) or a tier, with a reasoning effort. Workflows name the profile.
+public sealed record ModelProfile(string Name, string? Model, string? Tier, string? Reasoning);
+
+public sealed record ReportSection(Message Heading, string[] Lines);
+
+public sealed record RunReport(string Title, ReportSection[] Sections);
 
 public sealed record WorkflowSummary(string Name, string? DisplayName, int Errors);
 
@@ -49,12 +75,15 @@ public sealed record WorkflowDocument(string Name, string Version, string Defini
 
 public sealed record SaveResult(string Version, Message[] Errors, bool Conflict);
 
-// What the service tells a CodeAlta. A turn can take long and a connection can drop meanwhile,
-// so StartAgent only starts the work; its answer comes back with IFactoryService.AgentCompleted.
+// What the service tells a CodeAlta. A turn can take long and a connection can drop meanwhile, so StartAgent
+// only starts the work: the session is reported with IFactoryService.AgentStarted, and every turn that ends
+// from then on with AgentTurnEnded, until StopAgent. A request that comes again moves the watching to its After.
 [SignalARRRContract]
 public interface IFactoryClient
 {
     Task StartAgent(AgentRequest request);
+    Task StopAgent(string id);
+    Task Notify(AgentNotice notice);
     Task RunChanged(string runId, string project);
 }
 
@@ -63,7 +92,8 @@ public interface IFactoryClient
 public interface IFactoryService
 {
     Task Register(string instance);
-    Task AgentCompleted(AgentResult result);
+    Task AgentStarted(AgentSession session);
+    Task AgentTurnEnded(AgentTurn turn);
     Task<RunInfo> StartRun(StartRunRequest request);
     Task<RunInfo[]> ListRuns(string project);
     Task<RunInfo> GetRun(string runId, bool includeOutputs);
@@ -74,4 +104,9 @@ public interface IFactoryService
     Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name);
     // expectedVersion: the version that was read; "" for a workflow that must not exist yet; null to write whatever is there.
     Task<SaveResult> SaveWorkflow(string projectDirectory, string name, string definition, string? expectedVersion);
+    Task<ModelProfile[]> ListModelProfiles();
+    // previous: the name the profile had, to rename it; null for a new one or one that keeps its name.
+    Task<ModelProfile[]> SaveModelProfile(ModelProfile profile, string? previous);
+    Task<ModelProfile[]> DeleteModelProfile(string name);
+    Task<RunReport> GetReport(string runId);
 }
