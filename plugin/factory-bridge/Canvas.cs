@@ -57,7 +57,9 @@ public sealed partial class FactoryBridge
         var prompts = await Alta(project, "alta.prompt", ["prompt", "list", "--project", project], null, token);
         var models = await Alta(project, "alta.model.item", ["model", "list", "--detailed"], null, token);
         return new Catalog(
-            prompts.Where(p => !(p.TryGetProperty("shadowed", out var shadowed) && shadowed.ValueKind == JsonValueKind.True) && Field(p, "promptKind") is null or "agent")
+            // A prompt that is shadowed is not the one a session gets, and an abstract one is only a base for others.
+            prompts.Where(p => !(p.TryGetProperty("shadowed", out var shadowed) && shadowed.ValueKind == JsonValueKind.True) &&
+                    !(p.TryGetProperty("abstract", out var based) && based.ValueKind == JsonValueKind.True) && Field(p, "promptKind") is null or "agent")
                 .Select(p => new AgentProfile(Field(p, "id")!, Field(p, "name"), Field(p, "description"))).DistinctBy(p => p.Id).ToArray(),
             models.Select(m => new CatalogModel(Field(m, "providerKey") + ":" + Field(m, "modelId"), Field(m, "displayName"),
                     m.TryGetProperty("supportedReasoningEfforts", out var efforts) && efforts.ValueKind == JsonValueKind.Array ? efforts.EnumerateArray().Select(e => e.GetString()!).ToArray() : []))

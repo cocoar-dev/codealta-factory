@@ -23,9 +23,11 @@ export const styles = `
 .ff-button.small {min-height:28px;padding:3px 9px;font-weight:500}
 .ff-app .ff-field {display:grid;grid-template-columns:minmax(0,1fr);gap:4px;margin-top:10px}
 .ff-field>span {color:var(--sub);font-size:12px}
-.ff-app input[type=text],.ff-app textarea,.ff-app select {border:1px solid var(--line);background:var(--sheet);border-radius:7px;padding:6px 9px;min-height:34px;width:100%}
+.ff-app input[type=text],.ff-app input[type=number],.ff-app textarea,.ff-app select {border:1px solid var(--line);background:var(--sheet);border-radius:7px;padding:6px 9px;min-height:34px;width:100%}
 .ff-app .ff-header select {width:auto;min-width:220px;max-width:360px}
 .ff-app textarea {resize:vertical;min-height:64px;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.ff-app textarea.ff-prose {font-family:inherit;font-size:13px}
+.ff-app textarea.tall {min-height:170px}
 .ff-work {display:flex;flex:1;min-height:0}
 .ff-side {width:230px;flex:none;display:flex;flex-direction:column;gap:6px;padding:14px 12px;border-right:1px solid var(--line);overflow:auto}
 .ff-panel {width:320px;flex:none;padding:14px;border-left:1px solid var(--line);overflow:auto}
@@ -53,8 +55,12 @@ export const styles = `
 .ff-node .react-flow__handle {width:10px;height:10px;background:var(--sub);border:2px solid var(--sheet)}
 .ff-join {position:absolute;top:-9px;left:-9px;height:20px;min-width:20px;border-radius:10px;background:var(--amber);color:var(--sheet);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 5px}
 .ff-state {display:inline-block;margin-top:8px;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:600;background:color-mix(in srgb,var(--status) 18%,var(--sheet));color:var(--status)}
-.ff-running {--status:var(--blue)}.ff-waiting {--status:var(--amber)}.ff-failed,.ff-blocked {--status:var(--rose)}.ff-done,.ff-finished {--status:var(--mint)}
-.ff-node.ff-running,.ff-node.ff-waiting,.ff-node.ff-failed {border-color:var(--status)}
+.ff-running {--status:var(--blue)}.ff-waiting,.ff-asking {--status:var(--amber)}.ff-failed,.ff-blocked {--status:var(--rose)}.ff-done,.ff-finished {--status:var(--mint)}
+.ff-node.ff-running,.ff-node.ff-waiting,.ff-node.ff-asking,.ff-node.ff-failed {border-color:var(--status)}
+.ff-ask {position:absolute;top:-9px;right:-9px;height:20px;min-width:20px;border-radius:10px;background:var(--amber);color:var(--sheet);font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.ff-step .ff-question {margin-top:6px;padding:7px 9px;border-radius:7px;background:color-mix(in srgb,var(--amber) 14%,var(--sheet));white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto}
+.ff-report ul {margin:0;padding-left:18px}
+.ff-report p,.ff-report li {overflow-wrap:anywhere}
 .ff-errors {margin:0;padding:8px 14px 8px 30px;border-bottom:1px solid var(--line);color:var(--rose);max-height:120px;overflow:auto}
 .ff-banner {display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--amber) 14%,var(--sheet))}
 .ff-list {display:grid;gap:6px;margin-top:6px}

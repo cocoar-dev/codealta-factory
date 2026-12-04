@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import {addBlock, arrange, connect, disconnect, edgeKey, emptyWorkflow, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, updateBlock, validId} from "../ui/graph.js";
+import {addBlock, arrange, connect, disconnect, edgeKey, emptyWorkflow, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, updateBlock, updateWorkflow, validId} from "../ui/graph.js";
+
+// An agent block has one port until it is given others; what the workflow says for all agents is left out when it is empty.
+const withAgent = addBlock(emptyWorkflow(), "agent");
+assert.deepEqual(withAgent.definition.blocks[0], {id: "agent-1", type: "agent", prompt: "", ports: ["next"]});
+assert.deepEqual(portsOf("a", {blocks: [{id: "a", type: "agent", prompt: "x"}], connections: []}), ["next"]);
+assert.deepEqual(portsOf("agent-1", updateBlock(withAgent.definition, "agent-1", {ports: ["pass", "rework"]})), ["pass", "rework"]);
+let settings = updateWorkflow(emptyWorkflow(), {worktree: true, maxRounds: 0, context: "Ziel ist develop.", defaultModelProfile: "schnell"});
+assert.deepEqual([settings.worktree, settings.maxRounds, settings.context, settings.defaultModelProfile], [true, 0, "Ziel ist develop.", "schnell"]);
+settings = updateWorkflow(settings, {worktree: false, maxRounds: null, context: "", defaultModelProfile: null});
+assert.deepEqual(settings, emptyWorkflow());
 
 let {definition, id: review} = addBlock(emptyWorkflow(), "script");
 assert.equal(review, "script-1");

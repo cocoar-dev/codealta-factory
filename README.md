@@ -13,9 +13,9 @@ For a demo on Desktop 4.5.3:
 
 [English example workflow](demo/.alta/factory/workflows/release-notes.json)
 
-## Factory-Service (Stufe 1)
+## Factory-Service
 
-Die Factory wird auf einen eigenen Prozess umgebaut, der Workflows als Elsa-Workflows mit Skript-Bausteinen ausführt; das Plugin `factory-bridge` verbindet CodeAlta mit ihm. Die erste Stufe läuft neben der hier beschriebenen Factory: [service/README.md](service/README.md).
+Die Factory wird auf einen eigenen Prozess umgebaut, der Workflows als Elsa-Workflows ausführt: aus Agenten-, Skript-, Kommando- und Warte-Bausteinen, gebaut und verfolgt im Canvas **Factory Flow** des Plugins `factory-bridge`. Er läuft neben der hier beschriebenen Factory: [service/README.md](service/README.md).
 
 ## Deutsche Anleitung
 

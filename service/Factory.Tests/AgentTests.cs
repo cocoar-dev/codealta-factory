@@ -315,7 +315,7 @@ public class AgentTests
         Assert.Equal(["Handler korrigiert"], Section("Result · fix"));
         Assert.Equal(["Touch-Event wurde verschluckt"], Section("Root cause · fix"));
         Assert.Equal(["src/tooltip.ts", "src/tooltip.test.ts"], Section("Changed files · fix"));
-        Assert.Equal(["Commit: ✓", "Push: –"], Section("Git status the agent reports · fix"));
+        Assert.Equal(["Commit: ✓", "Push: ✗"], Section("Git status the agent reports · fix"));
         Assert.Equal(["echo ok → Exit 0"], Section("Command · lint"));
         Assert.Equal(["approve: passt"], Section("Decision · approval"));
         Assert.Contains(report.Sections, s => s.Heading.De == "Ursache · fix");

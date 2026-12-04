@@ -71,3 +71,35 @@ Danach lief derselbe Canvas im Hauptfenster, ohne zweites Fenster. Das Skript z�
 ### Nicht geprüft
 
 - Der Sprachwechsel über die Einstellung von CodeAlta. Geändert wurde die Sprachangabe des Testfensters, der die Oberfläche folgt.
+
+## Stufe 3: der Agenten-Baustein
+
+Am selben Tag liefen Workflows mit dem Baustein `agent` in CodeAlta Desktop 4.5.5-feature50.1, bedient über den Canvas im Hauptfenster. Das Testprojekt war ein Git-Repository mit eigenem `origin` (ein lokales Bare-Repository) und dem Zielbranch `develop`. Die Agenten liefen über das Modellprofil `schnell` (Tier `quick`, Reasoning `low`).
+
+| Prüfung | Beobachtung |
+|---|---|
+| Der Agent wählt den Port | Ein Baustein mit den Ports `warm` und `kalt` fragte nach einer Farbe und wählte danach `warm` für Orange und `kalt` für Blau. Seine `summary` stand in der Ausgabe. |
+| Rückfrage in der Session | Der Agent stellte seine Frage, der Baustein stand auf `asks` mit der Frage und einem Fragezeichen am Graphen. **Open session** öffnete die Session. Nach der Antwort dort lief der Lauf ohne Klick im Canvas weiter. |
+| Modellprofil | Im Canvas angelegt und dem Baustein gegeben. Die Session lief auf `claude-code-mm:sonnet@low`, dem ersten Modell des Tiers `quick`, im Space des Canvas und ohne das Recht, weitere Sessions zu starten. |
+| Start aus einem Workitem | Der Canvas listete das offene Workitem des Projekts. Der Lauf zeigte Quelle, Basis (`develop` mit Commit) und Worktree. Ein zweiter Start für dasselbe Workitem lieferte denselben Lauf. |
+| Abnahme: „Issue bis Merge“ | `examples/issue-to-merge` lief vom Workitem bis zum Merge: Triage mit sieben Kriterien, Umsetzung, Review, `lint` bestanden, `tests` gescheitert, Umsetzung und Review in Runde 2, beide Kommandos bestanden, Commit und Push des Branches, Merge. `origin/develop` stand danach auf dem neuen Commit mit `importer.py` und `test_importer.py`. Für den Test scheiterte das Kommando `tests` beim ersten Lauf absichtlich. |
+| Eine Session je Baustein | Der Lauf hatte fünf Sessions, eine je Agenten-Baustein. Die zweite Runde von `implement` und `review` ging in dieselbe Session wie die erste. |
+| Ein Worktree je Lauf | Alle fünf Sessions und beide Kommandos arbeiteten im selben Worktree. Im Projektordner blieb `git status` bis auf `.alta/` leer, und er stand weiter auf dem alten Commit. |
+| Plugin-Reload mitten im Lauf | `alta plugin reload factory-bridge`, während die Triage arbeitete. Der Lauf ging weiter, ohne zweite Session und ohne zweiten Auftrag. |
+| Service-Ende mitten im Lauf | Der Service wurde beendet, während `publish` arbeitete, und neu gestartet. `publish` und `merge` liefen zu Ende. |
+| Service-Ende bei offener Rückfrage | Nach dem Neustart stand der Baustein weiter auf `asks`. Die Session hatte einen Turn, der Lauf eine Session. Die Antwort danach beendete den Baustein. |
+| Abschlussbericht | Im Canvas und mit `alta flow report`: Workflow, Quelle, Auftrag, Basis, Worktree, die Zusammenfassungen von Triage, Umsetzung und Review, die gemeldeten Dateien und Prüfungen, die Kommandos mit Exit-Code. |
+| Bisherige Factory | `git status` unter `src/`, `ui/` und `tests/` blieb leer. |
+
+### Was der Test zusätzlich gezeigt hat
+
+- **CodeAlta lehnt den eigenen Worktree eines Projekts ab, das über einen Symlink registriert ist.** Das Testprojekt lag zuerst unter `/tmp/…`, auf macOS ein Symlink nach `/private/tmp`. Die erste Session legte den Worktree an, die zweite bekam für `--worktree-path` die Antwort `worktree.otherRepository: … is not a checkout of the repository of project …`. Unter `/private/tmp/…` registriert lief derselbe Workflow durch.
+- **`alta canvas open` meldete einmal `shown: true`, ohne dass der Tab erschien**, direkt nachdem ein Tab desselben Canvas für ein anderes Projekt geschlossen worden war. Der zweite Aufruf öffnete ihn.
+- Der Service wurde beide Male hart beendet: `service.json` blieb liegen, und das Plugin verband sich nach dem Neustart trotzdem von selbst.
+
+### Nicht geprüft
+
+- Der Start aus einem GitHub-Issue: Weder dieses Repository noch das Testprojekt hat ein `origin` auf GitHub. Verglichen wurde nur, dass das Plugin die Felder liest, die `alta issue show` für ein echtes Issue liefert. Der Service ist durch Tests mit einer nachgebildeten Quelle gedeckt.
+- Die Benachrichtigung von CodeAlta bei einer Rückfrage. Der Service hat sie ausgelöst; ob sie erschien, wurde nicht beobachtet.
+- Ein echter Lauf gegen `cocoar-ui-vue` mit Pull Request und Merge auf GitHub.
+- Eine abgelehnte Modellwahl beim Anlegen einer Session.

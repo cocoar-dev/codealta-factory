@@ -1,6 +1,6 @@
 # Factory-Service
 
-Der Factory-Service führt Workflows als Elsa-Workflows aus. Er läuft als eigener Prozess neben CodeAlta, einer pro Rechner. Das Plugin `factory-bridge` verbindet CodeAlta mit ihm: Es führt die Agentenaufträge des Service als Sessions aus und bringt den Canvas **Factory Flow** und die Befehle `alta flow` mit.
+Der Factory-Service führt Workflows als Elsa-Workflows aus. Er läuft als eigener Prozess neben CodeAlta, einer pro Rechner. Das Plugin `factory-bridge` verbindet CodeAlta mit ihm: Es gibt dem Service, was CodeAlta gehört (Agenten-Sessions mit ihren Worktrees, Workitems, Issues, Agenten-Profile und Modelle), und bringt den Canvas **Factory Flow** und die Befehle `alta flow` mit.
 
 Die bisherige Factory (`src/`, `ui/`, Plugin `factory`) läuft unverändert daneben.
 
@@ -12,7 +12,7 @@ dotnet run --project service/Factory.Service
 
 Der Service lauscht auf `127.0.0.1:5187` und legt unter `~/.alta/factory/` zwei Dateien an:
 
-- `factory.db`: die Läufe, ihr Zustand, die Ausgaben der Bausteine und die aufgezeichneten Aufrufe (SQLite).
+- `factory.db`: die Läufe, ihr Zustand, die Ausgaben der Bausteine, die aufgezeichneten Aufrufe und die Modellprofile (SQLite).
 - `service.json`: Adresse und Token, lesbar nur für deinen Benutzer. Das Plugin liest sie bei jedem Verbindungsversuch. Aufrufe ohne das Token weist der Service ab.
 
 `FACTORY_PORT` wählt einen anderen Port, `FACTORY_HOME` einen anderen Ordner. Das Plugin liest `FACTORY_HOME` ebenfalls.
@@ -27,41 +27,79 @@ Das Skript kopiert `plugin/factory-bridge` nach `~/.alta/plugins/factory-bridge`
 
 ## Factory Flow: Workflows bauen und Läufe verfolgen
 
-Ein Workflow ist ein Ordner im Repository: `.alta/factory/workflows/<name>/` mit `workflow.json` und einer Datei je Skript. Ein Beispiel liegt unter [demo/.alta/factory/workflows/review-lint](../demo/.alta/factory/workflows/review-lint/workflow.json).
+Ein Workflow ist ein Ordner im Repository: `.alta/factory/workflows/<name>/` mit `workflow.json` und einer Datei je Skript. Zwei Beispiele: [review-lint](../demo/.alta/factory/workflows/review-lint/workflow.json) mit Skripten und [issue-to-merge](../examples/issue-to-merge/README.md) mit Agenten-Bausteinen, vom Issue bis zum Merge.
 
 Der Canvas **Factory Flow** eines Projekts öffnet sich über die Suche (`Ctrl+P`, „Open canvas: Factory Flow“) oder mit `alta canvas open flow`.
 
-- **Bauen:** **Neuer Workflow**, Bausteine aus der Palette, dann den Ausgang eines Bausteins mit dem nächsten verbinden: ziehen, oder erst den Ausgang und dann den Eingang anklicken. Rechts stehen die Angaben des gewählten Bausteins.
+- **Bauen:** **Neuer Workflow**, Bausteine aus der Palette, dann den Ausgang eines Bausteins mit dem nächsten verbinden: ziehen, oder erst den Ausgang und dann den Eingang anklicken. Rechts stehen die Angaben des gewählten Bausteins, und ohne Auswahl die des Workflows.
 - **Speichern** schreibt `workflow.json` auch dann, wenn der Workflow noch Fehler hat, und zeigt sie an. Für ein neues Skript legt der Service die Datei mit einer Vorlage an; **Skript öffnen** zeigt sie im Editor von CodeAlta.
 - **Verwerfen** stellt den gespeicherten Stand wieder her.
 - **Geänderte Datei:** Hat sich `workflow.json` seit dem Lesen geändert, überschreibt der Canvas sie nicht, sondern fragt: **Neu laden** oder **Überschreiben**.
-- **Starten:** Auftrag eingeben, **Lauf starten**. Der Graph zeigt den Stand jedes Bausteins und ändert sich, während der Lauf arbeitet. Ein wartender Baustein bietet seine Ports als Knöpfe an, ein gescheiterter **Neuer Versuch**, ein fertiger seine Ausgabe.
+- **Starten:** Auftragsquelle wählen (Freitext, ein offenes Workitem des Projekts oder eine Issue-Nummer), bei Bedarf den Zielbranch nennen, **Lauf starten**. Der Graph zeigt den Stand jedes Bausteins und ändert sich, während der Lauf arbeitet. Ein wartender Baustein bietet seine Ports als Knöpfe an, ein gescheiterter **Neuer Versuch**, ein fertiger seine Ausgabe.
+- **Agenten verfolgen:** Jeder Agenten-Schritt hat **Session öffnen**. Fragt ein Agent etwas, zeigt der Baustein die Frage, und CodeAlta meldet sie; die Antwort gibst du in der Session.
+- **Abschlussbericht:** Ein beendeter Lauf zeigt, was seine Bausteine gemeldet haben, auch als Markdown zum Kopieren.
 
 ## Einen Workflow von der Kommandozeile ausführen
 
 Aus einer Session des Projekts:
 
 ```text
-alta flow start --workflow review-lint --stdin     Auftrag über die Standardeingabe
+alta flow start --workflow review-lint --stdin                             Auftrag über die Standardeingabe
+alta flow start --workflow bugfix --work-item h474                         aus einem Workitem von CodeAlta
+alta flow start --workflow issue-to-merge --issue 12 --target-branch develop
 alta flow list
 alta flow show <run-id>
 alta flow decide <run-id> --block approval --port approve --note "passt"
 alta flow retry <run-id> --block lint
+alta flow report <run-id>                                                  Abschlussbericht als Markdown
 ```
 
 `--workflow` nimmt den Namen des Ordners oder den vollen Baumpfad `projects/<projekt>/<name>`.
+
+Ein Workitem oder Issue wird beim Start gelesen und mit dem Lauf gespeichert; `--stdin` ergänzt dann den Auftrag. Ein zweiter Start desselben Workflows für dieselbe Quelle liefert den Lauf, der noch unterwegs ist. Ein Issue gehört zum GitHub-Repository von `origin`; ohne `--target-branch` gilt dafür der Standardbranch des Projekts. Der Zielbranch wird von `origin` geholt, und der Lauf hält den Commit fest, auf dem er dabei steht.
 
 ## Bausteine
 
 | Typ | Angaben | Ausgänge |
 | --- | --- | --- |
 | `script` | `file`: eine `.ts`- oder `.js`-Datei im Ordner des Workflows; `ports`: die Ausgänge, die das Skript nennen darf | wie in `ports`. Ohne `ports` gelten die Ports seiner Verbindungen |
-| `command` | `command`: ein Kommandozeilen-String, ausgeführt im Projektordner über die Shell | `pass` bei Exit-Code 0, sonst `fail` |
+| `agent` | `prompt`: der Auftrag; `ports`; `profile`: ein Agenten-Prompt von CodeAlta; `modelProfile`, oder direkt `model` (`provider:modell`) oder `tier`, je mit `reasoning`; `report`; `subSessions` | wie in `ports`, sonst `next`. Der Agent wählt |
+| `command` | `command`: ein Kommandozeilen-String, ausgeführt über die Shell im Worktree des Laufs, sonst im Projektordner | `pass` bei Exit-Code 0, sonst `fail` |
 | `wait` | `ports`: die Ausgänge, zwischen denen eine Person wählt | wie in `ports` |
 
 Zwei Verbindungen am selben Ausgang starten beide Ziele gleichzeitig. `"join": "all"` lässt einen Baustein auf alle eingehenden Äste warten. `start` und `end` sind feste Namen. Jeder genannte Port braucht eine Verbindung.
 
-`layout` hält die Positionen der Bausteine im Canvas, je ID als `[x, y]`. Der Service wertet es nicht aus; ohne `layout` ordnet der Canvas die Bausteine von links nach rechts an.
+Der Workflow selbst sagt, was für alle Bausteine gilt:
+
+| Angabe | Bedeutung |
+| --- | --- |
+| `displayName` | Der Name im Canvas und im Abschlussbericht. |
+| `context` | Was jeder Agent vor seinem eigenen Auftrag erfährt. |
+| `defaultModelProfile` | Das Modellprofil der Agenten, die keines nennen. |
+| `worktree` | `true`: Jeder Lauf arbeitet in einem eigenen Git-Worktree. |
+| `maxRounds` | Wie oft ein Baustein je Lauf startet, bevor der Lauf dort anhält. Standard 3, `0` für kein Limit. Ein neuer Versuch erlaubt eine weitere Runde. |
+| `layout` | Die Positionen der Bausteine im Canvas, je ID als `[x, y]`. Der Service wertet es nicht aus; ohne `layout` ordnet der Canvas von links nach rechts an. |
+
+### Agenten
+
+Ein Agenten-Baustein gibt seinen Auftrag an eine Session von CodeAlta. Der Service stellt ihm den Kontext des Workflows voran und hängt an, worum es im Lauf geht: den Auftrag, die Quelle, die Basis und die letzten Ausgaben der fertigen Bausteine.
+
+Der Agent beendet seine Antwort mit einem JSON-Block. Dessen `port` ist der Ausgang, der Rest die Ausgabe des Bausteins:
+
+````text
+Der Test zeigt das Problem, die Korrektur ist klein.
+```json
+{"port": "pass", "summary": "Kriterien erfüllt"}
+```
+````
+
+- **Rückfrage:** Eine Antwort ohne einen solchen Block ist eine Frage an dich. Der Baustein steht dann auf `asking`, bis ein späterer Turn der Session den Block bringt. Du antwortest in der Session.
+- **Eine Session je Baustein:** Läuft ein Baustein nach einem Rücksprung erneut, geht der neue Auftrag in dieselbe Session.
+- **Modellprofile:** Ein Modellprofil ist ein Name für ein Modell oder einen Tier mit Reasoning-Aufwand. Der Workflow nennt den Namen, dieser Rechner legt im Canvas unter **Modellprofile** fest, was dahinter steht. Ein Workflow mit einem unbekannten Profil zeigt das als Fehler und startet nicht.
+- **Worktree:** Mit `worktree` legt die erste Agenten-Session des Laufs den Worktree an, auf dem festgehaltenen Commit des Zielbranches oder auf dem Stand des Projektordners. Alle weiteren Sessions und Kommandos des Laufs arbeiten darin. Ein Kommando vor dem ersten Agenten scheitert mit einer Meldung, die das sagt. Der Service räumt den Worktree nicht ab; der Abschlussbericht nennt seinen Pfad.
+- **Abschlussbericht:** Mit `report` wird der Agent zusätzlich nach `rootCause`, `fixLocation`, `changedFiles`, `checks`, `missingPrerequisites`, `upstreamFollowUp`, `committed` und `pushed` gefragt. Der Bericht nennt außerdem jede `summary`, den Exit-Code jedes Kommandos und jede Entscheidung.
+
+### Skripte
 
 Ein Skript exportiert `result` mit dem Port und der Ausgabe:
 
@@ -77,11 +115,18 @@ export const result = { port: r.exitCode === 0 ? "pass" : "fail", output: { summ
 
 Die Module sind C#-Klassen. Ihre Funktionen heißen wie dort (`cli.Run`, `agent.Ask`); die Felder ihrer Ergebnisse lassen sich klein oder groß geschrieben lesen (`r.exitCode` oder `r.ExitCode`).
 
+Der Agenten-Baustein ruft dieselbe Funktion auf, die ein Skript als `agent.Work` erreicht. Ein Skript nimmt sie, wenn es mehr braucht als der Baustein kann, etwa zwei Agenten nacheinander:
+
+```ts
+const r = await agent.Work("Prüfe den Arbeitsstand …", { ports: ["pass", "rework"], profile: "factory-review", modelProfile: "gründlich" });
+export const result = { port: r.port, output: r.output };
+```
+
 | Modul | Inhalt |
 | --- | --- |
 | `cli` | `Run(command)` liefert `exitCode`, `stdout`, `stderr` |
-| `agent` | `Ask(prompt, { profile, tier })` liefert `text`, oder `needsInput` mit der Rückfrage des Agenten |
-| `run` | `Task`, `Project`, `Directory`, `Id` und `Outputs`: die letzte Ausgabe jedes fertigen Bausteins nach seiner ID |
+| `agent` | `Work(prompt, { ports, profile, modelProfile, model, tier, reasoning, report, subSessions, name })` liefert `port`, `output`, `text` und `session` und wartet bei einer Rückfrage auf die Antwort in der Session. `Ask(prompt, { profile, tier })` stellt eine einzelne Frage in einer eigenen Session und liefert `text`, oder `needsInput` mit der Rückfrage |
+| `run` | `Task`, `Project`, `Directory`, `Id`, `Source` (Quelle des Auftrags), `TargetBranch`, `TargetCommit`, `Worktree` und `Outputs`: die letzte Ausgabe jedes fertigen Bausteins nach seiner ID |
 
 ### Typen für Skripte
 
@@ -89,8 +134,8 @@ Beim Speichern schreibt der Service `.alta/factory/workflows/modules.d.ts` und `
 
 ## Nach einem Neustart
 
-- **CodeAlta oder das Plugin startet neu:** Die Skripte laufen im Service weiter. Das Plugin findet seine Sessions über ihren Titel wieder und legt keine zweite an.
-- **Der Service startet neu:** Ein Skript beginnt von vorn. Aufrufe von `agent.Ask` und `cli.Run`, die schon ein Ergebnis haben, liefern es sofort. Ein `cli.Run`, das beim Ende des Service noch lief, wird nicht von selbst wiederholt: Der Baustein hält an, und ein neuer Versuch (`alta flow retry` oder der Knopf im Canvas) führt nur diesen Aufruf erneut aus.
+- **CodeAlta oder das Plugin startet neu:** Die Bausteine laufen im Service weiter. Das Plugin findet seine Sessions über ihren Titel wieder, legt keine zweite an und sendet keinen Auftrag doppelt.
+- **Der Service startet neu:** Ein Baustein beginnt von vorn. Aufrufe von `agent.Work`, `agent.Ask` und `cli.Run`, die schon ein Ergebnis haben, liefern es sofort; ein Agent, der noch arbeitet oder auf deine Antwort wartet, wird weiter beobachtet. Ein `cli.Run`, das beim Ende des Service noch lief, wird nicht von selbst wiederholt: Der Baustein hält an, und ein neuer Versuch (`alta flow retry` oder der Knopf im Canvas) führt nur diesen Aufruf erneut aus.
 - **Ein Skript scheitert von selbst:** Der neue Versuch beginnt den Baustein von vorn und macht alle seine Aufrufe noch einmal.
 
 Deshalb muss ein Skript bei gleichem Stand dieselben Aufrufe in derselben Reihenfolge machen. Weicht es ab, hält der Baustein mit einer Meldung an.

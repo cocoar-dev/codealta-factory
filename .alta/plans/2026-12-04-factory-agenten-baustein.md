@@ -1,6 +1,6 @@
 ---
 title: Factory-Service Stufe 3 – der Agenten-Baustein
-status: in-progress
+status: done
 created: 2026-12-04
 summary: Format 2 bekommt den Baustein `agent` mit Profil, Modellprofil, Worktree je Lauf, Rückfrage in der Session und Abschlussbericht; Läufe starten aus Freitext, Workitem oder GitHub-Issue. Damit läuft „Issue bis Merge“ im neuen Service.
 ---
@@ -211,32 +211,33 @@ flowchart LR
 
 - [x] 1. Gespräch statt Turn: `AgentRequest`, `AgentSession`, `AgentTurn`, `StartAgent`, `StopAgent`, `AgentStarted`, `AgentTurnEnded` in `plugin/factory-bridge/Contracts.cs`; `AgentGateway` in `service/Factory.Service/Bridge.cs` und `RunAgent` in `plugin/factory-bridge/plugin.cs` darauf umstellen. `agent.Ask` läuft unverändert darüber. Tests gegen das nachgebildete CodeAlta in `service/Factory.Tests/TestFactory.cs`: Ein Auftrag wird nach Neuverbinden nicht zweimal gesendet; nur Turns nach `After` werden gemeldet.
 - [x] 2. `agent.Work` und der Baustein `agent`: Angaben und Prüfung in `Definitions.cs`, Auftrag zusammensetzen und Ergebnisblock lesen in `Modules.cs`, Aufruf in `Blocks.cs`, Stand `asking` mit Frage und Session an `BlockRow` und `BlockInfo` (`Store.cs`, `Engine.cs`), eine Session je Baustein über alle Runden. Tests: Port aus dem Block; Antwort ohne Block und Block mit fremdem Port werden zur Rückfrage; ein späterer Turn beendet den Baustein; die zweite Runde geht in dieselbe Session; Neustart des Service während einer Rückfrage.
-- [ ] 3. Canvas für den Baustein: Palette, Inspektor, Workflow-Einstellungen in `ui/flow.js` und `ui/graph.js`; Laufansicht mit **Session öffnen**, Frage und Markierung; Benachrichtigung über `Notify`; Profile über einen neuen Aufruf des Canvas an das Plugin. Geprüft im Desktop: ein Workflow aus einem Agenten und einem Warte-Baustein, gebaut und gelaufen ohne Tippen, einmal mit Rückfrage.
-- [ ] 4. Modell: `model`, `tier`, `reasoning` bis zu `alta session create`; Tabelle der Modellprofile, `ListModelProfiles`, `SaveModelProfile`, `DeleteModelProfile`; Verwaltung im Canvas mit dem Katalog von CodeAlta; `defaultModelProfile`. Tests: Auflösung Baustein vor Workflow vor nichts; unbekanntes Profil ist ein Fehler; abgelehnte Modellwahl beim Anlegen der Session lässt den Baustein mit der Meldung von CodeAlta scheitern.
-- [ ] 5. Worktree je Lauf: `worktree` am Workflow, Pfad am Lauf, Anlegen durch die erste Session, `command` und `cli.Run` im Worktree, `run.Worktree` für Skripte. Tests: zwei gleichzeitige Agenten ergeben einen Worktree; ein Kommando vor dem ersten Agenten scheitert mit der Meldung; ein Kommando danach läuft im Worktree.
-- [ ] 6. Auftragsquelle und Space: `RunSource`, `TargetBranch`, `Space`, `Language` in `StartRunRequest`; Lesen von Workitem und Issue im Plugin mit den Prüfungen aus `src/Host.cs` und `src/WorkflowStart.cs` (Issue gehört zum Repository von `origin`, Start aus einer Session, die Sessions starten darf); Zielbranch holen und Commit festhalten im Service; derselbe Start liefert den laufenden Lauf; `alta flow start --issue --work-item --target-branch`; Auswahl im Canvas; `run.Source` für Skripte.
-- [ ] 7. Rundenlimit: `maxRounds` am Workflow, Anhalten in `Engine.cs`, eine weitere Runde über **Neuer Versuch**. Test: Schleife aus zwei Bausteinen hält nach der dritten Runde, läuft nach dem neuen Versuch genau eine weiter.
-- [ ] 8. Abschlussbericht: `GetReport` im Service nach dem Muster von `src/CompletionReport.cs`, Vertragstext für `report`, Ansicht und **Als Markdown kopieren** im Canvas, `alta flow report`. Test: Bericht eines Laufs mit Agent, Kommando und Warte-Baustein in beiden Sprachen.
-- [ ] 9. Texte: jeder neue Text des Canvas in `ui/i18n.js`, jede neue Meldung des Service als `Message`; `plugin/factory-bridge/tests/i18n.mjs` deckt die neuen Tabellen ab.
-- [ ] 10. Beispiel und Doku: `examples/issue-to-merge/workflow.json`; `service/README.md` um den Baustein, die Workflow-Angaben, Auftragsquellen, Modellprofile, Worktree und Bericht ergänzen.
-- [ ] 11. Desktop-Test nach der Liste unten, Ergebnis als Abschnitt in `docs/desktop-4.5.5-service.md`.
+- [x] 3. Canvas für den Baustein: Palette, Inspektor, Workflow-Einstellungen in `ui/flow.js` und `ui/graph.js`; Laufansicht mit **Session öffnen**, Frage und Markierung; Benachrichtigung über `Notify`; Profile über einen neuen Aufruf des Canvas an das Plugin. Geprüft im Desktop: ein Workflow aus einem Agenten und einem Warte-Baustein, gebaut und gelaufen ohne Tippen, einmal mit Rückfrage.
+- [x] 4. Modell: `model`, `tier`, `reasoning` bis zu `alta session create`; Tabelle der Modellprofile, `ListModelProfiles`, `SaveModelProfile`, `DeleteModelProfile`; Verwaltung im Canvas mit dem Katalog von CodeAlta; `defaultModelProfile`. Tests: Auflösung Baustein vor Workflow vor nichts; unbekanntes Profil ist ein Fehler; abgelehnte Modellwahl beim Anlegen der Session lässt den Baustein mit der Meldung von CodeAlta scheitern.
+- [x] 5. Worktree je Lauf: `worktree` am Workflow, Pfad am Lauf, Anlegen durch die erste Session, `command` und `cli.Run` im Worktree, `run.Worktree` für Skripte. Tests: zwei gleichzeitige Agenten ergeben einen Worktree; ein Kommando vor dem ersten Agenten scheitert mit der Meldung; ein Kommando danach läuft im Worktree.
+- [x] 6. Auftragsquelle und Space: `RunSource`, `TargetBranch`, `Space`, `Language` in `StartRunRequest`; Lesen von Workitem und Issue im Plugin mit den Prüfungen aus `src/Host.cs` und `src/WorkflowStart.cs` (Issue gehört zum Repository von `origin`, Start aus einer Session, die Sessions starten darf); Zielbranch holen und Commit festhalten im Service; derselbe Start liefert den laufenden Lauf; `alta flow start --issue --work-item --target-branch`; Auswahl im Canvas; `run.Source` für Skripte.
+- [x] 7. Rundenlimit: `maxRounds` am Workflow, Anhalten in `Engine.cs`, eine weitere Runde über **Neuer Versuch**. Test: Schleife aus zwei Bausteinen hält nach der dritten Runde, läuft nach dem neuen Versuch genau eine weiter.
+- [x] 8. Abschlussbericht: `GetReport` im Service nach dem Muster von `src/CompletionReport.cs`, Vertragstext für `report`, Ansicht und **Als Markdown kopieren** im Canvas, `alta flow report`. Test: Bericht eines Laufs mit Agent, Kommando und Warte-Baustein in beiden Sprachen.
+- [x] 9. Texte: jeder neue Text des Canvas in `ui/i18n.js`, jede neue Meldung des Service als `Message`; `plugin/factory-bridge/tests/i18n.mjs` deckt die neuen Tabellen ab.
+- [x] 10. Beispiel und Doku: `examples/issue-to-merge/workflow.json`; `service/README.md` um den Baustein, die Workflow-Angaben, Auftragsquellen, Modellprofile, Worktree und Bericht ergänzen.
+- [x] 11. Desktop-Test nach der Liste unten, Ergebnis als Abschnitt in `docs/desktop-4.5.5-service.md`.
 
 Nach Schritt 3 ist der Baustein im Canvas benutzbar, mit dem Modell von CodeAlta und im Projektordner. Die Schritte 4 bis 8 hängen nicht voneinander ab.
 
 ## Wie es geprüft wird
 
-- [ ] `dotnet test service` endet ohne Fehler.
-- [ ] `node plugin/factory-bridge/tests/i18n.mjs` und `node plugin/factory-bridge/tests/graph.mjs` enden ohne Fehler.
-- [ ] Desktop: Ein Agenten-Baustein mit den Ports `pass` und `rework` wählt seinen Port selbst; die Ausgabe zeigt seine `summary`.
-- [ ] Desktop: Ein Agent stellt eine Rückfrage. Die Benachrichtigung öffnet die Session, die Antwort dort beendet den Baustein, ohne dass im Canvas etwas geklickt wird.
-- [ ] Desktop: Review schickt den Implementierer in die zweite Runde; der neue Auftrag steht in derselben Session.
-- [ ] Desktop: Mit `worktree` arbeiten Implementierer, Reviewer und ein Kommando im selben Worktree; der Projektordner bleibt unverändert (`git status` dort leer).
-- [ ] Desktop: Start aus einem Workitem über den Canvas und aus einem Issue über `alta flow start --issue`; der zweite Start desselben Issues liefert denselben Lauf.
-- [ ] Desktop: Ein Baustein mit dem Modellprofil `schnell` startet seine Session auf dem Tier `quick`.
-- [ ] Desktop: Plugin-Reload und Neustart des Service, während ein Agent arbeitet und während eine Rückfrage offen ist: keine zweite Session, kein zweiter Auftrag.
-- [ ] Desktop: Der Abschlussbericht eines beendeten Laufs nennt Quelle, Basis, die Zusammenfassungen der Agenten und die Exit-Codes der Kommandos.
-- [ ] Abnahme der Stufe: `examples/issue-to-merge` läuft in einem Testprojekt mit eigenem `origin` von der Triage bis zum Merge, einschließlich einer Nacharbeit nach einem gescheiterten Kommando.
-- [ ] `git status` unter `src/`, `ui/` und `tests/` bleibt leer.
+- [x] `dotnet test service` endet ohne Fehler.
+- [x] `node plugin/factory-bridge/tests/i18n.mjs` und `node plugin/factory-bridge/tests/graph.mjs` enden ohne Fehler.
+- [x] Desktop: Ein Agenten-Baustein mit den Ports `pass` und `rework` wählt seinen Port selbst; die Ausgabe zeigt seine `summary`.
+- [x] Desktop: Ein Agent stellt eine Rückfrage. Die Benachrichtigung öffnet die Session, die Antwort dort beendet den Baustein, ohne dass im Canvas etwas geklickt wird.
+- [x] Desktop: Review schickt den Implementierer in die zweite Runde; der neue Auftrag steht in derselben Session.
+- [x] Desktop: Mit `worktree` arbeiten Implementierer, Reviewer und ein Kommando im selben Worktree; der Projektordner bleibt unverändert (`git status` dort leer).
+- [x] Desktop: Start aus einem Workitem über den Canvas; der zweite Start desselben Workitems liefert denselben Lauf.
+- [ ] Desktop: Start aus einem Issue über `alta flow start --issue`. Nicht prüfbar: Weder dieses Repository noch das Testprojekt hat ein `origin` auf GitHub. Geprüft ist, dass das Plugin die Felder liest, die `alta issue show` für ein echtes Issue liefert (`url`, `title`, `description`, `labels`, `comments` mit `author` und `body`).
+- [x] Desktop: Ein Baustein mit dem Modellprofil `schnell` startet seine Session auf dem Tier `quick`.
+- [x] Desktop: Plugin-Reload und Neustart des Service, während ein Agent arbeitet und während eine Rückfrage offen ist: keine zweite Session, kein zweiter Auftrag.
+- [x] Desktop: Der Abschlussbericht eines beendeten Laufs nennt Quelle, Basis, die Zusammenfassungen der Agenten und die Exit-Codes der Kommandos.
+- [x] Abnahme der Stufe: `examples/issue-to-merge` läuft in einem Testprojekt mit eigenem `origin` von der Triage bis zum Merge, einschließlich einer Nacharbeit nach einem gescheiterten Kommando.
+- [x] `git status` unter `src/`, `ui/` und `tests/` bleibt leer.
 
 ## Entscheidungen
 
@@ -254,6 +255,20 @@ Nach Schritt 3 ist der Baustein im Canvas benutzbar, mit dem Modell von CodeAlta
 | Abnahme „Issue bis Merge“ | In einem Testprojekt mit eigenem `origin`. Den Lauf gegen `cocoar-ui-vue` startest du selbst. | Der echte Lauf öffnet einen Pull Request und merged ihn. |
 
 Bei der Durchsicht bestätigt: kein Agentenpool in dieser Stufe, der Name als Schlüssel der Modellprofile, die Abnahme im Testprojekt mit eigenem `origin`.
+
+### Bei der Umsetzung entschieden
+
+| Entscheidung | Wahl | Grund |
+| --- | --- | --- |
+| Kennung eines Agenten-Auftrags | Stelle im Baustein und Zeitpunkt des ersten Versuchs. Sie bleibt über einen Neustart gleich und ist nach **Neuer Versuch** neu. | Mit derselben Kennung fände das Plugin nach einem gescheiterten Turn immer wieder diesen Turn. |
+| Welchen Turn das Plugin meldet | Den jeweils letzten beendeten Turn der Session, nicht jeden einzeln. | Der Service braucht den neuesten Stand; ein älterer Turn ist durch den neueren überholt. |
+| Stand einer offenen Rückfrage | Der letzte gelesene Turn steht beim Aufruf (`calls.State`), Frage und Session beim Baustein. | Ein Skript kann mehrere Agenten fragen; der Stand gehört zum Aufruf, die Anzeige zum Baustein. |
+| Wer den Worktree anlegt, wenn zwei Agenten zugleich starten | Der Lauf merkt sich den Auftrag, der ihn anlegt (`WorktreeOwner`); die anderen warten auf den Pfad. Scheitert er, darf der nächste. | Auch nach einem Neustart des Service legt derselbe Auftrag an, nicht ein zweiter. |
+| Rundenlimit | Gilt für jeden Baustein, auch für Kommando und Warten. Die Runde über dem Limit wird als gescheitert angelegt und läuft erst nach **Neuer Versuch**. | Eine Regel für alle Schleifen. |
+| Datenbank einer früheren Stufe | Wird beim Start um die neuen Spalten und die Tabelle der Modellprofile ergänzt (`PRAGMA user_version`). | `EnsureCreated` ändert vorhandene Tabellen nicht; die Läufe aus Stufe 2 sollen bleiben. |
+| Modell direkt am Baustein | `model`, `tier` und `reasoning` gelten in `workflow.json` und für `agent.Work`. Der Inspektor bietet nur Modellprofile an und zeigt eine direkte Angabe als Hinweis. | Der Plan sieht im Inspektor die Auswahl eines Profils vor. |
+| Abgelehnte Modellwahl | Kein eigener Test. Sie scheitert wie jede Session, die sich nicht anlegen lässt, mit der Meldung von CodeAlta; das deckt der Test für eine gescheiterte Session. | Das nachgebildete CodeAlta der Tests kennt keine Modelle. |
+| Abnahme | Das Beispiel lief im Testprojekt unverändert bis auf das Kommando `tests`, das beim ersten Lauf absichtlich scheiterte. | So ist der Weg zurück zum Implementierer sicher Teil des Laufs. |
 
 ## Risiken
 

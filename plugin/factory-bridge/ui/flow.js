@@ -1,15 +1,17 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
-import {END, START, addBlock, connect, disconnect, edgeKey, emptyWorkflow, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, updateBlock, validId, arrange} from "./graph.js";
+import {END, START, addBlock, connect, disconnect, edgeKey, emptyWorkflow, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, updateBlock, updateWorkflow, validId, arrange} from "./graph.js";
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {Background, BaseEdge, Controls, Handle, MarkerType, Position, ReactFlow, useUpdateNodeInternals} from "@xyflow/react";
 import {Code, Icon, html, useAlta, useRpc, useTheme, useVisible} from "codealta";
 import {styles} from "./styles.js";
 
-const names = {script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End"};
-const hints = {script:"Runs TypeScript or JavaScript: the foundation block.",command:"Runs a command line. Exit code 0 passes.",wait:"Waits until a person chooses a port."};
-const states = {running:"running",waiting:"waiting",failed:"failed",done:"done",blocked:"blocked",finished:"finished"};
-const tones = {start:"mint",end:"mint",script:"violet",command:"blue",wait:"amber"};
-const symbols = {start:"play",end:"flag",script:"file-code",command:"terminal",wait:"hand"};
+const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End"};
+const hints = {agent:"Gives work to an agent of CodeAlta. The agent chooses the port.",script:"Runs TypeScript or JavaScript: the foundation block.",command:"Runs a command line. Exit code 0 passes.",wait:"Waits until a person chooses a port."};
+const states = {running:"running",asking:"asks",waiting:"waiting",failed:"failed",done:"done",blocked:"blocked",finished:"finished"};
+const tones = {start:"mint",end:"mint",agent:"rose",script:"violet",command:"blue",wait:"amber"};
+const symbols = {start:"play",end:"flag",agent:"bot",script:"file-code",command:"terminal",wait:"hand"};
+const tiers = ["quick", "standard", "complex"];
+const efforts = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const icon = (name, size = 16) => html`<${Icon} name=${name} size=${size}/>`;
 const workflowName = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const fitOptions = {maxZoom: 1, padding: .15};
@@ -24,6 +26,7 @@ function Block({id, data, selected}) {
     useEffect(() => { updateNode(id); }, [id, geometry, many, updateNode]);
     return html`<div className=${"ff-node ff-" + tones[type] + (selected ? " selected" : "") + (faulty ? " faulty" : "") + (status ? " ff-" + status : "")}>
         ${join && html`<span className="ff-join" title=${t("Waits for all incoming branches")}>${icon("merge", 12)}</span>`}
+        ${status === "asking" && html`<span className="ff-ask" title=${t("The agent asks something in its session")}>?</span>`}
         <div className="ff-node-row"><span className="ff-symbol">${icon(symbols[type], 18)}</span>
             <div><strong title=${id}>${type === START || type === END ? t(names[type]) : id}</strong><small title=${detail}>${detail}</small></div></div>
         ${many && html`<div className="ff-ports">${ports.map(port => html`<div className="ff-port" key=${port}
@@ -48,6 +51,7 @@ function detailOf(id, definition) {
     if (id === START) return t("Entry");
     if (id === END) return t("Finish");
     const block = definition.blocks.find(b => b.id === id);
+    if (block.type === "agent") return [block.profile || "default", block.modelProfile || block.tier || block.model].filter(Boolean).join(" · ");
     return block.type === "script" ? block.file : block.type === "command" ? (block.command || t("Choose a command")) : t("A person decides");
 }
 
@@ -67,13 +71,90 @@ function PortList({ports, change}) {
         </div></div>`;
 }
 
-function Inspector({definition, id, edit, select, openScript, canOpen, modules}) {
+// A choice among names. One that the list does not have, such as a profile of another computer, stays selectable.
+function Choice({label, value, options, none, change}) {
+    const listed = options.some(option => option.value === value);
+    return html`<label className="ff-field"><span>${label}</span>
+        <select value=${value ?? ""} onChange=${e => change(e.target.value || null)}>
+            <option value="">${none}</option>
+            ${value && !listed && html`<option value=${value}>${value}</option>`}
+            ${options.map(option => html`<option key=${option.value} value=${option.value}>${option.label}</option>`)}
+        </select></label>`;
+}
+
+const describeModel = profile => [profile.tier ?? profile.model, profile.reasoning].filter(Boolean).join(" · ");
+const modelChoices = models => models.map(profile => ({value: profile.name, label: profile.name + " (" + describeModel(profile) + ")"}));
+
+// What the workflow says besides its blocks, shown while no block is selected.
+function WorkflowSettings({definition, edit, models, manage, modules}) {
+    const change = patch => edit(d => updateWorkflow(d, patch));
+    return html`<aside className="ff-panel"><h2>${t("Workflow")}</h2>
+        <p className="ff-hint">${t("Select a block to edit it.")} ${t("Connect the output of a block to the next block. Two connections at one output start both at once.")}</p>
+        <label className="ff-field"><span>${t("Display name")}</span>
+            <input type="text" value=${definition.displayName ?? ""} onChange=${e => change({displayName: e.target.value})}/></label>
+        <label className="ff-field"><span>${t("Context for every agent")}</span>
+            <textarea className="ff-prose" value=${definition.context ?? ""} placeholder=${t("What every agent of this workflow is told first")} onChange=${e => change({context: e.target.value})}/></label>
+        <${Choice} label=${t("Default model profile")} value=${definition.defaultModelProfile} options=${modelChoices(models)} none=${t("The model of CodeAlta")}
+            change=${value => change({defaultModelProfile: value})}/>
+        <div className="ff-field"><button type="button" className="ff-button" onClick=${manage}>${icon("sliders-horizontal")}${t("Model profiles")}</button></div>
+        <label className="ff-check"><input type="checkbox" checked=${definition.worktree === true} onChange=${e => change({worktree: e.target.checked})}/>${t("A run works in a git worktree of its own")}</label>
+        <label className="ff-field"><span>${t("Round limit of a block (0: none)")}</span>
+            <input type="number" min="0" value=${definition.maxRounds ?? ""} placeholder="3"
+                onChange=${e => change({maxRounds: e.target.value === "" ? null : Math.max(0, Math.floor(Number(e.target.value)) || 0)})}/></label>
+        ${modules && html`<h3>${t("Modules")}</h3><p className="ff-hint">${t("What a script can import")}</p><${Code} code=${modules} language="typescript"/>`}</aside>`;
+}
+
+// The model profiles of this computer: a name for a tier or a model, with a reasoning effort.
+function ModelProfiles({models, catalog, invoke, busy, changed, close}) {
+    const [form, setForm] = useState(null);    // {previous, name, kind, tier, model, reasoning}
+    const open = profile => setForm(profile
+        ? {previous: profile.name, name: profile.name, kind: profile.model ? "model" : "tier", tier: profile.tier ?? "standard", model: profile.model ?? "", reasoning: profile.reasoning ?? ""}
+        : {previous: null, name: "", kind: "tier", tier: "standard", model: "", reasoning: ""});
+    const known = catalog.find(entry => entry.model === form?.model);
+    const levels = form?.kind === "model" && known?.efforts.length > 0 ? known.efforts : efforts;
+    const save = async () => {
+        const profile = {name: form.name.trim(), model: form.kind === "model" ? form.model.trim() : null, tier: form.kind === "tier" ? form.tier : null, reasoning: form.reasoning || null};
+        if (await invoke("models.save", {profile, previous: form.previous}, false)) { setForm(null); changed(); }
+    };
+    const remove = async () => {
+        if (await invoke("models.delete", {name: form.previous}, false)) { setForm(null); changed(); }
+    };
+    return html`<aside className="ff-panel"><button type="button" className="ff-button small" onClick=${close}>${icon("arrow-left", 13)}${t("Back to the workflow")}</button>
+        <h2 style=${{marginTop: 12}}>${t("Model profiles")}</h2>
+        <p className="ff-hint">${t("A workflow names a profile. This computer says which model that is.")}</p>
+        ${form == null ? html`
+            ${models.length === 0 && html`<p className="ff-hint" style=${{marginTop: 10}}>${t("No model profile yet")}</p>`}
+            ${models.map(profile => html`<button type="button" key=${profile.name} className="ff-run" onClick=${() => open(profile)}>
+                <b>${profile.name}</b><small>${describeModel(profile)}</small></button>`)}
+            <div className="ff-field"><button type="button" className="ff-button" onClick=${() => open(null)}>${icon("plus")}${t("New model profile")}</button></div>`
+        : html`
+            <label className="ff-field"><span>${t("Name")}</span><input type="text" autoFocus value=${form.name} onChange=${e => setForm({...form, name: e.target.value})}/></label>
+            <label className="ff-field"><span>${t("Uses")}</span>
+                <select value=${form.kind} onChange=${e => setForm({...form, kind: e.target.value})}>
+                    <option value="tier">${t("A tier of CodeAlta")}</option><option value="model">${t("One model")}</option></select></label>
+            ${form.kind === "tier" ? html`<label className="ff-field"><span>${t("Tier")}</span>
+                <select value=${form.tier} onChange=${e => setForm({...form, tier: e.target.value})}>${tiers.map(tier => html`<option key=${tier} value=${tier}>${tier}</option>`)}</select></label>`
+            : html`<label className="ff-field"><span>${t("Model")}</span>
+                ${catalog.length > 0 ? html`<select value=${form.model} onChange=${e => setForm({...form, model: e.target.value, reasoning: ""})}>
+                    <option value="">${t("Choose a model")}</option>
+                    ${form.model && !known && html`<option value=${form.model}>${form.model}</option>`}
+                    ${catalog.map(entry => html`<option key=${entry.model} value=${entry.model}>${entry.name ? entry.name + " (" + entry.model + ")" : entry.model}</option>`)}</select>`
+                : html`<input type="text" value=${form.model} placeholder="provider:model" onChange=${e => setForm({...form, model: e.target.value})}/>`}</label>`}
+            <label className="ff-field"><span>${t("Reasoning effort")}</span>
+                <select value=${form.reasoning} onChange=${e => setForm({...form, reasoning: e.target.value})}>
+                    <option value="">${t("As the model has it")}</option>${levels.map(level => html`<option key=${level} value=${level}>${level}</option>`)}</select></label>
+            <div className="ff-actions" style=${{marginTop: 12}}>
+                <button type="button" className="ff-button primary" disabled=${busy || !form.name.trim() || form.kind === "model" && !form.model.trim()} onClick=${save}>${t("Save")}</button>
+                <button type="button" className="ff-button" onClick=${() => setForm(null)}>${t("Cancel")}</button>
+                ${form.previous && html`<button type="button" className="ff-button" disabled=${busy} onClick=${remove}>${icon("trash-2")}${t("Delete")}</button>`}
+            </div>`}
+    </aside>`;
+}
+
+function Inspector({definition, id, edit, select, openScript, canOpen, models, profiles}) {
     const block = definition.blocks.find(b => b.id === id);
     const [draftId, setDraftId] = useState(id);
     useEffect(() => { setDraftId(id); }, [id]);
-    if (!block) return html`<aside className="ff-panel"><h2>${t("Block")}</h2><p className="ff-hint">${t("Select a block to edit it.")}</p>
-        <p className="ff-hint" style=${{marginTop: 10}}>${t("Connect the output of a block to the next block. Two connections at one output start both at once.")}</p>
-        ${modules && html`<h3>${t("Modules")}</h3><p className="ff-hint">${t("What a script can import")}</p><${Code} code=${modules} language="typescript"/>`}</aside>`;
     const rename = () => {
         if (draftId !== id && validId(draftId) && !definition.blocks.some(b => b.id === draftId)) { edit(d => renameBlock(d, id, draftId)); select(draftId); }
         else setDraftId(id);
@@ -88,38 +169,72 @@ function Inspector({definition, id, edit, select, openScript, canOpen, modules})
             <input type="text" value=${block.file ?? ""} onChange=${e => change({file: e.target.value})} spellCheck=${false}/></label>
             <div className="ff-field"><button type="button" className="ff-button" disabled=${!canOpen} onClick=${() => openScript(block.file)}>${icon("file-code")}${t("Open script")}</button>
             ${!canOpen && html`<span>${t("Save the workflow first: the service creates the file.")}</span>`}</div>`}
+        ${block.type === "agent" && html`<label className="ff-field"><span>${t("Task for the agent")}</span>
+            <textarea className="ff-prose tall" value=${block.prompt ?? ""} placeholder=${t("What the agent is to do, and when it chooses which port")} onChange=${e => change({prompt: e.target.value})}/></label>
+            <${Choice} label=${t("Agent profile")} value=${block.profile} none="default" change=${value => change({profile: value})}
+                options=${profiles.filter(profile => profile.id !== "default").map(profile => ({value: profile.id, label: profile.name && profile.name !== profile.id ? profile.name + " (" + profile.id + ")" : profile.id}))}/>
+            <${Choice} label=${t("Model profile")} value=${block.modelProfile} options=${modelChoices(models)}
+                none=${definition.defaultModelProfile ? t("Default of the workflow ({name})", {name: definition.defaultModelProfile}) : t("The model of CodeAlta")}
+                change=${value => change(value ? {modelProfile: value, model: null, tier: null, reasoning: null} : {modelProfile: null})}/>
+            ${(block.model || block.tier) && html`<p className="ff-hint">${t("workflow.json names the model directly: {model}", {model: [block.model ?? block.tier, block.reasoning].filter(Boolean).join(" · ")})}</p>`}`}
         ${block.type !== "command" && html`<${PortList} ports=${portsOf(id, definition)} change=${ports => change({ports})}/>`}
+        ${block.type === "agent" && html`
+            <label className="ff-check"><input type="checkbox" checked=${block.report === true} onChange=${e => change({report: e.target.checked || null})}/>${t("Reports for the completion report")}</label>
+            <label className="ff-check"><input type="checkbox" checked=${block.subSessions === true} onChange=${e => change({subSessions: e.target.checked || null})}/>${t("May start further sessions")}</label>`}
         ${(incoming(definition, id) > 1 || block.join) && html`<label className="ff-check"><input type="checkbox" checked=${block.join === "all"}
             onChange=${e => change({join: e.target.checked ? "all" : null})}/>${t("Wait for all incoming branches")}</label>`}
         <div className="ff-field"><button type="button" className="ff-button" onClick=${() => { edit(d => removeBlock(d, id)); select(null); }}>${icon("trash-2")}${t("Delete block")}</button></div>
     </aside>`;
 }
 
-function RunPanel({run, definition, invoke, busy, back}) {
+function reportMarkdown(report) {
+    return "# " + report.title + "\n" + report.sections.map(section =>
+        "\n## " + said(section.heading) + "\n" + section.lines.map(line => (section.lines.length === 1 ? "" : "- ") + line + "\n").join("")).join("");
+}
+
+function RunPanel({run, definition, invoke, busy, back, openSession}) {
     const [notes, setNotes] = useState({});
     const [output, setOutput] = useState(null);
+    const [report, setReport] = useState(null);
+    useEffect(() => { setReport(null); setOutput(null); }, [run.id]);
     const show = async block => {
         const key = block.block + "#" + block.round;
         if (output?.key === key) { setOutput(null); return; }
         const result = await invoke("runs.output", {runId: run.id, block: block.block, round: block.round}, false);
         if (result) setOutput({key, ...result});
     };
+    const toggleReport = async () => {
+        if (report) { setReport(null); return; }
+        setReport(await invoke("runs.report", {runId: run.id}, false));
+    };
+    const source = run.source && run.source.kind !== "text" ? run.source : null;
     return html`<aside className="ff-panel"><button type="button" className="ff-button small" onClick=${back}>${icon("arrow-left", 13)}${t("Back to the editor")}</button>
         <h2 style=${{marginTop: 12}}>${t("Run {id}", {id: run.id})} <span className=${"ff-state ff-" + runState(run)}>${t(states[runState(run)])}</span></h2>
         <p className="ff-hint" style=${{marginTop: 6}}>${run.task}</p>
+        ${source && html`<p className="ff-hint">${source.kind === "issue" ? t("GitHub issue") : t("Work item")}: ${source.kind === "issue" ? "#" : ""}${source.id} · ${source.title}</p>`}
+        ${run.targetCommit && html`<p className="ff-hint">${t("Base")}: ${run.targetBranch} · <code>${run.targetCommit.slice(0, 10)}</code></p>`}
+        ${run.worktree && html`<p className="ff-hint" style=${{overflowWrap: "anywhere"}}>${t("Worktree")}: <code>${run.worktree}</code></p>`}
         ${run.error && html`<p className="ff-reason" style=${{color: "var(--rose)", marginTop: 6}}>${said(run.error)}</p>`}
+        ${run.status === "finished" && html`<div className="ff-field"><button type="button" className="ff-button" disabled=${busy} onClick=${toggleReport}>${icon("clipboard-list")}${report ? t("Hide the completion report") : t("Completion report")}</button></div>`}
+        ${report && html`<section className="ff-step ff-report"><strong>${report.title}</strong>
+            ${report.sections.map((section, index) => html`<div key=${index}><h3>${said(section.heading)}</h3>
+                ${section.lines.length === 1 ? html`<p>${section.lines[0]}</p>` : html`<ul>${section.lines.map((line, at) => html`<li key=${at}>${line}</li>`)}</ul>`}</div>`)}
+            <h3>${t("As Markdown, to copy")}</h3><${Code} code=${reportMarkdown(report)} language="markdown"/></section>`}
         ${run.blocks.map(block => {
             const key = block.block + "#" + block.round;
             const ports = block.status === "waiting" ? portsOf(block.block, definition) : [];
             return html`<section className="ff-step" key=${key}>
                 <header><strong>${block.block}</strong><span className=${"ff-state ff-" + block.status}>${t(states[block.status])}${block.port ? " → " + block.port : ""}</span></header>
                 ${block.round > 0 && html`<p className="ff-hint">${t("Round {round}", {round: block.round + 1})}</p>`}
+                ${block.question && html`<p className="ff-question">${block.question}</p>`}
                 ${block.reason && html`<p className="ff-reason">${said(block.reason)}</p>`}
+                ${block.status === "asking" && html`<p className="ff-hint" style=${{marginTop: 6}}>${t("Answer in the session. The run goes on when the agent has its result.")}</p>`}
                 ${ports.length > 0 && html`<label className="ff-field"><span>${t("Note for the blocks that follow")}</span>
                     <input type="text" value=${notes[key] ?? ""} onChange=${e => setNotes({...notes, [key]: e.target.value})}/></label>`}
                 <div className="ff-actions">
                     ${ports.map(port => html`<button type="button" key=${port} className="ff-button small primary" disabled=${busy}
                         onClick=${() => invoke("runs.decide", {runId: run.id, block: block.block, port, note: notes[key] || null})}>${port}</button>`)}
+                    ${block.session && html`<button type="button" className=${"ff-button small" + (block.status === "asking" ? " primary" : "")} onClick=${() => openSession(block.session)}>${icon("message-square", 13)}${t("Open session")}</button>`}
                     ${block.status === "failed" && html`<button type="button" className="ff-button small" disabled=${busy}
                         onClick=${() => invoke("runs.retry", {runId: run.id, block: block.block})}>${icon("rotate-cw", 13)}${t("Retry")}</button>`}
                     ${block.status === "done" && html`<button type="button" className="ff-button small" onClick=${() => show(block)}>${t("Show output")}</button>`}
@@ -133,7 +248,7 @@ function RunPanel({run, definition, invoke, busy, back}) {
 }
 
 // A run where nothing works and a block waits for a person is waiting, not running.
-const runState = run => run.status === "running" && !run.blocks.some(b => b.status === "running") && run.blocks.some(b => b.status === "waiting") ? "waiting" : run.status;
+const runState = run => run.status === "running" && !run.blocks.some(b => b.status === "running") && run.blocks.some(b => b.status === "waiting" || b.status === "asking") ? "waiting" : run.status;
 
 function pretty(text) {
     try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
@@ -160,6 +275,8 @@ export default function FactoryFlow() {
     const [runId, setRunId] = useState(null);
     const runInput = useMemo(() => ({runId}), [runId]);
     const run = useRpc("runs.get", runInput);
+    const catalog = useRpc("catalog", {});
+    const models = useRpc("models.list", {});
 
     const [selected, select] = useState(null);
     const [sizes, setSizes] = useState({});
@@ -167,26 +284,33 @@ export default function FactoryFlow() {
     const [failure, setFailure] = useState(null);
     const [busy, setBusy] = useState(false);
     const [creating, setCreating] = useState(null);
+    const [managing, setManaging] = useState(false);
     const [task, setTask] = useState("");
+    const [source, setSource] = useState("text");
+    const [sourceId, setSourceId] = useState("");
+    const [branch, setBranch] = useState("");
+    const [items, setItems] = useState(null);
 
     const workflows = state.data?.workflows ?? [];
     useEffect(() => {
         if (name == null && workflows.length > 0) setName(workflows[0].name);
     }, [name, workflows.length]);
 
-    // What was read becomes the draft, unless the draft has changes of its own.
+    // What was read becomes the draft, unless the draft has changes of its own. A draft without changes
+    // takes the faults of what was read: they change when a model profile is added or renamed.
     const read = document.data;
     useEffect(() => {
         if (!read || read.name !== name) return;
-        setDraft(current => current && current.name === name && (current.dirty || current.version === read.version) ? current
+        setDraft(current => current && current.name === name && current.dirty ? current
+            : current && current.name === name && current.version === read.version ? {...current, errors: read.errors}
             : {name, version: read.version, definition: parse(read.definition), errors: read.errors, dirty: false, fresh: false});
-    }, [read?.name, read?.version, name, draft == null]);
+    }, [read, name, draft == null]);
 
     // The service announces a change; a run that is in progress is read again at intervals too.
     const reload = useRef(null);
     reload.current = () => { runs.reload(); run.reload(); };
     const restate = useRef(null);
-    restate.current = () => state.reload();
+    restate.current = () => { state.reload(); models.reload(); };
     useEffect(() => {
         let stop = [], gone = false, turn = 0, retry;
         const listen = async () => {
@@ -278,6 +402,22 @@ export default function FactoryFlow() {
         setDraft({name: fresh, version: "", definition: emptyWorkflow(), errors: [], dirty: true, fresh: true});
     };
 
+    const chooseSource = async kind => {
+        setSource(kind);
+        setSourceId("");
+        if (kind === "workItem") setItems(await invoke("workitems", {}, false) ?? []);
+    };
+
+    const start = async () => {
+        const started = await invoke("runs.start", {name, task: task.trim(), sourceKind: source, sourceId: source === "text" ? null : sourceId.trim(),
+            targetBranch: branch.trim() || null, language: language()});
+        if (!started) return;
+        setRunId(started.id);
+        select(null);
+        setTask("");
+        setSourceId("");
+    };
+
     const shown = runId && run.data?.id === runId ? run.data : null;
     const ran = useMemo(() => shown ? parse(shown.definition) : null, [shown?.definition]);
     const definition = ran ?? (draft?.name === name ? draft.definition : null);
@@ -321,7 +461,8 @@ export default function FactoryFlow() {
     const projectRuns = (runs.data ?? []).filter(r => name && r.workflow.endsWith("/" + name));
     const files = read && read.name === name ? parse(read.definition).blocks.map(b => b.file) : [];
     const connected = state.data?.connected === true;
-    const startable = connected && draft && draft.name === name && !draft.dirty && (draft.errors ?? []).length === 0 && task.trim().length > 0;
+    const startable = connected && draft && draft.name === name && !draft.dirty && (draft.errors ?? []).length === 0 &&
+        (source === "text" ? task.trim().length > 0 : sourceId.trim().length > 0);
 
     return html`<div className=${"ff-app " + (theme.dark ? "ff-dark" : "ff-light")}><style>${styles}</style>
         <header className="ff-header"><strong>${t("Factory Flow")}</strong>
@@ -352,14 +493,25 @@ export default function FactoryFlow() {
         <div className="ff-work">
             <aside className="ff-side">
                 ${editing && html`<h2>${t("Blocks")}</h2>
-                    ${["script", "command", "wait"].map(type => html`<button type="button" key=${type} className=${"ff-palette ff-" + tones[type]} title=${t(hints[type])}
-                        onClick=${() => { let id; edit(d => { const added = addBlock(d, type); id = added.id; return added.definition; }); select(id ?? null); fit(); }}>
+                    ${["agent", "script", "command", "wait"].map(type => html`<button type="button" key=${type} className=${"ff-palette ff-" + tones[type]} title=${t(hints[type])}
+                        onClick=${() => { let id; edit(d => { const added = addBlock(d, type); id = added.id; return added.definition; }); select(id ?? null); setManaging(false); fit(); }}>
                         <span className="ff-symbol">${icon(symbols[type])}</span>${t(names[type])}</button>`)}`}
                 <h3>${t("Runs")}</h3>
-                ${name && html`<label className="ff-field" style=${{marginTop: 0}}><span>${t("Task")}</span>
-                    <textarea value=${task} placeholder=${t("What should this run do?")} onChange=${e => setTask(e.target.value)}/></label>
+                ${name && html`<label className="ff-field" style=${{marginTop: 0}}><span>${t("Task source")}</span>
+                        <select value=${source} onChange=${e => chooseSource(e.target.value)}>
+                            <option value="text">${t("Free text")}</option><option value="workItem">${t("Work item")}</option><option value="issue">${t("GitHub issue")}</option></select></label>
+                    ${source === "workItem" && html`<label className="ff-field"><span>${t("Work item")}</span>
+                        <select value=${sourceId} onChange=${e => setSourceId(e.target.value)}>
+                            <option value="">${items == null ? t("Loading…") : items.length === 0 ? t("No open work item") : t("Choose a work item")}</option>
+                            ${(items ?? []).map(item => html`<option key=${item.id} value=${item.shortId}>${item.shortId} · ${item.title}</option>`)}</select></label>`}
+                    ${source === "issue" && html`<label className="ff-field"><span>${t("Issue number")}</span>
+                        <input type="text" inputMode="numeric" value=${sourceId} placeholder="12" onChange=${e => setSourceId(e.target.value)}/></label>`}
+                    <label className="ff-field"><span>${source === "text" ? t("Task") : t("Additional instructions (optional)")}</span>
+                        <textarea className="ff-prose" value=${task} placeholder=${source === "text" ? t("What should this run do?") : ""} onChange=${e => setTask(e.target.value)}/></label>
+                    <label className="ff-field"><span>${t("Target branch (optional)")}</span>
+                        <input type="text" value=${branch} placeholder=${source === "issue" ? t("default branch") : ""} spellCheck=${false} onChange=${e => setBranch(e.target.value)}/></label>
                     <button type="button" className="ff-button primary" disabled=${!startable || busy} title=${startable ? "" : t("Save the workflow without faults to start a run.")}
-                        onClick=${async () => { const started = await invoke("runs.start", {name, task: task.trim()}); if (started) { setRunId(started.id); select(null); setTask(""); } }}>${icon("play")}${t("Start run")}</button>`}
+                        onClick=${start}>${icon("play")}${t("Start run")}</button>`}
                 ${projectRuns.length === 0 && html`<p className="ff-hint">${t("No runs yet")}</p>`}
                 ${projectRuns.map(r => html`<button type="button" key=${r.id} className="ff-run" aria-pressed=${r.id === runId} onClick=${() => { setRunId(r.id === runId ? null : r.id); select(null); }}>
                     <b>${r.task}</b><small><span className=${"ff-state ff-" + runState(r)} style=${{marginTop: 0}}>${t(states[runState(r)])}</span> ${new Date(r.createdAt + "Z").toLocaleString()}</small></button>`)}
@@ -367,7 +519,7 @@ export default function FactoryFlow() {
             <main className="ff-board">
                 ${definition ? html`<${ReactFlow} nodes=${nodes} edges=${edges} nodeTypes=${types} edgeTypes=${edgeTypes} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
                     nodesDraggable=${editing} nodesConnectable=${editing} edgesReconnectable=${editing} elementsSelectable=${true}
-                    onNodesChange=${moved} onNodeClick=${(_, node) => select(node.id)} onPaneClick=${() => select(null)}
+                    onNodesChange=${moved} onNodeClick=${(_, node) => { select(node.id); setManaging(false); }} onPaneClick=${() => select(null)}
                     onConnect=${c => edit(d => connect(d, c.source, c.sourceHandle, c.target))}
                     onReconnect=${(old, c) => edit(d => connect(disconnect(d, old.id), c.source, c.sourceHandle, c.target))}
                     onEdgesDelete=${gone => { if (editing) edit(d => gone.reduce((next, edge) => disconnect(next, edge.id), d)); }}
@@ -375,10 +527,15 @@ export default function FactoryFlow() {
                     <${Background}/><${Controls} showInteractive=${false}/><//>`
                     : html`<div className="ff-empty">${!state.data || name && !document.error && !read ? t("Loading…") : t("Create the first workflow of this project.")}</div>`}
             </main>
-            ${shown ? html`<${RunPanel} run=${shown} definition=${definition} invoke=${invoke} busy=${busy} back=${() => setRunId(null)}/>`
-                : editing ? html`<${Inspector} definition=${definition} id=${selected} edit=${edit} select=${select} modules=${read?.modules}
-                    canOpen=${!!selected && files.includes(definition.blocks.find(b => b.id === selected)?.file)}
-                    openScript=${file => alta.host.openFile(".alta/factory/workflows/" + name + "/" + file)}/>` : null}
+            ${shown ? html`<${RunPanel} run=${shown} definition=${definition} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} openSession=${session => alta.host.openSession(session)}/>`
+                : !editing ? null
+                : managing ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
+                    changed=${() => { models.reload(); state.reload(); document.reload(); }}/>`
+                : definition.blocks.some(b => b.id === selected) ? html`<${Inspector} definition=${definition} id=${selected} edit=${edit} select=${select}
+                    models=${models.data ?? []} profiles=${catalog.data?.profiles ?? []}
+                    canOpen=${files.includes(definition.blocks.find(b => b.id === selected)?.file)}
+                    openScript=${file => alta.host.openFile(".alta/factory/workflows/" + name + "/" + file)}/>`
+                : html`<${WorkflowSettings} definition=${definition} edit=${edit} models=${models.data ?? []} manage=${() => setManaging(true)} modules=${read?.modules}/>`}
         </div>
     </div>`;
 }

@@ -71,7 +71,7 @@ public static class CompletionReport
                 .Select(f => (f.Item2, Yes: result.GetProperty(f.Item1).GetBoolean())).ToArray();
             if (git.Length > 0)
                 sections.Add(new(At(M("Git-Stand laut Agent", "Git status the agent reports"), row.BlockId),
-                    git.Select(g => $"{g.Item1}: {(g.Yes ? "✓" : "–")}").ToArray()));
+                    git.Select(g => $"{g.Item1}: {(g.Yes ? "✓" : "✗")}").ToArray()));
         }
         var title = source is { Kind: not "text", Title: { } named } ? (source.Kind == "issue" ? $"#{source.Id} · {named}" : $"{source.Id} · {named}") : run.Task.Split('\n', 2)[0].Trim();
         return new RunReport(title, sections.ToArray());
