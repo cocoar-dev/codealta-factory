@@ -179,6 +179,8 @@ public sealed partial class FactoryBridge : PluginBase
             await Tell(factory => factory.AgentStarted(new AgentSession(request.Id, session, Field(known, "worktreeDirectory"))));
 
             var marker = "Factory " + request.Id + "\n";
+            string? unfinished = null;
+            var since = DateTime.MinValue;
             var turns = await Turns(request.Project, session, stop.Token);
             if (!turns.Any(turn => Field(turn, "prompt")?.StartsWith(marker, StringComparison.Ordinal) == true))
             {
@@ -198,6 +200,10 @@ public sealed partial class FactoryBridge : PluginBase
                 // when that job ends, CodeAlta gives it another turn, and that one counts.
                 var waits = status == "completed" && id != watch.Reported &&
                     (await Alta(request.Project, "alta.job", ["job", "list", "--session", session], null, stop.Token)).Any(job => Field(job, "state") == "running");
+                // When a provider fails (a quota, an outage), CodeAlta takes the session on with the next model of its
+                // tier in a turn of its own. A turn that did not complete counts only when nothing follows it.
+                if (status != "completed" && id != unfinished) (unfinished, since) = (id, DateTime.UtcNow);
+                waits |= status != "completed" && DateTime.UtcNow - since < TimeSpan.FromSeconds(30);
                 if (prompt >= 0 && id != null && id != watch.Reported && !waits && status is "completed" or "failed" or "cancelled" or "unfinished")
                 {
                     string? text = null;
