@@ -53,13 +53,14 @@ public sealed record StartRunRequest(string Workflow, string Project, string Pro
     string? Space = null, string Language = "en", RunSource? Source = null, string? TargetBranch = null);
 
 // Status is running, asking (an agent needs an answer: Question, in its Session), waiting (for a decision), failed or done.
+// StartedAt and EndedAt are times in UTC.
 public sealed record BlockInfo(string Block, int Round, string Status, string? Port, string? Output, Message? Reason,
-    string? Session = null, string? Question = null);
+    string? Session = null, string? Question = null, string? StartedAt = null, string? EndedAt = null);
 
 // Definition is the workflow as it was when the run started, without the text of its scripts; a list of runs leaves it out.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
     string CreatedAt, string Task, string? Definition, RunSource? Source = null, string? Worktree = null,
-    string? TargetBranch = null, string? TargetCommit = null);
+    string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null);
 
 // A name for a model (provider:model) or a tier, with a reasoning effort. Workflows name the profile.
 public sealed record ModelProfile(string Name, string? Model, string? Tier, string? Reasoning);

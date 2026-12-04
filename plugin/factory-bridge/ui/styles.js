@@ -57,6 +57,18 @@ export const styles = `
 .ff-state {display:inline-block;margin-top:8px;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:600;background:color-mix(in srgb,var(--status) 18%,var(--sheet));color:var(--status)}
 .ff-running {--status:var(--blue)}.ff-waiting,.ff-asking {--status:var(--amber)}.ff-failed,.ff-blocked {--status:var(--rose)}.ff-done,.ff-finished {--status:var(--mint)}
 .ff-node.ff-running,.ff-node.ff-waiting,.ff-node.ff-asking,.ff-node.ff-failed {border-color:var(--status)}
+.ff-node.ff-idle {opacity:.5;box-shadow:none}
+.ff-node.ff-running {box-shadow:0 0 0 3px color-mix(in srgb,var(--status) 30%,transparent),0 3px 10px #0002}
+.ff-node.ff-asking,.ff-node.ff-waiting {box-shadow:0 0 0 3px color-mix(in srgb,var(--status) 30%,transparent),0 3px 10px #0002}
+.ff-pulse {display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:5px;animation:ff-pulse 1.2s ease-in-out infinite}
+@keyframes ff-pulse {0%,100% {opacity:1;transform:scale(1)} 50% {opacity:.35;transform:scale(.7)}}
+@media (prefers-reduced-motion: reduce) {.ff-pulse {animation:none}}
+.ff-round {display:inline-block;margin:8px 0 0 6px;color:var(--sub);font-size:11px}
+.ff-now {border:1px solid var(--line);border-left:4px solid var(--status,var(--line));border-radius:9px;padding:8px 10px;margin-top:10px;background:color-mix(in srgb,var(--status,var(--line)) 8%,var(--sheet))}
+.ff-app .ff-now h3 {margin:0 0 4px}
+.ff-now p {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ff-now .ff-pulse {color:var(--blue);margin-right:0}
+.ff-step.ff-live {border-color:var(--status);border-left-width:4px}
 .ff-ask {position:absolute;top:-9px;right:-9px;height:20px;min-width:20px;border-radius:10px;background:var(--amber);color:var(--sheet);font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
 .ff-step .ff-question {margin-top:6px;padding:7px 9px;border-radius:7px;background:color-mix(in srgb,var(--amber) 14%,var(--sheet));white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto}
 .ff-report ul {margin:0;padding-left:18px}

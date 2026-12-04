@@ -213,6 +213,8 @@ public class EngineTests
         await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
         var light = await factory.Core.Engine.Get(run.Id, false);
         Assert.Null(light.Blocks.Single().Output);
+        Assert.True(DateTime.Parse(light.Blocks.Single().EndedAt!) >= DateTime.Parse(light.Blocks.Single().StartedAt!));
+        Assert.True(DateTime.Parse(light.EndedAt!) >= DateTime.Parse(light.CreatedAt));
         Assert.Equal("Sag hallo", light.Task);
         Assert.Contains("\"command\":\"echo hello\"", light.Definition);
         Assert.Contains("hello", await factory.Core.Engine.GetBlockOutput(run.Id, "say", 0));

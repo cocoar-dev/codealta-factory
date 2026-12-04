@@ -16,15 +16,27 @@ const icon = (name, size = 16) => html`<${Icon} name=${name} size=${size}/>`;
 const workflowName = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const fitOptions = {maxZoom: 1, padding: .15};
 const attempts = 4;
+// The statuses in which a block is where its run stands now.
+const live = ["running", "asking", "waiting"];
+
+// The times of the service are in UTC and say so only by convention.
+const at = text => new Date(text.endsWith("Z") ? text : text + "Z").getTime();
+
+function span(from, to) {
+    const seconds = Math.max(0, Math.round((to - from) / 1000));
+    return seconds < 60 ? seconds + " s" : seconds < 3600 ? Math.floor(seconds / 60) + " min" : Math.floor(seconds / 3600) + " h " + Math.floor(seconds % 3600 / 60) + " min";
+}
 
 function Block({id, data, selected}) {
-    const {type, ports, counts, detail, join, status, faulty} = data;
+    // run: where the block stands in the run that is shown: {reached, port, round, since}; absent in the editor.
+    const {type, ports, counts, detail, join, status, faulty, run} = data;
     const updateNode = useUpdateNodeInternals();
     const geometry = ports.join("|");
     // The ports are listed when there is a choice, and when one of them starts several blocks at once.
     const many = ports.length > 1 || ports.some(port => counts[port] > 1);
     useEffect(() => { updateNode(id); }, [id, geometry, many, updateNode]);
-    return html`<div className=${"ff-node ff-" + tones[type] + (selected ? " selected" : "") + (faulty ? " faulty" : "") + (status ? " ff-" + status : "")}>
+    return html`<div className=${"ff-node ff-" + tones[type] + (selected ? " selected" : "") + (faulty ? " faulty" : "") + (status ? " ff-" + status : "") + (run && !run.reached ? " ff-idle" : "")}
+        title=${run && !run.reached ? t("Not reached yet") : undefined}>
         ${join && html`<span className="ff-join" title=${t("Waits for all incoming branches")}>${icon("merge", 12)}</span>`}
         ${status === "asking" && html`<span className="ff-ask" title=${t("The agent asks something in its session")}>?</span>`}
         <div className="ff-node-row"><span className="ff-symbol">${icon(symbols[type], 18)}</span>
@@ -32,7 +44,8 @@ function Block({id, data, selected}) {
         ${many && html`<div className="ff-ports">${ports.map(port => html`<div className="ff-port" key=${port}
             title=${counts[port] > 1 ? t("{count} connections", {count: counts[port]}) : port}>${port}${counts[port] > 1 ? " ×" + counts[port] : ""}
             <${Handle} id=${port} type="source" position=${Position.Right} title=${port}/></div>`)}</div>`}
-        ${status && html`<span className=${"ff-state ff-" + status}>${t(states[status])}</span>`}
+        ${status && html`<span className=${"ff-state ff-" + status}>${status === "running" && html`<i className="ff-pulse"/>`}${t(states[status])}${run?.port ? " → " + run.port : ""}${run?.since ? " · " + run.since : ""}</span>`}
+        ${run?.round > 0 && html`<span className="ff-round">${t("Round {round}", {round: run.round + 1})}</span>`}
         ${type !== START && html`<${Handle} type="target" id="in" position=${Position.Left} title=${t("Input")}/>`}
         ${!many && ports.map(port => html`<${Handle} key=${port} id=${port} type="source" position=${Position.Right} title=${port}/>`)}
     </div>`;
@@ -40,9 +53,9 @@ function Block({id, data, selected}) {
 const types = {block: Block};
 
 // A connection back to an earlier block runs below the blocks, where it crosses none of them.
-function BackEdge({sourceX, sourceY, targetX, targetY, markerEnd, data}) {
+function BackEdge({sourceX, sourceY, targetX, targetY, markerEnd, style, data}) {
     const out = 18 + data.lane * 10;
-    return html`<${BaseEdge} markerEnd=${markerEnd}
+    return html`<${BaseEdge} markerEnd=${markerEnd} style=${style}
         path=${`M ${sourceX} ${sourceY} H ${sourceX + out} V ${data.below} H ${targetX - out} V ${targetY} H ${targetX}`}/>`;
 }
 const edgeTypes = {back: BackEdge};
@@ -192,7 +205,7 @@ function reportMarkdown(report) {
         "\n## " + said(section.heading) + "\n" + section.lines.map(line => (section.lines.length === 1 ? "" : "- ") + line + "\n").join("")).join("");
 }
 
-function RunPanel({run, definition, invoke, busy, back, openSession}) {
+function RunPanel({run, definition, invoke, busy, back, openSession, now}) {
     const [notes, setNotes] = useState({});
     const [output, setOutput] = useState(null);
     const [report, setReport] = useState(null);
@@ -215,17 +228,26 @@ function RunPanel({run, definition, invoke, busy, back, openSession}) {
         ${run.targetCommit && html`<p className="ff-hint">${t("Base")}: ${run.targetBranch} · <code>${run.targetCommit.slice(0, 10)}</code></p>`}
         ${run.worktree && html`<p className="ff-hint" style=${{overflowWrap: "anywhere"}}>${t("Worktree")}: <code>${run.worktree}</code></p>`}
         ${run.error && html`<p className="ff-reason" style=${{color: "var(--rose)", marginTop: 6}}>${said(run.error)}</p>`}
+        <section className=${"ff-now ff-" + runState(run)}><h3>${t("Now")}</h3>
+            ${run.status === "finished" ? html`<p>${icon("circle-check", 14)}${t("Finished after {time}", {time: span(at(run.createdAt), at(run.endedAt ?? run.createdAt))})}</p>`
+            : run.blocks.filter(block => live.includes(block.status) || block.status === "failed").map(block => html`<p key=${block.block + "#" + block.round}>
+                ${block.status === "running" ? html`<i className="ff-pulse"/>` : icon(block.status === "failed" ? "circle-x" : "circle-help", 14)}
+                <b>${block.block}</b> ${block.status === "running" ? t("works for {time}", {time: span(at(block.startedAt), now)})
+                    : block.status === "asking" ? t("asks you something") : block.status === "waiting" ? t("waits for your decision") : t("has failed")}</p>`)}
+        </section>
         ${run.status === "finished" && html`<div className="ff-field"><button type="button" className="ff-button" disabled=${busy} onClick=${toggleReport}>${icon("clipboard-list")}${report ? t("Hide the completion report") : t("Completion report")}</button></div>`}
         ${report && html`<section className="ff-step ff-report"><strong>${report.title}</strong>
             ${report.sections.map((section, index) => html`<div key=${index}><h3>${said(section.heading)}</h3>
                 ${section.lines.length === 1 ? html`<p>${section.lines[0]}</p>` : html`<ul>${section.lines.map((line, at) => html`<li key=${at}>${line}</li>`)}</ul>`}</div>`)}
             <h3>${t("As Markdown, to copy")}</h3><${Code} code=${reportMarkdown(report)} language="markdown"/></section>`}
-        ${run.blocks.map(block => {
+        <h3>${t("Steps, the newest first")}</h3>
+        ${[...run.blocks].reverse().map(block => {
             const key = block.block + "#" + block.round;
             const ports = block.status === "waiting" ? portsOf(block.block, definition) : [];
-            return html`<section className="ff-step" key=${key}>
+            const time = block.endedAt ? t("took {time}", {time: span(at(block.startedAt), at(block.endedAt))}) : block.status === "failed" ? "" : t("for {time}", {time: span(at(block.startedAt), now)});
+            return html`<section className=${"ff-step" + (live.includes(block.status) ? " ff-live ff-" + block.status : "")} key=${key}>
                 <header><strong>${block.block}</strong><span className=${"ff-state ff-" + block.status}>${t(states[block.status])}${block.port ? " → " + block.port : ""}</span></header>
-                ${block.round > 0 && html`<p className="ff-hint">${t("Round {round}", {round: block.round + 1})}</p>`}
+                <p className="ff-hint">${[block.round > 0 ? t("Round {round}", {round: block.round + 1}) : "", time].filter(Boolean).join(" · ")}</p>
                 ${block.question && html`<p className="ff-question">${block.question}</p>`}
                 ${block.reason && html`<p className="ff-reason">${said(block.reason)}</p>`}
                 ${block.status === "asking" && html`<p className="ff-hint" style=${{marginTop: 6}}>${t("Answer in the session. The run goes on when the agent has its result.")}</p>`}
@@ -249,6 +271,9 @@ function RunPanel({run, definition, invoke, busy, back, openSession}) {
 
 // A run where nothing works and a block waits for a person is waiting, not running.
 const runState = run => run.status === "running" && !run.blocks.some(b => b.status === "running") && run.blocks.some(b => b.status === "waiting" || b.status === "asking") ? "waiting" : run.status;
+
+// Where a run stands, in a few words: the blocks that work or wait.
+const standsAt = run => run.blocks.filter(block => live.includes(block.status)).map(block => block.block).join(", ");
 
 function pretty(text) {
     try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
@@ -290,6 +315,7 @@ export default function FactoryFlow() {
     const [sourceId, setSourceId] = useState("");
     const [branch, setBranch] = useState("");
     const [items, setItems] = useState(null);
+    const [now, setNow] = useState(Date.now());
 
     const workflows = state.data?.workflows ?? [];
     useEffect(() => {
@@ -335,8 +361,10 @@ export default function FactoryFlow() {
     const active = run.data?.status === "running";
     useEffect(() => {
         if (!visible || !active) return;
+        // The times that are shown go on, and what an announcement missed is read.
+        const clock = setInterval(() => setNow(Date.now()), 5000);
         const timer = setInterval(() => reload.current(), 10000);
-        return () => clearInterval(timer);
+        return () => { clearInterval(clock); clearInterval(timer); };
     }, [visible, active]);
 
     const invoke = async (method, input, refresh = true) => {
@@ -430,22 +458,44 @@ export default function FactoryFlow() {
     const fit = () => setTimeout(() => board.current?.fitView({...fitOptions, duration: 200}), 60);
     useEffect(() => { if (definition) fit(); }, [name, shown?.id, definition == null]);
 
+    // A long workflow is small when all of it is in view: a run is shown where it stands, with the blocks
+    // two columns to either side. The button of the board brings the whole back.
+    const standing = shown ? shown.blocks.filter(block => live.includes(block.status)).map(block => block.block).join("|") : "";
+    useEffect(() => {
+        if (!shown || !standing) return;
+        const places = layoutOf(definition);
+        const centers = standing.split("|").map(id => places[id]).filter(Boolean);
+        const near = Object.keys(places).filter(id => centers.some(center => Math.abs(places[id][0] - center[0]) <= 540 && Math.abs(places[id][1] - center[1]) <= 420));
+        const timer = setTimeout(() => board.current?.fitView({nodes: near.map(id => ({id})), maxZoom: 1, padding: .15, duration: 300}), 150);
+        return () => clearTimeout(timer);
+    }, [shown?.id, standing]);
+
     const layout = definition ? layoutOf(definition) : {};
     const nodes = definition ? [START, ...definition.blocks.map(b => b.id), END].map(id => {
         const ports = portsOf(id, definition);
         const counts = Object.fromEntries(ports.map(port => [port, definition.connections.filter(c => c.from === id && c.port === port).length]));
         const block = definition.blocks.find(b => b.id === id);
+        // In a run the start is behind it, and the end is reached when the run has finished.
+        const status = !shown ? undefined : id === START ? "done" : id === END ? (shown.status === "finished" ? "done" : undefined) : latest[id]?.status;
+        const stands = !shown ? undefined : {reached: status != null, port: latest[id]?.port, round: latest[id]?.round ?? 0,
+            since: latest[id]?.status === "running" ? span(at(latest[id].startedAt), now) : null};
         return {id, type: "block", position: {x: layout[id][0], y: layout[id][1]}, measured: sizes[id], selected: id === selected, deletable: editing && id !== START && id !== END,
-            data: {type: block?.type ?? id, ports, counts, detail: detailOf(id, definition), join: block?.join === "all", status: latest[id]?.status,
+            data: {type: block?.type ?? id, ports, counts, detail: detailOf(id, definition), join: block?.join === "all", status, run: stands,
                 faulty: errors.some(e => e.en.startsWith(id + ":") || e.en.startsWith(id + "."))}};
     }) : [];
     const floor = definition ? Math.max(...Object.entries(layout).map(([id, at]) => at[1] + (sizes[id]?.height ?? 60))) + 36 : 0;
     let lane = 0;
     const edges = definition ? definition.connections.map(c => {
         const back = layout[c.to][0] <= layout[c.from][0];
-        return {id: edgeKey(c), source: c.from, sourceHandle: c.port, target: c.to, targetHandle: "in", markerEnd: {type: MarkerType.ArrowClosed},
+        // In a run: every connection it took stands out, and the one into the block where it stands now moves.
+        const taken = shown != null && (c.from === START || shown.blocks.some(b => b.block === c.from && b.status === "done" && b.port === c.port)) &&
+            (c.to === END ? shown.status === "finished" : latest[c.to] != null);
+        const current = taken && live.includes(latest[c.to]?.status) && (c.from === START || latest[c.from]?.status === "done" && latest[c.from]?.port === c.port);
+        const color = taken ? "var(--accent)" : undefined;
+        return {id: edgeKey(c), source: c.from, sourceHandle: c.port, target: c.to, targetHandle: "in", markerEnd: {type: MarkerType.ArrowClosed, color},
             ...(back ? {type: "back", data: {lane, below: floor + 14 * lane++}} : {}),
-            animated: latest[c.from]?.status === "done" && latest[c.from]?.port === c.port && latest[c.to]?.status === "running"};
+            style: !shown ? undefined : taken ? {stroke: color, strokeWidth: 2.4} : {opacity: .28},
+            animated: current};
     }) : [];
 
     const moved = changes => {
@@ -514,7 +564,7 @@ export default function FactoryFlow() {
                         onClick=${start}>${icon("play")}${t("Start run")}</button>`}
                 ${projectRuns.length === 0 && html`<p className="ff-hint">${t("No runs yet")}</p>`}
                 ${projectRuns.map(r => html`<button type="button" key=${r.id} className="ff-run" aria-pressed=${r.id === runId} onClick=${() => { setRunId(r.id === runId ? null : r.id); select(null); }}>
-                    <b>${r.task}</b><small><span className=${"ff-state ff-" + runState(r)} style=${{marginTop: 0}}>${t(states[runState(r)])}</span> ${new Date(r.createdAt + "Z").toLocaleString()}</small></button>`)}
+                    <b>${r.task}</b><small><span className=${"ff-state ff-" + runState(r)} style=${{marginTop: 0}}>${t(states[runState(r)])}</span> ${standsAt(r) || new Date(at(r.createdAt)).toLocaleString()}</small></button>`)}
             </aside>
             <main className="ff-board">
                 ${definition ? html`<${ReactFlow} nodes=${nodes} edges=${edges} nodeTypes=${types} edgeTypes=${edgeTypes} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
@@ -527,7 +577,7 @@ export default function FactoryFlow() {
                     <${Background}/><${Controls} showInteractive=${false}/><//>`
                     : html`<div className="ff-empty">${!state.data || name && !document.error && !read ? t("Loading…") : t("Create the first workflow of this project.")}</div>`}
             </main>
-            ${shown ? html`<${RunPanel} run=${shown} definition=${definition} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} openSession=${session => alta.host.openSession(session)}/>`
+            ${shown ? html`<${RunPanel} run=${shown} definition=${definition} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} openSession=${session => alta.host.openSession(session)} now=${now}/>`
                 : !editing ? null
                 : managing ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
                     changed=${() => { models.reload(); state.reload(); document.reload(); }}/>`
