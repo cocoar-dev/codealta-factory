@@ -51,13 +51,23 @@ Am selben Tag lief der Canvas **Factory Flow** des Plugins `factory-bridge` in C
 
 - **Der Editor von CodeAlta macht aus `modules.d.ts` keine Vorschläge.** In `script-1.ts` brachte `cli.` weder von selbst noch mit `Ctrl+Space` eine Liste, und unvollständiger Code wurde nicht markiert: Der Editor färbt TypeScript nur ein. Die Dateien bleiben für Agenten und andere Editoren, und der Canvas zeigt die Deklarationen unter **Modules**.
 - **Mit zwei Fenstern trennt CodeAlta die Verbindung eines Canvas zum Plugin immer wieder.** Ein Aufruf wurde ausgeführt, seine Antwort kam aber nicht an („The RPC connection closed.“), und Ereignisse blieben aus. Das ist der bekannte Fehler des Tasks `m2c5` im Projekt CodeAlta. Der Canvas sendet deshalb jeden Aufruf mit einer Kennung, wiederholt ihn nach einem Verbindungsabbruch, und das Plugin beantwortet dieselbe Kennung nur einmal. Nach einem Abbruch abonniert er die Ereignisse neu und liest den Stand.
-- **Nach `alta plugin reload` zeigte das zweite Fenster weiter das alte Skript des Canvas**, bis der Tab geschlossen und neu geöffnet wurde. Im Hauptfenster wurde das nicht geprüft.
+- **Nach `alta plugin reload` zeigte das zweite Fenster weiter das alte Skript des Canvas**, bis der Tab geschlossen und neu geöffnet wurde.
 - **Ein von selbst gescheitertes Skript scheiterte beim neuen Versuch genauso**, weil der Service die aufgezeichneten Ergebnisse seiner Aufrufe wieder einspielte. Seitdem beginnt ein solcher Baustein beim neuen Versuch von vorn; nach einer Unterbrechung läuft weiter nur der abgebrochene Aufruf erneut.
 - React Flow blendet in WebKit einen Baustein aus, dessen Größe es nicht mit dem Baustein zurückbekommt. Der Canvas hält die gemessenen Größen deshalb fest.
 - Verbindungen zurück zu einem früheren Baustein liefen hinter den Bausteinen durch und waren kaum zu sehen. Sie laufen jetzt unterhalb der Bausteine.
 
+### Im Hauptfenster, mit nur einem Fenster
+
+Danach lief derselbe Canvas im Hauptfenster, ohne zweites Fenster. Das Skript zählte dabei jeden Verbindungsabbruch und jeden wiederholten Aufruf.
+
+| Prüfung | Beobachtung |
+|---|---|
+| Verbindung | Kein Abbruch und kein wiederholter Aufruf über den ganzen Test: sieben Mal Speichern, zwei Läufe, zwei Freigaben, ein Wechsel zum Editor-Tab und zurück. |
+| Plugin-Reload | Nach `alta plugin reload factory-bridge` lud der offene Tab das neue Skript von selbst und meldete sich wieder verbunden. |
+| Bauen mit der Maus | Vier Verbindungen durch Ziehen vom Ausgang zum Eingang, darunter die Schleife zurück. Ein verschobener Baustein stand nach dem Speichern mit seiner Position in `layout`. |
+| Tempo | Speichern dauerte rund 20 Millisekunden. Der Wechsel eines Bausteins erschien 19 Millisekunden nach dem Eintrag in der Datenbank, die Freigabe beendete den Lauf nach 54 Millisekunden. |
+| Skript öffnen | Öffnete die Datei im Editor-Tab des Hauptfensters; zurück im Canvas startete der nächste Lauf ohne Neuladen. |
+
 ### Nicht geprüft
 
-- Der Canvas im Hauptfenster und mit nur einem Fenster: Im Hauptfenster wurde während des Tests gearbeitet. Ob die Verbindung dort hält, ist damit offen.
 - Der Sprachwechsel über die Einstellung von CodeAlta. Geändert wurde die Sprachangabe des Testfensters, der die Oberfläche folgt.
-- Verbinden durch Ziehen mit der Maus und das Verschieben von Bausteinen. Verbunden wurde durch Anklicken von Ausgang und Eingang.

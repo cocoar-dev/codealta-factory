@@ -203,7 +203,7 @@ Installiert wird weiter durch Kopieren. Ein Skript erspart den Tippfehler:
 
 ## Risiken
 
-- Mit zwei Fenstern trennt CodeAlta die Verbindung eines Canvas zum Plugin immer wieder, und ein zweites Fenster zeigt nach `alta plugin reload` das alte Skript, bis der Tab neu geöffnet wird. Der Canvas fängt den Abbruch ab; im Hauptfenster allein wurde er nicht geprüft.
+- Mit zwei Fenstern trennt CodeAlta die Verbindung eines Canvas zum Plugin immer wieder, und ein zweites Fenster zeigt nach `alta plugin reload` das alte Skript, bis der Tab neu geöffnet wird. Der Canvas fängt den Abbruch ab. Im Hauptfenster allein trat beides nicht auf.
 - Mehrere Verbindungen am selben Ausgang sind in React Flow möglich, aber leicht zu übersehen. Der Ausgang zeigt deshalb die Zahl seiner Verbindungen, sobald es mehr als eine ist.
 - `SaveWorkflow` schreibt in das Repository. Der Service schreibt nur unter `.alta/factory/workflows/` und nur über die mit dem Token gesicherte Verbindung.
 - Das Umbenennen von `IAgentHost` ändert den Vertrag. Service und Plugin müssen zusammen aktualisiert werden; `scripts/install-bridge.sh` und ein Neustart des Service gehören deshalb zu jedem Update.
