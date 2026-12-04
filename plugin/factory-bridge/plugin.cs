@@ -194,7 +194,11 @@ public sealed partial class FactoryBridge : PluginBase
                 var last = turns.LastOrDefault();
                 var status = Field(last, "status");
                 var id = Field(last, "runId");
-                if (prompt >= 0 && id != null && id != watch.Reported && status is "completed" or "failed" or "cancelled" or "unfinished")
+                // A session that ended its turn to wait for a command of its own has not answered yet:
+                // when that job ends, CodeAlta gives it another turn, and that one counts.
+                var waits = status == "completed" && id != watch.Reported &&
+                    (await Alta(request.Project, "alta.job", ["job", "list", "--session", session], null, stop.Token)).Any(job => Field(job, "state") == "running");
+                if (prompt >= 0 && id != null && id != watch.Reported && !waits && status is "completed" or "failed" or "cancelled" or "unfinished")
                 {
                     string? text = null;
                     if (status == "completed")
