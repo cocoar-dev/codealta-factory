@@ -1,0 +1,72 @@
+{
+  "version": 2,
+  "displayName": "Review und Lint",
+  "blocks": [
+    {
+      "id": "security",
+      "type": "script",
+      "file": "security.ts"
+    },
+    {
+      "id": "usability",
+      "type": "script",
+      "file": "usability.ts"
+    },
+    {
+      "id": "lint",
+      "type": "command",
+      "command": "python3 -m py_compile importer.py",
+      "join": "all"
+    },
+    {
+      "id": "approval",
+      "type": "wait",
+      "ports": [
+        "approve",
+        "revise"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": "start",
+      "port": "next",
+      "to": "security"
+    },
+    {
+      "from": "start",
+      "port": "next",
+      "to": "usability"
+    },
+    {
+      "from": "security",
+      "port": "next",
+      "to": "lint"
+    },
+    {
+      "from": "usability",
+      "port": "next",
+      "to": "lint"
+    },
+    {
+      "from": "lint",
+      "port": "pass",
+      "to": "approval"
+    },
+    {
+      "from": "lint",
+      "port": "fail",
+      "to": "security"
+    },
+    {
+      "from": "approval",
+      "port": "approve",
+      "to": "end"
+    },
+    {
+      "from": "approval",
+      "port": "revise",
+      "to": "security"
+    }
+  ]
+}

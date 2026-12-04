@@ -1,0 +1,198 @@
+using System.Text.Json;
+using Factory.Contracts;
+using Factory.Service;
+using static Factory.Tests.TestFactory;
+
+namespace Factory.Tests;
+
+public class EngineTests
+{
+    private const string AskAgent = """
+        import * as agent from 'agent';
+        const answer = await agent.Ask("Review: NAME", { tier: "quick" });
+        export const result = { port: "next", output: { text: answer.Text } };
+        """;
+
+    [Fact]
+    public async Task Scripts_in_parallel_branches_wait_at_once_and_a_long_tool_blocks_nothing()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("parallel", [Script("security"), Script("usability"), Command("slow", "while [ ! -f go.txt ]; do sleep 0.1; done; echo slept"), Command("lint", "echo lint ok", join: "all")],
+            ["start.next -> security", "start.next -> usability", "start.next -> slow", "security.next -> lint", "usability.next -> lint", "slow.pass -> lint", "lint.pass -> end"],
+            ("security.ts", AskAgent.Replace("NAME", "security")), ("usability.ts", AskAgent.Replace("NAME", "usability")));
+        var run = await factory.Start("parallel");
+
+        await factory.Until(() => factory.Alta.Sent.Count == 2, "both scripts ask their agent");
+        var meanwhile = await factory.Core.Engine.Get(run.Id);
+        Assert.Equal(["security", "slow", "usability"], meanwhile.Waiting);
+        Assert.All(factory.Alta.Sent, sent => Assert.Equal("quick", sent.Request.Tier));
+        File.WriteAllText(factory.File("go.txt"), "");
+
+        foreach (var (_, request) in factory.Alta.Sent) factory.Core.Agents.Complete(new AgentResult(request.Id, true, "ok " + request.Id, "s", null));
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal(["lint", "security", "slow", "usability"], run.Blocks.Select(b => b.Block).Order());
+        Assert.Contains("lint ok", run.Blocks.Single(b => b.Block == "lint").Output);
+        Assert.Contains("slept", run.Blocks.Single(b => b.Block == "slow").Output);
+    }
+
+    [Fact]
+    public async Task A_later_block_reads_the_outputs_of_the_blocks_before_it()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("outputs", [Command("count", "echo 3 failed; exit 1"), Script("judge")],
+            ["start.next -> count", "count.pass -> end", "count.fail -> judge", "judge.many -> end", "judge.few -> end"],
+            ("judge.ts", """
+                import * as run from 'run';
+                const failed: number = Number(/(\d+) failed/.exec(run.Outputs.count.stdout)![1]);
+                export const result = { port: failed > 2 ? "many" : "few", output: { failed, task: run.Task } };
+                """));
+        var run = await factory.Start("outputs", task: "Tests reparieren");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        var judge = run.Blocks.Single(b => b.Block == "judge");
+        Assert.Equal("many", judge.Port);
+        Assert.Equal("""{"failed":3,"task":"Tests reparieren"}""", judge.Output);
+    }
+
+    [Fact]
+    public async Task A_script_reads_what_a_module_returns_in_either_spelling()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("names", [Script("probe")], ["start.next -> probe", "probe.next -> end"], ("probe.ts", """
+            import * as cli from 'cli';
+            const r = await cli.Run("echo hi");
+            export const result = { port: "next", output: { pascal: r.ExitCode ?? null, camel: r.exitCode ?? null, text: r.Stdout.trim() } };
+            """));
+        var run = await factory.Start("names");
+        run = await factory.Until(run.Id, r => r.Status != RunStatus.Running, "the run ends");
+        Assert.Equal("""{"pascal":0,"camel":0,"text":"hi"}""", run.Blocks.Single().Output);
+    }
+
+    [Fact]
+    public async Task After_a_restart_a_waiting_agent_is_not_asked_twice_and_a_finished_tool_does_not_run_again()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("restart", [Script("fix")], ["start.next -> fix", "fix.next -> end"], ("fix.ts", """
+            import * as cli from 'cli';
+            import * as agent from 'agent';
+            await cli.Run("echo ran >> marker.txt");
+            const answer = await agent.Ask("Fix it");
+            export const result = { port: "next", output: answer.Text };
+            """));
+        var run = await factory.Start("restart");
+        await factory.Until(() => factory.Alta.Sent.Count == 1, "the agent is asked");
+
+        await factory.Restart();
+        await factory.Until(() => factory.Alta.Sent.Count == 2, "the script runs again and reaches the agent");
+        Assert.Single(factory.Alta.Ids);
+        Assert.Single(File.ReadAllLines(factory.File("marker.txt")));
+
+        factory.Core.Agents.Complete(new AgentResult(factory.Alta.Ids[0], true, "fixed", "s", null));
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal("\"fixed\"", run.Blocks.Single().Output);
+    }
+
+    [Fact]
+    public async Task A_tool_that_was_running_when_the_service_ended_waits_for_a_deliberate_retry()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("tool", [Command("test", "echo ran >> marker.txt; echo $$ > pid.txt; test -f go.txt || sleep 30")], ["start.next -> test", "test.pass -> end"]);
+        var run = await factory.Start("tool");
+        await factory.Until(() => File.Exists(factory.File("marker.txt")), "the tool runs");
+
+        var tool = int.Parse(File.ReadAllText(factory.File("pid.txt")));
+        await factory.Restart();
+        Assert.Throws<ArgumentException>(() => System.Diagnostics.Process.GetProcessById(tool));
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the block stops");
+        Assert.Contains("ended while 'cli.run' was running", run.Blocks.Single().Reason);
+        Assert.Single(File.ReadAllLines(factory.File("marker.txt")));
+
+        File.WriteAllText(factory.File("go.txt"), "");
+        await factory.Core.Engine.Retry(run.Id, "test");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the retry finishes the run");
+        Assert.Equal(2, File.ReadAllLines(factory.File("marker.txt")).Length);
+    }
+
+    [Fact]
+    public async Task A_person_decides_at_a_wait_block_and_the_run_survives_a_restart_at_every_step()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("approval", [Command("plan", "echo plan"), Wait("approval", "approve", "revise")],
+            ["start.next -> plan", "plan.pass -> approval", "approval.revise -> plan", "approval.approve -> end"]);
+        var run = await factory.Start("approval");
+        run = await factory.Until(run.Id, r => r.Waiting.SequenceEqual(["approval"]), "the run waits for the approval");
+
+        await factory.Restart();
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Decide(run.Id, "approval", "maybe", null));
+        await factory.Core.Engine.Decide(run.Id, "approval", "revise", "Erfolgsfall fehlt");
+        run = await factory.Until(run.Id, r => r.Blocks.Count(b => b.Block == "plan" && b.Status == BlockStatus.Done) == 2 && r.Waiting.SequenceEqual(["approval"]), "plan ran again");
+
+        await factory.Restart();
+        run = await factory.Core.Engine.Decide(run.Id, "approval", "approve", null);
+        Assert.Equal(RunStatus.Finished, run.Status);
+        Assert.Contains("Erfolgsfall fehlt", run.Blocks.First(b => b.Block == "approval").Output);
+        Assert.Equal([0, 1], run.Blocks.Where(b => b.Block == "approval").Select(b => b.Round));
+    }
+
+    [Fact]
+    public async Task A_port_without_a_connection_stops_the_run_with_a_reason()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("port", [Script("choose")], ["start.next -> choose", "choose.yes -> end"],
+            ("choose.ts", "export const result = { port: 'no', output: 1 };"));
+        var run = await factory.Start("port");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the run stops");
+        Assert.Contains("chose the port 'no', which has no connection", run.Error);
+    }
+
+    [Fact]
+    public async Task A_script_that_throws_stops_its_block_and_a_retry_runs_it_again()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("throws", [Script("fragile")], ["start.next -> fragile", "fragile.next -> end"], ("fragile.ts", """
+            import * as cli from 'cli';
+            const r = await cli.Run("test -f ready.txt");
+            if (r.ExitCode !== 0) throw new Error("not ready");
+            export const result = { port: "next", output: "ready" };
+            """));
+        var run = await factory.Start("throws");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the block fails");
+        Assert.Contains("not ready", run.Error);
+        // The call has a result, so a retry of the same execution keeps it: the block fails the same way.
+        File.WriteAllText(factory.File("ready.txt"), "");
+        await factory.Core.Engine.Retry(run.Id, "fragile");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the recorded result is kept");
+        Assert.Contains("not ready", run.Error);
+    }
+
+    [Fact]
+    public async Task An_agent_that_needs_an_answer_leads_to_its_own_port()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = request => request.Prompt.Contains("iOS 18") ? "Der Fehler liegt am Touch-Handler." : "Gern.\nNEEDS_INPUT: Welche iOS-Version?";
+        factory.Workflow("question", [Script("triage"), Wait("answer", "answered")],
+            ["start.next -> triage", "triage.frage -> answer", "answer.answered -> triage", "triage.done -> end"], ("triage.ts", """
+                import * as agent from 'agent';
+                import * as run from 'run';
+                const note = run.Outputs.answer ? " Antwort der Person: " + run.Outputs.answer.note : "";
+                const answer = await agent.Ask("Ordne ein: " + run.Task + note);
+                export const result = answer.NeedsInput
+                    ? { port: "frage", output: { question: answer.NeedsInput } }
+                    : { port: "done", output: { text: answer.Text } };
+                """));
+        var run = await factory.Start("question");
+        run = await factory.Until(run.Id, r => r.Waiting.SequenceEqual(["answer"]), "the question reaches a person");
+        Assert.Equal("""{"question":"Welche iOS-Version?"}""", run.Blocks.Single(b => b.Block == "triage").Output);
+        Assert.Contains(AgentModule.NeedsInputMarker, factory.Alta.Sent.First().Request.Prompt);
+
+        await factory.Core.Engine.Decide(run.Id, "answer", "answered", "iOS 18");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal("""{"text":"Der Fehler liegt am Touch-Handler."}""", run.Blocks.Last(b => b.Block == "triage").Output);
+    }
+
+    [Theory]
+    [InlineData("Alles gut.", "Alles gut.", null)]
+    [InlineData("NEEDS_INPUT: Welcher Browser?", null, "Welcher Browser?")]
+    [InlineData("Ich brauche etwas.\n`NEEDS_INPUT: Welcher Browser?`", null, "Welcher Browser?")]
+    public void The_answer_of_an_agent_is_its_text_or_its_question(string reply, string? text, string? question) =>
+        Assert.Equal(new AgentAnswer(text, question), AgentModule.Answer(reply));
+}

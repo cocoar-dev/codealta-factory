@@ -13,6 +13,10 @@ For a demo on Desktop 4.5.3:
 
 [English example workflow](demo/.alta/factory/workflows/release-notes.json)
 
+## Factory-Service (Stufe 1)
+
+Die Factory wird auf einen eigenen Prozess umgebaut, der Workflows als Elsa-Workflows mit Skript-Bausteinen ausführt; das Plugin `factory-bridge` verbindet CodeAlta mit ihm. Die erste Stufe läuft neben der hier beschriebenen Factory: [service/README.md](service/README.md).
+
 ## Deutsche Anleitung
 
 Der Editor folgt **Einstellungen → Allgemein → Sprache**. Der Sprachwechsel erhält offene Entwürfe. Der Lauf merkt sich seine Startsprache für die generierten Agentenaufträge. Über die CLI lässt sie sich mit `--locale de` oder `--locale en` festlegen. Ältere freie Verlaufs- und Sitzungstexte werden im Original angezeigt.
