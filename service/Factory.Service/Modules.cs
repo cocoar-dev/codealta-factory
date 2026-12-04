@@ -79,7 +79,7 @@ public sealed record AgentWork(string Port, object? Output, string Text, string?
 public sealed partial class AgentModule(BlockContext block, IScriptEngine engine) : IJsModule
 {
     internal const string NeedsInputMarker = "NEEDS_INPUT:";
-    private const int QuestionLength = 2000, OutputLength = 16 * 1024;
+    private const int QuestionLength = 2000, TextLength = 8 * 1024;
     private const string Contract =
         "\n\nIf you cannot do this without an answer from the person, do nothing else and reply with exactly one line: " +
         NeedsInputMarker + " <your question>";
@@ -203,6 +203,20 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         return (null, "", hint);
     }
 
+    // An output for a prompt: a long text in it keeps its end, where a tool says what failed.
+    internal static string Shortened(string output)
+    {
+        if (output.Length <= TextLength) return output;
+        static JsonNode? Cut(JsonNode? node) => node switch
+        {
+            JsonObject fields => new JsonObject(fields.Select(field => KeyValuePair.Create(field.Key, Cut(field.Value)))),
+            JsonArray items => new JsonArray(items.Select(Cut).ToArray()),
+            JsonValue value when value.TryGetValue<string>(out var text) && text.Length > TextLength => "…" + text[^TextLength..],
+            _ => node?.DeepClone()
+        };
+        return Cut(JsonNode.Parse(output))?.ToJsonString(Json) ?? "null";
+    }
+
     // What the agent is sent: the context of the workflow, the prompt, what the run is about and has found so
     // far, and how to end. The first line is how the prompt is found again in the session.
     internal static string Prompt(BlockContext block, AgentSettings settings, string id)
@@ -219,7 +233,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             text.Append(german ? $"Basis: {block.TargetBranch} bei {block.TargetCommit}\n" : $"Base: {block.TargetBranch} at {block.TargetCommit}\n");
         if (block.Outputs.Count > 0)
         {
-            var outputs = block.Outputs.Select(o => JsonSerializer.Serialize(o.Key) + ":" + (o.Value.Length > OutputLength ? JsonSerializer.Serialize(o.Value[..OutputLength] + "…") : o.Value));
+            var outputs = block.Outputs.Select(o => JsonSerializer.Serialize(o.Key) + ":" + Shortened(o.Value));
             text.Append(german ? "Bisherige Ergebnisse der Bausteine: {" : "Results of the blocks so far: {").Append(string.Join(",", outputs)).Append("}\n");
         }
         var choice = string.Join(german ? " oder " : " or ", settings.Ports.Select(port => "\"" + port + "\""));

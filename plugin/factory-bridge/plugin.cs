@@ -270,11 +270,12 @@ public sealed partial class FactoryBridge : PluginBase
 
     // What a start names as its source, read from CodeAlta: the task of a run and where it comes from.
     // An issue also gives the branch to work from when none is named: the default branch of the project.
-    private async Task<(string Task, RunSource? Source, string? TargetBranch)> Source(string project, string? kind, string? id, string? task, string? targetBranch, CancellationToken token)
+    // language: the language of the run, for the task that is written when none was given.
+    private async Task<(string Task, RunSource? Source, string? TargetBranch)> Source(string project, string? kind, string? id, string? task, string? targetBranch, string language, CancellationToken token)
     {
         task = task?.Trim();
         targetBranch = string.IsNullOrWhiteSpace(targetBranch) ? null : targetBranch.Trim();
-        var german = HostLanguage == "de";
+        var german = language == "de";
         if (kind == "workItem")
         {
             if (id == null || !WorkItemId().IsMatch(id)) throw Refused("Die ID oder Kurz-ID des Workitems angeben.", "Give the id or short id of the work item.");
@@ -312,7 +313,7 @@ public sealed partial class FactoryBridge : PluginBase
         string? kind, string? id, string? task, string? targetBranch, CancellationToken token)
     {
         var directory = await ProjectDirectory(project, token);
-        var source = await Source(project, kind, id, task, targetBranch, token);
+        var source = await Source(project, kind, id, task, targetBranch, language, token);
         var address = workflow.Contains('/') ? workflow : $"projects/{Path.GetFileName(directory)}/{workflow}";
         return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch));
     }

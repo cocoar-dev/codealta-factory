@@ -321,6 +321,23 @@ public class AgentTests
         Assert.Contains(report.Sections, s => s.Heading.De == "Ursache · fix");
     }
 
+    [Fact]
+    public void A_long_output_keeps_the_end_of_its_texts_for_the_next_agent()
+    {
+        var log = new string('x', 20000) + " 3 failed";
+        var shortened = AgentModule.Shortened(System.Text.Json.JsonSerializer.Serialize(new { exitCode = 1, stdout = log, stderr = "kurz", list = new[] { log } }));
+        using var read = System.Text.Json.JsonDocument.Parse(shortened);
+        Assert.Equal(1, read.RootElement.GetProperty("exitCode").GetInt32());
+        Assert.Equal("kurz", read.RootElement.GetProperty("stderr").GetString());
+        foreach (var text in new[] { read.RootElement.GetProperty("stdout").GetString()!, read.RootElement.GetProperty("list")[0].GetString()! })
+        {
+            Assert.StartsWith("…x", text);
+            Assert.EndsWith(" 3 failed", text);
+            Assert.True(text.Length < 9000);
+        }
+        Assert.Equal("""{"summary":"ok"}""", AgentModule.Shortened("""{"summary":"ok"}"""));
+    }
+
     [Theory]
     [InlineData("Fertig.\n```json\n{\"port\": \"pass\", \"summary\": \"ok\"}\n```", "pass", """{"summary":"ok"}""")]
     [InlineData("{\"port\": \"pass\"}", "pass", "{}")]
