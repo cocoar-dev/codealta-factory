@@ -28,3 +28,36 @@ Ein Positionsargument wie `<run-id>` muss bei `XenoAtom.CommandLine` als Argumen
 - Ein Absturz des Service statt eines geordneten Endes.
 - Eine Rückfrage eines echten Agenten. `agent.Ask` mit Rückfrage ist durch Tests mit nachgebildeten Antworten gedeckt.
 - Windows und Linux.
+
+## Stufe 2: Editor und Laufansicht im Canvas
+
+Am selben Tag lief der Canvas **Factory Flow** des Plugins `factory-bridge` in CodeAlta Desktop 4.5.5-feature50.1, bedient über die Oberfläche in einem zweiten Fenster. Befehle wurden dabei nicht getippt.
+
+| Prüfung | Beobachtung |
+|---|---|
+| Canvas öffnen | Über die Suche („Open canvas: Factory Flow“) öffnete sich der Canvas des Projekts und zeigte „connected“. Nach einem Neustart des Service meldete er sich ohne Zutun wieder verbunden. |
+| Das Ziel der Stufe | **Neuer Workflow** `probe`, ein Skript- und ein Warte-Baustein, vier Verbindungen durch Anklicken von Ausgang und Eingang, **Speichern**. Der Service legte `workflow.json`, `script-1.ts` aus der Vorlage, `modules.d.ts` und `tsconfig.json` an. **Skript öffnen** zeigte die Datei im Editor von CodeAlta. Nach zwei geänderten Zeilen lief der Lauf bis zum Warte-Baustein, **revise** führte zurück zum Skript (Runde 2), **approve** beendete ihn als `finished`. Die Ausgabe des Skripts erschien bei Klick. |
+| Gabelung und Zusammenführung | Zwei Verbindungen am Ausgang von `start` zu zwei Skripten, beide in ein Kommando mit **Wait for all incoming branches**. Der Ausgang zeigte „next ×2“. Beide Skripte starteten in derselben Millisekunde und liefen je sechs Sekunden; das Kommando startete in dem Moment, in dem das zweite fertig war. |
+| Stand ohne Zutun | Der Wechsel von `running` zu `done` erschien 45 Millisekunden nach dem Eintrag in der Datenbank. Ging die Verbindung des Fensters dazwischen verloren (siehe unten), kam der Stand nach zwei Sekunden. |
+| Neuer Versuch | Ein Skript scheiterte, weil eine Datei fehlte. Der Baustein zeigte die Meldung und **Retry**; nachdem die Datei da war, lief der Baustein durch. |
+| Datei von außen geändert | Mit ungespeichertem Entwurf im Canvas wurde `workflow.json` im Dateisystem geändert. **Speichern** meldete „The file changed since it was read.“ und schrieb nicht; **Reload** zeigte die Änderung von außen. Ohne ungespeicherte Änderungen übernahm der Canvas die neue Datei beim nächsten Lesen. |
+| Speichern mit Fehlern | Ein unverbundener Warte-Baustein wurde gespeichert. Die Liste nannte drei Fehler, der Baustein war markiert, **Start run** blieb gesperrt. |
+| Zwei Sprachen | Mit der Sprachangabe des Fensters wechselten Oberfläche und Prüfmeldungen zwischen „wait-1.approve: connect the port.“ und „wait-1.approve: Den Port verbinden.“. Der ungespeicherte Entwurf blieb erhalten. |
+| Workflow aus Stufe 1 | `review-lint` öffnete sich in einem Testprojekt mit seinem Anzeigenamen und angeordneten Bausteinen. Speichern ergänzte nur `layout`. Der Lauf danach: zwei Agenten-Sessions gleichzeitig, `lint` mit `pass`, Freigabe, `finished`. |
+| Inspektor | Umbenennen eines Bausteins nahm seine Verbindungen mit, ein neuer Port erschien am Baustein, **Discard** stellte den gespeicherten Stand wieder her und verwarf einen nie gespeicherten Workflow. |
+| Bisherige Factory | `git status` unter `src/`, `ui/` und `tests/` blieb leer. |
+
+### Was der Test zusätzlich gezeigt hat
+
+- **Der Editor von CodeAlta macht aus `modules.d.ts` keine Vorschläge.** In `script-1.ts` brachte `cli.` weder von selbst noch mit `Ctrl+Space` eine Liste, und unvollständiger Code wurde nicht markiert: Der Editor färbt TypeScript nur ein. Die Dateien bleiben für Agenten und andere Editoren, und der Canvas zeigt die Deklarationen unter **Modules**.
+- **Mit zwei Fenstern trennt CodeAlta die Verbindung eines Canvas zum Plugin immer wieder.** Ein Aufruf wurde ausgeführt, seine Antwort kam aber nicht an („The RPC connection closed.“), und Ereignisse blieben aus. Das ist der bekannte Fehler des Tasks `m2c5` im Projekt CodeAlta. Der Canvas sendet deshalb jeden Aufruf mit einer Kennung, wiederholt ihn nach einem Verbindungsabbruch, und das Plugin beantwortet dieselbe Kennung nur einmal. Nach einem Abbruch abonniert er die Ereignisse neu und liest den Stand.
+- **Nach `alta plugin reload` zeigte das zweite Fenster weiter das alte Skript des Canvas**, bis der Tab geschlossen und neu geöffnet wurde. Im Hauptfenster wurde das nicht geprüft.
+- **Ein von selbst gescheitertes Skript scheiterte beim neuen Versuch genauso**, weil der Service die aufgezeichneten Ergebnisse seiner Aufrufe wieder einspielte. Seitdem beginnt ein solcher Baustein beim neuen Versuch von vorn; nach einer Unterbrechung läuft weiter nur der abgebrochene Aufruf erneut.
+- React Flow blendet in WebKit einen Baustein aus, dessen Größe es nicht mit dem Baustein zurückbekommt. Der Canvas hält die gemessenen Größen deshalb fest.
+- Verbindungen zurück zu einem früheren Baustein liefen hinter den Bausteinen durch und waren kaum zu sehen. Sie laufen jetzt unterhalb der Bausteine.
+
+### Nicht geprüft
+
+- Der Canvas im Hauptfenster und mit nur einem Fenster: Im Hauptfenster wurde während des Tests gearbeitet. Ob die Verbindung dort hält, ist damit offen.
+- Der Sprachwechsel über die Einstellung von CodeAlta. Geändert wurde die Sprachangabe des Testfensters, der die Oberfläche folgt.
+- Verbinden durch Ziehen mit der Maus und das Verschieben von Bausteinen. Verbunden wurde durch Anklicken von Ausgang und Eingang.

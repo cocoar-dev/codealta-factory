@@ -1,5 +1,6 @@
 #:package Cocoar.SignalARRR.Client@6.0.0-beta.2
 #:include "Contracts.cs"
+#:include "Canvas.cs"
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Cocoar.SignalARRR.Client;
@@ -10,9 +11,10 @@ using XenoAtom.CommandLine;
 using AltaCommand = XenoAtom.CommandLine.Command;
 
 // The bridge between CodeAlta and the Factory service, which runs in a process of its own.
-// The service runs the workflows. This plugin gives it agent sessions and lets sessions start and steer runs.
-[Plugin("factory-bridge", DisplayName = "Factory Bridge", Description = "Connects CodeAlta to the local Factory service: agent sessions for its workflows, and the alta flow commands.")]
-public sealed class FactoryBridge : PluginBase
+// The service runs the workflows. This plugin gives it agent sessions, lets sessions start and steer runs
+// with the alta flow commands, and shows the editor and the runs in a canvas (Canvas.cs).
+[Plugin("factory-bridge", DisplayName = "Factory Bridge", Description = "Connects CodeAlta to the local Factory service: agent sessions for its workflows, the Factory Flow canvas and the alta flow commands.")]
+public sealed partial class FactoryBridge : PluginBase
 {
     // The relaxed encoder keeps quotes and umlauts readable in what the commands print.
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web) { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -54,24 +56,36 @@ public sealed class FactoryBridge : PluginBase
                     options => options.AccessTokenProvider = () => Task.FromResult<string?>(file.Token)));
                 var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 connection.Closed += _ => { closed.TrySetResult(); return Task.CompletedTask; };
-                connection.RegisterInterface<IAgentHost, AgentHost>(new AgentHost(this));
+                connection.RegisterInterface<IFactoryClient, Client>(new Client(this));
                 await connection.StartAsync(token);
                 var methods = connection.GetTypedMethods<IFactoryService>();
                 await methods.Register(instance);
                 service = methods;
                 state = "connected to " + file.Url;
+                Announce("state.changed", null, new { });
                 await closed.Task.WaitAsync(token);
                 state = "not connected (the service closed the connection)";
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
             catch (Exception error) { state = "not connected (" + error.Message + ")"; }
-            finally { service = null; }
+            finally
+            {
+                var was = service;
+                service = null;
+                if (was != null) Announce("state.changed", null, new { });
+            }
             await Task.Delay(TimeSpan.FromSeconds(3), token);
         }
     }
 
-    private sealed class AgentHost(FactoryBridge bridge) : IAgentHost
+    private sealed class Client(FactoryBridge bridge) : IFactoryClient
     {
+        public Task RunChanged(string runId, string project)
+        {
+            bridge.Announce("run.changed", project, new { runId });
+            return Task.CompletedTask;
+        }
+
         public Task StartAgent(AgentRequest request)
         {
             // The service sends a request again after a reconnect. The one that is being worked on goes on.
@@ -176,10 +190,9 @@ public sealed class FactoryBridge : PluginBase
             if (string.IsNullOrWhiteSpace(workflow)) throw new InvalidOperationException("Name the workflow with --workflow.");
             if (!stdin) throw new InvalidOperationException("Give the task with --stdin.");
             var task = (await context.Stdin.ReadToEndAsync(token)).Trim();
-            var detail = (await Alta(project, "alta.project.detail", ["project", "show", project], null, token)).Single();
-            var directory = Path.GetFullPath(detail.GetProperty("projectPath").GetString()!);
+            var directory = await ProjectDirectory(project, token);
             var address = workflow.Contains('/') ? workflow : $"projects/{Path.GetFileName(directory)}/{workflow}";
-            return await factory.StartRun(new StartRunRequest(address, project, directory, task));
+            return Shown(await factory.StartRun(new StartRunRequest(address, project, directory, task)));
         }));
         root.Add(start);
 
@@ -190,7 +203,7 @@ public sealed class FactoryBridge : PluginBase
         string? runId = null;
         var show = new AltaCommand("show", "Show a run: where it stands and the output of every block.") { new CommandUsage(), new HelpOption() };
         show.Add("<run-id>", "The id of the run.", value => runId = value);
-        show.Add((_, _) => Run(context, "show", async (factory, _, _) => await factory.GetRun(Required(runId, "the id of the run"))));
+        show.Add((_, _) => Run(context, "show", async (factory, _, _) => Shown(await factory.GetRun(Required(runId, "the id of the run"), true))));
         root.Add(show);
 
         string? block = null, port = null, note = null;
@@ -200,7 +213,7 @@ public sealed class FactoryBridge : PluginBase
         decide.Add("port=", "The port to follow.", value => port = value);
         decide.Add("note=", "A note for the blocks that come after.", value => note = value);
         decide.Add((_, _) => Run(context, "decide", async (factory, _, _) =>
-            await factory.Decide(Required(runId, "the id of the run"), Required(block, "the block with --block"), Required(port, "the port with --port"), note)));
+            Shown(await factory.Decide(Required(runId, "the id of the run"), Required(block, "the block with --block"), Required(port, "the port with --port"), note))));
         root.Add(decide);
 
         string? failed = null;
@@ -208,7 +221,7 @@ public sealed class FactoryBridge : PluginBase
         retry.Add("<run-id>", "The id of the run.", value => runId = value);
         retry.Add("block=", "The block to run again.", value => failed = value);
         retry.Add((_, _) => Run(context, "retry", async (factory, _, _) =>
-            await factory.Retry(Required(runId, "the id of the run"), Required(failed, "the block with --block"))));
+            Shown(await factory.Retry(Required(runId, "the id of the run"), Required(failed, "the block with --block")))));
         root.Add(retry);
         return root;
     }
@@ -216,7 +229,25 @@ public sealed class FactoryBridge : PluginBase
     private static string Required(string? value, string what) =>
         string.IsNullOrWhiteSpace(value) ? throw new InvalidOperationException("Give " + what + ".") : value;
 
-    private static object Summary(RunInfo run) => new { run.Id, run.Workflow, run.Status, run.Waiting, run.Error, run.CreatedAt };
+    // The commands answer in the language of the host. The canvas chooses the language of its window itself.
+    private static string HostLanguage => System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de" ? "de" : "en";
+
+    private static object Summary(RunInfo run) => new { run.Id, run.Workflow, run.Status, run.Waiting, Error = run.Error?.In(HostLanguage), run.CreatedAt };
+
+    private static object Shown(RunInfo run) => new
+    {
+        run.Id, run.Workflow, run.Project, run.Status, Error = run.Error?.In(HostLanguage), run.Waiting, run.Task, run.CreatedAt,
+        Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage) })
+    };
+
+    private readonly ConcurrentDictionary<string, string> directories = new();
+
+    private async Task<string> ProjectDirectory(string project, CancellationToken token)
+    {
+        if (directories.TryGetValue(project, out var known)) return known;
+        var detail = (await Alta(project, "alta.project.detail", ["project", "show", project], null, token)).Single();
+        return directories[project] = Path.GetFullPath(detail.GetProperty("projectPath").GetString()!);
+    }
 
     private async ValueTask<int> Run(PluginAltaCommandContext context, string name, Func<IFactoryService, string, CancellationToken, Task<object>> action)
     {
@@ -230,7 +261,7 @@ public sealed class FactoryBridge : PluginBase
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            context.Stderr.WriteLine(JsonSerializer.Serialize(new { type = "factory.flow." + name + ".error", message = error.Message }, Web));
+            context.Stderr.WriteLine(JsonSerializer.Serialize(new { type = "factory.flow." + name + ".error", message = Message.FromWire(error.Message).In(HostLanguage) }, Web));
             return 1;
         }
     }

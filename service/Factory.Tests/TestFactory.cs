@@ -6,9 +6,10 @@ using Factory.Service;
 namespace Factory.Tests;
 
 // Stands in for CodeAlta: receives the agent requests and answers them when a test says so.
-internal sealed class FakeCodeAlta : IAgentTransport
+internal sealed class FakeCodeAlta : IClientTransport
 {
     public readonly ConcurrentQueue<(string Connection, AgentRequest Request)> Sent = new();
+    public readonly ConcurrentQueue<(string Connection, string Run, string Project)> Changes = new();
     public readonly HashSet<string> Connected = ["alta-1"];
     public Func<AgentRequest, string?>? Answer;
     public AgentGateway Gateway = null!;
@@ -20,6 +21,8 @@ internal sealed class FakeCodeAlta : IAgentTransport
         if (Answer?.Invoke(request) is { } text) Task.Run(() => Gateway.Complete(new AgentResult(request.Id, true, text, "session-" + request.Id, null)));
         return true;
     }
+
+    public void RunChanged(string connection, string runId, string project) => Changes.Enqueue((connection, runId, project));
 
     public string[] Ids => Sent.Select(s => s.Request.Id).Distinct().ToArray();
 }
@@ -78,10 +81,10 @@ internal sealed class TestFactory : IAsyncDisposable
         var deadline = DateTime.UtcNow.AddSeconds(20);
         while (true)
         {
-            var run = await Core.Engine.Get(runId);
+            var run = await Core.Engine.Get(runId, true);
             if (reached(run)) return run;
             if (DateTime.UtcNow > deadline)
-                throw new TimeoutException($"Waited for: {what}. The run is {run.Status} ({run.Error}), blocks: {string.Join(", ", run.Blocks.Select(b => $"{b.Block}#{b.Round}={b.Status}"))}");
+                throw new TimeoutException($"Waited for: {what}. The run is {run.Status} ({run.Error?.En}), blocks: {string.Join(", ", run.Blocks.Select(b => $"{b.Block}#{b.Round}={b.Status}"))}");
             await Task.Delay(50);
         }
     }

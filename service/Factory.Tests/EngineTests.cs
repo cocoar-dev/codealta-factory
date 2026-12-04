@@ -23,7 +23,7 @@ public class EngineTests
         var run = await factory.Start("parallel");
 
         await factory.Until(() => factory.Alta.Sent.Count == 2, "both scripts ask their agent");
-        var meanwhile = await factory.Core.Engine.Get(run.Id);
+        var meanwhile = await factory.Core.Engine.Get(run.Id, true);
         Assert.Equal(["security", "slow", "usability"], meanwhile.Waiting);
         Assert.All(factory.Alta.Sent, sent => Assert.Equal("quick", sent.Request.Tier));
         File.WriteAllText(factory.File("go.txt"), "");
@@ -103,7 +103,8 @@ public class EngineTests
         await factory.Restart();
         Assert.Throws<ArgumentException>(() => System.Diagnostics.Process.GetProcessById(tool));
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the block stops");
-        Assert.Contains("ended while 'cli.run' was running", run.Blocks.Single().Reason);
+        Assert.Contains("ended while 'cli.run' was running", run.Blocks.Single().Reason!.En);
+        Assert.Contains("Der Service endete, während 'cli.run' lief", run.Blocks.Single().Reason!.De);
         Assert.Single(File.ReadAllLines(factory.File("marker.txt")));
 
         File.WriteAllText(factory.File("go.txt"), "");
@@ -141,7 +142,8 @@ public class EngineTests
             ("choose.ts", "export const result = { port: 'no', output: 1 };"));
         var run = await factory.Start("port");
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the run stops");
-        Assert.Contains("chose the port 'no', which has no connection", run.Error);
+        Assert.Contains("chose the port 'no', which has no connection", run.Error!.En);
+        Assert.StartsWith("choose: Der Baustein hat den Port 'no' gewählt", run.Error.De);
     }
 
     [Fact]
@@ -156,12 +158,13 @@ public class EngineTests
             """));
         var run = await factory.Start("throws");
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the block fails");
-        Assert.Contains("not ready", run.Error);
-        // The call has a result, so a retry of the same execution keeps it: the block fails the same way.
+        Assert.Contains("not ready", run.Error!.En);
+        Assert.Equal(run.Error.En, run.Error.De);
+        // With the result it recorded the block would fail the same way, so the retry makes the call again.
         File.WriteAllText(factory.File("ready.txt"), "");
         await factory.Core.Engine.Retry(run.Id, "fragile");
-        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the recorded result is kept");
-        Assert.Contains("not ready", run.Error);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the retry runs the script anew");
+        Assert.Equal("\"ready\"", (await factory.Core.Engine.Get(run.Id, true)).Blocks.Single().Output);
     }
 
     [Fact]
@@ -187,6 +190,34 @@ public class EngineTests
         await factory.Core.Engine.Decide(run.Id, "answer", "answered", "iOS 18");
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
         Assert.Equal("""{"text":"Der Fehler liegt am Touch-Handler."}""", run.Blocks.Last(b => b.Block == "triage").Output);
+    }
+
+    [Fact]
+    public async Task Every_change_of_a_run_is_announced_once_to_the_connection_that_started_it()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("announce", [Command("ok", "true"), Command("broken", "exit 3")], ["start.next -> ok", "ok.pass -> broken", "broken.pass -> end"]);
+        var run = await factory.Start("announce");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the second block fails");
+        // The start, the first block done, the second block failed.
+        await factory.Until(() => factory.Alta.Changes.Count == 3, "three changes");
+        Assert.All(factory.Alta.Changes, change => Assert.Equal(("alta-1", run.Id, "project-1"), change));
+    }
+
+    [Fact]
+    public async Task A_run_is_read_without_its_outputs_and_an_output_on_its_own()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("read", [Command("say", "echo hello")], ["start.next -> say", "say.pass -> end"]);
+        var run = await factory.Start("read", task: "Sag hallo");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        var light = await factory.Core.Engine.Get(run.Id, false);
+        Assert.Null(light.Blocks.Single().Output);
+        Assert.Equal("Sag hallo", light.Task);
+        Assert.Contains("\"command\":\"echo hello\"", light.Definition);
+        Assert.Contains("hello", await factory.Core.Engine.GetBlockOutput(run.Id, "say", 0));
+        Assert.Null(await factory.Core.Engine.GetBlockOutput(run.Id, "say", 7));
+        Assert.Null((await factory.Core.Engine.List("project-1")).Single().Definition);
     }
 
     [Theory]

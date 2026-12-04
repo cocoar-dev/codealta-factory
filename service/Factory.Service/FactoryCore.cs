@@ -10,11 +10,11 @@ public sealed class FactoryCore : IAsyncDisposable
     public RunEngine Engine { get; }
     public BlockRunner Runner { get; }
 
-    public FactoryCore(string databasePath, IAgentTransport transport)
+    public FactoryCore(string databasePath, IClientTransport transport)
     {
         Store = new FactoryStore(databasePath);
         Agents = new AgentGateway(transport);
-        Engine = new RunEngine(Store, Flow);
+        Engine = new RunEngine(Store, Flow, transport.RunChanged);
         Runner = new BlockRunner(Store, Scripts, Agents, Engine);
         Engine.Runner = Runner;
     }

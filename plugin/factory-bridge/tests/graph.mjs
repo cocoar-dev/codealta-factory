@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import {addBlock, arrange, connect, disconnect, edgeKey, emptyWorkflow, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, updateBlock, validId} from "../ui/graph.js";
+
+let {definition, id: review} = addBlock(emptyWorkflow(), "script");
+assert.equal(review, "script-1");
+assert.deepEqual(definition.blocks[0], {id: "script-1", type: "script", file: "script-1.ts", ports: ["next"]});
+let lint, approval, second;
+({definition, id: second} = addBlock(definition, "script"));
+({definition, id: lint} = addBlock(definition, "command"));
+({definition, id: approval} = addBlock(definition, "wait"));
+assert.equal(second, "script-2");
+assert.deepEqual(portsOf(lint, definition), ["pass", "fail"]);
+assert.deepEqual(portsOf(approval, definition), ["approve", "revise"]);
+assert.deepEqual(portsOf("start", definition), ["next"]);
+assert.deepEqual(portsOf("end", definition), []);
+
+// Two connections at the same output stay both: the branches start at once.
+definition = connect(definition, "start", "next", review);
+definition = connect(definition, "start", "next", second);
+definition = connect(definition, "start", "next", second);
+assert.deepEqual(definition.connections.map(edgeKey), ["start|next|script-1", "start|next|script-2"]);
+definition = connect(definition, review, "next", lint);
+definition = connect(definition, second, "next", lint);
+assert.equal(incoming(definition, lint), 2);
+assert.equal(connect(definition, "end", "next", lint), definition);
+assert.equal(connect(definition, lint, "pass", "start"), definition);
+
+// A script of the first stage has the ports its connections name.
+const old = {version: 2, blocks: [{id: "a", type: "script", file: "a.ts"}], connections: [{from: "a", port: "yes", to: "end"}, {from: "a", port: "no", to: "end"}]};
+assert.deepEqual(portsOf("a", old), ["yes", "no"]);
+
+// Removing a port removes its connections; removing a block removes what touches it.
+definition = connect(definition, approval, "revise", review);
+definition = updateBlock(definition, approval, {ports: ["approve"]});
+assert.ok(!definition.connections.some(c => c.port === "revise"));
+definition = updateBlock(definition, lint, {join: "all", command: "pnpm lint"});
+assert.equal(definition.blocks.find(b => b.id === lint).join, "all");
+definition = updateBlock(definition, lint, {join: null});
+assert.ok(!("join" in definition.blocks.find(b => b.id === lint)));
+
+// A new name follows into the connections and the positions.
+const renamed = renameBlock(definition, review, "security");
+assert.ok(renamed.connections.some(c => edgeKey(c) === "start|next|security"));
+assert.ok(renamed.connections.some(c => edgeKey(c) === "security|next|command-1"));
+assert.ok(renamed.layout.security && !renamed.layout[review]);
+assert.equal(renameBlock(definition, review, second), definition);
+assert.equal(renameBlock(definition, review, "end"), definition);
+assert.ok(!validId("1x") && !validId("start") && validId("lint_2"));
+
+const without = removeBlock(definition, second);
+assert.ok(!without.connections.some(c => c.from === second || c.to === second));
+assert.equal(removeBlock(definition, "start"), definition);
+assert.equal(disconnect(definition, "start|next|script-1").connections.length, definition.connections.length - 1);
+
+// Without positions a workflow reads left to right, and the end comes last.
+const flat = {...definition, layout: undefined};
+const layout = arrange(flat);
+assert.deepEqual(layout.start, [0, 0]);
+assert.ok(layout[lint][0] > layout[review][0]);
+assert.ok(layout.end[0] > Math.max(...Object.entries(layout).filter(([k]) => k !== "end").map(([, at]) => at[0])));
+assert.notDeepEqual(layout[review], layout[second]);
+assert.deepEqual(layoutOf({...flat, layout: {[lint]: [5, 6]}})[lint], [5, 6]);
+
+assert.deepEqual(latestBlocks({blocks: [{block: "a", round: 0, status: "done"}, {block: "a", round: 1, status: "running"}, {block: "b", round: 0, status: "done"}]}),
+    {a: {block: "a", round: 1, status: "running"}, b: {block: "b", round: 0, status: "done"}});
+console.log("PASS editing a workflow definition");

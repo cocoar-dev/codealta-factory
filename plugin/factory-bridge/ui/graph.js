@@ -1,0 +1,113 @@
+// What the editor does to a workflow definition. Every function returns a new definition and leaves the old one alone.
+
+export const START = "start", END = "end";
+
+export const emptyWorkflow = () => ({version: 2, blocks: [], connections: []});
+
+export const edgeKey = c => c.from + "|" + c.port + "|" + c.to;
+
+export function portsOf(id, definition) {
+    if (id === START) return ["next"];
+    if (id === END) return [];
+    const block = definition.blocks.find(b => b.id === id);
+    if (!block) return [];
+    if (block.type === "command") return ["pass", "fail"];
+    if (block.ports) return block.ports;
+    if (block.type === "wait") return [];
+    // A script of the first stage names no ports: it has the ones its connections use.
+    return [...new Set(definition.connections.filter(c => c.from === id).map(c => c.port))];
+}
+
+export const incoming = (definition, id) => definition.connections.filter(c => c.to === id).length;
+
+// Columns by the distance from the start, so that a workflow without positions reads left to right.
+export function arrange(definition) {
+    const depth = {[START]: 0};
+    const queue = [START];
+    while (queue.length) {
+        const id = queue.shift();
+        for (const c of definition.connections.filter(c => c.from === id))
+            if (!(c.to in depth)) { depth[c.to] = depth[id] + 1; queue.push(c.to); }
+    }
+    const ids = [START, ...definition.blocks.map(b => b.id)];
+    let last = Math.max(0, ...ids.filter(id => id in depth).map(id => depth[id]));
+    for (const id of ids) if (!(id in depth)) depth[id] = ++last;
+    depth[END] = Math.max(...ids.map(id => depth[id])) + 1;
+    const rows = {}, layout = {};
+    for (const id of [...ids, END]) {
+        const row = rows[depth[id]] ?? 0;
+        layout[id] = [depth[id] * 260, row * 140];
+        rows[depth[id]] = row + 1;
+    }
+    return layout;
+}
+
+export function layoutOf(definition) {
+    const arranged = arrange(definition);
+    return Object.fromEntries(Object.keys(arranged).map(id => [id, definition.layout?.[id] ?? arranged[id]]));
+}
+
+export function addBlock(definition, type) {
+    let number = 1;
+    while (definition.blocks.some(b => b.id === type + "-" + number)) number++;
+    const id = type + "-" + number;
+    const block = type === "script" ? {id, type, file: id + ".ts", ports: ["next"]}
+        : type === "wait" ? {id, type, ports: ["approve", "revise"]}
+        : {id, type, command: ""};
+    const layout = layoutOf(definition);
+    const others = Object.entries(layout).filter(([key]) => key !== END).map(([, at]) => at);
+    const at = [Math.max(...others.map(p => p[0])) + 260, Math.min(...others.map(p => p[1]))];
+    if (layout[END][0] <= at[0]) layout[END] = [at[0] + 260, layout[END][1]];
+    return {definition: {...definition, blocks: [...definition.blocks, block], layout: {...layout, [id]: at}}, id};
+}
+
+export function removeBlock(definition, id) {
+    if (id === START || id === END) return definition;
+    const layout = {...definition.layout};
+    delete layout[id];
+    return {...definition, blocks: definition.blocks.filter(b => b.id !== id),
+        connections: definition.connections.filter(c => c.from !== id && c.to !== id), layout};
+}
+
+// A second connection at the same output is added: both targets then start at once.
+export function connect(definition, from, port, to) {
+    if (!port || from === END || to === START) return definition;
+    const connection = {from, port, to};
+    if (definition.connections.some(c => edgeKey(c) === edgeKey(connection))) return definition;
+    return {...definition, connections: [...definition.connections, connection]};
+}
+
+export const disconnect = (definition, key) => ({...definition, connections: definition.connections.filter(c => edgeKey(c) !== key)});
+
+export function updateBlock(definition, id, patch) {
+    const blocks = definition.blocks.map(b => {
+        if (b.id !== id) return b;
+        const next = {...b, ...patch};
+        for (const key of Object.keys(next)) if (next[key] == null) delete next[key];
+        return next;
+    });
+    const next = {...definition, blocks};
+    // A port that is gone takes its connections with it.
+    const ports = portsOf(id, next);
+    const named = blocks.find(b => b.id === id)?.ports;
+    return named ? {...next, connections: next.connections.filter(c => c.from !== id || ports.includes(c.port))} : next;
+}
+
+export const validId = id => /^[A-Za-z][A-Za-z0-9_-]*$/.test(id) && id !== START && id !== END;
+
+export function renameBlock(definition, id, name) {
+    if (id === name || !validId(name) || definition.blocks.some(b => b.id === name)) return definition;
+    const layout = {...definition.layout};
+    if (layout[id]) { layout[name] = layout[id]; delete layout[id]; }
+    return {...definition,
+        blocks: definition.blocks.map(b => b.id === id ? {...b, id: name} : b),
+        connections: definition.connections.map(c => ({from: c.from === id ? name : c.from, port: c.port, to: c.to === id ? name : c.to})),
+        layout};
+}
+
+// The latest round of every block of a run.
+export function latestBlocks(run) {
+    const latest = {};
+    for (const block of run?.blocks ?? []) if (!latest[block.block] || latest[block.block].round <= block.round) latest[block.block] = block;
+    return latest;
+}

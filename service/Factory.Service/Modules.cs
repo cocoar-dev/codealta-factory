@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -54,6 +55,7 @@ public static class Cli
 // import * as cli from 'cli'
 public sealed class CliModule(BlockContext block) : IJsModule
 {
+    [Description("Runs a command line through the shell, in the folder of the project. A command that has a result is not run again after a restart of the service.")]
     public Task<CliResult> Run(string command) =>
         block.Recorded("cli.run", command, _ => Cli.RunAsync(block.Directory, command, block.Cancellation));
 }
@@ -70,6 +72,7 @@ public sealed class AgentModule(BlockContext block) : IJsModule
 
     // Gives a prompt to an agent of CodeAlta. The answer is its text, or the question it needs answered first.
     // options: { profile, tier }. A parameter of type object would be handed the script's own value, not its content.
+    [Description("Gives a prompt to an agent of CodeAlta. options: { profile?: string, tier?: \"quick\" | \"standard\" | \"complex\" }. The answer has text, or needsInput with the question the agent needs answered first.")]
     public Task<AgentAnswer> Ask(string prompt, IDictionary<string, object?>? options = null)
     {
         string? Setting(string name) => options?.FirstOrDefault(s => string.Equals(s.Key, name, StringComparison.OrdinalIgnoreCase)).Value?.ToString();
@@ -95,10 +98,13 @@ public sealed class AgentModule(BlockContext block) : IJsModule
 // import * as run from 'run'
 public sealed class RunModule(BlockContext block, IScriptEngine engine) : IJsModule
 {
+    [Description("The id of the run.")]
     public string Id => block.Execution.RunId;
+    [Description("The task the run was started with.")]
     public string Task => block.Task;
     public string Project => block.Project;
+    [Description("The folder of the project.")]
     public string Directory => block.Directory;
-    // The latest output of every block that is done, by block id.
+    [Description("The latest output of every block that is done, by block id.")]
     public object? Outputs => engine.JsonParse("{" + string.Join(",", block.Outputs.Select(o => JsonSerializer.Serialize(o.Key) + ":" + o.Value)) + "}");
 }

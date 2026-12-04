@@ -2,12 +2,16 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Cocoar.JsEval.Engine;
 using Cocoar.JsEval.TypeScript;
+using Factory.Contracts;
 using Microsoft.EntityFrameworkCore;
 
 namespace Factory.Service;
 
 // A call was started before the service ended and has no result. It is not repeated without a person.
-public sealed class InterruptedException(string message) : Exception(message);
+public sealed class InterruptedException(Message text) : Exception(text.En), IHasText
+{
+    public Message Text { get; } = text;
+}
 
 // What a block works with: its run, the outputs so far, and the record of the calls its modules make.
 public sealed class BlockContext(FactoryStore store, AgentGateway agents, BlockExecution execution, RunRow run, IReadOnlyDictionary<string, string> outputs, CancellationToken cancellation)
@@ -41,11 +45,13 @@ public sealed class BlockContext(FactoryStore store, AgentGateway agents, BlockE
                 await db.SaveChangesAsync();
             }
             else if (known.Name != name || known.Argument != argument)
-                throw new InvalidOperationException($"The block ran again after a restart and its call number {index + 1} differs from the recorded one ({known.Name}). A script must make the same calls in the same order.");
+                throw new FactoryException(new($"Der Baustein lief nach einem Neustart erneut, und sein Aufruf Nummer {index + 1} weicht vom aufgezeichneten ab ({known.Name}). Ein Skript muss dieselben Aufrufe in derselben Reihenfolge machen.",
+                    $"The block ran again after a restart and its call number {index + 1} differs from the recorded one ({known.Name}). A script must make the same calls in the same order."));
             else if (known.Result != null)
                 return JsonSerializer.Deserialize<T>(known.Result, Json)!;
             else if (!resumable)
-                throw new InterruptedException($"The service ended while '{name}' was running, and there is no result. Check what it left behind, then retry the block.");
+                throw new InterruptedException(new($"Der Service endete, während '{name}' lief, und es gibt kein Ergebnis. Prüfen, was der Aufruf hinterlassen hat, dann den Baustein erneut ausführen.",
+                    $"The service ended while '{name}' was running, and there is no result. Check what it left behind, then retry the block."));
         }
         var result = await action(key);
         await using (var db = store.Open())
@@ -68,10 +74,14 @@ public sealed class ScriptHost : IAsyncDisposable
     {
         var collection = new ServiceCollection();
         collection.AddLogging();
-        collection.AddJsEval(b => b.AddModule<CliModule>().AddModule<AgentModule>().AddModule<RunModule>());
+        AddModules(collection);
         collection.AddTsTranspiler();
         services = collection.BuildServiceProvider();
     }
+
+    // The modules a script can import. The type declarations for editors are made from the same list.
+    public static void AddModules(IServiceCollection collection) =>
+        collection.AddJsEval(b => b.AddModule<CliModule>().AddModule<AgentModule>().AddModule<RunModule>());
 
     // Returns the JSON of what the script exports as `result`.
     public async Task<string> Run(string code, bool typeScript, BlockContext block)
@@ -101,7 +111,11 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         {
             try { await Run(execution); }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested) { /* The service ends: the block goes on after its next start. */ }
-            catch (Exception error) when (!stopping.IsCancellationRequested) { await results.Failed(execution, error.Message); }
+            catch (Exception error) when (!stopping.IsCancellationRequested)
+            {
+                // What the service says itself has both languages; what a script or a tool threw is passed on as it is.
+                await results.Failed(execution, error is IHasText own ? own.Text : Message.Same(error.Message));
+            }
             finally
             {
                 active.TryRemove(execution.Key, out _);
@@ -135,7 +149,8 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                 using (var result = JsonDocument.Parse(json))
                 {
                     if (result.RootElement.ValueKind != JsonValueKind.Object || !result.RootElement.TryGetProperty("port", out var port) || port.ValueKind != JsonValueKind.String)
-                        throw new InvalidOperationException("The script must export `result` with a `port`, such as { port: \"next\", output: ... }.");
+                        throw new FactoryException(new("Das Skript muss `result` mit einem `port` exportieren, etwa { port: \"next\", output: ... }.",
+                            "The script must export `result` with a `port`, such as { port: \"next\", output: ... }."));
                     var output = result.RootElement.TryGetProperty("output", out var value) ? value.Clone() : JsonSerializer.SerializeToElement<object?>(null);
                     await results.Completed(execution, port.GetString()!, output);
                 }

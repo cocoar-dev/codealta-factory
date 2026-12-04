@@ -17,28 +17,35 @@ public interface IBlockRunner
     void Start(BlockExecution execution);
 }
 
-// Something the caller asked for is not possible; the message says why and is meant for them.
-public sealed class FactoryException(string message) : InvalidOperationException(message);
+public sealed class FactoryException(Message text) : InvalidOperationException(text.En), IHasText
+{
+    public Message Text { get; } = text;
+}
 
 public interface IBlockResults
 {
     Task Completed(BlockExecution execution, string port, JsonElement output);
-    Task Failed(BlockExecution execution, string reason);
+    Task Failed(BlockExecution execution, Message reason);
 }
 
 // Keeps the runs: asks Elsa for the next blocks, saves where a run stands together with the output that
 // moved it on, and hands the blocks that now wait to the block runner.
-public sealed class RunEngine(FactoryStore store, FlowRunner flow) : IBlockResults
+// changed is told the connection, the id and the project of a run whenever what is saved of it changes.
+public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string, string, string>? changed = null) : IBlockResults
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> gates = new();
     public IBlockRunner Runner { get; set; } = null!;
 
+    private static Message M(string de, string en) => new(de, en);
+
     private static WorkflowDefinition Definition(RunRow run) =>
         JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
 
+    private FactoryException NoRun(string runId) => new(M($"Den Lauf '{runId}' gibt es nicht.", $"There is no run '{runId}'."));
+
     public async Task<RunInfo> Start(WorkflowDefinition definition, StartRunRequest request, string connection)
     {
-        if (string.IsNullOrWhiteSpace(request.Task)) throw new WorkflowException(["Enter a task."]);
+        if (string.IsNullOrWhiteSpace(request.Task)) throw new WorkflowException([M("Auftrag eingeben.", "Enter a task.")]);
         var id = Guid.NewGuid().ToString("N")[..12];
         var position = await flow.Start(id, definition);
         List<BlockExecution> started;
@@ -54,9 +61,10 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow) : IBlockResul
             db.States.Add(new RunStateRow { RunId = id, State = position.State });
             started = Apply(db, run, definition, position, []);
             await db.SaveChangesAsync();
+            changed?.Invoke(run.Connection, run.Id, run.Project);
         }
         foreach (var execution in started) Runner.Start(execution);
-        return await Get(id);
+        return await Get(id, true);
     }
 
     // Brings the rows of a run in line with where Elsa says it stands. Returns the executions that are new.
@@ -78,11 +86,18 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow) : IBlockResul
                 started.Add(new BlockExecution(run.Id, row.BlockId, row.Round));
             }
         }
-        var failed = rows.FirstOrDefault(r => r.Status == BlockStatus.Failed);
-        run.Error = position.Incident ?? (failed == null ? null : $"{failed.BlockId}: {failed.Reason}");
-        run.Status = position.Finished ? RunStatus.Finished : run.Error != null ? RunStatus.Blocked : RunStatus.Running;
-        run.EndedAt = position.Finished ? DateTime.UtcNow : null;
+        SetStatus(run, rows, position.Finished, position.Incident);
         return started;
+    }
+
+    private static void SetStatus(RunRow run, List<BlockRow> rows, bool finished, string? incident)
+    {
+        var failed = rows.FirstOrDefault(r => r.Status == BlockStatus.Failed);
+        var reason = failed?.Reason == null ? null : Message.FromWire(failed.Reason);
+        run.Error = incident != null ? Message.Same(incident).ToWire()
+            : reason == null ? null : new Message($"{failed!.BlockId}: {reason.De}", $"{failed.BlockId}: {reason.En}").ToWire();
+        run.Status = finished ? RunStatus.Finished : run.Error != null ? RunStatus.Blocked : RunStatus.Running;
+        run.EndedAt = finished ? DateTime.UtcNow : null;
     }
 
     public async Task Completed(BlockExecution execution, string port, JsonElement output)
@@ -105,7 +120,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow) : IBlockResul
             {
                 // Elsa would end this branch without a word; a missing connection is a fault of the workflow.
                 row.Status = BlockStatus.Failed;
-                row.Reason = $"The block chose the port '{port}', which has no connection.";
+                row.Reason = M($"Der Baustein hat den Port '{port}' gewählt, der keine Verbindung hat.", $"The block chose the port '{port}', which has no connection.").ToWire();
             }
             else
             {
@@ -120,12 +135,13 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow) : IBlockResul
             // The output and the new state are saved together or not at all.
             started = Apply(db, run, definition, position, rows);
             await db.SaveChangesAsync();
+            changed?.Invoke(run.Connection, run.Id, run.Project);
         }
         finally { gate.Release(); }
         foreach (var next in started) Runner.Start(next);
     }
 
-    public async Task Failed(BlockExecution execution, string reason)
+    public async Task Failed(BlockExecution execution, Message reason)
     {
         var gate = gates.GetOrAdd(execution.RunId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
@@ -133,13 +149,14 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow) : IBlockResul
         {
             await using var db = store.Open();
             var run = await db.Runs.FindAsync(execution.RunId);
-            var row = await db.Blocks.SingleOrDefaultAsync(b => b.RunId == execution.RunId && b.BlockId == execution.BlockId && b.Round == execution.Round);
+            var rows = await db.Blocks.Where(b => b.RunId == execution.RunId).ToListAsync();
+            var row = rows.SingleOrDefault(r => r.BlockId == execution.BlockId && r.Round == execution.Round);
             if (run == null || row == null || row.Status == BlockStatus.Done) return;
             row.Status = BlockStatus.Failed;
-            row.Reason = reason;
-            run.Status = RunStatus.Blocked;
-            run.Error = $"{row.BlockId}: {reason}";
+            row.Reason = reason.ToWire();
+            SetStatus(run, rows, false, null);
             await db.SaveChangesAsync();
+            changed?.Invoke(run.Connection, run.Id, run.Project);
         }
         finally { gate.Release(); }
     }
@@ -150,15 +167,15 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow) : IBlockResul
         BlockExecution execution;
         await using (var db = store.Open())
         {
-            var run = await db.Runs.FindAsync(runId) ?? throw new FactoryException($"There is no run '{runId}'.");
+            var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
             var row = await db.Blocks.Where(b => b.RunId == runId && b.BlockId == block && b.Status == BlockStatus.Waiting).OrderBy(b => b.Round).FirstOrDefaultAsync()
-                ?? throw new FactoryException($"'{block}' does not wait for a decision.");
+                ?? throw new FactoryException(M($"'{block}' wartet nicht auf eine Entscheidung.", $"'{block}' does not wait for a decision."));
             var ports = Definition(run).Block(block).Ports!;
-            if (!ports.Contains(port)) throw new FactoryException($"'{block}' offers {string.Join(", ", ports)}.");
+            if (!ports.Contains(port)) throw new FactoryException(M($"'{block}' bietet {string.Join(", ", ports)}.", $"'{block}' offers {string.Join(", ", ports)}."));
             execution = new BlockExecution(runId, block, row.Round);
         }
         await Completed(execution, port, JsonSerializer.SerializeToElement(new { port, note }, WorkflowDefinition.Json));
-        return await Get(runId);
+        return await Get(runId, true);
     }
 
     // Runs a block again that failed or was interrupted. Calls that have a result keep it.
@@ -170,23 +187,26 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow) : IBlockResul
         try
         {
             await using var db = store.Open();
-            var run = await db.Runs.FindAsync(runId) ?? throw new FactoryException($"There is no run '{runId}'.");
+            var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
             var rows = await db.Blocks.Where(b => b.RunId == runId).ToListAsync();
             var row = rows.FirstOrDefault(r => r.BlockId == block && r.Status == BlockStatus.Failed)
-                ?? throw new FactoryException($"'{block}' has not failed.");
+                ?? throw new FactoryException(M($"'{block}' ist nicht gescheitert.", $"'{block}' has not failed."));
             execution = new BlockExecution(runId, block, row.Round);
             var prefix = execution.Key + "/";
-            db.Calls.RemoveRange(await db.Calls.Where(c => c.RunId == runId && c.Result == null && c.Key.StartsWith(prefix)).ToListAsync());
+            // After an interruption only the call that was cut off runs again. A block that failed by itself starts
+            // anew: with the results it recorded it would fail the same way.
+            var calls = await db.Calls.Where(c => c.RunId == runId && c.Key.StartsWith(prefix)).ToListAsync();
+            var interrupted = calls.Where(c => c.Result == null).ToList();
+            db.Calls.RemoveRange(interrupted.Count > 0 ? interrupted : calls);
             row.Status = BlockStatus.Running;
             row.Reason = null;
-            var failed = rows.FirstOrDefault(r => r.Status == BlockStatus.Failed);
-            run.Error = failed == null ? null : $"{failed.BlockId}: {failed.Reason}";
-            run.Status = failed == null ? RunStatus.Running : RunStatus.Blocked;
+            SetStatus(run, rows, false, null);
             await db.SaveChangesAsync();
+            changed?.Invoke(run.Connection, run.Id, run.Project);
         }
         finally { gate.Release(); }
         Runner.Start(execution);
-        return await Get(runId);
+        return await Get(runId, true);
     }
 
     // After a start of the service: the work that was running goes on.
@@ -199,11 +219,19 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow) : IBlockResul
         foreach (var execution in running) Runner.Start(execution);
     }
 
-    public async Task<RunInfo> Get(string runId)
+    public async Task<RunInfo> Get(string runId, bool includeOutputs)
     {
         await using var db = store.Open();
-        var run = await db.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == runId) ?? throw new FactoryException($"There is no run '{runId}'.");
-        return Describe(run, await db.Blocks.AsNoTracking().Where(b => b.RunId == runId).ToListAsync());
+        var run = await db.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == runId) ?? throw NoRun(runId);
+        var definition = Definition(run);
+        var shown = JsonSerializer.Serialize(definition with { Blocks = definition.Blocks.Select(b => b with { Script = null }).ToArray() }, WorkflowDefinition.Json);
+        return Describe(run, await db.Blocks.AsNoTracking().Where(b => b.RunId == runId).ToListAsync(), includeOutputs, shown);
+    }
+
+    public async Task<string?> GetBlockOutput(string runId, string block, int round)
+    {
+        await using var db = store.Open();
+        return (await db.Blocks.AsNoTracking().SingleOrDefaultAsync(b => b.RunId == runId && b.BlockId == block && b.Round == round))?.Output;
     }
 
     public async Task<RunInfo[]> List(string project)
@@ -212,11 +240,13 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow) : IBlockResul
         var runs = await db.Runs.AsNoTracking().Where(r => r.Project == project).OrderByDescending(r => r.CreatedAt).Take(50).ToListAsync();
         var ids = runs.Select(r => r.Id).ToList();
         var blocks = await db.Blocks.AsNoTracking().Where(b => ids.Contains(b.RunId)).ToListAsync();
-        return runs.Select(run => Describe(run, blocks.Where(b => b.RunId == run.Id).ToList())).ToArray();
+        return runs.Select(run => Describe(run, blocks.Where(b => b.RunId == run.Id).ToList(), false, null)).ToArray();
     }
 
-    private static RunInfo Describe(RunRow run, List<BlockRow> blocks) => new(run.Id, run.Workflow, run.Project, run.Status, run.Error,
+    private static RunInfo Describe(RunRow run, List<BlockRow> blocks, bool outputs, string? definition) => new(run.Id, run.Workflow, run.Project, run.Status,
+        run.Error == null ? null : Message.FromWire(run.Error),
         blocks.Where(b => b.Status != BlockStatus.Done).Select(b => b.BlockId).Distinct().Order().ToArray(),
-        blocks.OrderBy(b => b.Id).Select(b => new BlockInfo(b.BlockId, b.Round, b.Status, b.Port, b.Output, b.Reason)).ToArray(),
-        run.CreatedAt.ToString("O"));
+        blocks.OrderBy(b => b.Id).Select(b => new BlockInfo(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
+            b.Reason == null ? null : Message.FromWire(b.Reason))).ToArray(),
+        run.CreatedAt.ToString("O"), run.Task, definition);
 }

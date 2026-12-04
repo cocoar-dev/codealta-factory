@@ -39,8 +39,8 @@ public static class FactoryApp
         builder.Services.AddSignalR();
         builder.Services.AddSignalARRR(options => options.AddServerMethodsFrom(typeof(FactoryHub).Assembly));
         builder.Services.AddSingleton<ConnectionRegistry>();
-        builder.Services.AddSingleton<IAgentTransport, SignalRAgentTransport>();
-        builder.Services.AddSingleton(services => new FactoryCore(Path.Combine(home, "factory.db"), services.GetRequiredService<IAgentTransport>()));
+        builder.Services.AddSingleton<IClientTransport, SignalRClientTransport>();
+        builder.Services.AddSingleton(services => new FactoryCore(Path.Combine(home, "factory.db"), services.GetRequiredService<IClientTransport>()));
 
         var app = builder.Build();
         var expected = Encoding.UTF8.GetBytes(token);

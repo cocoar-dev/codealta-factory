@@ -5,15 +5,18 @@ using Factory.Contracts;
 
 namespace Factory.Service;
 
-// Sends a request to one connected CodeAlta. False when that one is not connected now.
-public interface IAgentTransport
+// What the service sends to one connected CodeAlta.
+public interface IClientTransport
 {
+    // False when that CodeAlta is not connected now.
     bool TrySend(string connection, AgentRequest request);
+    // Says that what is saved of a run changed. Nothing is kept for a CodeAlta that is not connected.
+    void RunChanged(string connection, string runId, string project);
 }
 
 // The agent turns the service waits for. A request goes to the CodeAlta that started its run, and to no other.
 // It stays open until its result arrives: a CodeAlta that connects again is sent what is still open for it.
-public sealed class AgentGateway(IAgentTransport transport)
+public sealed class AgentGateway(IClientTransport transport)
 {
     private sealed record Open(AgentRequest Request, string Connection, TaskCompletionSource<AgentResult> Completion);
     private readonly ConcurrentDictionary<string, Open> open = new();
@@ -63,7 +66,7 @@ public sealed class ConnectionRegistry
     public string? InstanceOf(string connectionId) => byConnection.GetValueOrDefault(connectionId);
 }
 
-public sealed class SignalRAgentTransport(ClientManager clients, ConnectionRegistry registry, ILogger<SignalRAgentTransport> logger) : IAgentTransport
+public sealed class SignalRClientTransport(ClientManager clients, ConnectionRegistry registry, ILogger<SignalRClientTransport> logger) : IClientTransport
 {
     public bool TrySend(string connection, AgentRequest request)
     {
@@ -75,8 +78,20 @@ public sealed class SignalRAgentTransport(ClientManager clients, ConnectionRegis
     private async Task Send(string connectionId, AgentRequest request)
     {
         // A request that is lost on the way stays open and is sent again when its CodeAlta connects.
-        try { await clients.GetTypedMethods<IAgentHost>(connectionId).StartAgent(request); }
+        try { await clients.GetTypedMethods<IFactoryClient>(connectionId).StartAgent(request); }
         catch (Exception error) { logger.LogWarning("Agent request {Id} was not delivered: {Reason}", request.Id, error.Message); }
+    }
+
+    public void RunChanged(string connection, string runId, string project)
+    {
+        if (registry.ConnectionOf(connection) is { } connectionId) _ = Tell(connectionId, runId, project);
+    }
+
+    private async Task Tell(string connectionId, string runId, string project)
+    {
+        // A canvas reads a run again when it is shown or reconnects, so a lost notice is not sent again.
+        try { await clients.GetTypedMethods<IFactoryClient>(connectionId).RunChanged(runId, project); }
+        catch (Exception error) { logger.LogDebug("Run {Id}: the change was not announced: {Reason}", runId, error.Message); }
     }
 }
 
@@ -91,7 +106,8 @@ public sealed class FactoryHub(IServiceProvider services, ConnectionRegistry reg
 
 public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry) : ServerMethods<FactoryHub>, IFactoryService
 {
-    private string Instance => registry.InstanceOf(ClientContext.Id) ?? throw new FactoryException("Register the connection first.");
+    private string Instance => registry.InstanceOf(ClientContext.Id)
+        ?? throw new FactoryException(new("Die Verbindung zuerst anmelden.", "Register the connection first."));
 
     public Task Register(string instance)
     {
@@ -111,7 +127,23 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         core.Engine.Start(WorkflowFiles.Load(WorkflowFiles.Folder(request.Workflow, request.ProjectDirectory)), request, Instance));
 
     public Task<RunInfo[]> ListRuns(string project) => Answer(() => core.Engine.List(project));
-    public Task<RunInfo> GetRun(string runId) => Answer(() => core.Engine.Get(runId));
+    public Task<RunInfo> GetRun(string runId, bool includeOutputs) => Answer(() => core.Engine.Get(runId, includeOutputs));
+    public Task<string?> GetBlockOutput(string runId, string block, int round) => Answer(() => core.Engine.GetBlockOutput(runId, block, round));
+
+    public Task<WorkflowSummary[]> ListWorkflows(string projectDirectory) => Answer(() => Task.FromResult(WorkflowFiles.Names(projectDirectory).Select(name =>
+    {
+        var (definition, errors, _, _) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name));
+        return new WorkflowSummary(name, definition.DisplayName, errors.Length);
+    }).ToArray()));
+
+    public Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name) => Answer(() =>
+    {
+        var (_, errors, version, text) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name));
+        return Task.FromResult(new WorkflowDocument(name, version, text, errors, ModuleTypes.Declarations));
+    });
+
+    public Task<SaveResult> SaveWorkflow(string projectDirectory, string name, string definition, string? expectedVersion) =>
+        Answer(() => Task.FromResult(WorkflowFiles.Save(projectDirectory, name, definition, expectedVersion)));
     public Task<RunInfo> Decide(string runId, string block, string port, string? note) => Answer(() => core.Engine.Decide(runId, block, port, note));
     public Task<RunInfo> Retry(string runId, string block) => Answer(() => core.Engine.Retry(runId, block));
 
@@ -120,7 +152,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     private static async Task<T> Answer<T>(Func<Task<T>> call)
     {
         try { return await call(); }
-        catch (WorkflowException error) { throw new HARRRException("workflow_invalid", error.Message); }
-        catch (FactoryException error) { throw new HARRRException("not_possible", error.Message); }
+        catch (WorkflowException error) { throw new HARRRException("workflow_invalid", error.Text.ToWire()); }
+        catch (FactoryException error) { throw new HARRRException("not_possible", error.Text.ToWire()); }
     }
 }
