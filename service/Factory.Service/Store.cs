@@ -67,9 +67,9 @@ public sealed class CallRow
     public DateTime? EndedAt { get; set; }
 }
 
-public static class RunStatus { public const string Running = "running", Blocked = "blocked", Finished = "finished"; }
+public static class RunStatus { public const string Running = "running", Blocked = "blocked", Finished = "finished", Cancelled = "cancelled"; }
 
-public static class BlockStatus { public const string Running = "running", Asking = "asking", Waiting = "waiting", Failed = "failed", Done = "done"; }
+public static class BlockStatus { public const string Running = "running", Asking = "asking", Waiting = "waiting", Failed = "failed", Done = "done", Cancelled = "cancelled"; }
 
 public sealed class ModelProfileRow
 {

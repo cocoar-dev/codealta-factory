@@ -7,7 +7,7 @@ import {styles} from "./styles.js";
 
 const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End"};
 const hints = {agent:"Gives work to an agent of CodeAlta. The agent chooses the port.",script:"Runs TypeScript or JavaScript: the foundation block.",command:"Runs a command line. Exit code 0 passes.",wait:"Waits until a person chooses a port."};
-const states = {running:"running",asking:"asks",waiting:"waiting",failed:"failed",done:"done",blocked:"blocked",finished:"finished"};
+const states = {running:"running",asking:"asks",waiting:"waiting",failed:"failed",done:"done",blocked:"blocked",finished:"finished",cancelled:"cancelled"};
 const tones = {start:"mint",end:"mint",agent:"rose",script:"violet",command:"blue",wait:"amber"};
 const symbols = {start:"play",end:"flag",agent:"bot",script:"file-code",command:"terminal",wait:"hand"};
 const tiers = ["quick", "standard", "complex"];
@@ -209,7 +209,8 @@ function RunPanel({run, definition, invoke, busy, back, openSession, now}) {
     const [notes, setNotes] = useState({});
     const [output, setOutput] = useState(null);
     const [report, setReport] = useState(null);
-    useEffect(() => { setReport(null); setOutput(null); }, [run.id]);
+    const [stopping, setStopping] = useState(false);
+    useEffect(() => { setReport(null); setOutput(null); setStopping(false); }, [run.id]);
     const show = async block => {
         const key = block.block + "#" + block.round;
         if (output?.key === key) { setOutput(null); return; }
@@ -230,11 +231,17 @@ function RunPanel({run, definition, invoke, busy, back, openSession, now}) {
         ${run.error && html`<p className="ff-reason" style=${{color: "var(--rose)", marginTop: 6}}>${said(run.error)}</p>`}
         <section className=${"ff-now ff-" + runState(run)}><h3>${t("Now")}</h3>
             ${run.status === "finished" ? html`<p>${icon("circle-check", 14)}${t("Finished after {time}", {time: span(at(run.createdAt), at(run.endedAt ?? run.createdAt))})}</p>`
+            : run.status === "cancelled" ? html`<p>${icon("circle-slash", 14)}${t("Cancelled after {time}", {time: span(at(run.createdAt), at(run.endedAt ?? run.createdAt))})}</p>`
             : run.blocks.filter(block => live.includes(block.status) || block.status === "failed").map(block => html`<p key=${block.block + "#" + block.round}>
                 ${block.status === "running" ? html`<i className="ff-pulse"/>` : icon(block.status === "failed" ? "circle-x" : "circle-help", 14)}
                 <b>${block.block}</b> ${block.status === "running" ? t("works for {time}", {time: span(at(block.startedAt), now)})
                     : block.status === "asking" ? t("asks you something") : block.status === "waiting" ? t("waits for your decision") : t("has failed")}</p>`)}
         </section>
+        ${(run.status === "running" || run.status === "blocked") && (stopping
+            ? html`<div className="ff-banner" role="alert" style=${{marginTop: 10, borderRadius: 9, border: "1px solid var(--line)"}}>${t("Cancel this run? Its commands are stopped. The sessions of its agents and its worktree stay.")}
+                <button type="button" className="ff-button small" disabled=${busy} onClick=${async () => { await invoke("runs.cancel", {runId: run.id}); setStopping(false); }}>${t("Cancel the run")}</button>
+                <button type="button" className="ff-button small" onClick=${() => setStopping(false)}>${t("Let it run")}</button></div>`
+            : html`<div className="ff-field"><button type="button" className="ff-button small" onClick=${() => setStopping(true)}>${icon("square", 13)}${t("Cancel the run")}</button></div>`)}
         ${run.status === "finished" && html`<div className="ff-field"><button type="button" className="ff-button" disabled=${busy} onClick=${toggleReport}>${icon("clipboard-list")}${report ? t("Hide the completion report") : t("Completion report")}</button></div>`}
         ${report && html`<section className="ff-step ff-report"><strong>${report.title}</strong>
             ${report.sections.map((section, index) => html`<div key=${index}><h3>${said(section.heading)}</h3>
@@ -244,7 +251,7 @@ function RunPanel({run, definition, invoke, busy, back, openSession, now}) {
         ${[...run.blocks].reverse().map(block => {
             const key = block.block + "#" + block.round;
             const ports = block.status === "waiting" ? portsOf(block.block, definition) : [];
-            const time = block.endedAt ? t("took {time}", {time: span(at(block.startedAt), at(block.endedAt))}) : block.status === "failed" ? "" : t("for {time}", {time: span(at(block.startedAt), now)});
+            const time = block.status === "cancelled" ? "" : block.endedAt ? t("took {time}", {time: span(at(block.startedAt), at(block.endedAt))}) : block.status === "failed" ? "" : t("for {time}", {time: span(at(block.startedAt), now)});
             return html`<section className=${"ff-step" + (live.includes(block.status) ? " ff-live ff-" + block.status : "")} key=${key}>
                 <header><strong>${block.block}</strong><span className=${"ff-state ff-" + block.status}>${t(states[block.status])}${block.port ? " → " + block.port : ""}</span></header>
                 <p className="ff-hint">${[block.round > 0 ? t("Round {round}", {round: block.round + 1}) : "", time].filter(Boolean).join(" · ")}</p>

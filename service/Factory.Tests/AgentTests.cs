@@ -292,6 +292,41 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task A_cancelled_run_stops_its_command_and_its_agent_and_the_same_source_can_start_anew()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => "Welche Version?";
+        factory.Workflow("stop", [Agent("ask", "Frage."), Command("slow", "echo $$ > pid.txt; sleep 30")], ["start.next -> ask", "start.next -> slow", "ask.next -> end", "slow.pass -> end"]);
+        var source = new RunSource("issue", "7", "Langsam", "https://github.com/acme/ui/issues/7", null, [], []);
+        var request = factory.Request("stop") with { Source = source };
+        var run = await factory.Core.Engine.Start(factory.Load("stop"), request, "alta-1");
+        await factory.Until(run.Id, r => r.Blocks.Any(b => b.Status == BlockStatus.Asking) && File.Exists(factory.File("pid.txt")), "the agent asks and the command runs");
+        var tool = int.Parse(File.ReadAllText(factory.File("pid.txt")));
+
+        run = await factory.Core.Engine.Cancel(run.Id);
+        Assert.Equal(RunStatus.Cancelled, run.Status);
+        Assert.All(run.Blocks, block => Assert.Equal((BlockStatus.Cancelled, null), (block.Status, block.Question)));
+        Assert.NotNull(run.EndedAt);
+        await factory.Until(() => { try { System.Diagnostics.Process.GetProcessById(tool); return false; } catch (ArgumentException) { return true; } }, "the command is stopped");
+        await factory.Until(() => factory.Alta.Stopped.Contains(factory.Alta.Ids.Single()), "the session is no longer watched");
+
+        // What arrives late changes nothing, and nothing of the run can be taken up again.
+        factory.Alta.Say(factory.Alta.Ids.Single(), Result("next"));
+        await Task.Delay(200);
+        run = await factory.Core.Engine.Get(run.Id, false);
+        Assert.Equal(RunStatus.Cancelled, run.Status);
+        Assert.All(run.Blocks, block => Assert.Equal(BlockStatus.Cancelled, block.Status));
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Cancel(run.Id));
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Retry(run.Id, "slow"));
+        await factory.Restart();
+        Assert.Equal(RunStatus.Cancelled, (await factory.Core.Engine.Get(run.Id, false)).Status);
+
+        var again = await factory.Core.Engine.Start(factory.Load("stop"), request, "alta-1");
+        Assert.NotEqual(run.Id, again.Id);
+        await factory.Core.Engine.Cancel(again.Id);
+    }
+
+    [Fact]
     public async Task The_report_of_a_finished_run_says_what_its_blocks_reported_in_both_languages()
     {
         await using var factory = new TestFactory();

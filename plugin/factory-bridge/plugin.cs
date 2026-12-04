@@ -338,7 +338,7 @@ public sealed partial class FactoryBridge : PluginBase
         yield return new PluginAltaCommandContribution
         {
             Path = "flow",
-            Description = "Start a workflow of the Factory service for this project from a text, a work item or a GitHub issue, read its runs and their completion report, decide at a block that waits for a person, or retry a block.",
+            Description = "Start a workflow of the Factory service for this project from a text, a work item or a GitHub issue, read its runs and their completion report, decide at a block that waits for a person, retry a block, or cancel a run.",
             Policy = new PluginAltaCommandPolicy { IsMutating = true },
             CreateCommandNode = CreateCommands
         };
@@ -377,6 +377,12 @@ public sealed partial class FactoryBridge : PluginBase
             return Shown(await StartRun(factory, project, space, HostLanguage, workflow, issue != null ? "issue" : workItem != null ? "workItem" : "text", issue ?? workItem, task, target, token));
         }));
         root.Add(start);
+
+        string? stopped = null;
+        var cancel = new AltaCommand("cancel", "End a run that is on its way: its commands are stopped and nothing more starts. The sessions of its agents and its worktree stay.") { new CommandUsage(), new HelpOption() };
+        cancel.Add("<run-id>", "The id of the run.", value => stopped = value);
+        cancel.Add((_, _) => Run(context, "cancel", async (factory, _, _) => Shown(await factory.Cancel(Required(stopped, "the id of the run")))));
+        root.Add(cancel);
 
         var list = new AltaCommand("list", "List the runs of the project, the newest first.") { new CommandUsage(), new HelpOption() };
         list.Add((_, _) => Run(context, "list", async (factory, project, _) => (await factory.ListRuns(project)).Select(Summary).ToArray()));

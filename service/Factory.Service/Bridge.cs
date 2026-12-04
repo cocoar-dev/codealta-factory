@@ -188,6 +188,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<RunReport> GetReport(string runId) => Answer(() => core.Engine.Report(runId));
     public Task<RunInfo> Decide(string runId, string block, string port, string? note) => Answer(() => core.Engine.Decide(runId, block, port, note));
     public Task<RunInfo> Retry(string runId, string block) => Answer(() => core.Engine.Retry(runId, block));
+    public Task<RunInfo> Cancel(string runId) => Answer(() => core.Engine.Cancel(runId));
 
     // SignalARRR withholds the message of an exception it does not know. What a caller can act on is
     // sent as an error of the application, which reaches them word for word.

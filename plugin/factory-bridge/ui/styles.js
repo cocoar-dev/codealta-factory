@@ -55,7 +55,7 @@ export const styles = `
 .ff-node .react-flow__handle {width:10px;height:10px;background:var(--sub);border:2px solid var(--sheet)}
 .ff-join {position:absolute;top:-9px;left:-9px;height:20px;min-width:20px;border-radius:10px;background:var(--amber);color:var(--sheet);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 5px}
 .ff-state {display:inline-block;margin-top:8px;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:600;background:color-mix(in srgb,var(--status) 18%,var(--sheet));color:var(--status)}
-.ff-running {--status:var(--blue)}.ff-waiting,.ff-asking {--status:var(--amber)}.ff-failed,.ff-blocked {--status:var(--rose)}.ff-done,.ff-finished {--status:var(--mint)}
+.ff-cancelled {--status:var(--sub)}.ff-running {--status:var(--blue)}.ff-waiting,.ff-asking {--status:var(--amber)}.ff-failed,.ff-blocked {--status:var(--rose)}.ff-done,.ff-finished {--status:var(--mint)}
 .ff-node.ff-running,.ff-node.ff-waiting,.ff-node.ff-asking,.ff-node.ff-failed {border-color:var(--status)}
 .ff-node.ff-idle {opacity:.5;box-shadow:none}
 .ff-node.ff-running {box-shadow:0 0 0 3px color-mix(in srgb,var(--status) 30%,transparent),0 3px 10px #0002}

@@ -52,7 +52,8 @@ public sealed record RunSource(string Kind, string? Id, string? Title, string? U
 public sealed record StartRunRequest(string Workflow, string Project, string ProjectDirectory, string Task,
     string? Space = null, string Language = "en", RunSource? Source = null, string? TargetBranch = null);
 
-// Status is running, asking (an agent needs an answer: Question, in its Session), waiting (for a decision), failed or done.
+// Status is running, asking (an agent needs an answer: Question, in its Session), waiting (for a decision), failed, done,
+// or cancelled (with its run).
 // StartedAt and EndedAt are times in UTC.
 public sealed record BlockInfo(string Block, int Round, string Status, string? Port, string? Output, Message? Reason,
     string? Session = null, string? Question = null, string? StartedAt = null, string? EndedAt = null);
@@ -101,6 +102,7 @@ public interface IFactoryService
     Task<string?> GetBlockOutput(string runId, string block, int round);
     Task<RunInfo> Decide(string runId, string block, string port, string? note);
     Task<RunInfo> Retry(string runId, string block);
+    Task<RunInfo> Cancel(string runId);
     Task<WorkflowSummary[]> ListWorkflows(string projectDirectory);
     Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name);
     // expectedVersion: the version that was read; "" for a workflow that must not exist yet; null to write whatever is there.

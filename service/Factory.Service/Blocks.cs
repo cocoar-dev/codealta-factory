@@ -170,22 +170,25 @@ public sealed class ScriptHost : IAsyncDisposable
 // Does the work of a block beside Elsa and reports its port and output when it is done.
 public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGateway agents, ModelProfiles models, IBlockResults results) : IBlockRunner, IAsyncDisposable
 {
-    private readonly ConcurrentDictionary<string, Task> active = new();
+    private readonly ConcurrentDictionary<string, (Task Work, CancellationTokenSource Stop)> active = new();
     private readonly CancellationTokenSource stopping = new();
 
     public void Start(BlockExecution execution)
     {
         var work = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!active.TryAdd(execution.Key, work.Task)) return;
+        // Ends with the service, or when the run of the block is cancelled.
+        var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
+        if (!active.TryAdd(execution.Key, (work.Task, stop))) return;
         _ = Task.Run(async () =>
         {
-            try { await Run(execution); }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested) { /* The service ends: the block goes on after its next start. */ }
-            catch (Exception error) when (!stopping.IsCancellationRequested)
+            try { await Run(execution, stop.Token); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { /* The service ends: the block goes on after its next start. Or its run was cancelled. */ }
+            catch (Exception error) when (!stop.IsCancellationRequested)
             {
                 // What the service says itself has both languages; what a script or a tool threw is passed on as it is.
                 await results.Failed(execution, error is IHasText own ? own.Text : Message.Same(error.Message));
             }
+            catch (Exception) { /* What a block throws while it is being stopped says nothing about its work. */ }
             finally
             {
                 active.TryRemove(execution.Key, out _);
@@ -194,7 +197,12 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         });
     }
 
-    private async Task Run(BlockExecution execution)
+    public void Stop(string runId)
+    {
+        foreach (var entry in active.Where(a => a.Key.StartsWith(runId + "/", StringComparison.Ordinal))) entry.Value.Stop.Cancel();
+    }
+
+    private async Task Run(BlockExecution execution, CancellationToken cancellation)
     {
         RunRow run;
         Dictionary<string, string> outputs;
@@ -206,7 +214,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         }
         var definition = JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
         var block = definition.Block(execution.BlockId);
-        var context = new BlockContext(store, agents, results, models, execution, run, definition, outputs, stopping.Token);
+        var context = new BlockContext(store, agents, results, models, execution, run, definition, outputs, cancellation);
         switch (block.Type)
         {
             case "wait":
@@ -239,7 +247,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
     public async ValueTask DisposeAsync()
     {
         stopping.Cancel();
-        try { await Task.WhenAll(active.Values).WaitAsync(TimeSpan.FromSeconds(5)); }
+        try { await Task.WhenAll(active.Values.Select(a => a.Work)).WaitAsync(TimeSpan.FromSeconds(5)); }
         catch (TimeoutException) { }
     }
 }

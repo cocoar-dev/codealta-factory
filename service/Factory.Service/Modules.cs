@@ -103,11 +103,23 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         {
             var id = call.Id;
             var request = new AgentRequest(id, block.Project, block.Space, "Factory " + id, $"Factory {id}\n{prompt}{Contract}", profile, null, tier, null, "", null, false, null);
-            var turn = await block.Agents.Turn(request, block.Connection, session => _ = block.Results.Session(block.Execution, session)).WaitAsync(block.Cancellation);
+            var turn = await Turn(block, request);
             block.Agents.Stop(id, block.Connection);
             if (!turn.Ok) throw new InvalidOperationException("The agent turn failed: " + (turn.Error ?? "no reason given"));
             return Answer(turn.Text ?? "");
         }, resumable: true);
+    }
+
+    // Waits for the next turn of the session of a request. When the block is stopped meanwhile, because its run
+    // was cancelled or the service ends, the session is no longer watched; a service that starts again asks anew.
+    private static async Task<AgentTurn> Turn(BlockContext block, AgentRequest request)
+    {
+        try { return await block.Agents.Turn(request, block.Connection, session => _ = block.Results.Session(block.Execution, session)).WaitAsync(block.Cancellation); }
+        catch (OperationCanceledException)
+        {
+            block.Agents.Stop(request.Id, block.Connection);
+            throw;
+        }
     }
 
     internal static AgentAnswer Answer(string text)
@@ -139,7 +151,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             {
                 var request = new AgentRequest(id, block.Project, block.Space, block.SessionTitle(settings.Name), prompt, settings.Profile, model, tier, reasoning,
                     worktree, block.TargetCommit, settings.SubSessions, after);
-                var turn = await block.Agents.Turn(request, block.Connection, session => _ = block.Results.Session(block.Execution, session)).WaitAsync(block.Cancellation);
+                var turn = await Turn(block, request);
                 if (!turn.Ok)
                 {
                     block.Agents.Stop(id, block.Connection);

@@ -15,6 +15,8 @@ public sealed record BlockExecution(string RunId, string BlockId, int Round)
 public interface IBlockRunner
 {
     void Start(BlockExecution execution);
+    // Ends the work of the blocks of a run: its commands are stopped, its agent sessions are no longer watched.
+    void Stop(string runId);
 }
 
 public sealed class FactoryException(Message text) : InvalidOperationException(text.En), IHasText
@@ -62,7 +64,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         if (sourceKey != null)
         {
             await using var db = store.Open();
-            var known = await db.Runs.AsNoTracking().Where(r => r.Project == request.Project && r.Workflow == request.Workflow && r.SourceKey == sourceKey && r.Status != RunStatus.Finished)
+            var known = await db.Runs.AsNoTracking().Where(r => r.Project == request.Project && r.Workflow == request.Workflow && r.SourceKey == sourceKey && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked))
                 .OrderByDescending(r => r.CreatedAt).FirstOrDefaultAsync();
             if (known != null) return await Get(known.Id, true);
         }
@@ -143,7 +145,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         {
             await using var db = store.Open();
             var run = await db.Runs.FindAsync(execution.RunId);
-            if (run == null) return;
+            if (run == null || run.Status == RunStatus.Cancelled) return;
             var rows = await db.Blocks.Where(b => b.RunId == execution.RunId).ToListAsync();
             var row = rows.SingleOrDefault(r => r.BlockId == execution.BlockId && r.Round == execution.Round);
             if (row == null || row.Status == BlockStatus.Done) return;
@@ -186,7 +188,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             var run = await db.Runs.FindAsync(execution.RunId);
             var rows = await db.Blocks.Where(b => b.RunId == execution.RunId).ToListAsync();
             var row = rows.SingleOrDefault(r => r.BlockId == execution.BlockId && r.Round == execution.Round);
-            if (run == null || row == null || row.Status == BlockStatus.Done) return;
+            if (run == null || row == null || row.Status is BlockStatus.Done or BlockStatus.Cancelled) return;
             row.Status = BlockStatus.Failed;
             row.Reason = reason.ToWire();
             row.Question = null;
@@ -207,7 +209,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             await using var db = store.Open();
             var run = await db.Runs.FindAsync(execution.RunId);
             var row = await db.Blocks.SingleOrDefaultAsync(b => b.RunId == execution.RunId && b.BlockId == execution.BlockId && b.Round == execution.Round);
-            if (run == null || row == null || row.Status is BlockStatus.Done or BlockStatus.Failed) return;
+            if (run == null || row == null || row.Status is BlockStatus.Done or BlockStatus.Failed or BlockStatus.Cancelled) return;
             change(run, row);
             if (await db.SaveChangesAsync() > 0) changed?.Invoke(run.Connection, run.Id, run.Project);
         }
@@ -293,6 +295,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         {
             await using var db = store.Open();
             var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
+            if (run.Status == RunStatus.Cancelled) throw new FactoryException(M("Der Lauf wurde abgebrochen.", "The run was cancelled."));
             var rows = await db.Blocks.Where(b => b.RunId == runId).ToListAsync();
             var row = rows.FirstOrDefault(r => r.BlockId == block && r.Status == BlockStatus.Failed)
                 ?? throw new FactoryException(M($"'{block}' ist nicht gescheitert.", $"'{block}' has not failed."));
@@ -311,6 +314,35 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         }
         finally { gate.Release(); }
         Runner.Start(execution);
+        return await Get(runId, true);
+    }
+
+    // A person ends a run that is on its way: what works is stopped, and nothing more starts.
+    // The sessions of its agents and its worktree stay as they are.
+    public async Task<RunInfo> Cancel(string runId)
+    {
+        var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
+        {
+            await using var db = store.Open();
+            var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
+            if (run.Status is RunStatus.Finished or RunStatus.Cancelled)
+                throw new FactoryException(M("Der Lauf ist schon beendet.", "The run has ended already."));
+            var now = DateTime.UtcNow;
+            foreach (var row in await db.Blocks.Where(b => b.RunId == runId && b.Status != BlockStatus.Done && b.Status != BlockStatus.Failed).ToListAsync())
+            {
+                row.Status = BlockStatus.Cancelled;
+                row.Question = null;
+                row.EndedAt = now;
+            }
+            run.Status = RunStatus.Cancelled;
+            run.EndedAt = now;
+            await db.SaveChangesAsync();
+            changed?.Invoke(run.Connection, run.Id, run.Project);
+        }
+        finally { gate.Release(); }
+        Runner.Stop(runId);
         return await Get(runId, true);
     }
 

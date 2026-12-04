@@ -133,6 +133,7 @@ public sealed partial class FactoryBridge
                     request.Name ?? "", request.SourceKind, request.SourceId, request.Task, request.TargetBranch, token));
                 Handle("runs.decide", (factory, _, request, _) => factory.Decide(request.RunId ?? "", request.Block ?? "", request.Port ?? "", request.Note));
                 Handle("runs.retry", (factory, _, request, _) => factory.Retry(request.RunId ?? "", request.Block ?? ""));
+                Handle("runs.cancel", (factory, _, request, _) => factory.Cancel(request.RunId ?? ""));
 
                 return ValueTask.FromResult(PluginCanvasView.Html("<p>Factory Flow …</p>") with { Script = PluginScript.File("ui/flow.js") });
             }
