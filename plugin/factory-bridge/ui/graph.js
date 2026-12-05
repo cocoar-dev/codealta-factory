@@ -21,26 +21,69 @@ export function portsOf(id, definition) {
 
 export const incoming = (definition, id) => definition.connections.filter(c => c.to === id).length;
 
-// Columns by the distance from the start, so that a workflow without positions reads left to right.
-export function arrange(definition) {
+// How far every block is from the start; a block no connection reaches comes after the others, and the end last.
+export function depthsOf(definition) {
     const depth = {[START]: 0};
     const queue = [START];
     while (queue.length) {
         const id = queue.shift();
-        for (const c of definition.connections.filter(c => c.from === id))
+        for (const c of definition.connections.filter(c => c.from === id && c.to !== END))
             if (!(c.to in depth)) { depth[c.to] = depth[id] + 1; queue.push(c.to); }
     }
     const ids = [START, ...definition.blocks.map(b => b.id)];
     let last = Math.max(0, ...ids.filter(id => id in depth).map(id => depth[id]));
     for (const id of ids) if (!(id in depth)) depth[id] = ++last;
     depth[END] = Math.max(...ids.map(id => depth[id])) + 1;
-    const rows = {}, layout = {};
-    for (const id of [...ids, END]) {
-        const row = rows[depth[id]] ?? 0;
-        layout[id] = [depth[id] * 260, row * 140];
-        rows[depth[id]] = row + 1;
+    return depth;
+}
+
+export const ACROSS = 300, DOWN = 150, PER_ROW = 4;
+
+// Columns by the distance from the start, four to a row, and every second row runs right to left like a snake, so
+// that a long workflow without positions stays in view. Blocks at the same distance stand below each other.
+export function arrange(definition) {
+    const depth = depthsOf(definition);
+    const stacks = {};
+    for (const id of [START, ...definition.blocks.map(b => b.id), END]) (stacks[depth[id]] ??= []).push(id);
+    const layout = {};
+    let top = 0;
+    for (let row = 0; row * PER_ROW <= depth[END]; row++) {
+        let tallest = 1;
+        for (let column = 0; column < PER_ROW; column++) {
+            const stack = stacks[row * PER_ROW + column] ?? [];
+            const x = (row % 2 === 0 ? column : PER_ROW - 1 - column) * ACROSS;
+            stack.forEach((id, index) => { layout[id] = [x, top + index * DOWN]; });
+            tallest = Math.max(tallest, stack.length);
+        }
+        top += tallest * DOWN + 90;
     }
     return layout;
+}
+
+const opposite = {left: "right", right: "left", top: "bottom", bottom: "top"};
+
+// Where every connection leaves its block and enters the next one. A connection back to a block nearer the start
+// leaves below and enters from above; any other leaves on the side where its target lies, so that a row can run
+// right to left. A port has one side: that of its first connection.
+export function sidesOf(definition, layout) {
+    const depth = depthsOf(definition);
+    const connections = {}, outputs = {}, inputs = {};
+    for (const c of definition.connections) {
+        const back = c.to !== END && depth[c.to] <= depth[c.from];
+        const [a, b] = [layout[c.from], layout[c.to]];
+        // A connection to a block that is not there is an error the editor shows; it is not drawn.
+        if (!a || !b) continue;
+        const toward = Math.abs(b[0] - a[0]) < 70 && Math.abs(b[1] - a[1]) > 60 ? (b[1] > a[1] ? "bottom" : "top") : b[0] < a[0] ? "left" : "right";
+        const out = (outputs[c.from] ??= {})[c.port] ??= back ? "bottom" : toward;
+        const into = back ? "top" : opposite[out];
+        (inputs[c.to] ??= new Set()).add(into);
+        connections[edgeKey(c)] = {back, out, in: into};
+    }
+    const handles = id => ({
+        inputs: id === START ? [] : [...(inputs[id] ?? new Set(["left"]))],
+        outputs: Object.fromEntries(portsOf(id, definition).map(port => [port, outputs[id]?.[port] ?? "right"])),
+    });
+    return {connections, handles};
 }
 
 export function layoutOf(definition) {
@@ -58,8 +101,8 @@ export function addBlock(definition, type) {
         : {id, type, command: ""};
     const layout = layoutOf(definition);
     const others = Object.entries(layout).filter(([key]) => key !== END).map(([, at]) => at);
-    const at = [Math.max(...others.map(p => p[0])) + 260, Math.min(...others.map(p => p[1]))];
-    if (layout[END][0] <= at[0]) layout[END] = [at[0] + 260, layout[END][1]];
+    const at = [Math.max(...others.map(p => p[0])) + ACROSS, Math.min(...others.map(p => p[1]))];
+    if (layout[END][0] <= at[0]) layout[END] = [at[0] + ACROSS, layout[END][1]];
     return {definition: {...definition, blocks: [...definition.blocks, block], layout: {...layout, [id]: at}}, id};
 }
 

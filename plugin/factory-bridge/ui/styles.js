@@ -47,11 +47,10 @@ export const styles = `
 .ff-node-row {display:flex;align-items:center;gap:9px}
 .ff-node-row strong {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:118px}
 .ff-node-row small {display:block;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:118px}
-.ff-ports {display:grid;gap:4px;margin-top:8px;color:var(--sub);font-size:11px}
-.ff-port {position:relative;text-align:right}
-.ff-port .react-flow__handle {right:-13px}
-.ff-board .react-flow__edge-path {stroke:var(--sub);stroke-width:1.5;stroke-linejoin:round}
-.ff-board .react-flow__edge.selected .react-flow__edge-path {stroke:var(--accent);stroke-width:2}
+.ff-ports {display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:8px;padding-top:6px;border-top:1px solid var(--line);color:var(--sub);font-size:11px}
+.ff-ports span {display:inline-flex;align-items:center;gap:3px}
+.ff-board .react-flow__edge-path {stroke-linejoin:round}
+.ff-board .react-flow__edge.selected .react-flow__edge-path {stroke:var(--accent) !important;stroke-width:2.4px !important}
 .ff-node .react-flow__handle {width:10px;height:10px;background:var(--sub);border:2px solid var(--sheet)}
 .ff-join {position:absolute;top:-9px;left:-9px;height:20px;min-width:20px;border-radius:10px;background:var(--amber);color:var(--sheet);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 5px}
 .ff-state {display:inline-block;margin-top:8px;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:600;background:color-mix(in srgb,var(--status) 18%,var(--sheet));color:var(--status)}

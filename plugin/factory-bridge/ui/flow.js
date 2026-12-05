@@ -1,7 +1,7 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
-import {END, START, addBlock, connect, disconnect, edgeKey, emptyWorkflow, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, updateBlock, updateWorkflow, validId, arrange} from "./graph.js";
+import {END, START, addBlock, connect, disconnect, edgeKey, emptyWorkflow, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, sidesOf, updateBlock, updateWorkflow, validId, arrange} from "./graph.js";
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
-import {Background, BaseEdge, Controls, Handle, MarkerType, Position, ReactFlow, useUpdateNodeInternals} from "@xyflow/react";
+import {Background, Controls, Handle, MarkerType, ReactFlow, useUpdateNodeInternals} from "@xyflow/react";
 import {Code, Icon, html, useAlta, useRpc, useTheme, useVisible} from "codealta";
 import {styles} from "./styles.js";
 
@@ -27,38 +27,40 @@ function span(from, to) {
     return seconds < 60 ? seconds + " s" : seconds < 3600 ? Math.floor(seconds / 60) + " min" : Math.floor(seconds / 3600) + " h " + Math.floor(seconds % 3600 / 60) + " min";
 }
 
+// Several handles on one side of a block are spread along it.
+function spread(handles, handle) {
+    const same = handles.filter(h => h.side === handle.side);
+    if (same.length < 2) return undefined;
+    const share = 100 * (same.indexOf(handle) + 1) / (same.length + 1) + "%";
+    return handle.side === "top" || handle.side === "bottom" ? {left: share} : {top: share};
+}
+
 function Block({id, data, selected}) {
     // run: where the block stands in the run that is shown: {reached, port, round, since}; absent in the editor.
-    const {type, ports, counts, detail, join, status, faulty, run} = data;
+    // inputs: the sides connections come in; outputs: the side of every port; back: the ports that lead back.
+    const {type, ports, counts, detail, join, status, faulty, run, inputs, outputs, back} = data;
     const updateNode = useUpdateNodeInternals();
-    const geometry = ports.join("|");
+    const handles = [...inputs.map(side => ({id: "in-" + side, side, target: true})), ...ports.map(port => ({id: port, side: outputs[port]}))];
+    const geometry = JSON.stringify(handles);
     // The ports are listed when there is a choice, and when one of them starts several blocks at once.
     const many = ports.length > 1 || ports.some(port => counts[port] > 1);
-    useEffect(() => { updateNode(id); }, [id, geometry, many, updateNode]);
+    useEffect(() => { updateNode(id); }, [id, geometry, updateNode]);
     return html`<div className=${"ff-node ff-" + tones[type] + (selected ? " selected" : "") + (faulty ? " faulty" : "") + (status ? " ff-" + status : "") + (run && !run.reached ? " ff-idle" : "")}
         title=${run && !run.reached ? t("Not reached yet") : undefined}>
         ${join && html`<span className="ff-join" title=${t("Waits for all incoming branches")}>${icon("merge", 12)}</span>`}
         ${status === "asking" && html`<span className="ff-ask" title=${t("The agent asks something in its session")}>?</span>`}
         <div className="ff-node-row"><span className="ff-symbol">${icon(symbols[type], 18)}</span>
             <div><strong title=${id}>${type === START || type === END ? t(names[type]) : id}</strong><small title=${detail}>${detail}</small></div></div>
-        ${many && html`<div className="ff-ports">${ports.map(port => html`<div className="ff-port" key=${port}
-            title=${counts[port] > 1 ? t("{count} connections", {count: counts[port]}) : port}>${port}${counts[port] > 1 ? " ×" + counts[port] : ""}
-            <${Handle} id=${port} type="source" position=${Position.Right} title=${port}/></div>`)}</div>`}
+        ${many && html`<div className="ff-ports">${ports.map(port => html`<span key=${port}
+            title=${counts[port] > 1 ? t("{count} connections", {count: counts[port]}) : port}>${icon(back[port] ? "corner-down-left" : "arrow-right", 12)}${port}${counts[port] > 1 ? " ×" + counts[port] : ""}</span>`)}</div>`}
         ${status && html`<span className=${"ff-state ff-" + status}>${status === "running" && html`<i className="ff-pulse"/>`}${t(states[status])}${run?.port ? " → " + run.port : ""}${run?.since ? " · " + run.since : ""}</span>`}
         ${run?.round > 0 && html`<span className="ff-round">${t("Round {round}", {round: run.round + 1})}</span>`}
-        ${type !== START && html`<${Handle} type="target" id="in" position=${Position.Left} title=${t("Input")}/>`}
-        ${!many && ports.map(port => html`<${Handle} key=${port} id=${port} type="source" position=${Position.Right} title=${port}/>`)}
+        ${handles.map(handle => html`<${Handle} key=${handle.id} id=${handle.id} type=${handle.target ? "target" : "source"} position=${handle.side}
+            title=${handle.target ? t("Input") : handle.id} style=${spread(handles, handle)}/>`)}
     </div>`;
 }
 const types = {block: Block};
 
-// A connection to a block further left runs at the height data.at, where it crosses no block.
-function BackEdge({sourceX, sourceY, targetX, targetY, markerEnd, style, data}) {
-    const out = 18 + data.lane * 10;
-    return html`<${BaseEdge} markerEnd=${markerEnd} style=${style}
-        path=${`M ${sourceX} ${sourceY} H ${sourceX + out} V ${data.at} H ${targetX - out} V ${targetY} H ${targetX}`}/>`;
-}
-const edgeTypes = {back: BackEdge};
 
 function detailOf(id, definition) {
     if (id === START) return t("Entry");
@@ -478,6 +480,7 @@ export default function FactoryFlow() {
     }, [shown?.id, standing]);
 
     const layout = definition ? layoutOf(definition) : {};
+    const sides = definition ? sidesOf(definition, layout) : null;
     const nodes = definition ? [START, ...definition.blocks.map(b => b.id), END].map(id => {
         const ports = portsOf(id, definition);
         const counts = Object.fromEntries(ports.map(port => [port, definition.connections.filter(c => c.from === id && c.port === port).length]));
@@ -486,35 +489,24 @@ export default function FactoryFlow() {
         const status = !shown ? undefined : id === START ? "done" : id === END ? (shown.status === "finished" ? "done" : undefined) : latest[id]?.status;
         const stands = !shown ? undefined : {reached: status != null, port: latest[id]?.port, round: latest[id]?.round ?? 0,
             since: latest[id]?.status === "running" ? span(at(latest[id].startedAt), now) : null};
+        const back = Object.fromEntries(ports.map(port => [port, definition.connections.some(c => c.from === id && c.port === port && sides.connections[edgeKey(c)]?.back)]));
         return {id, type: "block", position: {x: layout[id][0], y: layout[id][1]}, measured: sizes[id], selected: id === selected, deletable: editing && id !== START && id !== END,
-            data: {type: block?.type ?? id, ports, counts, detail: detailOf(id, definition), join: block?.join === "all", status, run: stands,
+            data: {type: block?.type ?? id, ports, counts, back, ...sides.handles(id), detail: detailOf(id, definition), join: block?.join === "all", status, run: stands,
                 faulty: errors.some(e => e.en.startsWith(id + ":") || e.en.startsWith(id + "."))}};
     }) : [];
-    const height = id => sizes[id]?.height ?? 60;
-    const floor = definition ? Math.max(...Object.entries(layout).map(([id, at]) => at[1] + height(id))) + 36 : 0;
-    let below = 0;
-    const up = {};
-    // A connection to a block further left: into a lower row it turns just above that row, to a block in a higher row
-    // it runs just below that block, and otherwise below all blocks.
-    const backRoute = (from, to) => {
-        const [source, target] = [layout[from], layout[to]];
-        if (target[0] > source[0]) return {};
-        if (target[1] > source[1] + height(from)) return {type: "back", data: {lane: 0, at: target[1] - 20}};
-        if (target[1] + height(to) < source[1]) {
-            const lane = up[to] = (up[to] ?? -1) + 1;
-            return {type: "back", data: {lane, at: target[1] + height(to) + 20 + 12 * lane}};
-        }
-        return {type: "back", data: {lane: below, at: floor + 14 * below++}};
-    };
     const edges = definition ? definition.connections.map(c => {
         // In a run: every connection it took stands out, and the one into the block where it stands now moves.
         const taken = shown != null && (c.from === START || shown.blocks.some(b => b.block === c.from && b.status === "done" && b.port === c.port)) &&
             (c.to === END ? shown.status === "finished" : latest[c.to] != null);
         const current = taken && live.includes(latest[c.to]?.status) && (c.from === START || latest[c.from]?.status === "done" && latest[c.from]?.port === c.port);
-        const color = taken ? "var(--accent)" : undefined;
-        return {id: edgeKey(c), source: c.from, sourceHandle: c.port, target: c.to, targetHandle: "in", markerEnd: {type: MarkerType.ArrowClosed, color},
-            ...backRoute(c.from, c.to),
-            style: !shown ? undefined : taken ? {stroke: color, strokeWidth: 2.4} : {opacity: .28},
+        // A connection back to a block nearer the start is dashed; a port is named on its connection when there is a choice.
+        const {back, in: into} = sides.connections[edgeKey(c)] ?? {back: false, in: "left"};
+        const color = taken ? "var(--accent)" : back ? "var(--amber)" : "var(--sub)";
+        return {id: edgeKey(c), source: c.from, sourceHandle: c.port, target: c.to, targetHandle: "in-" + into, type: "smoothstep",
+            pathOptions: {borderRadius: 12, offset: back ? 35 : 18}, markerEnd: {type: MarkerType.ArrowClosed, color, width: 15, height: 15},
+            label: portsOf(c.from, definition).length > 1 ? c.port : undefined, labelStyle: {fill: "var(--ink)", fontSize: 11, fontWeight: 600},
+            labelBgStyle: {fill: "var(--sheet)"}, labelBgPadding: [5, 3], labelBgBorderRadius: 5,
+            style: {stroke: color, strokeWidth: taken ? 2.4 : 1.6, strokeDasharray: back ? "5 4" : undefined, opacity: shown && !taken ? .28 : undefined},
             animated: current};
     }) : [];
 
@@ -587,7 +579,7 @@ export default function FactoryFlow() {
                     <b>${r.task}</b><small><span className=${"ff-state ff-" + runState(r)} style=${{marginTop: 0}}>${t(states[runState(r)])}</span> ${standsAt(r) || new Date(at(r.createdAt)).toLocaleString()}</small></button>`)}
             </aside>
             <main className="ff-board">
-                ${definition ? html`<${ReactFlow} nodes=${nodes} edges=${edges} nodeTypes=${types} edgeTypes=${edgeTypes} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
+                ${definition ? html`<${ReactFlow} nodes=${nodes} edges=${edges} nodeTypes=${types} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
                     nodesDraggable=${editing} nodesConnectable=${editing} edgesReconnectable=${editing} elementsSelectable=${true}
                     onNodesChange=${moved} onNodeClick=${(_, node) => { select(node.id); setManaging(false); }} onPaneClick=${() => select(null)}
                     onConnect=${c => edit(d => connect(d, c.source, c.sourceHandle, c.target))}

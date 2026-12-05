@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {addBlock, arrange, connect, disconnect, edgeKey, emptyWorkflow, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, updateBlock, updateWorkflow, validId} from "../ui/graph.js";
+import {addBlock, arrange, connect, disconnect, edgeKey, emptyWorkflow, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, sidesOf, updateBlock, updateWorkflow, validId} from "../ui/graph.js";
 
 // An agent block has one port until it is given others; what the workflow says for all agents is left out when it is empty.
 const withAgent = addBlock(emptyWorkflow(), "agent");
@@ -62,14 +62,28 @@ assert.ok(!without.connections.some(c => c.from === second || c.to === second));
 assert.equal(removeBlock(definition, "start"), definition);
 assert.equal(disconnect(definition, "start|next|script-1").connections.length, definition.connections.length - 1);
 
-// Without positions a workflow reads left to right, and the end comes last.
+// Without positions a workflow runs in rows of four, and every second row runs right to left like a snake.
 const flat = {...definition, layout: undefined};
 const layout = arrange(flat);
 assert.deepEqual(layout.start, [0, 0]);
-assert.ok(layout[lint][0] > layout[review][0]);
-assert.ok(layout.end[0] > Math.max(...Object.entries(layout).filter(([k]) => k !== "end").map(([, at]) => at[0])));
 assert.notDeepEqual(layout[review], layout[second]);
 assert.deepEqual(layoutOf({...flat, layout: {[lint]: [5, 6]}})[lint], [5, 6]);
+const chain = {version: 2, blocks: ["a", "b", "c", "d", "e"].map(id => ({id, type: "command", command: "true"})),
+    connections: [["start", "next", "a"], ["a", "pass", "b"], ["b", "pass", "c"], ["c", "pass", "d"], ["d", "pass", "e"], ["e", "pass", "end"], ["d", "fail", "a"]]
+        .map(([from, port, to]) => ({from, port, to}))};
+const snake = arrange(chain);
+assert.deepEqual([snake.start, snake.a, snake.b, snake.c], [[0, 0], [300, 0], [600, 0], [900, 0]]);
+assert.ok(snake.d[1] > 0 && snake.d[0] === 900 && snake.e[0] === 600 && snake.end[0] === 300);
+
+// A connection leaves on the side where its target lies; one back to a block nearer the start leaves below and enters from above.
+const sides = sidesOf(chain, snake);
+assert.deepEqual(sides.connections["c|pass|d"], {back: false, out: "bottom", in: "top"});
+assert.deepEqual(sides.connections["d|pass|e"], {back: false, out: "left", in: "right"});
+assert.deepEqual(sides.connections["d|fail|a"], {back: true, out: "bottom", in: "top"});
+assert.deepEqual(sides.handles("d"), {inputs: ["top"], outputs: {pass: "left", fail: "bottom"}});
+assert.deepEqual(sides.handles("a").inputs.sort(), ["left", "top"]);
+assert.deepEqual(sides.handles("start").inputs, []);
+assert.equal(sidesOf({...chain, connections: [...chain.connections, {from: "a", port: "fail", to: "gone"}]}, snake).connections["a|fail|gone"], undefined);
 
 assert.deepEqual(latestBlocks({blocks: [{block: "a", round: 0, status: "done"}, {block: "a", round: 1, status: "running"}, {block: "b", round: 0, status: "done"}]}),
     {a: {block: "a", round: 1, status: "running"}, b: {block: "b", round: 0, status: "done"}});
