@@ -188,7 +188,7 @@ alta flow decide <run-id> --block approval --port approve
 
 ### Speicherung
 
-Eine SQLite-Datei unter `~/.alta/factory/factory.db`, angesprochen über EF Core, damit Postgres später eine Einstellung ist:
+Eine SQLite-Datei unter `~/.alta/factory/factory.db`, angesprochen über EF Core:
 
 | Tabelle | Inhalt |
 | --- | --- |
@@ -234,7 +234,7 @@ Ausgabe und neuer Elsa-Zustand werden in einer Transaktion geschrieben. Ausgaben
 | Wer führt Skripte und Tools aus? | Der Factory-Prozess. Das Plugin führt nur Agenten-Turns aus. | JsEval und Jint bleiben aus dem Plugin heraus. |
 | Heutige Factory | Bleibt bis Stufe 4 unverändert neben dem Neuen. Das neue Plugin heißt solange `factory-bridge`, seine Befehle `alta flow`. | Kein Zeitpunkt, an dem nichts läuft. |
 | Wer startet den Service? | In Stufe 1 du von Hand. In Stufe 5 startet ihn das Plugin, falls er fehlt, losgelöst von CodeAlta. | So hast du es für den ersten Schritt gewollt. |
-| Datenbank | SQLite über EF Core. Postgres in Stufe 5 als Einstellung. | Ein Anbieterwechsel statt eigener SQL für zwei Datenbanken. |
+| Datenbank | SQLite über EF Core, auch auf Dauer (am 2026-12-05 entschieden: Postgres entfällt) | Der Service läuft lokal; erst ein zentraler Service mit mehreren Schreibern bräuchte eine andere Datenbank. |
 | Lange Tools | Laufen neben Elsa, Elsa wartet mit einem Bookmark. | Im Versuch so mit Skripten geprüft. |
 | Wo werden Skripte bearbeitet? | Als Dateien neben `workflow.json`. Der Editor in Stufe 2 öffnet sie in CodeAltas eigenem Code-Editor, und der Service schreibt die Typdefinitionen der Module daneben. In der Review so entschieden. | Monaco steht einem Plugin-Canvas laut Plugin-Dokumentation nicht zur Verfügung. Dateien geben saubere Git-Diffs, und Agenten können sie schreiben. Ob CodeAltas Editor die Typdefinitionen für Vorschläge nutzt, ist ungeprüft. |
 | Wie wird der Elsa-Zustand gespeichert? | In eigenen Tabellen, mit Elsas Kernpaket. Elsas Laufzeit mit eigener Persistenz kommt in Stufe 5. In der Review so entschieden. | Der Weg ist in den Versuchen geprüft. |
@@ -259,7 +259,7 @@ Ausgabe und neuer Elsa-Zustand werden in einer Transaktion geschrieben. Ausgaben
 | 2 – Oberfläche | Editor für Format 2 und Laufansicht im Canvas des Plugins: Bausteine verbinden, Skript öffnen, Lauf starten, freigeben, neuen Versuch auslösen. | Ein Workflow wird im Canvas gebaut, gestartet und freigegeben, ohne einen Befehl zu tippen. |
 | 3 – Agenten wie heute | Ein Agenten-Baustein mit dem, was die Factory heute kann: Profile und Modellprofile, Worktree je Lauf, Start aus Issue oder Workitem, Klärung einer Rückfrage in der Session, Abschlussbericht. | Der Workflow aus deinem Screenshot (Issue bis Merge) läuft im neuen System. |
 | 4 – Ablösung | Bestehende Workflow-Dateien werden nach Format 2 umgewandelt. `src/`, `ui/`, `tests/`, `Factory.csproj` und `scripts/package.py` entfallen, das Plugin heißt wieder `factory`. Alte Läufe laufen vorher im alten Plugin zu Ende. | Jeder Workflow unter `demo/` und `examples/` läuft nach der Umwandlung. |
-| 5 – Betrieb | Das Plugin startet den Service bei Bedarf. Projektübergreifende Workflows unter `shared/…`. Postgres als Einstellung. Timer und Ereignisse über Elsas Laufzeit. | Je Punkt ein eigener Test. |
+| 5 – Betrieb | Das Plugin startet den Service bei Bedarf. Projektübergreifende Workflows unter `shared/…`. Timer und Ereignisse über Elsas Laufzeit. | Je Punkt ein eigener Test. |
 
 Für Stufe 4 werden die heutigen Blöcke zu fertigen Bausteinen auf dem Neuen:
 
