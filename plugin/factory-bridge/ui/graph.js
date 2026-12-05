@@ -137,7 +137,7 @@ function withGroups(definition, groups) {
 
 export const groupOf = (definition, id) => (definition.groups ?? []).find(g => g.blocks.includes(id));
 
-// Puts blocks into a new group, which is open; a block leaves the group it was in. The start and the end stay outside.
+// Puts blocks into a new group; a block leaves the group it was in. The start and the end stay outside.
 export function group(definition, ids, label) {
     const blocks = ids.filter(id => definition.blocks.some(b => b.id === id));
     if (blocks.length === 0) return {definition, id: null};
@@ -160,23 +160,12 @@ export function updateGroup(definition, id, patch) {
     }));
 }
 
-// A group that closes keeps the place of its first block, so that it does not jump.
-export function setCollapsed(definition, id, collapsed) {
-    const found = (definition.groups ?? []).find(g => g.id === id);
-    if (!found) return definition;
-    const next = updateGroup(definition, id, {collapsed});
-    if (!collapsed || next.layout?.[id]) return next;
-    const places = layoutOf(definition);
-    const first = found.blocks.find(b => places[b]);
-    return first ? {...next, layout: {...layoutOf(definition), [id]: places[first]}} : next;
-}
-
-// What the board shows: a closed group is one block of type "group" whose ports are the ports its blocks lead out by.
-// Connections inside a closed group are left out, and those that leave or enter it become connections of the group,
-// one for each port and target. toggled: groups whose state the run view changed without saving it.
+// What the board shows: a group is one block of type "group" whose ports are the ports its blocks lead out by.
+// Connections inside a group are left out, and those that leave or enter it become connections of the group, one
+// for each port and target. Its inside is shown over the board (insideOf), so the board never moves.
 // merged: for every connection shown, the keys of the connections of the workflow it stands for.
-export function viewOf(definition, toggled = new Set()) {
-    const closed = (definition.groups ?? []).filter(g => !!g.collapsed !== toggled.has(g.id));
+export function viewOf(definition) {
+    const closed = definition.groups ?? [];
     const into = id => closed.find(g => g.blocks.includes(id))?.id ?? id;
     const connections = [], merged = {};
     for (const c of definition.connections) {
@@ -197,6 +186,40 @@ export function viewOf(definition, toggled = new Set()) {
             ports: [...new Set(connections.filter(c => c.from === g.id).map(c => c.port))]};
     })];
     return {definition: {...definition, blocks, connections, layout}, merged};
+}
+
+export const OUTSIDE = "outside";
+
+// The inside of a group, shown over the board: its blocks where the layout puts them, and a block of type "outside"
+// for every block a connection comes from (from:<id>, on the left) or leads to (to:<id>, on the right).
+// merged: for every connection shown, the key of the connection of the workflow it is.
+export function insideOf(definition, id) {
+    const found = (definition.groups ?? []).find(g => g.id === id);
+    if (!found) return null;
+    const members = new Set(found.blocks);
+    const connections = [], merged = {};
+    const add = (shown, c) => { const key = edgeKey(shown); if (!merged[key]) { merged[key] = []; connections.push(shown); } merged[key].push(edgeKey(c)); };
+    for (const c of definition.connections) {
+        if (members.has(c.from) && members.has(c.to)) add(c, c);
+        else if (members.has(c.to)) add({from: "from:" + c.from, port: c.port, to: c.to}, c);
+        else if (members.has(c.from)) add({from: c.from, port: c.port, to: "to:" + c.to}, c);
+    }
+    const sources = [...new Set(connections.filter(c => c.from.startsWith("from:")).map(c => c.from))];
+    const targets = [...new Set(connections.filter(c => c.to.startsWith("to:")).map(c => c.to))];
+    const blocks = [...sources.map(s => ({id: s, type: OUTSIDE, label: s.slice(5)})), ...definition.blocks.filter(b => members.has(b.id)),
+        ...targets.map(t => ({id: t, type: OUTSIDE, label: t.slice(3)}))];
+    // The blocks keep their places; without places they are arranged from where the connections come in.
+    const saved = found.blocks.every(b => definition.layout?.[b]);
+    const places = saved ? Object.fromEntries(found.blocks.map(b => [b, definition.layout[b]]))
+        : arrange({blocks: definition.blocks.filter(b => members.has(b.id)),
+            connections: [...connections.filter(c => members.has(c.from) && members.has(c.to)),
+                ...connections.filter(c => c.from.startsWith("from:")).map(c => ({from: START, port: "next", to: c.to}))]});
+    const xs = found.blocks.map(b => places[b][0]), ys = found.blocks.map(b => places[b][1]);
+    const left = Math.min(...xs) - ACROSS, right = Math.max(...xs) + ACROSS, top = Math.min(...ys);
+    const layout = Object.fromEntries(found.blocks.map(b => [b, places[b]]));
+    sources.forEach((s, index) => { layout[s] = [left, top + index * DOWN]; });
+    targets.forEach((t, index) => { layout[t] = [right, top + index * DOWN]; });
+    return {definition: {version: 2, blocks, connections, layout}, merged, label: found.label || found.id};
 }
 
 const urgency = ["asking", "running", "waiting", "failed", "blocked", "cancelled", "done"];

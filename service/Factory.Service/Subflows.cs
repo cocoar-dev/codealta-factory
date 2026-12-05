@@ -114,7 +114,7 @@ public static class Subflows
         var groups = (outer.Groups ?? [])
             .Select(g => g with { Blocks = g.Blocks.Where(b => b != flow.Id).ToArray() }).Where(g => g.Blocks.Length > 0)
             .Concat((inner.Groups ?? []).Select(g => g with { Id = prefix + g.Id, Blocks = g.Blocks.Select(b => prefix + b).ToArray() }))
-            .Append(new GroupDefinition { Id = flow.Id, Label = inner.DisplayName ?? name, Blocks = blocks.Select(b => b.Id).ToArray(), Collapsed = true, Flow = name, Definition = shown })
+            .Append(new GroupDefinition { Id = flow.Id, Label = inner.DisplayName ?? name, Blocks = blocks.Select(b => b.Id).ToArray(), Flow = name, Definition = shown })
             .ToArray();
 
         return outer with

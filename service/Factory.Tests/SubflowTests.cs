@@ -53,7 +53,7 @@ public class SubflowTests
             ["start.next -> implement", "implement.pass -> gates.format", "gates.format.pass -> gates.build", "gates.format.fail -> implement", "gates.build.pass -> end", "gates.build.fail -> implement"],
             definition.Connections.Select(c => $"{c.From}.{c.Port} -> {c.To}"));
         var group = Assert.Single(definition.Groups!);
-        Assert.Equal(("gates", "Quality gates", "quality-gates", true), (group.Id, group.Label, group.Flow, group.Collapsed));
+        Assert.Equal(("gates", "Quality gates", "quality-gates"), (group.Id, group.Label, group.Flow));
         Assert.Equal(["gates.format", "gates.build"], group.Blocks);
         Assert.Equal(["format", "build", "pass", "fail"], group.Definition!.Blocks.Select(b => b.Id));
         // The editor reads the file as it is.

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {addBlock, arrange, connect, disconnect, edgeKey, emptyWorkflow, group, groupOf, groupState, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, setCollapsed, sidesOf, ungroup, updateBlock, updateGroup, updateWorkflow, validId, viewOf} from "../ui/graph.js";
+import {addBlock, arrange, connect, disconnect, edgeKey, emptyWorkflow, group, groupOf, groupState, incoming, insideOf, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, sidesOf, ungroup, updateBlock, updateGroup, updateWorkflow, validId, viewOf} from "../ui/graph.js";
 
 // An agent block has one port until it is given others; what the workflow says for all agents is left out when it is empty.
 const withAgent = addBlock(emptyWorkflow(), "agent");
@@ -92,15 +92,14 @@ assert.deepEqual(withFlow.definition.blocks[0], {id: "flow-1", type: "flow", flo
 assert.deepEqual(portsOf("gates", {blocks: [{id: "gates", type: "flow", flow: "quality-gates", ports: ["pass", "fail"]}], connections: []}), ["pass", "fail"]);
 assert.deepEqual(portsOf("exit-1", addBlock(emptyWorkflow(), "exit").definition), []);
 
-// A closed group is one block: what runs inside it is left out, and its connections out are merged by port and target.
-const gated = {...chain, groups: [{id: "gates", label: "Gates", blocks: ["b", "c", "d"], collapsed: true}]};
+// A group is one block: what runs inside it is left out, and its connections out are merged by port and target.
+const gated = {...chain, groups: [{id: "gates", label: "Gates", blocks: ["b", "c", "d"]}]};
 const {definition: shown, merged} = viewOf(gated);
 assert.deepEqual(shown.blocks.map(b => b.id), ["a", "e", "gates"]);
 assert.deepEqual(shown.connections.map(edgeKey), ["start|next|a", "a|pass|gates", "gates|pass|e", "e|pass|end", "gates|fail|a"]);
 assert.deepEqual(merged["gates|fail|a"], ["d|fail|a"]);
 assert.deepEqual(portsOf("gates", shown), ["pass", "fail"]);
 assert.ok(arrange(shown).gates);
-assert.deepEqual(viewOf(gated, new Set(["gates"])).definition.blocks.map(b => b.id), ["a", "b", "c", "d", "e"]);
 const twoFails = {...gated, connections: [...gated.connections, {from: "b", port: "fail", to: "a"}]};
 assert.deepEqual(viewOf(twoFails).merged["gates|fail|a"], ["d|fail|a", "b|fail|a"]);
 
@@ -123,10 +122,18 @@ assert.deepEqual(renameBlock(gated, "c", "check").groups[0].blocks, ["b", "check
 assert.equal(renameBlock(gated, "c", "gates"), gated);
 assert.equal(ungroup(gated, "gates").groups, undefined);
 assert.equal(updateGroup(gated, "gates", {label: "Checks"}).groups[0].label, "Checks");
-const placed = {...gated, groups: [{...gated.groups[0], collapsed: undefined}], layout: snake};
-assert.deepEqual(setCollapsed(placed, "gates", true).layout.gates, snake.b);
-assert.equal(setCollapsed(placed, "gates", true).groups[0].collapsed, true);
-assert.equal(setCollapsed(gated, "gates", false).groups[0].collapsed, undefined);
+
+// The inside of a group shows its blocks, and where its connections come from and lead to, on either side.
+const inside = insideOf({...gated, layout: snake}, "gates");
+assert.equal(inside.label, "Gates");
+assert.deepEqual(inside.definition.blocks.map(b => b.id), ["from:a", "b", "c", "d", "to:e", "to:a"]);
+assert.deepEqual(inside.definition.connections.map(edgeKey), ["from:a|pass|b", "b|pass|c", "c|pass|d", "d|pass|to:e", "d|fail|to:a"]);
+assert.deepEqual(inside.merged["d|fail|to:a"], ["d|fail|a"]);
+assert.deepEqual(inside.definition.layout.b, snake.b);
+assert.ok(inside.definition.layout["from:a"][0] < Math.min(snake.b[0], snake.c[0], snake.d[0]));
+assert.ok(inside.definition.layout["to:e"][0] > Math.max(snake.b[0], snake.c[0], snake.d[0]));
+assert.ok(insideOf(gated, "gates").definition.layout.b, "without places the blocks are arranged");
+assert.equal(insideOf(gated, "missing"), null);
 
 assert.deepEqual(latestBlocks({blocks: [{block: "a", round: 0, status: "done"}, {block: "a", round: 1, status: "running"}, {block: "b", round: 0, status: "done"}]}),
     {a: {block: "a", round: 1, status: "running"}, b: {block: "b", round: 0, status: "done"}});

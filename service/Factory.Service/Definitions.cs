@@ -35,14 +35,13 @@ public sealed record BlockDefinition
 
 public sealed record ConnectionDefinition(string From, string Port, string To);
 
-// Blocks the editor shows as one container that opens and closes. The service checks a group and runs its blocks as
-// if there were none.
+// Blocks the editor shows as one block, whose inside opens over the board. The service checks a group and runs its
+// blocks as if there were none.
 public sealed record GroupDefinition
 {
     public string Id { get; init; } = "";
     public string? Label { get; init; }
     public string[] Blocks { get; init; } = [];
-    public bool? Collapsed { get; init; }
     // A group the service made of a subflow when the run started: the name of the subflow, and its workflow as its file
     // says it, without scripts, for the run view to go into.
     public string? Flow { get; init; }

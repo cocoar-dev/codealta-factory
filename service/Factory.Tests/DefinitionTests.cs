@@ -41,7 +41,7 @@ public class DefinitionTests
         await using var factory = new TestFactory();
         object[] blocks = [TestFactory.Command("lint", "echo ok"), TestFactory.Command("tests", "echo ok")];
         string[] connections = ["start.next -> lint", "lint.pass -> tests", "tests.pass -> end"];
-        factory.Workflow("grouped", new { groups = new[] { new { id = "gates", label = "Gates", blocks = new[] { "lint", "tests" }, collapsed = true } } }, blocks, connections);
+        factory.Workflow("grouped", new { groups = new[] { new { id = "gates", label = "Gates", blocks = new[] { "lint", "tests" } } } }, blocks, connections);
         factory.Workflow("bad", new
         {
             groups = new object[]
@@ -55,7 +55,6 @@ public class DefinitionTests
 
         var group = Assert.Single(factory.Load("grouped").Groups!);
         Assert.Equal(["lint", "tests"], group.Blocks);
-        Assert.True(group.Collapsed);
         var errors = Assert.Throws<WorkflowException>(() => factory.Load("bad")).Message;
         Assert.Contains("Group 'lint': use letters", errors);
         Assert.Contains("Group 'gates': there is no block 'missing'", errors);

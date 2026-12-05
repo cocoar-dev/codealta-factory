@@ -85,10 +85,11 @@ export const styles = `
 .ff-empty {position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--sub);padding:30px;text-align:center}
 .ff-app .ff-check {display:flex;align-items:center;gap:8px;margin-top:10px}
 .ff-panel-actions {display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
-.ff-crumbs {position:absolute;top:10px;left:10px;z-index:5;display:flex;align-items:center;gap:4px;background:var(--sheet);border:1px solid var(--line);border-radius:9px;padding:4px 6px;box-shadow:0 3px 10px #0002}
 .ff-crumb {display:inline-flex;align-items:center;gap:4px}
+.ff-node.ff-ghost {border-style:dashed;box-shadow:none;background:color-mix(in srgb,var(--sheet) 70%,transparent)}
+.ff-backdrop {position:absolute;inset:0;z-index:9;background:color-mix(in srgb,var(--board) 60%,transparent);backdrop-filter:blur(1px)}
+.ff-overlay {position:absolute;inset:18px;z-index:10;display:flex;flex-direction:column;background:var(--sheet);border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 44px #0005;overflow:hidden}
+.ff-overlay-head {display:flex;align-items:center;gap:4px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.ff-overlay-board {position:relative;flex:1;min-height:0;background:var(--board)}
 .ff-node.ff-stack {box-shadow:5px 5px 0 -1px var(--sheet),5px 5px 0 0 var(--line),0 3px 10px #0002}
-.ff-frame {position:relative;border:1.5px dashed color-mix(in srgb,var(--violet) 55%,transparent);border-radius:14px;background:color-mix(in srgb,var(--violet) 5%,transparent)}
-.ff-frame-head {position:absolute;top:6px;left:10px;right:8px;display:flex;align-items:center;justify-content:space-between;gap:8px}
-.ff-app .ff-frame-name {display:inline-flex;align-items:center;gap:5px;border:0;background:transparent;color:var(--violet);font-size:12px;font-weight:650;padding:2px 4px}
 `;

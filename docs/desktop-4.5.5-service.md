@@ -103,3 +103,26 @@ Am selben Tag liefen Workflows mit dem Baustein `agent` in CodeAlta Desktop 4.5.
 - Die Benachrichtigung von CodeAlta bei einer Rückfrage. Der Service hat sie ausgelöst; ob sie erschien, wurde nicht beobachtet.
 - Ein echter Lauf gegen `cocoar-ui-vue` mit Pull Request und Merge auf GitHub.
 - Eine abgelehnte Modellwahl beim Anlegen einer Session.
+
+## Gruppen und Subflows
+
+Am 5. Dezember 2026 im Hauptfenster von CodeAlta Desktop 4.5.5-feature50.1 geprüft, mit dem privaten Sandbox-Repository `windischb/factory-sandbox`: ASP.NET Core mit Vue, die Gates `format`, `build`, `lint`, `architecture` und `tests`, und der Workflow `github-issue-fix` vom Issue bis zum Merge.
+
+| Prüfung | Beobachtung |
+|---|---|
+| Gruppe auf dem Board | Die Gruppe „Checks“ aus `lint` und `architecture` stand als ein Knoten an der Stelle von `lint`. Ihre Verbindungen waren zu `pass → tests` und `fail → fail` zusammengefasst. |
+| Gruppe öffnen | Ein Doppelklick öffnete die Ebene „Quality gates › Checks“: `lint` und `architecture` an ihren Plätzen, links `build` („Kommt von hier“), rechts `tests` und `fail` („Führt hierhin“). Das Board darunter blieb unverändert. |
+| Subflow im Editor | Der Block `gates` zeigte „↳ quality-gates“ mit den Ports `pass` und `fail`. **Subflow öffnen** zeigte `quality-gates`, **Zurück zu github-issue-fix** führte zurück. |
+| Echter Lauf mit Subflow | Issue #3 lief über den Canvas: triage, implement, `gates.format` bis `gates.tests`, review, publish, merge, alle in der ersten Runde, in vier Minuten. PR #6 wurde gemergt, das Issue geschlossen. Der Bericht nennt die fünf `gates.*`-Kommandos. |
+| Subflow in der Laufansicht | Der Subflow stand als „Quality gates“ auf dem Board, der genommene Weg grün. Ein Klick öffnete die Ebene mit den Ständen der Gates und dem erreichten Ausgang `pass`. |
+| Subflow allein | `quality-gates` mit einem Freitext-Auftrag gestartet: fünf Gates im Projektordner, Ende am Ausgang `pass`, im Bericht „Ausgang: pass“. |
+
+### Was der Test zusätzlich gezeigt hat
+
+- **Aufklappen an Ort und Stelle passt nicht zu einer Schlange.** Positionen, die zugeklappt lesbar sind, überlagern aufgeklappt die Zeile darunter und umgekehrt. Deshalb öffnet sich eine Gruppe jetzt in einer Ebene über dem Board.
+- Der Agent löste Issue #3 im Frontend, indem er `/api/books` und `/api/loans` zusammenführte. Die Architektur-Falle zwischen den Modulen trat so gar nicht auf.
+
+### Nicht geprüft
+
+- Ein echter Lauf, in dem ein Gate des Subflows scheitert und der Lauf zum äußeren `implement` zurückgeht. Das decken die Tests des Service ab.
+- Eine Gruppe im Editor mit Rahmen und Shift markieren: Markiert wurde über die Datei, weil sich der Rahmen aus dem Werkzeug nicht ziehen ließ.

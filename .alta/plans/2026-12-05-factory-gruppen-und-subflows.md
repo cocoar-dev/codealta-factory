@@ -110,6 +110,8 @@ Ein Subflow lässt sich auch allein starten, etwa um die Gates zu prüfen. Ein `
 - [x] 3. Canvas ([flow.js](plugin/factory-bridge/ui/flow.js)): Knoten `group` mit Anzahl der Blöcke und innerem Stand, Rahmen um eine aufgeklappte Gruppe, Mehrfachauswahl und „Gruppe bilden“, Inspector der Gruppe, keine Kanten an einer zugeklappten Gruppe. Laufansicht: Klick klappt auf, und die Ansicht „wo der Lauf steht“ nimmt die Gruppe statt ihres inneren Blocks. Texte in `i18n.js`, Stile in `styles.js`.
 - [x] 4. Sandbox: Gruppe „Gates“ um die fünf Gates in `github-issue-fix`, zugeklappt, neu angeordnet. Commit in der Sandbox.
 
+> Abweichung nach dem ersten Bau, auf Wunsch des Users: Eine Gruppe klappt nicht mehr an Ort und Stelle auf. Ihr Inneres, und in der Laufansicht das eines Subflows, öffnet sich in einer Ebene über dem Board (`insideOf` in `graph.js`), mit einer Brotkrume. Damit entfallen `collapsed`, `setCollapsed` und der Rahmen um eine offene Gruppe.
+
 > Abweichung: Damit eine Kante in eine andere Zeile nicht durch die Blöcke ihrer eigenen Zeile läuft, verlässt sie ihren Block jetzt unten oder oben (`sidesOf`). Vorher galt das nur, wenn das Ziel fast senkrecht darunter lag.
 
 **Teil 2: Subflows**
@@ -124,15 +126,15 @@ Ein Subflow lässt sich auch allein starten, etwa um die Gates zu prüfen. Ein `
 - [x] 10. `portsOf` und `addBlock` für `flow` und `exit` in `graph.js`, mit Tests.
 - [x] 11. Canvas: Palette „Subflow“ und „Ausgang“, Inspector mit Auswahl des Workflows (setzt `flow` und `ports`), „Öffnen“ mit Weg zurück. Laufansicht: Subflow als Gruppe, Hineingehen mit Brotkrume.
 - [x] 12. Sandbox: Workflow `quality-gates` mit den fünf Gates und den Ausgängen `pass` und `fail`. `github-issue-fix` benutzt ihn als Block `gates`, die Gruppe aus Schritt 4 fällt weg. Commit in der Sandbox.
-- [ ] 13. Doku: Gruppen, Subflows und ihre Regeln in `service/README.md` und `docs/desktop-4.5.5-service.md`.
+- [x] 13. Doku: Gruppen, Subflows und ihre Regeln in `service/README.md` und `docs/desktop-4.5.5-service.md`.
 
 ## Wie es geprüft wird
 
-- [ ] `dotnet test service/Factory.slnx` ist grün, mit den neuen Tests aus den Schritten 1, 5–8.
-- [ ] `node plugin/factory-bridge/tests/graph.mjs` ist grün, mit den Tests aus den Schritten 2 und 10.
-- [ ] Canvas im Hauptfenster, Editor: in der Sandbox eine Gruppe bilden, zu- und aufklappen, anordnen, auflösen. Einen Subflow einsetzen, öffnen und zurückkehren. Die Bildschirmfotos werden geprüft.
-- [ ] Ein echter Lauf in der Sandbox mit den Gates als Subflow, mit Issue #3 (Architektur-Falle) oder #4 (Frontend). Geprüft wird: Der Lauf geht durch `gates.*`, bei einem Fehler zurück zu `implement`. In der Laufansicht zeigt die zugeklappte Gruppe den laufenden Gate, und Hineingehen zeigt die Stände. Der Bericht nennt die inneren Blöcke.
-- [ ] `quality-gates` allein gestartet endet an `pass` und sagt das im Bericht.
+- [x] `dotnet test service/Factory.slnx` ist grün, mit den neuen Tests aus den Schritten 1, 5–8.
+- [x] `node plugin/factory-bridge/tests/graph.mjs` ist grün, mit den Tests aus den Schritten 2 und 10.
+- [x] Canvas im Hauptfenster, Editor: in der Sandbox eine Gruppe zeigen und öffnen (Ebene), einen Subflow einsetzen, öffnen und zurückkehren; Bildschirmfotos geprüft. Gruppe bilden über Mehrfachauswahl, anordnen und auflösen sind nur durch die Tests von `graph.js` gedeckt, nicht im Fenster.
+- [x] Ein echter Lauf in der Sandbox mit den Gates als Subflow, mit Issue #3 (Architektur-Falle) oder #4 (Frontend). Geprüft wird: Der Lauf geht durch `gates.*`, bei einem Fehler zurück zu `implement`. In der Laufansicht zeigt die zugeklappte Gruppe den laufenden Gate, und Hineingehen zeigt die Stände. Der Bericht nennt die inneren Blöcke.
+- [x] `quality-gates` allein gestartet endet an `pass` und sagt das im Bericht.
 
 ## Entscheidungen
 
@@ -142,10 +144,9 @@ Ein Subflow lässt sich auch allein starten, etwa um die Gates zu prüfen. Ein `
 | Wie ein Subflow läuft | Beim Start eingefügt, IDs `gates.build` | Elsa, Rundenlimit, Neustart, Wiederholen und Bericht bleiben unverändert. Ein eigener Lauf pro Subflow bräuchte Lauf-Verschachtelung im ganzen Service. |
 | Ausgänge eines Subflows | Blöcke vom Typ `exit`, die ID ist der Port | Im Editor sichtbar wie `end`, und eindeutig benannt |
 | Einstellungen des Subflows | `worktree` und `maxRounds` vom äußeren Workflow, `context` und `defaultModelProfile` für die eigenen Agenten | Ein Lauf hat einen Worktree und ein Limit. Was der Subflow über seine Agenten weiß, gehört zu ihm. |
-| Aufgeklappte Gruppe | An Ort und Stelle, nichts wird verschoben | Die Positionen gehören dem Benutzer |
-| Subflow in der Laufansicht | Hineingehen statt aufklappen | Seine Positionen stammen aus einer anderen Datei |
-| Kanten an einer zugeklappten Gruppe | Im Editor gesperrt | Welcher Block innen gemeint ist, wäre unklar |
-| Zustand „zugeklappt“ (vom User entschieden) | In der `workflow.json` (`collapsed`) | Alle sehen denselben Workflow |
+| Geöffnete Gruppe und Subflow (vom User nach dem ersten Bau geändert) | Das Innere öffnet sich in einer Ebene über dem Board, mit Platzhaltern für die Bausteine draußen; auf dem Board ist eine Gruppe immer ein Knoten | Aufklappen an Ort und Stelle verschob den ganzen Workflow: Positionen passen nie zugleich für zu und auf |
+| Kanten an einer Gruppe | Auf dem Board gesperrt, in der Ebene der Gruppe möglich | Welcher Block innen gemeint ist, wäre auf dem Board unklar |
+| Zustand „zugeklappt“ | Entfällt mit der Ebene: `collapsed` gibt es nicht mehr | Eine Gruppe ist auf dem Board immer zu |
 | Gruppe in der Laufansicht bei Frage oder Fehler (vom User entschieden) | Geht nicht von selbst auf: zeigt „?“ beziehungsweise „fehlgeschlagen“ und den Namen des Blocks | Die Ansicht springt nicht unter der Hand |
 | Subflow allein starten (vom User entschieden) | Möglich: ein `exit` wirkt wie `end`, der Bericht nennt den Ausgang | Die Gates lassen sich so für sich prüfen |
 
