@@ -52,11 +52,11 @@ function Block({id, data, selected}) {
 }
 const types = {block: Block};
 
-// A connection back to an earlier block runs below the blocks, where it crosses none of them.
+// A connection to a block further left runs at the height data.at, where it crosses no block.
 function BackEdge({sourceX, sourceY, targetX, targetY, markerEnd, style, data}) {
     const out = 18 + data.lane * 10;
     return html`<${BaseEdge} markerEnd=${markerEnd} style=${style}
-        path=${`M ${sourceX} ${sourceY} H ${sourceX + out} V ${data.below} H ${targetX - out} V ${targetY} H ${targetX}`}/>`;
+        path=${`M ${sourceX} ${sourceY} H ${sourceX + out} V ${data.at} H ${targetX - out} V ${targetY} H ${targetX}`}/>`;
 }
 const edgeTypes = {back: BackEdge};
 
@@ -490,17 +490,30 @@ export default function FactoryFlow() {
             data: {type: block?.type ?? id, ports, counts, detail: detailOf(id, definition), join: block?.join === "all", status, run: stands,
                 faulty: errors.some(e => e.en.startsWith(id + ":") || e.en.startsWith(id + "."))}};
     }) : [];
-    const floor = definition ? Math.max(...Object.entries(layout).map(([id, at]) => at[1] + (sizes[id]?.height ?? 60))) + 36 : 0;
-    let lane = 0;
+    const height = id => sizes[id]?.height ?? 60;
+    const floor = definition ? Math.max(...Object.entries(layout).map(([id, at]) => at[1] + height(id))) + 36 : 0;
+    let below = 0;
+    const up = {};
+    // A connection to a block further left: into a lower row it turns just above that row, to a block in a higher row
+    // it runs just below that block, and otherwise below all blocks.
+    const backRoute = (from, to) => {
+        const [source, target] = [layout[from], layout[to]];
+        if (target[0] > source[0]) return {};
+        if (target[1] > source[1] + height(from)) return {type: "back", data: {lane: 0, at: target[1] - 20}};
+        if (target[1] + height(to) < source[1]) {
+            const lane = up[to] = (up[to] ?? -1) + 1;
+            return {type: "back", data: {lane, at: target[1] + height(to) + 20 + 12 * lane}};
+        }
+        return {type: "back", data: {lane: below, at: floor + 14 * below++}};
+    };
     const edges = definition ? definition.connections.map(c => {
-        const back = layout[c.to][0] <= layout[c.from][0];
         // In a run: every connection it took stands out, and the one into the block where it stands now moves.
         const taken = shown != null && (c.from === START || shown.blocks.some(b => b.block === c.from && b.status === "done" && b.port === c.port)) &&
             (c.to === END ? shown.status === "finished" : latest[c.to] != null);
         const current = taken && live.includes(latest[c.to]?.status) && (c.from === START || latest[c.from]?.status === "done" && latest[c.from]?.port === c.port);
         const color = taken ? "var(--accent)" : undefined;
         return {id: edgeKey(c), source: c.from, sourceHandle: c.port, target: c.to, targetHandle: "in", markerEnd: {type: MarkerType.ArrowClosed, color},
-            ...(back ? {type: "back", data: {lane, below: floor + 14 * lane++}} : {}),
+            ...backRoute(c.from, c.to),
             style: !shown ? undefined : taken ? {stroke: color, strokeWidth: 2.4} : {opacity: .28},
             animated: current};
     }) : [];
