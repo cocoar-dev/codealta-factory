@@ -130,3 +130,27 @@ Am 5. Dezember 2026 im Hauptfenster von CodeAlta Desktop 4.5.5-feature50.1 gepr�
 ### Danach: nur noch Subflows
 
 Gruppen brachten mit jedem Schritt neue Fragen: Ports, die sich aus zufälligen Kanten ergeben, Bearbeiten im Inneren, Gruppen in Gruppen. Sie sind deshalb wieder entfernt. An ihre Stelle tritt **Als Subflow auslagern**, im Hauptfenster geprüft: `lint` und `architecture` aus `quality-gates` markiert (Cmd und Klick) und als `checks` ausgelagert. Der Block `checks` stand an der Stelle von `lint`, mit den Ports `pass` und `fail`; der neue Workflow hatte Start, die beiden Bausteine und die Ausgänge `pass` und `fail`. Gespeichert meldete der Service keinen Fehler. Danach wurde der Test zurückgenommen.
+
+## Rückfragen über die Quelle
+
+Am 5. Dezember 2026 mit CodeAlta Desktop 4.5.5-feature50.1 und dem Sandbox-Repository `windischb/factory-sandbox` geprüft, Workflow `github-issue-fix`. Der Service lief aus dem Branch mit `Factory__QuestionPoll=00:00:30`, damit das Nachfragen nicht drei Minuten dauert.
+
+| Prüfung | Beobachtung |
+| --- | --- |
+| Alter wartender Lauf | `1b17aabd761b` wartete seit der Version davor an `triage`. Nach dem Neustart des Service stand die gespeicherte Frage einmal als Kommentar mit Marker an Issue #2, auf Deutsch, mit dem Label `needs-info`, und der Baustein nannte den Kommentar. |
+| Antwort auf GitHub | Ein Kommentar und das Entfernen des Labels: 17 Sekunden später lief `triage` weiter, in derselben Session, deren zweiter Turn mit `Factory <id> reply <turn>` begann und die Antwort enthielt. Die gespeicherte Quelle des Laufs hatte danach alle Kommentare. |
+| Bis zum Merge | Der Lauf lief durch implement, die fünf Gates, review, publish und merge in der ersten Runde. PR #9 wurde gemergt, Issue #2 geschlossen. Das Ergebnis von `triage` und damit der Bericht beschreiben genau die Antwort: Titel, Autor und Jahr, beide Richtungen, Bücher ohne Jahr am Ende. |
+| Kommentar während des Laufs | Ein Kommentar an Issue #2, während `triage` arbeitete, stand mit Autor und Zeit im Auftrag von `implement`. |
+| Gelöschte Session | Ein zweiter Lauf für das neue, absichtlich vage Issue #8 fragte an `triage`. Die Session wurde im Fenster gelöscht, danach kam die Antwort mit `/factory continue` statt über das Label. Eine neue Session entstand; ihr Auftrag enthielt die Frage mit Marker, die Antwort und den Satz zu früheren Fragen. Sie fragte nicht noch einmal und schloss die Triage ab. Die Zeile `/factory continue` stand nicht in der Antwort an den Agenten. |
+| Neuer Lauf nach einem Abbruch | Lauf abgebrochen, neuer Lauf für Issue #8: `triage` übernahm die Antwort aus den Kommentaren („Lent/Available, Standard All“) und fragte nicht. Am Issue kam kein Kommentar dazu. |
+| Neustart bei offener Frage | Der Service wurde neu gestartet, während `triage` von #8 an der Frage wartete. Am Issue kam keine zweite Frage dazu. |
+
+### Was der Test zusätzlich gezeigt hat
+
+- **Eine gelöschte Session ließ den Baustein zuerst scheitern.** Schickte der Service die wartende Anfrage erneut, rückte das Plugin nur den gelesenen Turn vor und behielt die erste Anfrage, die noch kein `After` hatte. Die Prüfung „Session weg, während der Agent auf eine Antwort wartet“ griff deshalb nie. Seitdem behält das Plugin die zuletzt gesendete Anfrage. Für den weiteren Test wurde der Baustein in der Datenbank auf `asking` zurückgesetzt.
+- Weil der gescheiterte Turn die Frage am Issue als erledigt meldete, entfernte die Factory dabei das Label. Ein Baustein, der scheitert, lässt so kein verwaistes `needs-info` zurück.
+
+### Nicht geprüft
+
+- Eine Antwort in der Session bei einem Lauf aus einem Issue (Label entfernen, Antwort als Kommentar). Das decken die Tests des Service ab.
+- `gh` ohne Anmeldung.
