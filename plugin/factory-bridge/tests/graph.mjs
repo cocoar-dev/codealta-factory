@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {addBlock, arrange, connect, disconnect, edgeKey, emptyWorkflow, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, sidesOf, updateBlock, updateWorkflow, validId} from "../ui/graph.js";
+import {addBlock, arrange, connect, disconnect, edgeKey, emptyWorkflow, group, groupOf, groupState, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, setCollapsed, sidesOf, ungroup, updateBlock, updateGroup, updateWorkflow, validId, viewOf} from "../ui/graph.js";
 
 // An agent block has one port until it is given others; what the workflow says for all agents is left out when it is empty.
 const withAgent = addBlock(emptyWorkflow(), "agent");
@@ -80,10 +80,47 @@ const sides = sidesOf(chain, snake);
 assert.deepEqual(sides.connections["c|pass|d"], {back: false, out: "bottom", in: "top"});
 assert.deepEqual(sides.connections["d|pass|e"], {back: false, out: "left", in: "right"});
 assert.deepEqual(sides.connections["d|fail|a"], {back: true, out: "bottom", in: "top"});
+assert.deepEqual(sidesOf(chain, {...snake, d: [0, 240]}).connections["c|pass|d"], {back: false, out: "bottom", in: "top"});
 assert.deepEqual(sides.handles("d"), {inputs: ["top"], outputs: {pass: "left", fail: "bottom"}});
 assert.deepEqual(sides.handles("a").inputs.sort(), ["left", "top"]);
 assert.deepEqual(sides.handles("start").inputs, []);
 assert.equal(sidesOf({...chain, connections: [...chain.connections, {from: "a", port: "fail", to: "gone"}]}, snake).connections["a|fail|gone"], undefined);
+
+// A closed group is one block: what runs inside it is left out, and its connections out are merged by port and target.
+const gated = {...chain, groups: [{id: "gates", label: "Gates", blocks: ["b", "c", "d"], collapsed: true}]};
+const {definition: shown, merged} = viewOf(gated);
+assert.deepEqual(shown.blocks.map(b => b.id), ["a", "e", "gates"]);
+assert.deepEqual(shown.connections.map(edgeKey), ["start|next|a", "a|pass|gates", "gates|pass|e", "e|pass|end", "gates|fail|a"]);
+assert.deepEqual(merged["gates|fail|a"], ["d|fail|a"]);
+assert.deepEqual(portsOf("gates", shown), ["pass", "fail"]);
+assert.ok(arrange(shown).gates);
+assert.deepEqual(viewOf(gated, new Set(["gates"])).definition.blocks.map(b => b.id), ["a", "b", "c", "d", "e"]);
+const twoFails = {...gated, connections: [...gated.connections, {from: "b", port: "fail", to: "a"}]};
+assert.deepEqual(viewOf(twoFails).merged["gates|fail|a"], ["d|fail|a", "b|fail|a"]);
+
+// Where a closed group stands: the most urgent state among its blocks, with the block it comes from.
+assert.equal(groupState(gated.groups[0], {}), null);
+assert.deepEqual(groupState(gated.groups[0], {b: {block: "b", status: "done"}, c: {block: "c", status: "running"}}), {status: "running", block: "c"});
+assert.deepEqual(groupState(gated.groups[0], {b: {block: "b", status: "failed"}, c: {block: "c", status: "asking"}}), {status: "asking", block: "c"});
+assert.deepEqual(groupState(gated.groups[0], {b: {block: "b", status: "done"}, d: {block: "d", status: "failed"}}), {status: "failed", block: "d"});
+
+// Grouping, renaming, removing and closing keep the groups right.
+const grouped = group(chain, ["b", "c", "start"], "Checks");
+assert.equal(grouped.id, "group-1");
+assert.deepEqual(grouped.definition.groups, [{id: "group-1", label: "Checks", blocks: ["b", "c"]}]);
+const regrouped = group(grouped.definition, ["c", "d"]).definition;
+assert.deepEqual(regrouped.groups.map(g => [g.id, g.blocks]), [["group-1", ["b"]], ["group-2", ["c", "d"]]]);
+assert.equal(groupOf(regrouped, "d").id, "group-2");
+assert.deepEqual(removeBlock(gated, "b").groups[0].blocks, ["c", "d"]);
+assert.equal(removeBlock(removeBlock(removeBlock(gated, "b"), "c"), "d").groups, undefined);
+assert.deepEqual(renameBlock(gated, "c", "check").groups[0].blocks, ["b", "check", "d"]);
+assert.equal(renameBlock(gated, "c", "gates"), gated);
+assert.equal(ungroup(gated, "gates").groups, undefined);
+assert.equal(updateGroup(gated, "gates", {label: "Checks"}).groups[0].label, "Checks");
+const placed = {...gated, groups: [{...gated.groups[0], collapsed: undefined}], layout: snake};
+assert.deepEqual(setCollapsed(placed, "gates", true).layout.gates, snake.b);
+assert.equal(setCollapsed(placed, "gates", true).groups[0].collapsed, true);
+assert.equal(setCollapsed(gated, "gates", false).groups[0].collapsed, undefined);
 
 assert.deepEqual(latestBlocks({blocks: [{block: "a", round: 0, status: "done"}, {block: "a", round: 1, status: "running"}, {block: "b", round: 0, status: "done"}]}),
     {a: {block: "a", round: 1, status: "running"}, b: {block: "b", round: 0, status: "done"}});

@@ -33,6 +33,16 @@ public sealed record BlockDefinition
 
 public sealed record ConnectionDefinition(string From, string Port, string To);
 
+// Blocks the editor shows as one container that opens and closes. The service checks a group and runs its blocks as
+// if there were none.
+public sealed record GroupDefinition
+{
+    public string Id { get; init; } = "";
+    public string? Label { get; init; }
+    public string[] Blocks { get; init; } = [];
+    public bool? Collapsed { get; init; }
+}
+
 // Something a caller asked for is not possible; the text says why and is meant for them.
 public interface IHasText
 {
@@ -62,6 +72,7 @@ public sealed partial record WorkflowDefinition
     public int? MaxRounds { get; init; }
     public BlockDefinition[] Blocks { get; init; } = [];
     public ConnectionDefinition[] Connections { get; init; } = [];
+    public GroupDefinition[]? Groups { get; init; }
     // Where the editor draws the blocks. The service does not read it.
     public Dictionary<string, double[]>? Layout { get; init; }
 
@@ -152,6 +163,18 @@ public sealed partial record WorkflowDefinition
                     break;
             }
             if (block.Join is not (null or "all")) errors.Add(M($"{block.Id}: 'join' kann nur \"all\" sein.", $"{block.Id}: 'join' can only be \"all\"."));
+        }
+        foreach (var group in Groups ?? [])
+        {
+            if (!Identifier().IsMatch(group.Id) || group.Id is Start or End || Blocks.Any(b => b.Id == group.Id))
+                errors.Add(M($"Gruppe '{group.Id}': Buchstaben, Ziffern, '-' und '_' verwenden, mit einem Buchstaben beginnen, und keinen Namen eines Bausteins.",
+                    $"Group '{group.Id}': use letters, digits, '-' and '_', starting with a letter, and not the name of a block."));
+            if (Groups!.Count(g => g.Id == group.Id) > 1) errors.Add(M($"Gruppe '{group.Id}': Die ID kommt mehrfach vor.", $"Group '{group.Id}': the id is used more than once."));
+            if (group.Blocks.Length == 0) errors.Add(M($"Gruppe '{group.Id}': Bausteine hineinlegen.", $"Group '{group.Id}': put blocks in it."));
+            foreach (var block in group.Blocks.Where(b => Blocks.All(x => x.Id != b)))
+                errors.Add(M($"Gruppe '{group.Id}': Den Baustein '{block}' gibt es nicht.", $"Group '{group.Id}': there is no block '{block}'."));
+            foreach (var block in group.Blocks.Where(b => Groups!.Any(other => other != group && other.Blocks.Contains(b))))
+                errors.Add(M($"Der Baustein '{block}' liegt in mehreren Gruppen.", $"The block '{block}' is in more than one group."));
         }
         errors = errors.Distinct().ToList();
         if (errors.Count > 0) return errors.ToArray();

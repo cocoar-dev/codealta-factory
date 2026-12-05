@@ -15,6 +15,7 @@ export function portsOf(id, definition) {
     if (block.ports) return block.ports;
     if (block.type === "wait") return [];
     if (block.type === "agent") return ["next"];
+    if (block.type === "group") return block.ports ?? [];
     // A script of the first stage names no ports: it has the ones its connections use.
     return [...new Set(definition.connections.filter(c => c.from === id).map(c => c.port))];
 }
@@ -63,8 +64,9 @@ export function arrange(definition) {
 const opposite = {left: "right", right: "left", top: "bottom", bottom: "top"};
 
 // Where every connection leaves its block and enters the next one. A connection back to a block nearer the start
-// leaves below and enters from above; any other leaves on the side where its target lies, so that a row can run
-// right to left. A port has one side: that of its first connection.
+// leaves below and enters from above. Any other into another row leaves below or above and runs between the rows,
+// and one in the same row leaves on the side where its target lies, so that a row can run right to left.
+// A port has one side: that of its first connection.
 export function sidesOf(definition, layout) {
     const depth = depthsOf(definition);
     const connections = {}, outputs = {}, inputs = {};
@@ -73,7 +75,7 @@ export function sidesOf(definition, layout) {
         const [a, b] = [layout[c.from], layout[c.to]];
         // A connection to a block that is not there is an error the editor shows; it is not drawn.
         if (!a || !b) continue;
-        const toward = Math.abs(b[0] - a[0]) < 70 && Math.abs(b[1] - a[1]) > 60 ? (b[1] > a[1] ? "bottom" : "top") : b[0] < a[0] ? "left" : "right";
+        const toward = Math.abs(b[1] - a[1]) > 60 ? (b[1] > a[1] ? "bottom" : "top") : b[0] < a[0] ? "left" : "right";
         const out = (outputs[c.from] ??= {})[c.port] ??= back ? "bottom" : toward;
         const into = back ? "top" : opposite[out];
         (inputs[c.to] ??= new Set()).add(into);
@@ -88,7 +90,10 @@ export function sidesOf(definition, layout) {
 
 export function layoutOf(definition) {
     const arranged = arrange(definition);
-    return Object.fromEntries(Object.keys(arranged).map(id => [id, definition.layout?.[id] ?? arranged[id]]));
+    const placed = Object.fromEntries(Object.keys(arranged).map(id => [id, definition.layout?.[id] ?? arranged[id]]));
+    // A closed group has a place of its own beside those of its blocks.
+    for (const g of definition.groups ?? []) if (definition.layout?.[g.id]) placed[g.id] = definition.layout[g.id];
+    return placed;
 }
 
 export function addBlock(definition, type) {
@@ -110,8 +115,98 @@ export function removeBlock(definition, id) {
     if (id === START || id === END) return definition;
     const layout = {...definition.layout};
     delete layout[id];
-    return {...definition, blocks: definition.blocks.filter(b => b.id !== id),
-        connections: definition.connections.filter(c => c.from !== id && c.to !== id), layout};
+    return withGroups({...definition, blocks: definition.blocks.filter(b => b.id !== id),
+        connections: definition.connections.filter(c => c.from !== id && c.to !== id), layout},
+        (definition.groups ?? []).map(g => ({...g, blocks: g.blocks.filter(b => b !== id)})));
+}
+
+// Groups without blocks are dropped, and a workflow without groups has no list of them.
+function withGroups(definition, groups) {
+    const kept = groups.filter(g => g.blocks.length > 0);
+    const next = {...definition, groups: kept};
+    if (kept.length === 0) delete next.groups;
+    for (const gone of (definition.groups ?? []).filter(g => !kept.some(k => k.id === g.id))) if (next.layout?.[gone.id]) {
+        next.layout = {...next.layout};
+        delete next.layout[gone.id];
+    }
+    return next;
+}
+
+export const groupOf = (definition, id) => (definition.groups ?? []).find(g => g.blocks.includes(id));
+
+// Puts blocks into a new group, which is open; a block leaves the group it was in. The start and the end stay outside.
+export function group(definition, ids, label) {
+    const blocks = ids.filter(id => definition.blocks.some(b => b.id === id));
+    if (blocks.length === 0) return {definition, id: null};
+    let number = 1;
+    const taken = id => definition.blocks.some(b => b.id === id) || (definition.groups ?? []).some(g => g.id === id);
+    while (taken("group-" + number)) number++;
+    const id = "group-" + number;
+    const others = (definition.groups ?? []).map(g => ({...g, blocks: g.blocks.filter(b => !blocks.includes(b))}));
+    return {definition: withGroups(definition, [...others, {id, label: label || undefined, blocks}]), id};
+}
+
+export const ungroup = (definition, id) => withGroups(definition, (definition.groups ?? []).filter(g => g.id !== id));
+
+export function updateGroup(definition, id, patch) {
+    return withGroups(definition, (definition.groups ?? []).map(g => {
+        if (g.id !== id) return g;
+        const next = {...g, ...patch};
+        for (const key of Object.keys(next)) if (next[key] == null || next[key] === "" || next[key] === false) delete next[key];
+        return next;
+    }));
+}
+
+// A group that closes keeps the place of its first block, so that it does not jump.
+export function setCollapsed(definition, id, collapsed) {
+    const found = (definition.groups ?? []).find(g => g.id === id);
+    if (!found) return definition;
+    const next = updateGroup(definition, id, {collapsed});
+    if (!collapsed || next.layout?.[id]) return next;
+    const places = layoutOf(definition);
+    const first = found.blocks.find(b => places[b]);
+    return first ? {...next, layout: {...layoutOf(definition), [id]: places[first]}} : next;
+}
+
+// What the board shows: a closed group is one block of type "group" whose ports are the ports its blocks lead out by.
+// Connections inside a closed group are left out, and those that leave or enter it become connections of the group,
+// one for each port and target. toggled: groups whose state the run view changed without saving it.
+// merged: for every connection shown, the keys of the connections of the workflow it stands for.
+export function viewOf(definition, toggled = new Set()) {
+    const closed = (definition.groups ?? []).filter(g => !!g.collapsed !== toggled.has(g.id));
+    const into = id => closed.find(g => g.blocks.includes(id))?.id ?? id;
+    const connections = [], merged = {};
+    for (const c of definition.connections) {
+        const shown = {from: into(c.from), port: c.port, to: into(c.to)};
+        if (shown.from === shown.to && shown.from !== c.from) continue;
+        const key = edgeKey(shown);
+        if (!merged[key]) { merged[key] = []; connections.push(shown); }
+        merged[key].push(edgeKey(c));
+    }
+    const hidden = new Set(closed.flatMap(g => g.blocks));
+    const layout = definition.layout ? {...definition.layout} : undefined;
+    const blocks = [...definition.blocks.filter(b => !hidden.has(b.id)), ...closed.map(g => {
+        if (layout && !layout[g.id]) {
+            const first = g.blocks.find(b => definition.layout[b]);
+            if (first) layout[g.id] = definition.layout[first];
+        }
+        return {id: g.id, type: "group", label: g.label, members: g.blocks,
+            ports: [...new Set(connections.filter(c => c.from === g.id).map(c => c.port))]};
+    })];
+    return {definition: {...definition, blocks, connections, layout}, merged};
+}
+
+const urgency = ["asking", "running", "waiting", "failed", "blocked", "cancelled", "done"];
+
+// Where a closed group stands in a run: the most urgent state among its blocks, with the block it comes from.
+export function groupState(group, latest) {
+    const reached = group.blocks.map(id => latest[id]).filter(Boolean);
+    if (reached.length === 0) return null;
+    for (const status of urgency) {
+        const block = reached.find(b => b.status === status);
+        if (block) return {status, block: block.block};
+    }
+    return {status: reached[0].status, block: reached[0].block};
 }
 
 // A second connection at the same output is added: both targets then start at once.
@@ -148,12 +243,13 @@ export function updateWorkflow(definition, patch) {
 export const validId = id => /^[A-Za-z][A-Za-z0-9_-]*$/.test(id) && id !== START && id !== END;
 
 export function renameBlock(definition, id, name) {
-    if (id === name || !validId(name) || definition.blocks.some(b => b.id === name)) return definition;
+    if (id === name || !validId(name) || definition.blocks.some(b => b.id === name) || (definition.groups ?? []).some(g => g.id === name)) return definition;
     const layout = {...definition.layout};
     if (layout[id]) { layout[name] = layout[id]; delete layout[id]; }
     return {...definition,
         blocks: definition.blocks.map(b => b.id === id ? {...b, id: name} : b),
         connections: definition.connections.map(c => ({from: c.from === id ? name : c.from, port: c.port, to: c.to === id ? name : c.to})),
+        ...(definition.groups ? {groups: definition.groups.map(g => ({...g, blocks: g.blocks.map(b => b === id ? name : b)}))} : {}),
         layout};
 }
 

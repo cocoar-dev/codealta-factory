@@ -1,15 +1,15 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
-import {END, START, addBlock, connect, disconnect, edgeKey, emptyWorkflow, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, sidesOf, updateBlock, updateWorkflow, validId, arrange} from "./graph.js";
+import {END, START, addBlock, connect, disconnect, edgeKey, emptyWorkflow, group, groupState, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, setCollapsed, sidesOf, ungroup, updateBlock, updateGroup, updateWorkflow, validId, viewOf, arrange} from "./graph.js";
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {Background, Controls, Handle, MarkerType, ReactFlow, useUpdateNodeInternals} from "@xyflow/react";
 import {Code, Icon, html, useAlta, useRpc, useTheme, useVisible} from "codealta";
 import {styles} from "./styles.js";
 
-const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End"};
+const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End",group:"Group"};
 const hints = {agent:"Gives work to an agent of CodeAlta. The agent chooses the port.",script:"Runs TypeScript or JavaScript: the foundation block.",command:"Runs a command line. Exit code 0 passes.",wait:"Waits until a person chooses a port."};
 const states = {running:"running",asking:"asks",waiting:"waiting",failed:"failed",done:"done",blocked:"blocked",finished:"finished",cancelled:"cancelled"};
-const tones = {start:"mint",end:"mint",agent:"rose",script:"violet",command:"blue",wait:"amber"};
-const symbols = {start:"play",end:"flag",agent:"bot",script:"file-code",command:"terminal",wait:"hand"};
+const tones = {start:"mint",end:"mint",agent:"rose",script:"violet",command:"blue",wait:"amber",group:"violet"};
+const symbols = {start:"play",end:"flag",agent:"bot",script:"file-code",command:"terminal",wait:"hand",group:"boxes"};
 const tiers = ["quick", "standard", "complex"];
 const efforts = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const icon = (name, size = 16) => html`<${Icon} name=${name} size=${size}/>`;
@@ -38,34 +38,41 @@ function spread(handles, handle) {
 function Block({id, data, selected}) {
     // run: where the block stands in the run that is shown: {reached, port, round, since}; absent in the editor.
     // inputs: the sides connections come in; outputs: the side of every port; back: the ports that lead back.
-    const {type, ports, counts, detail, join, status, faulty, run, inputs, outputs, back} = data;
+    const {type, label, ports, counts, detail, join, status, faulty, run, inputs, outputs, back} = data;
     const updateNode = useUpdateNodeInternals();
     const handles = [...inputs.map(side => ({id: "in-" + side, side, target: true})), ...ports.map(port => ({id: port, side: outputs[port]}))];
     const geometry = JSON.stringify(handles);
     // The ports are listed when there is a choice, and when one of them starts several blocks at once.
     const many = ports.length > 1 || ports.some(port => counts[port] > 1);
     useEffect(() => { updateNode(id); }, [id, geometry, updateNode]);
-    return html`<div className=${"ff-node ff-" + tones[type] + (selected ? " selected" : "") + (faulty ? " faulty" : "") + (status ? " ff-" + status : "") + (run && !run.reached ? " ff-idle" : "")}
+    return html`<div className=${"ff-node ff-" + tones[type] + (type === "group" ? " ff-stack" : "") + (selected ? " selected" : "") + (faulty ? " faulty" : "") + (status ? " ff-" + status : "") + (run && !run.reached ? " ff-idle" : "")}
         title=${run && !run.reached ? t("Not reached yet") : undefined}>
         ${join && html`<span className="ff-join" title=${t("Waits for all incoming branches")}>${icon("merge", 12)}</span>`}
         ${status === "asking" && html`<span className="ff-ask" title=${t("The agent asks something in its session")}>?</span>`}
         <div className="ff-node-row"><span className="ff-symbol">${icon(symbols[type], 18)}</span>
-            <div><strong title=${id}>${type === START || type === END ? t(names[type]) : id}</strong><small title=${detail}>${detail}</small></div></div>
+            <div><strong title=${id}>${type === START || type === END ? t(names[type]) : type === "group" ? label || id : id}</strong><small title=${detail}>${detail}</small></div></div>
         ${many && html`<div className="ff-ports">${ports.map(port => html`<span key=${port}
             title=${counts[port] > 1 ? t("{count} connections", {count: counts[port]}) : port}>${icon(back[port] ? "corner-down-left" : "arrow-right", 12)}${port}${counts[port] > 1 ? " ×" + counts[port] : ""}</span>`)}</div>`}
-        ${status && html`<span className=${"ff-state ff-" + status}>${status === "running" && html`<i className="ff-pulse"/>`}${t(states[status])}${run?.port ? " → " + run.port : ""}${run?.since ? " · " + run.since : ""}</span>`}
+        ${status && html`<span className=${"ff-state ff-" + status}>${status === "running" && html`<i className="ff-pulse"/>`}${t(states[status])}${run?.port ? " → " + run.port : ""}${run?.block ? " · " + run.block : ""}${run?.since ? " · " + run.since : ""}</span>`}
         ${run?.round > 0 && html`<span className="ff-round">${t("Round {round}", {round: run.round + 1})}</span>`}
         ${handles.map(handle => html`<${Handle} key=${handle.id} id=${handle.id} type=${handle.target ? "target" : "source"} position=${handle.side}
             title=${handle.target ? t("Input") : handle.id} style=${spread(handles, handle)}/>`)}
     </div>`;
 }
-const types = {block: Block};
+// The frame around an open group: its name, and a button that closes it.
+function Frame({data}) {
+    return html`<div className="ff-frame" style=${{width: data.width, height: data.height}}>
+        <div className="ff-frame-head"><button type="button" className="ff-frame-name nodrag" onClick=${data.pick}>${icon("boxes", 13)}${data.label}</button>
+            <button type="button" className="ff-button small nodrag" onClick=${data.close}>${icon("minimize-2", 13)}${t("Close group")}</button></div></div>`;
+}
+const types = {block: Block, frame: Frame};
 
 
 function detailOf(id, definition) {
     if (id === START) return t("Entry");
     if (id === END) return t("Finish");
     const block = definition.blocks.find(b => b.id === id);
+    if (block.type === "group") return t("{count} blocks", {count: block.members.length});
     if (block.type === "agent") return [block.profile || "default", block.modelProfile || block.tier || block.model].filter(Boolean).join(" · ");
     return block.type === "script" ? block.file : block.type === "command" ? (block.command || t("Choose a command")) : t("A person decides");
 }
@@ -164,6 +171,25 @@ function ModelProfiles({models, catalog, invoke, busy, changed, close}) {
                 ${form.previous && html`<button type="button" className="ff-button" disabled=${busy} onClick=${remove}>${icon("trash-2")}${t("Delete")}</button>`}
             </div>`}
     </aside>`;
+}
+
+function GroupInspector({definition, id, edit, select}) {
+    const found = definition.groups.find(g => g.id === id);
+    return html`<aside className="ff-panel"><h2>${t("Group")}</h2><p className="ff-hint">${t("Blocks shown as one container. The run is the same with or without it.")}</p>
+        <label className="ff-field"><span>${t("Name")}</span><input type="text" value=${found.label ?? ""} placeholder=${id} onChange=${e => edit(d => updateGroup(d, id, {label: e.target.value}))}/></label>
+        <p className="ff-hint" style=${{marginTop: 8}}>${found.blocks.join(", ")}</p>
+        <div className="ff-panel-actions">
+            <button type="button" className="ff-button" onClick=${() => edit(d => setCollapsed(d, id, !found.collapsed))}>${icon(found.collapsed ? "maximize-2" : "minimize-2")}${found.collapsed ? t("Open group") : t("Close group")}</button>
+            <button type="button" className="ff-button" onClick=${() => { edit(d => ungroup(d, id)); select(null); }}>${icon("ungroup")}${t("Dissolve group")}</button></div></aside>`;
+}
+
+function GroupMaker({count, make}) {
+    const [label, setLabel] = useState("");
+    return html`<aside className="ff-panel"><h2>${t("{count} blocks selected", {count})}</h2>
+        <label className="ff-field"><span>${t("Name of the group")}</span><input type="text" value=${label} onChange=${e => setLabel(e.target.value)}
+            onKeyDown=${e => { if (e.key === "Enter") make(label.trim()); }}/></label>
+        <div className="ff-panel-actions"><button type="button" className="ff-button primary" onClick=${() => make(label.trim())}>${icon("boxes")}${t("Make a group")}</button></div>
+        <p className="ff-hint" style=${{marginTop: 10}}>${t("Select several blocks with Shift and a frame, or with Cmd and a click.")}</p></aside>`;
 }
 
 function Inspector({definition, id, edit, select, openScript, canOpen, models, profiles}) {
@@ -313,6 +339,10 @@ export default function FactoryFlow() {
     const models = useRpc("models.list", {});
 
     const [selected, select] = useState(null);
+    // The blocks marked on the board, and the groups the run view opened or closed without saving it.
+    const [marked, setMarked] = useState([]);
+    const [toggled, setToggled] = useState(new Set());
+    const flip = id => setToggled(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
     const [sizes, setSizes] = useState({});
     const [conflict, setConflict] = useState(false);
     const [failure, setFailure] = useState(null);
@@ -461,6 +491,12 @@ export default function FactoryFlow() {
     const editing = !shown && definition != null;
     const errors = editing ? draft.errors ?? [] : [];
     const latest = shown ? latestBlocks(shown) : {};
+    useEffect(() => { setToggled(new Set()); }, [runId]);
+    // The board shows a closed group as one block, and the connections of its blocks as those of the group.
+    const view = useMemo(() => definition ? viewOf(definition, shown ? toggled : undefined) : null, [definition, shown != null, toggled]);
+    const drawn = view?.definition;
+    const closed = drawn ? drawn.blocks.filter(b => b.type === "group") : [];
+    const shownAs = id => closed.find(g => g.members.includes(id))?.id ?? id;
 
     // The whole workflow stays in view when another one is shown, and when blocks are added or arranged.
     const board = useRef(null);
@@ -472,39 +508,62 @@ export default function FactoryFlow() {
     const standing = shown ? shown.blocks.filter(block => live.includes(block.status)).map(block => block.block).join("|") : "";
     useEffect(() => {
         if (!shown || !standing) return;
-        const places = layoutOf(definition);
-        const centers = standing.split("|").map(id => places[id]).filter(Boolean);
+        const places = layoutOf(drawn);
+        const centers = standing.split("|").map(id => places[shownAs(id)]).filter(Boolean);
         const near = Object.keys(places).filter(id => centers.some(center => Math.abs(places[id][0] - center[0]) <= 540 && Math.abs(places[id][1] - center[1]) <= 420));
         const timer = setTimeout(() => board.current?.fitView({nodes: near.map(id => ({id})), maxZoom: 1, padding: .15, duration: 300}), 150);
         return () => clearTimeout(timer);
     }, [shown?.id, standing]);
 
-    const layout = definition ? layoutOf(definition) : {};
-    const sides = definition ? sidesOf(definition, layout) : null;
-    const nodes = definition ? [START, ...definition.blocks.map(b => b.id), END].map(id => {
-        const ports = portsOf(id, definition);
-        const counts = Object.fromEntries(ports.map(port => [port, definition.connections.filter(c => c.from === id && c.port === port).length]));
-        const block = definition.blocks.find(b => b.id === id);
+    const layout = drawn ? layoutOf(drawn) : {};
+    const sides = drawn ? sidesOf(drawn, layout) : null;
+    const blocks = drawn ? [START, ...drawn.blocks.map(b => b.id), END].map(id => {
+        const ports = portsOf(id, drawn);
+        const counts = Object.fromEntries(ports.map(port => [port, drawn.connections.filter(c => c.from === id && c.port === port).length]));
+        const block = drawn.blocks.find(b => b.id === id);
+        const closedGroup = block?.type === "group";
+        // A closed group stands where the most urgent of its blocks stands, and names that block.
+        const inner = closedGroup && shown ? groupState({blocks: block.members}, latest) : null;
         // In a run the start is behind it, and the end is reached when the run has finished.
-        const status = !shown ? undefined : id === START ? "done" : id === END ? (shown.status === "finished" ? "done" : undefined) : latest[id]?.status;
-        const stands = !shown ? undefined : {reached: status != null, port: latest[id]?.port, round: latest[id]?.round ?? 0,
-            since: latest[id]?.status === "running" ? span(at(latest[id].startedAt), now) : null};
-        const back = Object.fromEntries(ports.map(port => [port, definition.connections.some(c => c.from === id && c.port === port && sides.connections[edgeKey(c)]?.back)]));
-        return {id, type: "block", position: {x: layout[id][0], y: layout[id][1]}, measured: sizes[id], selected: id === selected, deletable: editing && id !== START && id !== END,
-            data: {type: block?.type ?? id, ports, counts, back, ...sides.handles(id), detail: detailOf(id, definition), join: block?.join === "all", status, run: stands,
-                faulty: errors.some(e => e.en.startsWith(id + ":") || e.en.startsWith(id + "."))}};
+        const status = !shown ? undefined : id === START ? "done" : id === END ? (shown.status === "finished" ? "done" : undefined) : closedGroup ? inner?.status : latest[id]?.status;
+        const stands = !shown ? undefined : closedGroup ? {reached: inner != null, round: 0, block: inner?.block, since: null}
+            : {reached: status != null, port: latest[id]?.port, round: latest[id]?.round ?? 0, since: latest[id]?.status === "running" ? span(at(latest[id].startedAt), now) : null};
+        const back = Object.fromEntries(ports.map(port => [port, drawn.connections.some(c => c.from === id && c.port === port && sides.connections[edgeKey(c)]?.back)]));
+        return {id, type: "block", position: {x: layout[id][0], y: layout[id][1]}, measured: sizes[id], selected: id === selected || marked.includes(id),
+            deletable: editing && id !== START && id !== END && !closedGroup, connectable: !closedGroup,
+            data: {type: block?.type ?? id, label: block?.label, ports, counts, back, ...sides.handles(id), detail: detailOf(id, drawn), join: block?.join === "all", status, run: stands,
+                faulty: errors.some(e => e.en.startsWith(id + ":") || e.en.startsWith(id + ".") || closedGroup && block.members.some(m => e.en.startsWith(m + ":") || e.en.startsWith(m + ".")))}};
     }) : [];
-    const edges = definition ? definition.connections.map(c => {
-        // In a run: every connection it took stands out, and the one into the block where it stands now moves.
-        const taken = shown != null && (c.from === START || shown.blocks.some(b => b.block === c.from && b.status === "done" && b.port === c.port)) &&
-            (c.to === END ? shown.status === "finished" : latest[c.to] != null);
-        const current = taken && live.includes(latest[c.to]?.status) && (c.from === START || latest[c.from]?.status === "done" && latest[c.from]?.port === c.port);
+    // An open group is a frame around its blocks, behind them.
+    const frames = definition ? (definition.groups ?? []).filter(g => !closed.some(c => c.id === g.id)).map(g => {
+        const boxes = g.blocks.filter(id => layout[id]).map(id => [layout[id][0], layout[id][1], sizes[id]?.width ?? 190, sizes[id]?.height ?? 60]);
+        if (boxes.length === 0) return null;
+        const left = Math.min(...boxes.map(b => b[0])) - 18, top = Math.min(...boxes.map(b => b[1])) - 44;
+        const width = Math.max(...boxes.map(b => b[0] + b[2])) + 18 - left, height = Math.max(...boxes.map(b => b[1] + b[3])) + 18 - top;
+        return {id: "frame:" + g.id, type: "frame", position: {x: left, y: top}, zIndex: -1, draggable: false, selectable: false, deletable: false, connectable: false,
+            measured: {width, height}, style: {width, height},
+            data: {label: g.label || g.id, width, height, pick: () => { if (editing) select(g.id); },
+                close: () => { if (shown) flip(g.id); else edit(d => setCollapsed(d, g.id, true)); }}};
+    }).filter(Boolean) : [];
+    const nodes = [...frames, ...blocks];
+    // In a run: every connection it took stands out, and the one into the block where it stands now moves.
+    const takenOf = c => shown != null && (c.from === START || shown.blocks.some(b => b.block === c.from && b.status === "done" && b.port === c.port)) &&
+        (c.to === END ? shown.status === "finished" : latest[c.to] != null);
+    const currentOf = c => takenOf(c) && live.includes(latest[c.to]?.status) && (c.from === START || latest[c.from]?.status === "done" && latest[c.from]?.port === c.port);
+    const original = definition ? Object.fromEntries(definition.connections.map(c => [edgeKey(c), c])) : {};
+    const edges = drawn ? drawn.connections.map(c => {
+        const key = edgeKey(c);
+        // A connection of a closed group stands for the connections of its blocks it merges.
+        const parts = (view.merged[key] ?? [key]).map(k => original[k]).filter(Boolean);
+        const own = parts.length === 1 && edgeKey(parts[0]) === key;
+        const taken = parts.some(takenOf), current = parts.some(currentOf);
         // A connection back to a block nearer the start is dashed; a port is named on its connection when there is a choice.
-        const {back, in: into} = sides.connections[edgeKey(c)] ?? {back: false, in: "left"};
+        const {back, in: into} = sides.connections[key] ?? {back: false, in: "left"};
         const color = taken ? "var(--accent)" : back ? "var(--amber)" : "var(--sub)";
-        return {id: edgeKey(c), source: c.from, sourceHandle: c.port, target: c.to, targetHandle: "in-" + into, type: "smoothstep",
+        return {id: key, source: c.from, sourceHandle: c.port, target: c.to, targetHandle: "in-" + into, type: "smoothstep",
+            deletable: editing && own, reconnectable: editing && own,
             pathOptions: {borderRadius: 12, offset: back ? 35 : 18}, markerEnd: {type: MarkerType.ArrowClosed, color, width: 15, height: 15},
-            label: portsOf(c.from, definition).length > 1 ? c.port : undefined, labelStyle: {fill: "var(--ink)", fontSize: 11, fontWeight: 600},
+            label: portsOf(c.from, drawn).length > 1 ? c.port : undefined, labelStyle: {fill: "var(--ink)", fontSize: 11, fontWeight: 600},
             labelBgStyle: {fill: "var(--sheet)"}, labelBgPadding: [5, 3], labelBgBorderRadius: 5,
             style: {stroke: color, strokeWidth: taken ? 2.4 : 1.6, strokeDasharray: back ? "5 4" : undefined, opacity: shown && !taken ? .28 : undefined},
             animated: current};
@@ -514,6 +573,13 @@ export default function FactoryFlow() {
         // React Flow measures a node once and expects its size back with the node, or it hides the node.
         const measured = changes.filter(c => c.type === "dimensions" && c.dimensions);
         if (measured.length > 0) setSizes(current => ({...current, ...Object.fromEntries(measured.map(c => [c.id, c.dimensions]))}));
+        // Shift with a frame, or Cmd with a click, marks several blocks.
+        const picks = changes.filter(c => c.type === "select");
+        if (picks.length > 0) setMarked(current => {
+            const next = new Set(current);
+            for (const c of picks) if (c.selected) next.add(c.id); else next.delete(c.id);
+            return [...next];
+        });
         if (!editing) return;
         const positions = changes.filter(c => c.type === "position" && c.position);
         if (positions.length === 0) return;
@@ -542,7 +608,7 @@ export default function FactoryFlow() {
             <span className="ff-grow"></span>
             ${editing && html`<span className="ff-hint">${draft.dirty ? t("Unsaved changes") : t("Saved")}</span>
                 ${draft.dirty && html`<button type="button" className="ff-button" disabled=${busy} onClick=${discard}>${icon("undo-2")}${t("Discard")}</button>`}
-                <button type="button" className="ff-button" title=${t("Arrange blocks")} aria-label=${t("Arrange blocks")} onClick=${() => { edit(d => ({...d, layout: arrange(d)})); fit(); }}>${icon("layout-grid")}</button>
+                <button type="button" className="ff-button" title=${t("Arrange blocks")} aria-label=${t("Arrange blocks")} onClick=${() => { edit(d => ({...d, layout: {...layoutOf(d), ...arrange(viewOf(d).definition)}})); fit(); }}>${icon("layout-grid")}</button>
                 <button type="button" className="ff-button primary" disabled=${!draft.dirty || busy || !connected} onClick=${() => save(false)}>${icon("save")}${t("Save")}</button>`}
             <span className=${"ff-pill " + (connected ? "ok" : "bad")} title=${state.data?.state ?? ""}>${icon(connected ? "plug-zap" : "unplug", 13)}${connected ? t("connected") : t("not connected")}</span>
         </header>
@@ -581,7 +647,13 @@ export default function FactoryFlow() {
             <main className="ff-board">
                 ${definition ? html`<${ReactFlow} nodes=${nodes} edges=${edges} nodeTypes=${types} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
                     nodesDraggable=${editing} nodesConnectable=${editing} edgesReconnectable=${editing} elementsSelectable=${true}
-                    onNodesChange=${moved} onNodeClick=${(_, node) => { select(node.id); setManaging(false); }} onPaneClick=${() => select(null)}
+                    onNodesChange=${moved} onPaneClick=${() => select(null)}
+                    onNodeClick=${(_, node) => {
+                        // In a run a closed group opens; on the board of the editor a click selects.
+                        if (shown && closed.some(g => g.id === node.id)) { flip(node.id); return; }
+                        select(node.id); setManaging(false);
+                    }}
+                    onNodeDoubleClick=${(_, node) => { if (editing && closed.some(g => g.id === node.id)) edit(d => setCollapsed(d, node.id, false)); }}
                     onConnect=${c => edit(d => connect(d, c.source, c.sourceHandle, c.target))}
                     onReconnect=${(old, c) => edit(d => connect(disconnect(d, old.id), c.source, c.sourceHandle, c.target))}
                     onEdgesDelete=${gone => { if (editing) edit(d => gone.reduce((next, edge) => disconnect(next, edge.id), d)); }}
@@ -593,6 +665,13 @@ export default function FactoryFlow() {
                 : !editing ? null
                 : managing ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
                     changed=${() => { models.reload(); state.reload(); document.reload(); }}/>`
+                : marked.filter(id => definition.blocks.some(b => b.id === id)).length > 1 ? html`<${GroupMaker} count=${marked.filter(id => definition.blocks.some(b => b.id === id)).length} make=${label => {
+                    let id;
+                    edit(d => { const made = group(d, marked.filter(id => definition.blocks.some(b => b.id === id)), label); id = made.id; return made.definition; });
+                    setMarked([]);
+                    select(id ?? null);
+                }}/>`
+                : (definition.groups ?? []).some(g => g.id === selected) ? html`<${GroupInspector} definition=${definition} id=${selected} edit=${edit} select=${select}/>`
                 : definition.blocks.some(b => b.id === selected) ? html`<${Inspector} definition=${definition} id=${selected} edit=${edit} select=${select}
                     models=${models.data ?? []} profiles=${catalog.data?.profiles ?? []}
                     canOpen=${files.includes(definition.blocks.find(b => b.id === selected)?.file)}
