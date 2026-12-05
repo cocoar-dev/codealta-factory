@@ -63,6 +63,26 @@ public class FlowTests
     }
 
     [Fact]
+    public async Task A_block_of_a_subflow_runs_under_its_dotted_id()
+    {
+        await using var flow = new FlowRunner();
+        var definition = new WorkflowDefinition
+        {
+            Version = 2,
+            Blocks = [new BlockDefinition { Id = "gates.build", Type = "command", Command = "true" }, new BlockDefinition { Id = "gates.tests", Type = "command", Command = "true" }],
+            Connections = [new("start", "next", "gates.build"), new("gates.build", "pass", "gates.tests"), new("gates.tests", "fail", "gates.build"), new("gates.tests", "pass", "end")]
+        };
+        var position = await flow.Start("run", definition);
+        Assert.Equal(["gates.build"], position.Waiting);
+        position = await flow.Resume("run", definition, position.State, "gates.build", "pass");
+        position = await flow.Resume("run", definition, position.State, "gates.tests", "fail");
+        Assert.Equal(["gates.build"], position.Waiting);
+        position = await flow.Resume("run", definition, position.State, "gates.build", "pass");
+        position = await flow.Resume("run", definition, position.State, "gates.tests", "pass");
+        Assert.True(position.Finished);
+    }
+
+    [Fact]
     public async Task A_saved_state_is_not_continued_on_another_workflow()
     {
         await using var flow = new FlowRunner();

@@ -219,6 +219,10 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         {
             case "wait":
                 return;
+            case "exit":
+                // A subflow run on its own ends at its exit as at the end, and says which exit it was.
+                await results.Completed(execution, "next", JsonSerializer.SerializeToElement(new { exit = block.Id }, WorkflowDefinition.Json));
+                return;
             case "command":
                 var tool = await context.Recorded("cli.run", block.Command!, async _ => await Cli.RunAsync(await context.WorkDirectory(), block.Command!, context.Cancellation));
                 await results.Completed(execution, tool.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(tool, WorkflowDefinition.Json));

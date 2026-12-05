@@ -70,7 +70,8 @@ public sealed record ReportSection(Message Heading, string[] Lines);
 
 public sealed record RunReport(string Title, ReportSection[] Sections);
 
-public sealed record WorkflowSummary(string Name, string? DisplayName, int Errors);
+// Exits: the blocks of type "exit" of a workflow, the ports it has as a subflow.
+public sealed record WorkflowSummary(string Name, string? DisplayName, int Errors, string[]? Exits = null);
 
 // Definition is the JSON of workflow.json. Version changes whenever the file does. Modules are the type declarations of what scripts import.
 public sealed record WorkflowDocument(string Name, string Version, string Definition, Message[] Errors, string Modules);

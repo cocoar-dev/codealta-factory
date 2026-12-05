@@ -15,7 +15,8 @@ export function portsOf(id, definition) {
     if (block.ports) return block.ports;
     if (block.type === "wait") return [];
     if (block.type === "agent") return ["next"];
-    if (block.type === "group") return block.ports ?? [];
+    if (block.type === "group" || block.type === "flow") return block.ports ?? [];
+    if (block.type === "exit") return [];
     // A script of the first stage names no ports: it has the ones its connections use.
     return [...new Set(definition.connections.filter(c => c.from === id).map(c => c.port))];
 }
@@ -103,6 +104,8 @@ export function addBlock(definition, type) {
     const block = type === "script" ? {id, type, file: id + ".ts", ports: ["next"]}
         : type === "wait" ? {id, type, ports: ["approve", "revise"]}
         : type === "agent" ? {id, type, prompt: "", ports: ["next"]}
+        : type === "flow" ? {id, type, flow: "", ports: []}
+        : type === "exit" ? {id, type}
         : {id, type, command: ""};
     const layout = layoutOf(definition);
     const others = Object.entries(layout).filter(([key]) => key !== END).map(([, at]) => at);
@@ -190,7 +193,7 @@ export function viewOf(definition, toggled = new Set()) {
             const first = g.blocks.find(b => definition.layout[b]);
             if (first) layout[g.id] = definition.layout[first];
         }
-        return {id: g.id, type: "group", label: g.label, members: g.blocks,
+        return {id: g.id, type: "group", label: g.label, members: g.blocks, flow: g.flow,
             ports: [...new Set(connections.filter(c => c.from === g.id).map(c => c.port))]};
     })];
     return {definition: {...definition, blocks, connections, layout}, merged};

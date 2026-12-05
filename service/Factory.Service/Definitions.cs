@@ -29,6 +29,8 @@ public sealed record BlockDefinition
     // The agent is asked for what the completion report of the run says about its work.
     public bool? Report { get; init; }
     public bool? SubSessions { get; init; }
+    // A block of type "flow": the workflow of the project it runs as a subflow. Its ports are the exits of that workflow.
+    public string? Flow { get; init; }
 }
 
 public sealed record ConnectionDefinition(string From, string Port, string To);
@@ -41,6 +43,10 @@ public sealed record GroupDefinition
     public string? Label { get; init; }
     public string[] Blocks { get; init; } = [];
     public bool? Collapsed { get; init; }
+    // A group the service made of a subflow when the run started: the name of the subflow, and its workflow as its file
+    // says it, without scripts, for the run view to go into.
+    public string? Flow { get; init; }
+    public WorkflowDefinition? Definition { get; init; }
 }
 
 // Something a caller asked for is not possible; the text says why and is meant for them.
@@ -91,6 +97,8 @@ public sealed partial record WorkflowDefinition
         "command" => ["pass", "fail"],
         "wait" => block.Ports ?? [],
         "agent" => block.Ports ?? ["next"],
+        "flow" => block.Ports ?? [],
+        "exit" => [],
         _ => block.Ports ?? Connections.Where(c => c.From == block.Id).Select(c => c.Port).Distinct().ToArray()
     };
 
@@ -158,6 +166,14 @@ public sealed partial record WorkflowDefinition
                     if (block.ModelProfile is { Length: > 0 } profile && modelProfiles?.Contains(profile) == false)
                         errors.Add(M($"{block.Id}: Das Modellprofil '{profile}' gibt es auf diesem Rechner nicht.", $"{block.Id}: this computer has no model profile '{profile}'."));
                     break;
+                case "flow":
+                    if (string.IsNullOrWhiteSpace(block.Flow) || !WorkflowFiles.Name().IsMatch(block.Flow))
+                        errors.Add(M($"{block.Id}: Den Workflow wählen, der als Subflow läuft.", $"{block.Id}: choose the workflow that runs as the subflow."));
+                    if (block.Ports is not { Length: > 0 } exits || exits.Any(string.IsNullOrWhiteSpace) || exits.Distinct().Count() != exits.Length)
+                        errors.Add(M($"{block.Id}: Die Ports sind die Ausgänge des Subflows, jeder einmal.", $"{block.Id}: the ports are the exits of the subflow, each once."));
+                    break;
+                case "exit":
+                    break;
                 default:
                     errors.Add(M($"{block.Id}: unbekannter Typ '{block.Type}'.", $"{block.Id}: unknown type '{block.Type}'."));
                     break;
@@ -218,7 +234,7 @@ public static partial class WorkflowFiles
     private static Message M(string de, string en) => new(de, en);
 
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_-]*$")]
-    private static partial Regex Name();
+    internal static partial Regex Name();
 
     public static string Root(string projectDirectory) => Path.Combine(projectDirectory, ".alta", "factory", "workflows");
 
@@ -244,8 +260,16 @@ public static partial class WorkflowFiles
 
     private static string VersionOf(byte[] content) => Convert.ToHexString(SHA256.HashData(content))[..16].ToLowerInvariant();
 
-    // The workflow with its scripts, what is wrong with it, and the version of its file. A fault does not stop the reading.
+    // The workflow with its scripts, what is wrong with it and with the subflows it uses, and the version of its file.
+    // A fault does not stop the reading.
     public static (WorkflowDefinition Definition, Message[] Errors, string Version, string Text) Read(string folder, IReadOnlySet<string>? modelProfiles = null)
+    {
+        var (definition, errors, version, text) = ReadFolder(folder, modelProfiles);
+        return (definition, [.. errors, .. Subflows.Errors(folder, definition, modelProfiles)], version, text);
+    }
+
+    // The workflow of one folder and its own faults, without looking at its subflows.
+    internal static (WorkflowDefinition Definition, Message[] Errors, string Version, string Text) ReadFolder(string folder, IReadOnlySet<string>? modelProfiles = null)
     {
         var file = Path.Combine(folder, "workflow.json");
         if (!File.Exists(file)) throw new WorkflowException([M($"Unter {file} liegt kein Workflow.", $"There is no workflow at {file}.")]);
@@ -266,10 +290,11 @@ public static partial class WorkflowFiles
         return (definition, definition.Errors(modelProfiles), VersionOf(content), text);
     }
 
+    // The workflow as a run starts it: without faults, and with its subflows put in.
     public static WorkflowDefinition Load(string folder, IReadOnlySet<string>? modelProfiles = null)
     {
         var (definition, errors, _, _) = Read(folder, modelProfiles);
-        return errors.Length == 0 ? definition : throw new WorkflowException(errors);
+        return errors.Length == 0 ? Subflows.Expand(folder, definition) : throw new WorkflowException(errors);
     }
 
     // Writes workflow.json, also when the workflow still has faults, and gives a new script block its file.

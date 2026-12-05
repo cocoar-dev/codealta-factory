@@ -1,0 +1,148 @@
+using Factory.Contracts;
+using Factory.Service;
+using static Factory.Tests.TestFactory;
+
+namespace Factory.Tests;
+
+public class SubflowTests
+{
+    private static object Flow(string id, string flow, params string[] ports) => new { id, type = "flow", flow, ports };
+    private static object Exit(string id) => new { id, type = "exit" };
+
+    // format, then build; either ends at the exit "fail" when it fails, and build ends at "pass".
+    private static void Gates(TestFactory factory, string build = "echo built")
+    {
+        factory.Workflow("quality-gates", new { displayName = "Quality gates" }, [Command("format", "echo formatted"), Command("build", build), Exit("pass"), Exit("fail")],
+            ["start.next -> format", "format.pass -> build", "format.fail -> fail", "build.pass -> pass", "build.fail -> fail"]);
+    }
+
+    [Fact]
+    public async Task Faults_of_subflows_are_named()
+    {
+        await using var factory = new TestFactory();
+        Gates(factory);
+        factory.Workflow("missing", [Flow("gates", "nowhere", "pass")], ["start.next -> gates", "gates.pass -> end"]);
+        factory.Workflow("wrong-ports", [Flow("gates", "quality-gates", "pass")], ["start.next -> gates", "gates.pass -> end"]);
+        factory.Workflow("plain", [Command("lint", "echo ok")], ["start.next -> lint", "lint.pass -> end"]);
+        factory.Workflow("no-exit", [Flow("gates", "plain", "pass")], ["start.next -> gates", "gates.pass -> end"]);
+        factory.Workflow("loop-a", [Flow("b", "loop-b", "out"), Exit("out")], ["start.next -> b", "b.out -> out"]);
+        factory.Workflow("loop-b", [Flow("a", "loop-a", "out"), Exit("out")], ["start.next -> a", "a.out -> out"]);
+        factory.Workflow("unnamed", [new { id = "gates", type = "flow" }], ["start.next -> gates"]);
+
+        Assert.Contains("gates: there is no workflow 'nowhere'", Errors("missing"));
+        Assert.Contains("gates: the ports are the exits of 'quality-gates': pass, fail", Errors("wrong-ports"));
+        Assert.Contains("gates: the workflow 'plain' has no exit and cannot be a subflow", Errors("no-exit"));
+        Assert.Contains("the subflows come back to themselves: loop-a → loop-b → loop-a", Errors("loop-a"));
+        Assert.Contains("gates: choose the workflow that runs as the subflow", Errors("unnamed"));
+
+        string Errors(string name) => Assert.Throws<WorkflowException>(() => factory.Load(name)).Message;
+    }
+
+    [Fact]
+    public async Task A_subflow_is_put_in_where_its_block_stands()
+    {
+        await using var factory = new TestFactory();
+        Gates(factory);
+        factory.Workflow("fix", new { layout = new { gates = new[] { 300, 0 } } }, [Command("implement", "echo done"), Flow("gates", "quality-gates", "pass", "fail")],
+            ["start.next -> implement", "implement.pass -> gates", "gates.pass -> end", "gates.fail -> implement"]);
+
+        var definition = factory.Load("fix");
+
+        Assert.Equal(["implement", "gates.format", "gates.build"], definition.Blocks.Select(b => b.Id));
+        Assert.Equal(
+            ["start.next -> implement", "implement.pass -> gates.format", "gates.format.pass -> gates.build", "gates.format.fail -> implement", "gates.build.pass -> end", "gates.build.fail -> implement"],
+            definition.Connections.Select(c => $"{c.From}.{c.Port} -> {c.To}"));
+        var group = Assert.Single(definition.Groups!);
+        Assert.Equal(("gates", "Quality gates", "quality-gates", true), (group.Id, group.Label, group.Flow, group.Collapsed));
+        Assert.Equal(["gates.format", "gates.build"], group.Blocks);
+        Assert.Equal(["format", "build", "pass", "fail"], group.Definition!.Blocks.Select(b => b.Id));
+        // The editor reads the file as it is.
+        Assert.Equal(["implement", "gates"], WorkflowFiles.Read(WorkflowFiles.Folder("projects/test/fix", factory.Project)).Definition.Blocks.Select(b => b.Id));
+    }
+
+    [Fact]
+    public async Task Subflows_nest_and_one_can_lead_straight_to_an_exit()
+    {
+        await using var factory = new TestFactory();
+        Gates(factory);
+        factory.Workflow("checks", new { context = "Keep the checks quick.", defaultModelProfile = "fast" },
+            [Agent("judge", "Judge the result."), Flow("gates", "quality-gates", "pass", "fail"), Exit("ok"), Exit("bad")],
+            ["start.next -> judge", "judge.next -> gates", "gates.pass -> ok", "gates.fail -> bad"]);
+        factory.Workflow("through", [Exit("ok")], ["start.next -> ok"]);
+        factory.Workflow("outer", [Flow("skip", "through", "ok"), Flow("all", "checks", "ok", "bad"), Command("fix", "echo fixed")],
+            ["start.next -> skip", "skip.ok -> all", "all.ok -> end", "all.bad -> fix", "fix.pass -> all"]);
+
+        var definition = factory.Load("outer");
+
+        Assert.Equal(["fix", "all.judge", "all.gates.format", "all.gates.build"], definition.Blocks.Select(b => b.Id));
+        Assert.Contains("start.next -> all.judge", Text(definition));
+        Assert.Contains("fix.pass -> all.judge", Text(definition));
+        Assert.Contains("all.gates.build.pass -> end", Text(definition));
+        Assert.Contains("all.gates.format.fail -> fix", Text(definition));
+        // What the subflow tells its agents, and its model, stay with its agents.
+        var judge = definition.Block("all.judge");
+        Assert.Equal("Keep the checks quick.\n\nJudge the result.", judge.Prompt);
+        Assert.Equal("fast", judge.ModelProfile);
+        Assert.Equal(["all.gates", "all"], definition.Groups!.Select(g => g.Id));
+
+        static string[] Text(WorkflowDefinition d) => d.Connections.Select(c => $"{c.From}.{c.Port} -> {c.To}").ToArray();
+    }
+
+    [Fact]
+    public async Task A_failing_gate_in_a_subflow_leads_back_to_the_block_outside()
+    {
+        await using var factory = new TestFactory();
+        Gates(factory, build: "test -f fixed.txt");
+        factory.Workflow("fix", [Command("implement", "if [ -f tried.txt ]; then touch fixed.txt; else touch tried.txt; fi"), Flow("gates", "quality-gates", "pass", "fail")],
+            ["start.next -> implement", "implement.pass -> gates", "gates.pass -> end", "gates.fail -> implement"]);
+
+        var run = await factory.Start("fix");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+
+        Assert.Equal(["implement#0", "gates.format#0", "gates.build#0=fail", "implement#1", "gates.format#1", "gates.build#1=pass"],
+            run.Blocks.Select(b => $"{b.Block}#{b.Round}" + (b.Block == "gates.build" ? "=" + b.Port : "")));
+        var report = await factory.Core.Engine.Report(run.Id);
+        Assert.Contains(report.Sections, s => s.Heading.En == "Command · gates.build");
+    }
+
+    [Fact]
+    public async Task A_block_of_a_subflow_is_retried_survives_a_restart_and_keeps_its_definition()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("approved", [Script("fragile"), Wait("approval", "approve"), Exit("done")],
+            ["start.next -> fragile", "fragile.next -> approval", "approval.approve -> done"], ("fragile.ts", """
+                import * as cli from 'cli';
+                const r = await cli.Run("test -f ready.txt");
+                if (r.ExitCode !== 0) throw new Error("not ready");
+                export const result = { port: "next", output: "ready" };
+                """));
+        factory.Workflow("release", [Flow("check", "approved", "done")], ["start.next -> check", "check.done -> end"]);
+
+        var run = await factory.Start("release");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the script in the subflow fails");
+        File.WriteAllText(factory.File("ready.txt"), "");
+        await factory.Core.Engine.Retry(run.Id, "check.fragile");
+        await factory.Until(run.Id, r => r.Waiting.Contains("check.approval"), "the subflow waits for a person");
+
+        // A change of the subflow does not reach a run that started before it.
+        factory.Workflow("approved", [Exit("done")], ["start.next -> done"]);
+        await factory.Restart();
+        await factory.Core.Engine.Decide(run.Id, "check.approval", "approve", null);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal(["check.fragile", "check.approval"], run.Blocks.Where(b => b.Status == BlockStatus.Done).Select(b => b.Block).Distinct());
+    }
+
+    [Fact]
+    public async Task A_subflow_run_on_its_own_ends_at_its_exit()
+    {
+        await using var factory = new TestFactory();
+        Gates(factory);
+
+        var run = await factory.Start("quality-gates");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes at an exit");
+
+        Assert.Equal(["format", "build", "pass"], run.Blocks.Select(b => b.Block));
+        var report = await factory.Core.Engine.Report(run.Id);
+        Assert.Contains(report.Sections, s => s.Heading.En == "Exit" && s.Lines.SequenceEqual(["pass"]));
+    }
+}

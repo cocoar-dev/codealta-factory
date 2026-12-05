@@ -86,6 +86,12 @@ assert.deepEqual(sides.handles("a").inputs.sort(), ["left", "top"]);
 assert.deepEqual(sides.handles("start").inputs, []);
 assert.equal(sidesOf({...chain, connections: [...chain.connections, {from: "a", port: "fail", to: "gone"}]}, snake).connections["a|fail|gone"], undefined);
 
+// A subflow block has the exits of its workflow as ports; an exit has none.
+const withFlow = addBlock(emptyWorkflow(), "flow");
+assert.deepEqual(withFlow.definition.blocks[0], {id: "flow-1", type: "flow", flow: "", ports: []});
+assert.deepEqual(portsOf("gates", {blocks: [{id: "gates", type: "flow", flow: "quality-gates", ports: ["pass", "fail"]}], connections: []}), ["pass", "fail"]);
+assert.deepEqual(portsOf("exit-1", addBlock(emptyWorkflow(), "exit").definition), []);
+
 // A closed group is one block: what runs inside it is left out, and its connections out are merged by port and target.
 const gated = {...chain, groups: [{id: "gates", label: "Gates", blocks: ["b", "c", "d"], collapsed: true}]};
 const {definition: shown, merged} = viewOf(gated);

@@ -5,11 +5,12 @@ import {Background, Controls, Handle, MarkerType, ReactFlow, useUpdateNodeIntern
 import {Code, Icon, html, useAlta, useRpc, useTheme, useVisible} from "codealta";
 import {styles} from "./styles.js";
 
-const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End",group:"Group"};
-const hints = {agent:"Gives work to an agent of CodeAlta. The agent chooses the port.",script:"Runs TypeScript or JavaScript: the foundation block.",command:"Runs a command line. Exit code 0 passes.",wait:"Waits until a person chooses a port."};
+const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End",group:"Group",flow:"Subflow",exit:"Exit"};
+const hints = {agent:"Gives work to an agent of CodeAlta. The agent chooses the port.",script:"Runs TypeScript or JavaScript: the foundation block.",command:"Runs a command line. Exit code 0 passes.",wait:"Waits until a person chooses a port.",
+    flow:"Runs another workflow of the project. Its exits are the ports of this block.",exit:"Ends a subflow. Its id is the port of the subflow block."};
 const states = {running:"running",asking:"asks",waiting:"waiting",failed:"failed",done:"done",blocked:"blocked",finished:"finished",cancelled:"cancelled"};
-const tones = {start:"mint",end:"mint",agent:"rose",script:"violet",command:"blue",wait:"amber",group:"violet"};
-const symbols = {start:"play",end:"flag",agent:"bot",script:"file-code",command:"terminal",wait:"hand",group:"boxes"};
+const tones = {start:"mint",end:"mint",agent:"rose",script:"violet",command:"blue",wait:"amber",group:"violet",flow:"violet",exit:"mint"};
+const symbols = {start:"play",end:"flag",agent:"bot",script:"file-code",command:"terminal",wait:"hand",group:"boxes",flow:"workflow",exit:"log-out"};
 const tiers = ["quick", "standard", "complex"];
 const efforts = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const icon = (name, size = 16) => html`<${Icon} name=${name} size=${size}/>`;
@@ -72,7 +73,9 @@ function detailOf(id, definition) {
     if (id === START) return t("Entry");
     if (id === END) return t("Finish");
     const block = definition.blocks.find(b => b.id === id);
-    if (block.type === "group") return t("{count} blocks", {count: block.members.length});
+    if (block.type === "group") return block.flow ? "↳ " + block.flow : t("{count} blocks", {count: block.members.length});
+    if (block.type === "flow") return block.flow ? "↳ " + block.flow : t("Choose a workflow");
+    if (block.type === "exit") return t("Exit of the subflow");
     if (block.type === "agent") return [block.profile || "default", block.modelProfile || block.tier || block.model].filter(Boolean).join(" · ");
     return block.type === "script" ? block.file : block.type === "command" ? (block.command || t("Choose a command")) : t("A person decides");
 }
@@ -192,7 +195,7 @@ function GroupMaker({count, make}) {
         <p className="ff-hint" style=${{marginTop: 10}}>${t("Select several blocks with Shift and a frame, or with Cmd and a click.")}</p></aside>`;
 }
 
-function Inspector({definition, id, edit, select, openScript, canOpen, models, profiles}) {
+function Inspector({definition, id, edit, select, openScript, canOpen, models, profiles, workflows, current, openFlow}) {
     const block = definition.blocks.find(b => b.id === id);
     const [draftId, setDraftId] = useState(id);
     useEffect(() => { setDraftId(id); }, [id]);
@@ -218,7 +221,13 @@ function Inspector({definition, id, edit, select, openScript, canOpen, models, p
                 none=${definition.defaultModelProfile ? t("Default of the workflow ({name})", {name: definition.defaultModelProfile}) : t("The model of CodeAlta")}
                 change=${value => change(value ? {modelProfile: value, model: null, tier: null, reasoning: null} : {modelProfile: null})}/>
             ${(block.model || block.tier) && html`<p className="ff-hint">${t("workflow.json names the model directly: {model}", {model: [block.model ?? block.tier, block.reasoning].filter(Boolean).join(" · ")})}</p>`}`}
-        ${block.type !== "command" && html`<${PortList} ports=${portsOf(id, definition)} change=${ports => change({ports})}/>`}
+        ${block.type === "flow" && html`<label className="ff-field"><span>${t("Workflow")}</span>
+            <select value=${block.flow ?? ""} onChange=${e => change({flow: e.target.value || null, ports: workflows.find(w => w.name === e.target.value)?.exits ?? []})}>
+                <option value="">${t("Choose a workflow")}</option>
+                ${workflows.filter(w => w.name !== current).map(w => html`<option key=${w.name} value=${w.name} disabled=${!(w.exits?.length)}>${(w.displayName ? w.displayName + " (" + w.name + ")" : w.name) + (w.exits?.length ? "" : " · " + t("no exit"))}</option>`)}</select></label>
+            <p className="ff-hint" style=${{marginTop: 6}}>${t("Ports")}: ${portsOf(id, definition).join(", ") || "—"}</p>
+            <div className="ff-field"><button type="button" className="ff-button" disabled=${!block.flow} onClick=${() => openFlow(block.flow)}>${icon("workflow")}${t("Open subflow")}</button></div>`}
+        ${!["command", "flow", "exit"].includes(block.type) && html`<${PortList} ports=${portsOf(id, definition)} change=${ports => change({ports})}/>`}
         ${block.type === "agent" && html`
             <label className="ff-check"><input type="checkbox" checked=${block.report === true} onChange=${e => change({report: e.target.checked || null})}/>${t("Reports for the completion report")}</label>
             <label className="ff-check"><input type="checkbox" checked=${block.subSessions === true} onChange=${e => change({subSessions: e.target.checked || null})}/>${t("May start further sessions")}</label>`}
@@ -342,6 +351,9 @@ export default function FactoryFlow() {
     // The blocks marked on the board, and the groups the run view opened or closed without saving it.
     const [marked, setMarked] = useState([]);
     const [toggled, setToggled] = useState(new Set());
+    // In a run, the subflows the board went into, outermost first; in the editor, the workflows to go back to.
+    const [scope, setScope] = useState([]);
+    const [trail, setTrail] = useState([]);
     const flip = id => setToggled(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
     const [sizes, setSizes] = useState({});
     const [conflict, setConflict] = useState(false);
@@ -491,9 +503,19 @@ export default function FactoryFlow() {
     const editing = !shown && definition != null;
     const errors = editing ? draft.errors ?? [] : [];
     const latest = shown ? latestBlocks(shown) : {};
-    useEffect(() => { setToggled(new Set()); }, [runId]);
+    useEffect(() => { setToggled(new Set()); setScope([]); }, [runId]);
+    const ranGroups = ran?.groups ?? [];
+    const inside = shown && scope.length > 0 ? ranGroups.find(g => g.id === scope[scope.length - 1]) ?? null : null;
+    // The board shows the workflow, or in a run the subflow it went into, with the states of the blocks there.
+    const here = inside ? inside.definition : definition;
+    const prefix = inside ? inside.id + "." : "";
+    const full = id => id === START || id === END || !inside ? id : prefix + id;
+    const local = id => !inside ? id : id.startsWith(prefix) ? id.slice(prefix.length) : null;
+    const latestHere = useMemo(() => inside ? Object.fromEntries(Object.entries(latest).filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k.slice(prefix.length), v])) : latest,
+        [inside?.id, shown]);
+    const subflowOf = id => ranGroups.find(g => g.flow && g.id === full(id));
     // The board shows a closed group as one block, and the connections of its blocks as those of the group.
-    const view = useMemo(() => definition ? viewOf(definition, shown ? toggled : undefined) : null, [definition, shown != null, toggled]);
+    const view = useMemo(() => here ? viewOf(here, shown ? toggled : undefined) : null, [here, shown != null, toggled]);
     const drawn = view?.definition;
     const closed = drawn ? drawn.blocks.filter(b => b.type === "group") : [];
     const shownAs = id => closed.find(g => g.members.includes(id))?.id ?? id;
@@ -501,7 +523,7 @@ export default function FactoryFlow() {
     // The whole workflow stays in view when another one is shown, and when blocks are added or arranged.
     const board = useRef(null);
     const fit = () => setTimeout(() => board.current?.fitView({...fitOptions, duration: 200}), 60);
-    useEffect(() => { if (definition) fit(); }, [name, shown?.id, definition == null]);
+    useEffect(() => { if (definition) fit(); }, [name, shown?.id, definition == null, scope.length]);
 
     // A long workflow is small when all of it is in view: a run is shown where it stands, with the blocks
     // two columns to either side. The button of the board brings the whole back.
@@ -509,25 +531,32 @@ export default function FactoryFlow() {
     useEffect(() => {
         if (!shown || !standing) return;
         const places = layoutOf(drawn);
-        const centers = standing.split("|").map(id => places[shownAs(id)]).filter(Boolean);
+        const centers = standing.split("|").map(local).filter(Boolean).map(id => places[shownAs(id)]).filter(Boolean);
         const near = Object.keys(places).filter(id => centers.some(center => Math.abs(places[id][0] - center[0]) <= 540 && Math.abs(places[id][1] - center[1]) <= 420));
         const timer = setTimeout(() => board.current?.fitView({nodes: near.map(id => ({id})), maxZoom: 1, padding: .15, duration: 300}), 150);
         return () => clearTimeout(timer);
-    }, [shown?.id, standing]);
+    }, [shown?.id, standing, scope.length]);
 
     const layout = drawn ? layoutOf(drawn) : {};
     const sides = drawn ? sidesOf(drawn, layout) : null;
-    const blocks = drawn ? [START, ...drawn.blocks.map(b => b.id), END].map(id => {
+    // A subflow ends at its exits: its end is shown only when something leads there.
+    const ending = drawn && (!drawn.blocks.some(b => b.type === "exit") || drawn.connections.some(c => c.to === END)) ? [END] : [];
+    const blocks = drawn ? [START, ...drawn.blocks.map(b => b.id), ...ending].map(id => {
         const ports = portsOf(id, drawn);
         const counts = Object.fromEntries(ports.map(port => [port, drawn.connections.filter(c => c.from === id && c.port === port).length]));
         const block = drawn.blocks.find(b => b.id === id);
         const closedGroup = block?.type === "group";
-        // A closed group stands where the most urgent of its blocks stands, and names that block.
-        const inner = closedGroup && shown ? groupState({blocks: block.members}, latest) : null;
+        // A closed group, and a subflow, stand where the most urgent of their blocks stands, and name that block.
+        const grouped = !shown ? null : closedGroup ? groupState({blocks: block.members}, latestHere) : block?.type === "flow" ? (subflowOf(id) ? groupState(subflowOf(id), latest) : null) : null;
+        // An exit is reached when a connection into it was taken.
+        const exited = shown && block?.type === "exit" && here.connections.some(c => c.to === id && latestHere[c.from]?.status === "done" && latestHere[c.from]?.port === c.port);
         // In a run the start is behind it, and the end is reached when the run has finished.
-        const status = !shown ? undefined : id === START ? "done" : id === END ? (shown.status === "finished" ? "done" : undefined) : closedGroup ? inner?.status : latest[id]?.status;
-        const stands = !shown ? undefined : closedGroup ? {reached: inner != null, round: 0, block: inner?.block, since: null}
-            : {reached: status != null, port: latest[id]?.port, round: latest[id]?.round ?? 0, since: latest[id]?.status === "running" ? span(at(latest[id].startedAt), now) : null};
+        const status = !shown ? undefined : id === START ? "done" : id === END ? (shown.status === "finished" ? "done" : undefined)
+            : closedGroup || block?.type === "flow" ? grouped?.status : exited ? "done" : latestHere[id]?.status;
+        const stands = !shown ? undefined : closedGroup || block?.type === "flow" ? {reached: grouped != null, round: 0,
+                // The block it names is one of its own: a subflow names it without its own prefix.
+                block: !grouped ? undefined : subflowOf(id) ? grouped.block.slice(subflowOf(id).id.length + 1) : grouped.block, since: null}
+            : {reached: status != null, port: latestHere[id]?.port, round: latestHere[id]?.round ?? 0, since: latestHere[id]?.status === "running" ? span(at(latestHere[id].startedAt), now) : null};
         const back = Object.fromEntries(ports.map(port => [port, drawn.connections.some(c => c.from === id && c.port === port && sides.connections[edgeKey(c)]?.back)]));
         return {id, type: "block", position: {x: layout[id][0], y: layout[id][1]}, measured: sizes[id], selected: id === selected || marked.includes(id),
             deletable: editing && id !== START && id !== END && !closedGroup, connectable: !closedGroup,
@@ -535,7 +564,7 @@ export default function FactoryFlow() {
                 faulty: errors.some(e => e.en.startsWith(id + ":") || e.en.startsWith(id + ".") || closedGroup && block.members.some(m => e.en.startsWith(m + ":") || e.en.startsWith(m + ".")))}};
     }) : [];
     // An open group is a frame around its blocks, behind them.
-    const frames = definition ? (definition.groups ?? []).filter(g => !closed.some(c => c.id === g.id)).map(g => {
+    const frames = here ? (here.groups ?? []).filter(g => !closed.some(c => c.id === g.id) && !g.flow).map(g => {
         const boxes = g.blocks.filter(id => layout[id]).map(id => [layout[id][0], layout[id][1], sizes[id]?.width ?? 190, sizes[id]?.height ?? 60]);
         if (boxes.length === 0) return null;
         const left = Math.min(...boxes.map(b => b[0])) - 18, top = Math.min(...boxes.map(b => b[1])) - 44;
@@ -547,10 +576,11 @@ export default function FactoryFlow() {
     }).filter(Boolean) : [];
     const nodes = [...frames, ...blocks];
     // In a run: every connection it took stands out, and the one into the block where it stands now moves.
-    const takenOf = c => shown != null && (c.from === START || shown.blocks.some(b => b.block === c.from && b.status === "done" && b.port === c.port)) &&
-        (c.to === END ? shown.status === "finished" : latest[c.to] != null);
-    const currentOf = c => takenOf(c) && live.includes(latest[c.to]?.status) && (c.from === START || latest[c.from]?.status === "done" && latest[c.from]?.port === c.port);
-    const original = definition ? Object.fromEntries(definition.connections.map(c => [edgeKey(c), c])) : {};
+    const typeHere = id => here?.blocks.find(b => b.id === id)?.type;
+    const reachedHere = id => id === END ? shown.status === "finished" : typeHere(id) === "exit" ? true : typeHere(id) === "flow" ? subflowOf(id) != null && groupState(subflowOf(id), latest) != null : latestHere[id] != null;
+    const takenOf = c => shown != null && (c.from === START || shown.blocks.some(b => b.block === full(c.from) && b.status === "done" && b.port === c.port)) && reachedHere(c.to);
+    const currentOf = c => takenOf(c) && live.includes(latestHere[c.to]?.status) && (c.from === START || latestHere[c.from]?.status === "done" && latestHere[c.from]?.port === c.port);
+    const original = here ? Object.fromEntries(here.connections.map(c => [edgeKey(c), c])) : {};
     const edges = drawn ? drawn.connections.map(c => {
         const key = edgeKey(c);
         // A connection of a closed group stands for the connections of its blocks it merges.
@@ -595,7 +625,7 @@ export default function FactoryFlow() {
     return html`<div className=${"ff-app " + (theme.dark ? "ff-dark" : "ff-light")}><style>${styles}</style>
         <header className="ff-header"><strong>${t("Factory Flow")}</strong>
             <select aria-label=${t("Workflow")} value=${name ?? ""} disabled=${draft?.dirty || workflows.length === 0 && !draft?.fresh}
-                onChange=${e => { setName(e.target.value); setRunId(null); select(null); setDraft(null); }}>
+                onChange=${e => { setName(e.target.value); setRunId(null); select(null); setDraft(null); setTrail([]); }}>
                 ${workflows.length === 0 && !draft?.fresh && html`<option value="">${t("No workflow yet")}</option>`}
                 ${draft?.fresh && html`<option value=${draft.name}>${draft.name}</option>`}
                 ${workflows.map(w => html`<option key=${w.name} value=${w.name}>${w.displayName ? w.displayName + " (" + w.name + ")" : w.name}</option>`)}
@@ -605,6 +635,9 @@ export default function FactoryFlow() {
                     onChange=${e => setCreating(e.target.value)} onKeyDown=${e => { if (e.key === "Enter") create(); if (e.key === "Escape") setCreating(null); }}/>
                     <button type="button" className="ff-button primary" disabled=${!workflowName.test(creating.trim()) || workflows.some(w => w.name === creating.trim())} onClick=${create}>${t("Create")}</button>
                     <button type="button" className="ff-button" onClick=${() => setCreating(null)}>${t("Cancel")}</button>`}
+            ${trail.length > 0 && !draft?.dirty && html`<button type="button" className="ff-button" onClick=${() => {
+                setName(trail[trail.length - 1]); setTrail(trail.slice(0, -1)); setDraft(null); select(null); setRunId(null);
+            }}>${icon("arrow-left")}${t("Back to {name}", {name: trail[trail.length - 1]})}</button>`}
             <span className="ff-grow"></span>
             ${editing && html`<span className="ff-hint">${draft.dirty ? t("Unsaved changes") : t("Saved")}</span>
                 ${draft.dirty && html`<button type="button" className="ff-button" disabled=${busy} onClick=${discard}>${icon("undo-2")}${t("Discard")}</button>`}
@@ -621,7 +654,7 @@ export default function FactoryFlow() {
         <div className="ff-work">
             <aside className="ff-side">
                 ${editing && html`<h2>${t("Blocks")}</h2>
-                    ${["agent", "script", "command", "wait"].map(type => html`<button type="button" key=${type} className=${"ff-palette ff-" + tones[type]} title=${t(hints[type])}
+                    ${["agent", "script", "command", "wait", "flow", "exit"].map(type => html`<button type="button" key=${type} className=${"ff-palette ff-" + tones[type]} title=${t(hints[type])}
                         onClick=${() => { let id; edit(d => { const added = addBlock(d, type); id = added.id; return added.definition; }); select(id ?? null); setManaging(false); fit(); }}>
                         <span className="ff-symbol">${icon(symbols[type])}</span>${t(names[type])}</button>`)}`}
                 <h3>${t("Runs")}</h3>
@@ -645,11 +678,16 @@ export default function FactoryFlow() {
                     <b>${r.task}</b><small><span className=${"ff-state ff-" + runState(r)} style=${{marginTop: 0}}>${t(states[runState(r)])}</span> ${standsAt(r) || new Date(at(r.createdAt)).toLocaleString()}</small></button>`)}
             </aside>
             <main className="ff-board">
+                ${inside && html`<nav className="ff-crumbs" aria-label=${t("Subflows")}>${[null, ...scope].map((id, index) => html`<span key=${id ?? ":root"} className="ff-crumb">
+                    ${index > 0 && html`<span className="ff-hint">›</span>`}
+                    <button type="button" className="ff-button small" disabled=${index === scope.length} onClick=${() => setScope(scope.slice(0, index))}>
+                        ${id == null ? ran?.displayName ?? name : ranGroups.find(g => g.id === id)?.label ?? id}</button></span>`)}</nav>`}
                 ${definition ? html`<${ReactFlow} nodes=${nodes} edges=${edges} nodeTypes=${types} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
                     nodesDraggable=${editing} nodesConnectable=${editing} edgesReconnectable=${editing} elementsSelectable=${true}
                     onNodesChange=${moved} onPaneClick=${() => select(null)}
                     onNodeClick=${(_, node) => {
-                        // In a run a closed group opens; on the board of the editor a click selects.
+                        // In a run a subflow is gone into and a closed group opens; on the board of the editor a click selects.
+                        if (shown && subflowOf(node.id)) { setScope(current => [...current, subflowOf(node.id).id]); select(null); return; }
                         if (shown && closed.some(g => g.id === node.id)) { flip(node.id); return; }
                         select(node.id); setManaging(false);
                     }}
@@ -673,6 +711,10 @@ export default function FactoryFlow() {
                 }}/>`
                 : (definition.groups ?? []).some(g => g.id === selected) ? html`<${GroupInspector} definition=${definition} id=${selected} edit=${edit} select=${select}/>`
                 : definition.blocks.some(b => b.id === selected) ? html`<${Inspector} definition=${definition} id=${selected} edit=${edit} select=${select}
+                    workflows=${workflows} current=${name} openFlow=${flow => {
+                        if (draft?.dirty) { setFailure(t("Save the workflow first.")); return; }
+                        setTrail(current => [...current, name]); setName(flow); setDraft(null); select(null); setRunId(null);
+                    }}
                     models=${models.data ?? []} profiles=${catalog.data?.profiles ?? []}
                     canOpen=${files.includes(definition.blocks.find(b => b.id === selected)?.file)}
                     openScript=${file => alta.host.openFile(".alta/factory/workflows/" + name + "/" + file)}/>`

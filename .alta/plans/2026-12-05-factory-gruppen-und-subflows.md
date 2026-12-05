@@ -114,14 +114,16 @@ Ein Subflow lässt sich auch allein starten, etwa um die Gates zu prüfen. Ein `
 
 **Teil 2: Subflows**
 
-- [ ] 5. Blocktypen `flow` (`Flow`, `Ports`) und `exit` in `Definitions.cs`. `Errors` bekommt einen Leser für die anderen Workflows des Projekts und prüft: Der Subflow existiert, die Ports gleichen seinen Ausgängen, der Name eines Ausgangs ist eindeutig, und es gibt keinen Zyklus. Tests in `DefinitionTests.cs` und `WorkflowFileTests.cs`.
-- [ ] 6. Prüfen, dass Elsa IDs mit Punkt annimmt (Test in `FlowTests.cs`). Falls nicht, bekommen die eingefügten IDs ein anderes Trennzeichen. Das entscheidet sich hier, bevor Schritt 7 darauf baut.
-- [ ] 7. `Subflows.Expand` in `service/Factory.Service/Subflows.cs`, aufgerufen von `WorkflowFiles.Load`: Präfix, Kanten wie oben, Kontext und Modellprofil, Tiefe 5, `groups`-Eintrag mit innerer Definition. Ein Lauf eines Workflows mit `exit` endet am Ausgang wie an `end`. Tests: Abbildung der Kanten, ein verschachtelter Subflow, Zyklus, `start` direkt zu einem Ausgang.
-- [ ] 8. Lauf-Tests in `EngineTests.cs` und `AgentTests.cs`: Ein Gate im Subflow scheitert und führt zum äußeren `implement`, das Rundenlimit zählt je innerem Block, Wiederholen von `gates.build`, Neustart des Service mitten im Subflow, eine Änderung am Subflow nach dem Start ändert den Lauf nicht, der Bericht nennt die inneren Blöcke.
-- [ ] 9. `WorkflowSummary` bekommt `Exits` ([Contracts.cs](plugin/factory-bridge/Contracts.cs)), `ListWorkflows` füllt es.
-- [ ] 10. `portsOf` und `addBlock` für `flow` und `exit` in `graph.js`, mit Tests.
-- [ ] 11. Canvas: Palette „Subflow“ und „Ausgang“, Inspector mit Auswahl des Workflows (setzt `flow` und `ports`), „Öffnen“ mit Weg zurück. Laufansicht: Subflow als Gruppe, Hineingehen mit Brotkrume.
-- [ ] 12. Sandbox: Workflow `quality-gates` mit den fünf Gates und den Ausgängen `pass` und `fail`. `github-issue-fix` benutzt ihn als Block `gates`, die Gruppe aus Schritt 4 fällt weg. Commit in der Sandbox.
+> Ergebnis von Schritt 6: Elsa nimmt IDs mit Punkt an, es bleibt bei `gates.build`. Ein Workflow mit Ausgängen zeigt im Canvas kein `end`, solange nichts dorthin führt.
+
+- [x] 5. Blocktypen `flow` (`Flow`, `Ports`) und `exit` in `Definitions.cs`. `Errors` bekommt einen Leser für die anderen Workflows des Projekts und prüft: Der Subflow existiert, die Ports gleichen seinen Ausgängen, der Name eines Ausgangs ist eindeutig, und es gibt keinen Zyklus. Tests in `DefinitionTests.cs` und `WorkflowFileTests.cs`.
+- [x] 6. Prüfen, dass Elsa IDs mit Punkt annimmt (Test in `FlowTests.cs`). Falls nicht, bekommen die eingefügten IDs ein anderes Trennzeichen. Das entscheidet sich hier, bevor Schritt 7 darauf baut.
+- [x] 7. `Subflows.Expand` in `service/Factory.Service/Subflows.cs`, aufgerufen von `WorkflowFiles.Load`: Präfix, Kanten wie oben, Kontext und Modellprofil, Tiefe 5, `groups`-Eintrag mit innerer Definition. Ein Lauf eines Workflows mit `exit` endet am Ausgang wie an `end`. Tests: Abbildung der Kanten, ein verschachtelter Subflow, Zyklus, `start` direkt zu einem Ausgang.
+- [x] 8. Lauf-Tests in `EngineTests.cs` und `AgentTests.cs`: Ein Gate im Subflow scheitert und führt zum äußeren `implement`, das Rundenlimit zählt je innerem Block, Wiederholen von `gates.build`, Neustart des Service mitten im Subflow, eine Änderung am Subflow nach dem Start ändert den Lauf nicht, der Bericht nennt die inneren Blöcke.
+- [x] 9. `WorkflowSummary` bekommt `Exits` ([Contracts.cs](plugin/factory-bridge/Contracts.cs)), `ListWorkflows` füllt es.
+- [x] 10. `portsOf` und `addBlock` für `flow` und `exit` in `graph.js`, mit Tests.
+- [x] 11. Canvas: Palette „Subflow“ und „Ausgang“, Inspector mit Auswahl des Workflows (setzt `flow` und `ports`), „Öffnen“ mit Weg zurück. Laufansicht: Subflow als Gruppe, Hineingehen mit Brotkrume.
+- [x] 12. Sandbox: Workflow `quality-gates` mit den fünf Gates und den Ausgängen `pass` und `fail`. `github-issue-fix` benutzt ihn als Block `gates`, die Gruppe aus Schritt 4 fällt weg. Commit in der Sandbox.
 - [ ] 13. Doku: Gruppen, Subflows und ihre Regeln in `service/README.md` und `docs/desktop-4.5.5-service.md`.
 
 ## Wie es geprüft wird

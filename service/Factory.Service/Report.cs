@@ -56,6 +56,11 @@ public static class CompletionReport
                 Add(M("Kommando", "Command") is var heading ? At(heading, row.BlockId) : null!, $"{block.Command} → Exit {code}");
                 continue;
             }
+            if (block.Type == "exit")
+            {
+                Add(M("Ausgang", "Exit"), [row.BlockId]);
+                continue;
+            }
             if (block.Type == "wait")
             {
                 var note = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("note", out var said) && said.ValueKind == JsonValueKind.String ? said.GetString() : null;

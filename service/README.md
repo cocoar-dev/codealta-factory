@@ -36,6 +36,8 @@ Der Canvas **Factory Flow** eines Projekts öffnet sich über die Suche (`Ctrl+P
 - **Verwerfen** stellt den gespeicherten Stand wieder her.
 - **Geänderte Datei:** Hat sich `workflow.json` seit dem Lesen geändert, überschreibt der Canvas sie nicht, sondern fragt: **Neu laden** oder **Überschreiben**.
 - **Starten:** Auftragsquelle wählen (Freitext, ein offenes Workitem des Projekts oder eine Issue-Nummer), bei Bedarf den Zielbranch nennen, **Lauf starten**. Der Graph zeigt den Stand jedes Bausteins und ändert sich, während der Lauf arbeitet. Ein wartender Baustein bietet seine Ports als Knöpfe an, ein gescheiterter **Neuer Versuch**, ein fertiger seine Ausgabe.
+- **Gruppen:** Mehrere Bausteine markieren (Shift und Rahmen, oder Cmd und Klick) und **Gruppe bilden**. Eine zugeklappte Gruppe ist ein Knoten, dessen Verbindungen die seiner Bausteine nach Port und Ziel zusammenfassen; ein Doppelklick oder **Gruppe aufklappen** zeigt sie wieder mit Rahmen. In der Laufansicht steht eine zugeklappte Gruppe da, wo der dringendste ihrer Bausteine steht, mit seinem Namen; ein Klick klappt sie auf, ohne die Datei zu ändern.
+- **Subflows:** Ein Baustein **Subflow** führt einen anderen Workflow des Projekts aus; **Subflow öffnen** zeigt ihn im Editor, **Zurück zu …** führt zurück. In der Laufansicht führt ein Klick auf den Subflow hinein, die Brotkrume oben links wieder hinaus.
 - **Agenten verfolgen:** Jeder Agenten-Schritt hat **Session öffnen**. Fragt ein Agent etwas, zeigt der Baustein die Frage, und CodeAlta meldet sie; die Antwort gibst du in der Session.
 - **Abschlussbericht:** Ein beendeter Lauf zeigt, was seine Bausteine gemeldet haben, auch als Markdown zum Kopieren.
 
@@ -66,6 +68,8 @@ Ein Workitem oder Issue wird beim Start gelesen und mit dem Lauf gespeichert; `-
 | `agent` | `prompt`: der Auftrag; `ports`; `profile`: ein Agenten-Prompt von CodeAlta; `modelProfile`, oder direkt `model` (`provider:modell`) oder `tier`, je mit `reasoning`; `report`; `subSessions` | wie in `ports`, sonst `next`. Der Agent wählt |
 | `command` | `command`: ein Kommandozeilen-String, ausgeführt über die Shell im Worktree des Laufs, sonst im Projektordner | `pass` bei Exit-Code 0, sonst `fail` |
 | `wait` | `ports`: die Ausgänge, zwischen denen eine Person wählt | wie in `ports` |
+| `flow` | `flow`: der Name eines anderen Workflows des Projekts, der als Subflow läuft; `ports`: seine Ausgänge | die Ausgänge des Subflows |
+| `exit` | keine; die ID ist der Name des Ausgangs | keine. Ein Subflow endet hier und geht am gleichnamigen Port seines `flow`-Bausteins weiter |
 
 Zwei Verbindungen am selben Ausgang starten beide Ziele gleichzeitig. `"join": "all"` lässt einen Baustein auf alle eingehenden Äste warten. `start` und `end` sind feste Namen. Jeder genannte Port braucht eine Verbindung.
 
@@ -78,7 +82,20 @@ Der Workflow selbst sagt, was für alle Bausteine gilt:
 | `defaultModelProfile` | Das Modellprofil der Agenten, die keines nennen. |
 | `worktree` | `true`: Jeder Lauf arbeitet in einem eigenen Git-Worktree. |
 | `maxRounds` | Wie oft ein Baustein je Lauf startet, bevor der Lauf dort anhält. Standard 3, `0` für kein Limit. Ein neuer Versuch erlaubt eine weitere Runde. |
-| `layout` | Die Positionen der Bausteine im Canvas, je ID als `[x, y]`. Der Service wertet es nicht aus; ohne `layout` ordnet der Canvas von links nach rechts an. |
+| `layout` | Die Positionen der Bausteine und zugeklappten Gruppen im Canvas, je ID als `[x, y]`. Der Service wertet es nicht aus; ohne `layout` ordnet der Canvas als Schlange an, vier Bausteine je Zeile und jede zweite Zeile von rechts nach links. |
+| `groups` | Bausteine, die der Canvas als ein Container zeigt: je `id`, `label`, `blocks` und `collapsed`. Der Service prüft sie und führt die Bausteine aus wie ohne Gruppe. |
+
+### Subflows
+
+Ein Workflow mit Bausteinen vom Typ `exit` lässt sich als Subflow benutzen, etwa `quality-gates` mit den Ausgängen `pass` und `fail`. Beim Start fügt der Service jeden Subflow in den Workflow ein:
+
+- Seine Bausteine bekommen die ID des `flow`-Bausteins als Präfix: aus `build` im Baustein `gates` wird `gates.build`. Unter dieser ID stehen sie im Lauf, im Bericht und in `alta flow retry <run-id> --block gates.build`; ihre Ergebnisse lesen spätere Bausteine unter ihr.
+- Eine Verbindung in den `flow`-Baustein führt dorthin, wo der Subflow beginnt. Eine Verbindung im Subflow zu einem Ausgang führt dorthin, wo der gleichnamige Port des `flow`-Bausteins hinführt.
+- `worktree` und `maxRounds` bestimmt der äußere Workflow. Der `context` des Subflows steht vor den Aufträgen seiner Agenten, sein `defaultModelProfile` gilt für seine Agenten ohne eigenes Modell.
+- Subflows dürfen Subflows benutzen, bis zu fünf Ebenen tief. Ein Workflow, der über Subflows auf sich selbst zurückkommt, ist ein Fehler.
+- Der Lauf behält seine Definition: Eine spätere Änderung am Subflow ändert keinen Lauf, der schon begonnen hat.
+
+Allein gestartet endet ein Subflow an seinem Ausgang wie an `end`, und der Bericht nennt den Ausgang.
 
 ### Agenten
 
