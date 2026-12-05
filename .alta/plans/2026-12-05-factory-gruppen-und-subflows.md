@@ -1,6 +1,6 @@
 ---
 title: Gruppen und Subflows im Factory-Workflow
-status: in-progress
+status: done
 created: 2026-12-05
 summary: Blöcke lassen sich zu zuklappbaren Gruppen zusammenfassen, und ein Workflow kann einen anderen als einen Block benutzen (Subflow). Die Gates der Sandbox werden so zu einem Block „Gates“, den man öffnen kann.
 ---
