@@ -29,11 +29,12 @@ public sealed partial class FactoryBridge : PluginBase
 
     private sealed record ServiceFile(string Url, string Token);
 
-    // A session the plugin watches for the service, for a request. Reported is the last turn the service was told
-    // of: a request that comes again sets it back to the turn the service has really seen.
+    // A session the plugin watches for the service. Request is the request as the service sent it last, and
+    // Reported the last turn the service was told of: a request that comes again sets it back to the turn the
+    // service has really seen.
     private sealed class Watch(AgentRequest request)
     {
-        public AgentRequest Request => request;
+        public volatile AgentRequest Request = request;
         public volatile string? Reported = request.After;
         public readonly CancellationTokenSource Stopped = new();
     }
@@ -110,7 +111,7 @@ public sealed partial class FactoryBridge : PluginBase
                 running.Stopped.Cancel();
             var watch = new Watch(request);
             if (bridge.working.TryAdd(request.Id, watch)) _ = bridge.Tasks.Run("factory-agent-" + request.Id, token => bridge.RunAgent(request, watch, token));
-            else if (bridge.working.TryGetValue(request.Id, out running)) running.Reported = request.After;
+            else if (bridge.working.TryGetValue(request.Id, out running)) (running.Request, running.Reported) = (request, request.After);
             return Task.CompletedTask;
         }
 
@@ -241,7 +242,7 @@ public sealed partial class FactoryBridge : PluginBase
         {
             // The conversation is over, or the plugin is being unloaded: then the service asks again when the next one connects.
         }
-        catch (IOException error) when (request.After != null && error.Message.StartsWith("session.notFound:", StringComparison.Ordinal))
+        catch (IOException error) when (watch.Request.After != null && error.Message.StartsWith("session.notFound:", StringComparison.Ordinal))
         {
             // The session was deleted while its agent waits for an answer: the answer creates it again.
         }
