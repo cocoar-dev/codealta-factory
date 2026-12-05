@@ -1,5 +1,5 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
-import {END, OUTSIDE, START, addBlock, connect, disconnect, edgeKey, emptyWorkflow, group, groupState, incoming, insideOf, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, sidesOf, ungroup, updateBlock, updateGroup, updateWorkflow, validId, viewOf, arrange} from "./graph.js";
+import {END, OUTSIDE, START, addBlock, addToGroup, arrangeGroup, connect, disconnect, edgeKey, emptyWorkflow, group, groupState, incoming, insideOf, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, sidesOf, ungroup, updateBlock, updateGroup, updateWorkflow, validId, viewOf, arrange} from "./graph.js";
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {Background, Controls, Handle, MarkerType, ReactFlow, useUpdateNodeInternals} from "@xyflow/react";
 import {Code, Icon, html, useAlta, useRpc, useTheme, useVisible} from "codealta";
@@ -497,7 +497,8 @@ export default function FactoryFlow() {
     const editing = !shown && definition != null;
     const errors = editing ? draft.errors ?? [] : [];
     const latest = shown ? latestBlocks(shown) : {};
-    useEffect(() => { setLayers([]); }, [runId, name]);
+    // An open group stays open between the editor and a run, which have the same groups; another workflow closes it.
+    useEffect(() => { setLayers([]); }, [name]);
     const ranGroups = ran?.groups ?? [];
     const latestUnder = prefix => Object.fromEntries(Object.entries(latest).filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k.slice(prefix.length), v]));
     // What a board shows: the workflow with every group as one block, and over it, one above the other, the inside of a
@@ -529,6 +530,9 @@ export default function FactoryFlow() {
     // The whole workflow stays in view when another one is shown, and when blocks are added or arranged.
     const board = useRef(null);
     const fit = () => setTimeout(() => board.current?.fitView({...fitOptions, duration: 200}), 60);
+    // The board of an open group follows what is added or arranged in it.
+    const layer = useRef(null);
+    const fitLayer = () => setTimeout(() => layer.current?.fitView({...fitOptions, duration: 200}), 60);
     useEffect(() => { if (definition) fit(); }, [name, shown?.id, definition == null]);
 
     // A long workflow is small when all of it is in view: a run is shown where it stands, with the blocks
@@ -674,7 +678,11 @@ export default function FactoryFlow() {
             <span className="ff-grow"></span>
             ${editing && html`<span className="ff-hint">${draft.dirty ? t("Unsaved changes") : t("Saved")}</span>
                 ${draft.dirty && html`<button type="button" className="ff-button" disabled=${busy} onClick=${discard}>${icon("undo-2")}${t("Discard")}</button>`}
-                <button type="button" className="ff-button" title=${t("Arrange blocks")} aria-label=${t("Arrange blocks")} onClick=${() => { edit(d => ({...d, layout: {...layoutOf(d), ...arrange(viewOf(d).definition)}})); fit(); }}>${icon("layout-grid")}</button>
+                <button type="button" className="ff-button" title=${t("Arrange blocks")} aria-label=${t("Arrange blocks")} onClick=${() => {
+                    // With a group open, its inside is arranged; otherwise the board, with every group as one block.
+                    if (overlay?.group) { edit(d => arrangeGroup(d, overlay.group)); fitLayer(); }
+                    else { edit(d => ({...d, layout: {...layoutOf(d), ...arrange(viewOf(d).definition)}})); fit(); }
+                }}>${icon("layout-grid")}</button>
                 <button type="button" className="ff-button primary" disabled=${!draft.dirty || busy || !connected} onClick=${() => save(false)}>${icon("save")}${t("Save")}</button>`}
             <span className=${"ff-pill " + (connected ? "ok" : "bad")} title=${state.data?.state ?? ""}>${icon(connected ? "plug-zap" : "unplug", 13)}${connected ? t("connected") : t("not connected")}</span>
         </header>
@@ -688,7 +696,12 @@ export default function FactoryFlow() {
             <aside className="ff-side">
                 ${editing && html`<h2>${t("Blocks")}</h2>
                     ${["agent", "script", "command", "wait", "flow", "exit"].map(type => html`<button type="button" key=${type} className=${"ff-palette ff-" + tones[type]} title=${t(hints[type])}
-                        onClick=${() => { let id; edit(d => { const added = addBlock(d, type); id = added.id; return added.definition; }); select(id ?? null); setManaging(false); fit(); }}>
+                        onClick=${() => {
+                            // With a group open, the new block goes into the group.
+                            let id;
+                            edit(d => { const added = overlay?.group ? addToGroup(d, type, overlay.group) : addBlock(d, type); id = added.id; return added.definition; });
+                            select(id ?? null); setManaging(false); if (overlay) fitLayer(); else fit();
+                        }}>
                         <span className="ff-symbol">${icon(symbols[type])}</span>${t(names[type])}</button>`)}`}
                 <h3>${t("Runs")}</h3>
                 ${name && html`<label className="ff-field" style=${{marginTop: 0}}><span>${t("Task source")}</span>
@@ -721,19 +734,20 @@ export default function FactoryFlow() {
                     onNodesDelete=${gone => { if (editing) { edit(d => gone.reduce((next, node) => removeBlock(next, node.id), d)); select(null); } }}>
                     <${Background}/><${Controls} showInteractive=${false}/><//>`
                     : html`<div className="ff-empty">${!state.data || name && !document.error && !read ? t("Loading…") : t("Create the first workflow of this project.")}</div>`}
-                ${above && html`<div className="ff-backdrop" onClick=${() => setLayers([])}></div>
-                    <section className="ff-overlay" role="dialog" aria-label=${overlay.label} onKeyDown=${e => { if (e.key === "Escape") setLayers(layers.slice(0, -1)); }}>
+                ${above && html`<div className="ff-backdrop"></div>
+                    <section className="ff-overlay" aria-label=${overlay.label}>
                         <header className="ff-overlay-head">${contexts.map((ctx, index) => html`<span key=${index} className="ff-crumb">
                             ${index > 0 && html`<span className="ff-hint">›</span>`}
                             <button type="button" className="ff-button small" disabled=${index === contexts.length - 1} onClick=${() => setLayers(layers.slice(0, index))}>${ctx.label}</button></span>`)}
                             <span className="ff-grow"></span>
                             <button type="button" className="ff-button small" title=${t("Close")} aria-label=${t("Close")} onClick=${() => setLayers([])}>${icon("x", 14)}</button></header>
                         <div className="ff-overlay-board">
-                            <${ReactFlow} key=${layers.map(l => l.kind + ":" + l.id).join("/")} nodes=${above.nodes} edges=${above.edges} nodeTypes=${types} fitView fitViewOptions=${fitOptions}
-                                nodesDraggable=${editing && overlay.group != null} nodesConnectable=${editing && overlay.group != null} elementsSelectable=${true}
+                            <${ReactFlow} key=${layers.map(l => l.kind + ":" + l.id).join("/")} nodes=${above.nodes} edges=${above.edges} nodeTypes=${types} fitView fitViewOptions=${fitOptions} onInit=${instance => { layer.current = instance; }}
+                                nodesDraggable=${editing && overlay.group != null} nodesConnectable=${editing && overlay.group != null} edgesReconnectable=${editing && overlay.group != null} elementsSelectable=${true}
                                 onNodesChange=${moved} onPaneClick=${() => select(null)}
                                 onNodeClick=${(_, node) => clicked(overlay, node)} onNodeDoubleClick=${(_, node) => doubleClicked(overlay, node)}
                                 onConnect=${c => edit(d => connect(d, realOf(c.source), c.sourceHandle, realOf(c.target)))}
+                                onReconnect=${(old, c) => edit(d => connect((old.data?.originals ?? []).reduce(disconnect, d), realOf(c.source), c.sourceHandle, realOf(c.target)))}
                                 onEdgesDelete=${gone => { if (editing) edit(d => gone.reduce((next, edge) => (edge.data?.originals ?? []).reduce(disconnect, next), d)); }}
                                 onNodesDelete=${gone => { if (editing) { edit(d => gone.reduce((next, node) => removeBlock(next, node.id), d)); select(null); } }}>
                                 <${Background}/><${Controls} showInteractive=${false}/><//></div>
@@ -743,7 +757,7 @@ export default function FactoryFlow() {
                 : !editing ? null
                 : managing ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
                     changed=${() => { models.reload(); state.reload(); document.reload(); }}/>`
-                : marked.filter(id => definition.blocks.some(b => b.id === id)).length > 1 ? html`<${GroupMaker} count=${marked.filter(id => definition.blocks.some(b => b.id === id)).length} make=${label => {
+                : !overlay && marked.filter(id => definition.blocks.some(b => b.id === id)).length > 1 ? html`<${GroupMaker} count=${marked.filter(id => definition.blocks.some(b => b.id === id)).length} make=${label => {
                     let id;
                     edit(d => { const made = group(d, marked.filter(id => definition.blocks.some(b => b.id === id)), label); id = made.id; return made.definition; });
                     setMarked([]);

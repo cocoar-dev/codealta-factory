@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {addBlock, arrange, connect, disconnect, edgeKey, emptyWorkflow, group, groupOf, groupState, incoming, insideOf, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, sidesOf, ungroup, updateBlock, updateGroup, updateWorkflow, validId, viewOf} from "../ui/graph.js";
+import {addBlock, addToGroup, arrange, arrangeGroup, connect, disconnect, edgeKey, emptyWorkflow, group, groupOf, groupState, incoming, insideOf, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, sidesOf, ungroup, updateBlock, updateGroup, updateWorkflow, validId, viewOf} from "../ui/graph.js";
 
 // An agent block has one port until it is given others; what the workflow says for all agents is left out when it is empty.
 const withAgent = addBlock(emptyWorkflow(), "agent");
@@ -134,6 +134,15 @@ assert.ok(inside.definition.layout["from:a"][0] < Math.min(snake.b[0], snake.c[0
 assert.ok(inside.definition.layout["to:e"][0] > Math.max(snake.b[0], snake.c[0], snake.d[0]));
 assert.ok(insideOf(gated, "gates").definition.layout.b, "without places the blocks are arranged");
 assert.equal(insideOf(gated, "missing"), null);
+
+// A new block in an open group goes into the group, right of its blocks; arranging a group moves only its blocks.
+const grown = addToGroup({...gated, layout: snake}, "command", "gates");
+assert.deepEqual(grown.definition.groups[0].blocks, ["b", "c", "d", grown.id]);
+assert.equal(grown.definition.layout[grown.id][0], Math.max(snake.b[0], snake.c[0], snake.d[0]) + 300);
+const rearranged = arrangeGroup({...gated, layout: snake}, "gates");
+assert.deepEqual(rearranged.layout.a, snake.a);
+assert.deepEqual(rearranged.layout.e, snake.e);
+assert.ok(rearranged.layout.b[0] < rearranged.layout.c[0] && rearranged.layout.c[0] < rearranged.layout.d[0]);
 
 assert.deepEqual(latestBlocks({blocks: [{block: "a", round: 0, status: "done"}, {block: "a", round: 1, status: "running"}, {block: "b", round: 0, status: "done"}]}),
     {a: {block: "a", round: 1, status: "running"}, b: {block: "b", round: 0, status: "done"}});

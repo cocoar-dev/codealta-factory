@@ -193,7 +193,7 @@ export const OUTSIDE = "outside";
 // The inside of a group, shown over the board: its blocks where the layout puts them, and a block of type "outside"
 // for every block a connection comes from (from:<id>, on the left) or leads to (to:<id>, on the right).
 // merged: for every connection shown, the key of the connection of the workflow it is.
-export function insideOf(definition, id) {
+export function insideOf(definition, id, arranged = false) {
     const found = (definition.groups ?? []).find(g => g.id === id);
     if (!found) return null;
     const members = new Set(found.blocks);
@@ -209,7 +209,7 @@ export function insideOf(definition, id) {
     const blocks = [...sources.map(s => ({id: s, type: OUTSIDE, label: s.slice(5)})), ...definition.blocks.filter(b => members.has(b.id)),
         ...targets.map(t => ({id: t, type: OUTSIDE, label: t.slice(3)}))];
     // The blocks keep their places; without places they are arranged from where the connections come in.
-    const saved = found.blocks.every(b => definition.layout?.[b]);
+    const saved = !arranged && found.blocks.every(b => definition.layout?.[b]);
     const places = saved ? Object.fromEntries(found.blocks.map(b => [b, definition.layout[b]]))
         : arrange({blocks: definition.blocks.filter(b => members.has(b.id)),
             connections: [...connections.filter(c => members.has(c.from) && members.has(c.to)),
@@ -220,6 +220,25 @@ export function insideOf(definition, id) {
     sources.forEach((s, index) => { layout[s] = [left, top + index * DOWN]; });
     targets.forEach((t, index) => { layout[t] = [right, top + index * DOWN]; });
     return {definition: {version: 2, blocks, connections, layout}, merged, label: found.label || found.id};
+}
+
+// Arranges the blocks of a group anew, inside it; the board outside keeps its places.
+export function arrangeGroup(definition, id) {
+    const inside = insideOf(definition, id, true);
+    if (!inside) return definition;
+    const members = (definition.groups ?? []).find(g => g.id === id).blocks;
+    return {...definition, layout: {...layoutOf(definition), ...Object.fromEntries(members.map(b => [b, inside.definition.layout[b]]))}};
+}
+
+// A new block in a group goes into the group, right of its blocks.
+export function addToGroup(definition, type, id) {
+    const found = (definition.groups ?? []).find(g => g.id === id);
+    const added = addBlock(definition, type);
+    if (!found) return added;
+    const places = layoutOf(added.definition);
+    const at = [Math.max(...found.blocks.map(b => places[b][0])) + ACROSS, Math.min(...found.blocks.map(b => places[b][1]))];
+    const next = updateGroup(added.definition, id, {blocks: [...found.blocks, added.id]});
+    return {definition: {...next, layout: {...places, [added.id]: at}}, id: added.id};
 }
 
 const urgency = ["asking", "running", "waiting", "failed", "blocked", "cancelled", "done"];
