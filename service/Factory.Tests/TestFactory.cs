@@ -7,10 +7,11 @@ using Factory.Service;
 namespace Factory.Tests;
 
 // Stands in for CodeAlta and its plugin: keeps a session per title, sends a prompt into it once, and reports
-// the turns that end there after the one a request has seen.
+// the turns that end there after the one a request has seen. Its issue channel keeps what was asked and answered.
 internal sealed class FakeCodeAlta : IClientTransport
 {
-    private sealed record Turn(string Id, string? Request, bool Ok, string Text);
+    // Prompt: what began the turn; Request: the request whose prompt it was, if it was one.
+    private sealed record Turn(string Id, string? Request, bool Ok, string Text, string? Prompt);
     private sealed class Session(string id, string? worktree)
     {
         public string Id => id;
@@ -23,22 +24,39 @@ internal sealed class FakeCodeAlta : IClientTransport
     public readonly ConcurrentQueue<string> Stopped = new();
     public readonly ConcurrentQueue<AgentNotice> Notices = new();
     public readonly HashSet<string> Connected = ["alta-1"];
-    // What the agent answers to a prompt. null: it is still working, and a test lets it speak with Say.
+    // What the agent answers to a prompt, or to a reply (request.Reply). null: it is still working, and a test lets it speak with Say.
     public Func<AgentRequest, string?>? Answer;
     public AgentGateway Gateway = null!;
     public string WorktreeRoot = Path.GetTempPath();
     private readonly Dictionary<string, Session> sessions = new();
     private readonly Dictionary<string, AgentRequest> requests = new();
-    private int counter;
+    private int counter, created;
+
+    // The issue channel: the issue as it is now (null: it cannot be read), whether a question can be put there,
+    // the answer a check of a question finds, and what was asked and settled.
+    public RunSource? Issue;
+    public bool CanPost = true;
+    public SourceAnswer? Answered;
+    public readonly ConcurrentQueue<RunSource> SourceReads = new();
+    public readonly ConcurrentQueue<(string Run, string Block, string Question, string Language)> Posted = new();
+    public readonly ConcurrentQueue<SourceQuestion> AnswerChecks = new();
+    public readonly ConcurrentQueue<(SourceQuestion Question, string? Answer)> Settled = new();
+
+    public bool IsConnected(string connection)
+    {
+        lock (Connected) return Connected.Contains(connection);
+    }
 
     public bool TrySend(string connection, AgentRequest request)
     {
-        lock (Connected) if (!Connected.Contains(connection)) return false;
+        if (!IsConnected(connection)) return false;
         Sent.Enqueue((connection, request));
         Task.Run(() => Handle(request));
         return true;
     }
 
+    // Like the plugin: a session that is gone while its request waits for an answer is created only for the reply,
+    // and then gets the prompt. A session that is there gets a reply once.
     private void Handle(AgentRequest request)
     {
         Session session;
@@ -48,16 +66,59 @@ internal sealed class FakeCodeAlta : IClientTransport
             requests[request.Id] = request;
             if (!sessions.TryGetValue(request.Title, out session!))
             {
+                if (request.After != null && request.Reply == null) return;
                 var worktree = request.Worktree == "new" ? Path.Combine(WorktreeRoot, "worktree-" + ++counter) : request.Worktree == "" ? null : request.Worktree;
                 if (request.Worktree == "new") Directory.CreateDirectory(worktree!);
-                sessions[request.Title] = session = new Session("session-" + (sessions.Count + 1), worktree);
+                sessions[request.Title] = session = new Session("session-" + ++created, worktree);
             }
-            if (!session.Turns.Any(t => t.Request == request.Id) && Answer?.Invoke(request) is { } text)
-                session.Turns.Add(new Turn("turn-" + ++counter, request.Id, true, text));
+            if (!session.Turns.Any(t => t.Request == request.Id))
+            {
+                if (Answer?.Invoke(request with { Reply = null }) is { } text) session.Turns.Add(new Turn("turn-" + ++counter, request.Id, true, text, request.Prompt));
+            }
+            else if (request.Reply != null && !session.Turns.Any(t => t.Prompt == request.Reply) && Answer?.Invoke(request) is { } text)
+                session.Turns.Add(new Turn("turn-" + ++counter, null, true, text, request.Reply));
             next = Next(session, request);
         }
         Gateway.Started(new AgentSession(request.Id, session.Id, session.Worktree));
-        if (next != null) Gateway.Deliver(new AgentTurn(request.Id, session.Id, next.Id, next.Ok, next.Ok ? next.Text : null, next.Ok ? null : next.Text));
+        if (next != null) Gateway.Deliver(new AgentTurn(request.Id, session.Id, next.Id, next.Ok, next.Ok ? next.Text : null, next.Ok ? null : next.Text, next.Prompt));
+    }
+
+    // A person deletes the session of a request.
+    public void Delete(string request)
+    {
+        lock (sessions) sessions.Remove(requests[request].Title);
+    }
+
+    // The prompts the sessions were sent, by session.
+    public (string Session, string Prompt)[] Prompts
+    {
+        get { lock (sessions) return sessions.Values.SelectMany(s => s.Turns.Where(t => t.Prompt != null).Select(t => (s.Id, t.Prompt!))).ToArray(); }
+    }
+
+    public Task<RunSource?> ReadSource(string connection, RunSource source)
+    {
+        SourceReads.Enqueue(source);
+        return Task.FromResult(Issue);
+    }
+
+    public Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language)
+    {
+        if (!CanPost) return Task.FromResult<SourceQuestion?>(null);
+        Posted.Enqueue((runId, block, question, language));
+        var id = (1000 + Posted.Count).ToString();
+        return Task.FromResult<SourceQuestion?>(new SourceQuestion("issue", source.Url + "#issuecomment-" + id, id, DateTime.UtcNow.ToString("O")));
+    }
+
+    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question)
+    {
+        AnswerChecks.Enqueue(question);
+        return Task.FromResult(Answered);
+    }
+
+    public Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession)
+    {
+        Settled.Enqueue((question, answeredInSession));
+        return Task.FromResult(true);
     }
 
     // The turn to report: the one of the prompt, or the first one after the turn the request has seen.
@@ -69,8 +130,9 @@ internal sealed class FakeCodeAlta : IClientTransport
         return from < session.Turns.Count ? session.Turns[from] : null;
     }
 
-    // A turn ends in the session of a request: the answer to its prompt, or what the agent says after the person wrote there.
-    public void Say(string request, string text, bool ok = true)
+    // A turn ends in the session of a request: the answer to its prompt, or what the agent says after the person
+    // wrote there (prompt).
+    public void Say(string request, string text, bool ok = true, string? prompt = null)
     {
         Session session;
         Turn turn;
@@ -79,10 +141,11 @@ internal sealed class FakeCodeAlta : IClientTransport
         {
             asked = requests[request];
             session = sessions[asked.Title];
-            turn = new Turn("turn-" + ++counter, session.Turns.Any(t => t.Request == request) ? null : request, ok, text);
+            var first = !session.Turns.Any(t => t.Request == request);
+            turn = new Turn("turn-" + ++counter, first ? request : null, ok, text, first ? asked.Prompt : prompt);
             session.Turns.Add(turn);
         }
-        Gateway.Deliver(new AgentTurn(request, session.Id, turn.Id, ok, ok ? text : null, ok ? null : text));
+        Gateway.Deliver(new AgentTurn(request, session.Id, turn.Id, ok, ok ? text : null, ok ? null : text, turn.Prompt));
     }
 
     public void Stop(string connection, string id) => Stopped.Enqueue(id);
@@ -90,7 +153,8 @@ internal sealed class FakeCodeAlta : IClientTransport
     public void RunChanged(string connection, string runId, string project) => Changes.Enqueue((connection, runId, project));
 
     public string[] Ids => Sent.Select(s => s.Request.Id).Distinct().ToArray();
-    public int SessionCount { get { lock (sessions) return sessions.Count; } }
+    // The sessions that were created, also those deleted since.
+    public int SessionCount { get { lock (sessions) return created; } }
 }
 
 internal sealed class TestFactory : IAsyncDisposable
@@ -109,7 +173,7 @@ internal sealed class TestFactory : IAsyncDisposable
 
     private FactoryCore Open()
     {
-        var core = new FactoryCore(Path.Combine(folder, "factory.db"), Alta);
+        var core = new FactoryCore(Path.Combine(folder, "factory.db"), Alta, new FactoryOptions(QuestionPoll: TimeSpan.FromMilliseconds(50)));
         Alta.Gateway = core.Agents;
         return core;
     }

@@ -40,7 +40,8 @@ public static class FactoryApp
         builder.Services.AddSignalARRR(options => options.AddServerMethodsFrom(typeof(FactoryHub).Assembly));
         builder.Services.AddSingleton<ConnectionRegistry>();
         builder.Services.AddSingleton<IClientTransport, SignalRClientTransport>();
-        builder.Services.AddSingleton(services => new FactoryCore(Path.Combine(home, "factory.db"), services.GetRequiredService<IClientTransport>()));
+        var options = FactoryOptions.Default with { QuestionPoll = builder.Configuration.GetValue<TimeSpan?>("Factory:QuestionPoll") ?? FactoryOptions.Default.QuestionPoll };
+        builder.Services.AddSingleton(services => new FactoryCore(Path.Combine(home, "factory.db"), services.GetRequiredService<IClientTransport>(), options));
 
         var app = builder.Build();
         var expected = Encoding.UTF8.GetBytes(token);

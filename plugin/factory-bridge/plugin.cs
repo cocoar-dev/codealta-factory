@@ -1,6 +1,7 @@
 #:package Cocoar.SignalARRR.Client@6.0.0-beta.2
 #:include "Contracts.cs"
 #:include "Canvas.cs"
+#:include "Issues.cs"
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
@@ -28,11 +29,12 @@ public sealed partial class FactoryBridge : PluginBase
 
     private sealed record ServiceFile(string Url, string Token);
 
-    // A session the plugin watches for the service. Reported is the last turn the service was told of:
-    // a request that comes again sets it back to the turn the service has really seen.
-    private sealed class Watch
+    // A session the plugin watches for the service, for a request. Reported is the last turn the service was told
+    // of: a request that comes again sets it back to the turn the service has really seen.
+    private sealed class Watch(AgentRequest request)
     {
-        public volatile string? Reported;
+        public AgentRequest Request => request;
+        public volatile string? Reported = request.After;
         public readonly CancellationTokenSource Stopped = new();
     }
 
@@ -102,9 +104,13 @@ public sealed partial class FactoryBridge : PluginBase
         {
             // The service sends a request again after a reconnect, and when it has read a turn and waits for
             // the next. The session that is watched goes on being watched, from the turn the request names.
-            var watch = new Watch { Reported = request.After };
+            // A request with a new reply is watched anew: that sends the reply, or creates a session that is gone.
+            if (bridge.working.TryGetValue(request.Id, out var running) && running.Request.Reply != request.Reply &&
+                bridge.working.TryRemove(new KeyValuePair<string, Watch>(request.Id, running)))
+                running.Stopped.Cancel();
+            var watch = new Watch(request);
             if (bridge.working.TryAdd(request.Id, watch)) _ = bridge.Tasks.Run("factory-agent-" + request.Id, token => bridge.RunAgent(request, watch, token));
-            else if (bridge.working.TryGetValue(request.Id, out var running)) running.Reported = request.After;
+            else if (bridge.working.TryGetValue(request.Id, out running)) running.Reported = request.After;
             return Task.CompletedTask;
         }
 
@@ -118,6 +124,12 @@ public sealed partial class FactoryBridge : PluginBase
         {
             Title = notice.Title, Body = notice.Body.In(HostLanguage), SessionId = notice.Session, Tone = PluginNotificationTone.Warning
         });
+
+        public Task<RunSource?> ReadSource(RunSource source) => bridge.ReadSource(source);
+        public Task<SourceQuestion?> PostQuestion(RunSource source, string runId, string block, string question, string language) =>
+            bridge.PostQuestion(source, runId, block, question, language);
+        public Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question) => bridge.ReadAnswer(source, question);
+        public Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession) => bridge.SettleQuestion(source, question, answeredInSession);
     }
 
     private async Task<JsonElement[]> Alta(string project, string type, string[] args, string? stdin, CancellationToken token)
@@ -144,8 +156,9 @@ public sealed partial class FactoryBridge : PluginBase
         status.GetProperty("isRunning").GetBoolean() || status.GetProperty("queuedPromptCount").GetInt32() > 0;
 
     // The session of a request is found by its title, or created. The prompt goes into it once: its first line
-    // names the request, which is how a prompt that was sent is found again after a reload. From then on every
-    // turn that ends in the session is reported, until the service says that the conversation is over.
+    // names the request, which is how a prompt that was sent is found again after a reload. A reply goes into it
+    // once in the same way. From then on every turn that ends in the session is reported, until the service says
+    // that the conversation is over.
     private async ValueTask RunAgent(AgentRequest request, Watch watch, CancellationToken token)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token, watch.Stopped.Token);
@@ -154,6 +167,9 @@ public sealed partial class FactoryBridge : PluginBase
         {
             var known = (await Alta(request.Project, "alta.session.item", ["session", "list", "--project", request.Project, "--state", "all", "--limit", "1000"], null, stop.Token))
                 .FirstOrDefault(r => Field(r, "title") == request.Title);
+            // A session that is gone while its agent waits for an answer is created again by the answer, with a
+            // prompt that holds the question and the answer.
+            if (known.ValueKind != JsonValueKind.Object && request.After != null && request.Reply == null) return;
             if (known.ValueKind != JsonValueKind.Object)
             {
                 var create = new List<string> { "session", "create", "--project", request.Project, "--title", request.Title };
@@ -182,12 +198,15 @@ public sealed partial class FactoryBridge : PluginBase
             string? unfinished = null;
             var since = DateTime.MinValue;
             var turns = await Turns(request.Project, session, stop.Token);
-            if (!turns.Any(turn => Field(turn, "prompt")?.StartsWith(marker, StringComparison.Ordinal) == true))
+            bool Sent(string first) => turns.Any(turn => Field(turn, "prompt")?.StartsWith(first, StringComparison.Ordinal) == true);
+            var send = !Sent(marker) ? request.Prompt
+                : request.Reply is { } reply && !Sent(reply[..(reply.IndexOf('\n') + 1)]) ? reply : null;
+            if (send != null)
             {
                 // A session that works on something else gets the prompt when it is free.
                 while (Busy((await Alta(request.Project, "alta.session.status", ["session", "status", session], null, stop.Token)).Single()))
                     await Task.Delay(TimeSpan.FromSeconds(2), stop.Token);
-                await Alta(request.Project, "alta.session.submitted", ["session", "send", session, "--stdin", "--no-wait"], request.Prompt, stop.Token);
+                await Alta(request.Project, "alta.session.submitted", ["session", "send", session, "--stdin", "--no-wait"], send, stop.Token);
             }
             while (true)
             {
@@ -212,7 +231,7 @@ public sealed partial class FactoryBridge : PluginBase
                         var report = (await Alta(request.Project, "alta.session.report.item", ["session", "report", session, "--include", "result"], null, stop.Token)).Single();
                         text = report.TryGetProperty("finalAnswer", out var answer) ? Field(answer, "text") : null;
                     }
-                    var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status);
+                    var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status, Field(last, "prompt"));
                     if (await Tell(factory => factory.AgentTurnEnded(turn))) watch.Reported = id;
                 }
                 await Task.Delay(TimeSpan.FromSeconds(2), stop.Token);
@@ -221,6 +240,10 @@ public sealed partial class FactoryBridge : PluginBase
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
             // The conversation is over, or the plugin is being unloaded: then the service asks again when the next one connects.
+        }
+        catch (IOException error) when (request.After != null && error.Message.StartsWith("session.notFound:", StringComparison.Ordinal))
+        {
+            // The session was deleted while its agent waits for an answer: the answer creates it again.
         }
         catch (Exception error) { await Tell(factory => factory.AgentTurnEnded(new AgentTurn(request.Id, session, null, false, null, error.Message))); }
         finally { working.TryRemove(new KeyValuePair<string, Watch>(request.Id, watch)); }
@@ -310,7 +333,8 @@ public sealed partial class FactoryBridge : PluginBase
             var labels = row.TryGetProperty("labels", out var named) && named.ValueKind == JsonValueKind.Array
                 ? named.EnumerateArray().Select(label => label.ValueKind == JsonValueKind.String ? label.GetString()! : label.GetRawText()).ToArray() : [];
             var comments = row.TryGetProperty("comments", out var said) && said.ValueKind == JsonValueKind.Array
-                ? said.EnumerateArray().Select(comment => Field(comment, "body") is { } text ? (Field(comment, "author") is { } author ? author + ": " + text : text) : comment.GetRawText()).ToArray() : [];
+                ? said.EnumerateArray().Select(comment => Field(comment, "body") is { } text
+                    ? Said(Field(comment, "author"), Field(comment, "createdAt") ?? Field(comment, "created_at"), text) : comment.GetRawText()).ToArray() : [];
             targetBranch ??= facts.DefaultBranch ?? throw Refused("Das Projekt hat keinen Standardbranch. Den Zielbranch angeben.", "The project has no default branch. Name the target branch.");
             return (string.IsNullOrEmpty(task) ? (german ? $"Bearbeite GitHub-Issue #{number}: {title} ({url})." : $"Work on GitHub issue #{number}: {title} ({url}).") : task,
                 new RunSource("issue", number.ToString(), title, url, Field(row, "description"), labels, comments), targetBranch);
@@ -437,7 +461,7 @@ public sealed partial class FactoryBridge : PluginBase
     {
         run.Id, run.Workflow, run.Project, run.Status, Error = run.Error?.In(HostLanguage), run.Waiting, run.Task, run.CreatedAt,
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree,
-        Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question })
+        Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl })
     };
 
     private async ValueTask<int> Run(PluginAltaCommandContext context, string name, Func<IFactoryService, string, CancellationToken, Task<object>> action)

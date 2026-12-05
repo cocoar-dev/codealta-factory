@@ -32,8 +32,13 @@ public interface IBlockResults
     // An agent of the block has its session. The request that creates the worktree of the run reports it here.
     Task Session(BlockExecution execution, AgentSession session);
     // The agent of the block asks the person something in its session, or (null) works again.
-    // hint says what was wrong with an answer that looked like a result.
-    Task Asking(BlockExecution execution, string? question, Message? hint);
+    // hint says what was wrong with an answer that looked like a result, or why the question is only in the session.
+    // questionUrl: where the question was put to the source of the run.
+    Task Asking(BlockExecution execution, string? question, Message? hint, string? questionUrl = null);
+    // A remark about the work of the block while it runs, such as that it works with the source as it was saved.
+    Task Note(BlockExecution execution, Message note);
+    // The source of the run as it was read again.
+    Task Source(string runId, RunSource source);
     // Where an agent of the run works: "" for the folder of the project, the path of the worktree of the run
     // once there is one, or "new" for the one request that creates it. The others wait until it is there.
     Task<string> Worktree(string runId, string request, CancellationToken cancellation);
@@ -166,6 +171,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 row.Output = output.GetRawText();
                 row.Reason = null;
                 row.Question = null;
+                row.QuestionUrl = null;
                 row.EndedAt = DateTime.UtcNow;
                 state.State = position.State;
             }
@@ -192,6 +198,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             row.Status = BlockStatus.Failed;
             row.Reason = reason.ToWire();
             row.Question = null;
+            row.QuestionUrl = null;
             SetStatus(run, rows, false, null);
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
@@ -222,12 +229,29 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         if (run.Worktree == null && run.WorktreeOwner == session.Id && !string.IsNullOrEmpty(session.Worktree)) run.Worktree = session.Worktree;
     });
 
-    public Task Asking(BlockExecution execution, string? question, Message? hint) => Change(execution, (_, row) =>
+    public Task Asking(BlockExecution execution, string? question, Message? hint, string? questionUrl = null) => Change(execution, (_, row) =>
     {
         row.Status = question == null ? BlockStatus.Running : BlockStatus.Asking;
         row.Question = question;
+        row.QuestionUrl = question == null ? null : questionUrl;
         row.Reason = hint?.ToWire();
     });
+
+    public Task Note(BlockExecution execution, Message note) => Change(execution, (_, row) => row.Reason = note.ToWire());
+
+    public async Task Source(string runId, RunSource source)
+    {
+        var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
+        {
+            await using var db = store.Open();
+            if (await db.Runs.FindAsync(runId) is not { } run) return;
+            run.Source = JsonSerializer.Serialize(source, WorkflowDefinition.Json);
+            if (await db.SaveChangesAsync() > 0) changed?.Invoke(run.Connection, run.Id, run.Project);
+        }
+        finally { gate.Release(); }
+    }
 
     public async Task<string> Worktree(string runId, string request, CancellationToken cancellation)
     {
@@ -334,6 +358,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             {
                 row.Status = BlockStatus.Cancelled;
                 row.Question = null;
+                row.QuestionUrl = null;
                 row.EndedAt = now;
             }
             run.Status = RunStatus.Cancelled;
@@ -384,7 +409,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         run.Error == null ? null : Message.FromWire(run.Error),
         blocks.Where(b => b.Status != BlockStatus.Done).Select(b => b.BlockId).Distinct().Order().ToArray(),
         blocks.OrderBy(b => b.Id).Select(b => new BlockInfo(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
-            b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"))).ToArray(),
+            b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl)).ToArray(),
         run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"));
 
     internal static RunSource? SourceOf(RunRow run) =>

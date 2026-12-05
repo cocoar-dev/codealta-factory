@@ -218,6 +218,193 @@ public class AgentTests
         Assert.NotEqual(run.Id, (await factory.Core.Engine.Start(factory.Load("issue"), request, "alta-1")).Id);
     }
 
+    private static readonly RunSource Issue = new("issue", "2", "Tooltip bleibt offen", "https://github.com/acme/ui/issues/2", "Nach dem Klick.", ["bug"], ["bea, 2026-12-05T09:00:00Z: Auch auf iOS."]);
+    private const string Asked = "Welche iOS-Version ist betroffen?";
+    private const string Reply = "anna, 2026-12-05T10:05:00Z: iOS 18";
+
+    // The issue once the question was answered there: the question with its marker, and the answer.
+    private static readonly RunSource AnsweredIssue = Issue with { Labels = ["bug"], Comments = [.. Issue.Comments,
+        $"octo, 2026-12-05T10:00:00Z: <!-- factory:question run=r block=triage -->\n{Asked}", Reply] };
+
+    private static async Task<RunInfo> StartFromIssue(TestFactory factory, RunSource? source = null)
+    {
+        factory.Workflow("ask", [Agent("triage", "Ordne ein.")], ["start.next -> triage", "triage.next -> end"]);
+        return await factory.Core.Engine.Start(factory.Load("ask"), factory.Request("ask") with { Source = source ?? Issue, Language = "de" }, "alta-1");
+    }
+
+    [Fact]
+    public async Task A_question_of_a_run_from_an_issue_is_put_there_once_also_after_a_restart()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Issue = Issue;
+        factory.Alta.Answer = _ => Asked;
+        var run = await StartFromIssue(factory);
+        run = await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the agent asks");
+        Assert.Equal(Issue.Url + "#issuecomment-1001", run.Blocks.Single().QuestionUrl);
+        Assert.Equal((run.Id, "triage", Asked, "de"), Assert.Single(factory.Alta.Posted));
+        Assert.Single(factory.Alta.Notices);
+
+        await factory.Restart();
+        await factory.Until(() => factory.Alta.Sent.Count == 3, "the open request is sent again");
+        var checks = factory.Alta.AnswerChecks.Count;
+        await factory.Until(() => factory.Alta.AnswerChecks.Count > checks + 1, "the issue is checked for an answer again");
+        Assert.Single(factory.Alta.Posted);
+        Assert.Single(factory.Alta.Notices);
+        run = await factory.Core.Engine.Get(run.Id, false);
+        Assert.Equal((BlockStatus.Asking, Issue.Url + "#issuecomment-1001"), (run.Blocks.Single().Status, run.Blocks.Single().QuestionUrl));
+    }
+
+    [Fact]
+    public async Task An_answer_in_the_issue_goes_on_in_the_same_session_and_the_run_keeps_the_issue_as_it_is_now()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Issue = Issue;
+        factory.Alta.Answer = request => request.Reply == null ? Asked : Result("next", "iOS 18");
+        var run = await StartFromIssue(factory);
+        await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the agent asks");
+
+        factory.Alta.Answered = new SourceAnswer(AnsweredIssue, [Reply]);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal("""{"summary":"iOS 18"}""", run.Blocks.Single().Output);
+        Assert.Null(run.Blocks.Single().QuestionUrl);
+        Assert.Equal(AnsweredIssue.Comments, run.Source!.Comments);
+
+        var id = factory.Alta.Ids.Single();
+        var reply = factory.Alta.Sent.Last().Request.Reply!;
+        Assert.StartsWith($"Factory {id} reply turn-", reply);
+        Assert.Contains(Reply, reply);
+        Assert.Equal(1, factory.Alta.SessionCount);
+        Assert.Equal(["session-1", "session-1"], factory.Alta.Prompts.Select(p => p.Session));
+        Assert.Equal(reply, factory.Alta.Prompts.Last().Prompt);
+        Assert.Empty(factory.Alta.Settled);
+    }
+
+    [Fact]
+    public async Task A_session_that_is_gone_when_the_issue_answers_is_created_anew_with_the_question_and_its_answer()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Issue = Issue;
+        factory.Alta.Answer = request => request.Reply != null || request.Prompt.Contains(Reply) ? Result("next", "iOS 18") : Asked;
+        var run = await StartFromIssue(factory);
+        await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the agent asks");
+        factory.Alta.Delete(factory.Alta.Ids.Single());
+
+        factory.Alta.Answered = new SourceAnswer(AnsweredIssue, [Reply]);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal(2, factory.Alta.SessionCount);
+        Assert.Equal("session-2", run.Blocks.Single().Session);
+        var prompt = Assert.Single(factory.Alta.Prompts).Prompt;
+        Assert.Contains(Asked, prompt);
+        Assert.Contains(Reply, prompt);
+        Assert.Contains("Frag nur, was danach noch offen ist.", prompt);
+    }
+
+    [Fact]
+    public async Task An_answer_in_the_session_settles_the_question_in_the_issue()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Issue = Issue;
+        factory.Alta.Answer = _ => Asked;
+        var run = await StartFromIssue(factory);
+        run = await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the agent asks");
+
+        factory.Alta.Say(factory.Alta.Ids.Single(), Result("next"), prompt: "iOS 18");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        var settled = Assert.Single(factory.Alta.Settled);
+        Assert.Equal((run.Blocks.Single().QuestionUrl, "iOS 18"), (settled.Question.Url, settled.Answer));
+        Assert.Equal(1, factory.Alta.SessionCount);
+    }
+
+    [Fact]
+    public async Task Every_agent_reads_the_issue_again_and_sees_a_comment_that_came_during_the_run()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Issue = Issue;
+        var later = Issue with { Comments = [.. Issue.Comments, "carl, 2026-12-05T11:00:00Z: Auch auf Android."] };
+        factory.Alta.Answer = request =>
+        {
+            if (request.Title.Contains("triage")) factory.Alta.Issue = later;
+            return Result("next");
+        };
+        factory.Workflow("two", [Agent("triage", "Ordne ein."), Agent("review", "Prüfe.")], ["start.next -> triage", "triage.next -> review", "review.next -> end"]);
+        var run = await factory.Core.Engine.Start(factory.Load("two"), factory.Request("two") with { Source = Issue }, "alta-1");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+
+        var prompts = factory.Alta.Sent.Select(s => s.Request).ToDictionary(r => r.Title.Contains("triage") ? "triage" : "review", r => r.Prompt);
+        Assert.DoesNotContain("Auch auf Android.", prompts["triage"]);
+        Assert.Contains("Auch auf Android.", prompts["review"]);
+        Assert.Contains("Questions of the Factory in the comments (marked `factory:question`)", prompts["review"]);
+        Assert.Equal(later.Comments, run.Source!.Comments);
+        Assert.Equal(2, factory.Alta.SourceReads.Count);
+    }
+
+    [Fact]
+    public async Task An_issue_that_cannot_be_read_leaves_the_agent_with_what_was_saved()
+    {
+        await using var factory = new TestFactory();
+        var run = await StartFromIssue(factory);
+        await factory.Until(() => factory.Alta.Sent.Count == 1, "the agent is asked");
+        Assert.Contains("Auch auf iOS.", factory.Alta.Sent.Single().Request.Prompt);
+        run = await factory.Until(run.Id, r => r.Blocks.Single().Reason != null, "the block says so");
+        Assert.Contains("could not be read", run.Blocks.Single().Reason!.En);
+        Assert.Equal(Issue.Comments, run.Source!.Comments);
+
+        factory.Alta.Say(factory.Alta.Ids.Single(), Result("next"));
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+    }
+
+    [Fact]
+    public async Task A_run_from_a_text_has_no_channel_and_its_question_stays_in_the_session()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => Asked;
+        factory.Workflow("ask", [Agent("triage", "Ordne ein.")], ["start.next -> triage", "triage.next -> end"]);
+        var run = await factory.Start("ask");
+        run = await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the agent asks");
+        await Task.Delay(200);
+        Assert.Null(run.Blocks.Single().QuestionUrl);
+
+        factory.Alta.Say(factory.Alta.Ids.Single(), Result("next"), prompt: "iOS 18");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Empty(factory.Alta.SourceReads);
+        Assert.Empty(factory.Alta.Posted);
+        Assert.Empty(factory.Alta.AnswerChecks);
+        Assert.Empty(factory.Alta.Settled);
+        Assert.DoesNotContain("factory:question", factory.Alta.Sent.First().Request.Prompt);
+    }
+
+    [Fact]
+    public async Task A_question_that_waits_from_before_is_put_to_the_issue_once()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Issue = Issue;
+        factory.Alta.CanPost = false;
+        factory.Alta.Answer = _ => Asked;
+        var run = await StartFromIssue(factory);
+        run = await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the agent asks");
+        Assert.Contains("could not be put to the issue", run.Blocks.Single().Reason!.En);
+        Assert.Null(run.Blocks.Single().QuestionUrl);
+
+        // A service of the version before kept only the turn the agent asked in.
+        await using (var db = factory.Core.Store.Open())
+        {
+            var call = db.Calls.Single(c => c.Name == "agent.work");
+            using var state = System.Text.Json.JsonDocument.Parse(call.State!);
+            call.State = state.RootElement.GetProperty("after").GetString();
+            await db.SaveChangesAsync();
+        }
+        factory.Alta.CanPost = true;
+        await factory.Restart();
+        run = await factory.Until(run.Id, r => r.Blocks.Single().QuestionUrl != null, "the question is put to the issue");
+        Assert.Equal((run.Id, "triage", Asked, "de"), Assert.Single(factory.Alta.Posted));
+        Assert.Null(run.Blocks.Single().Reason);
+
+        await factory.Restart();
+        await factory.Until(() => factory.Alta.Sent.Count == 4, "the open request is sent again");
+        await Task.Delay(200);
+        Assert.Single(factory.Alta.Posted);
+    }
+
     private static string Git(string directory, params string[] arguments)
     {
         var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };

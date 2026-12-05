@@ -234,7 +234,7 @@ function reportMarkdown(report) {
         "\n## " + said(section.heading) + "\n" + section.lines.map(line => (section.lines.length === 1 ? "" : "- ") + line + "\n").join("")).join("");
 }
 
-function RunPanel({run, definition, invoke, busy, back, openSession, now}) {
+function RunPanel({run, definition, invoke, busy, back, openSession, openLink, now}) {
     const [notes, setNotes] = useState({});
     const [output, setOutput] = useState(null);
     const [report, setReport] = useState(null);
@@ -286,13 +286,16 @@ function RunPanel({run, definition, invoke, busy, back, openSession, now}) {
                 <p className="ff-hint">${[block.round > 0 ? t("Round {round}", {round: block.round + 1}) : "", time].filter(Boolean).join(" · ")}</p>
                 ${block.question && html`<p className="ff-question">${block.question}</p>`}
                 ${block.reason && html`<p className="ff-reason">${said(block.reason)}</p>`}
-                ${block.status === "asking" && html`<p className="ff-hint" style=${{marginTop: 6}}>${t("Answer in the session. The run goes on when the agent has its result.")}</p>`}
+                ${block.status === "asking" && html`<p className="ff-hint" style=${{marginTop: 6}}>${block.questionUrl
+                    ? t("Answer in the issue, then remove the label needs-info, or answer in the session.")
+                    : t("Answer in the session. The run goes on when the agent has its result.")}</p>`}
                 ${ports.length > 0 && html`<label className="ff-field"><span>${t("Note for the blocks that follow")}</span>
                     <input type="text" value=${notes[key] ?? ""} onChange=${e => setNotes({...notes, [key]: e.target.value})}/></label>`}
                 <div className="ff-actions">
                     ${ports.map(port => html`<button type="button" key=${port} className="ff-button small primary" disabled=${busy}
                         onClick=${() => invoke("runs.decide", {runId: run.id, block: block.block, port, note: notes[key] || null})}>${port}</button>`)}
-                    ${block.session && html`<button type="button" className=${"ff-button small" + (block.status === "asking" ? " primary" : "")} onClick=${() => openSession(block.session)}>${icon("message-square", 13)}${t("Open session")}</button>`}
+                    ${block.questionUrl && html`<button type="button" className="ff-button small primary" title=${block.questionUrl} onClick=${() => openLink(block.questionUrl)}>${icon("external-link", 13)}${t("Question in issue #{number}", {number: source?.id ?? ""})}</button>`}
+                    ${block.session && html`<button type="button" className=${"ff-button small" + (block.status === "asking" && !block.questionUrl ? " primary" : "")} onClick=${() => openSession(block.session)}>${icon("message-square", 13)}${t("Open session")}</button>`}
                     ${block.status === "failed" && html`<button type="button" className="ff-button small" disabled=${busy}
                         onClick=${() => invoke("runs.retry", {runId: run.id, block: block.block})}>${icon("rotate-cw", 13)}${t("Retry")}</button>`}
                     ${block.status === "done" && html`<button type="button" className="ff-button small" onClick=${() => show(block)}>${t("Show output")}</button>`}
@@ -771,7 +774,7 @@ export default function FactoryFlow() {
                                 <${Background}/><${Controls} showInteractive=${false}/><//></div>
                     </section>`}
             </main>
-            ${shown ? html`<${RunPanel} run=${shown} definition=${definition} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} openSession=${session => alta.host.openSession(session)} now=${now}/>`
+            ${shown ? html`<${RunPanel} run=${shown} definition=${definition} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} openSession=${session => alta.host.openSession(session)} openLink=${url => alta.host.openLink(url)} now=${now}/>`
                 : !editing ? null
                 : managing ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
                     changed=${() => { models.reload(); state.reload(); document.reload(); }}/>`

@@ -1,5 +1,12 @@
 namespace Factory.Service;
 
+// How the service works, from its configuration (Factory:QuestionPoll). QuestionPoll: how often a question that was
+// put to the source of a run is checked for an answer.
+public sealed record FactoryOptions(TimeSpan QuestionPoll)
+{
+    public static readonly FactoryOptions Default = new(TimeSpan.FromMinutes(3));
+}
+
 // The service without its web host: what runs workflows. Tests build it with a transport of their own.
 public sealed class FactoryCore : IAsyncDisposable
 {
@@ -11,13 +18,13 @@ public sealed class FactoryCore : IAsyncDisposable
     public RunEngine Engine { get; }
     public BlockRunner Runner { get; }
 
-    public FactoryCore(string databasePath, IClientTransport transport)
+    public FactoryCore(string databasePath, IClientTransport transport, FactoryOptions? options = null)
     {
         Store = new FactoryStore(databasePath);
         Agents = new AgentGateway(transport);
         Models = new ModelProfiles(Store);
         Engine = new RunEngine(Store, Flow, transport.RunChanged);
-        Runner = new BlockRunner(Store, Scripts, Agents, Models, Engine);
+        Runner = new BlockRunner(Store, Scripts, Agents, Models, Engine, options ?? FactoryOptions.Default);
         Engine.Runner = Runner;
     }
 

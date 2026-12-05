@@ -35,28 +35,39 @@ public sealed record Message(string De, string En)
 // is how a prompt that was sent is found again. Model is provider:model, Tier is quick, standard or complex.
 // Worktree is "" for the folder of the project, "new" for a worktree of its own (from Base, a commit, or from
 // where the project stands), or the path of an existing one. After is the last turn the service has seen.
+// Reply answers the question the agent asked in the turn After: it goes once into a session that is still there,
+// its first line "Factory <Id> reply <After>" says that it was sent. A session that is gone is created anew and
+// gets Prompt, which then holds the question and its answers.
 public sealed record AgentRequest(string Id, string Project, string? Space, string Title, string Prompt,
-    string? Profile, string? Model, string? Tier, string? Reasoning, string Worktree, string? Base, bool SubSessions, string? After);
+    string? Profile, string? Model, string? Tier, string? Reasoning, string Worktree, string? Base, bool SubSessions, string? After, string? Reply = null);
 
 public sealed record AgentSession(string Id, string Session, string? Worktree);
 
 // A turn of the session ended, or the session could not be created or prompted (Session and Turn are null then).
-public sealed record AgentTurn(string Id, string? Session, string? Turn, bool Ok, string? Text, string? Error);
+// Prompt is what the turn began with, such as the answer a person wrote in the session.
+public sealed record AgentTurn(string Id, string? Session, string? Turn, bool Ok, string? Text, string? Error, string? Prompt = null);
 
 public sealed record AgentNotice(string Session, string Title, Message Body);
 
 // Where the task of a run comes from: text (typed), workItem (a task of CodeAlta) or issue (GitHub).
+// A comment reads "author, time: text".
 public sealed record RunSource(string Kind, string? Id, string? Title, string? Url, string? Body, string[] Labels, string[] Comments);
+
+// Where a question of an agent was put to the source of its run: Url of the comment, its id, and when it was written (UTC).
+public sealed record SourceQuestion(string Kind, string Url, string CommentId, string AskedAt);
+
+// The question has been answered: the source as it is now, and the comments that answer it ("author, time: text").
+public sealed record SourceAnswer(RunSource Source, string[] Replies);
 
 // Language is the language of the texts the service writes for agents, de or en.
 public sealed record StartRunRequest(string Workflow, string Project, string ProjectDirectory, string Task,
     string? Space = null, string Language = "en", RunSource? Source = null, string? TargetBranch = null);
 
-// Status is running, asking (an agent needs an answer: Question, in its Session), waiting (for a decision), failed, done,
-// or cancelled (with its run).
+// Status is running, asking (an agent needs an answer: Question, in its Session, and at QuestionUrl when it was put
+// to the source of the run), waiting (for a decision), failed, done, or cancelled (with its run).
 // StartedAt and EndedAt are times in UTC.
 public sealed record BlockInfo(string Block, int Round, string Status, string? Port, string? Output, Message? Reason,
-    string? Session = null, string? Question = null, string? StartedAt = null, string? EndedAt = null);
+    string? Session = null, string? Question = null, string? StartedAt = null, string? EndedAt = null, string? QuestionUrl = null);
 
 // Definition is the workflow as it was when the run started, without the text of its scripts; a list of runs leaves it out.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
@@ -81,6 +92,8 @@ public sealed record SaveResult(string Version, Message[] Errors, bool Conflict)
 // What the service tells a CodeAlta. A turn can take long and a connection can drop meanwhile, so StartAgent
 // only starts the work: the session is reported with IFactoryService.AgentStarted, and every turn that ends
 // from then on with AgentTurnEnded, until StopAgent. A request that comes again moves the watching to its After.
+// The source of a run is also the channel its agents ask through: a question goes there as a comment, and its
+// answer is read there. The service knows only these calls; which tracker is behind them is the plugin's.
 [SignalARRRContract]
 public interface IFactoryClient
 {
@@ -88,6 +101,14 @@ public interface IFactoryClient
     Task StopAgent(string id);
     Task Notify(AgentNotice notice);
     Task RunChanged(string runId, string project);
+    // The source as it is now, with all its comments; null when it cannot be read.
+    Task<RunSource?> ReadSource(RunSource source);
+    // Puts the question of an agent to the source; null when that failed. language: the language of the run, de or en.
+    Task<SourceQuestion?> PostQuestion(RunSource source, string runId, string block, string question, string language);
+    // The answer once a person has said that the question is answered; null while it is open.
+    Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question);
+    // The question was answered in the session: the source no longer waits, and keeps answeredInSession as a comment.
+    Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession);
 }
 
 // What CodeAlta asks of the service.

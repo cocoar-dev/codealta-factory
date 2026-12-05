@@ -8,6 +8,7 @@ namespace Factory.Service;
 // What the service sends to one connected CodeAlta.
 public interface IClientTransport
 {
+    bool IsConnected(string connection);
     // False when that CodeAlta is not connected now.
     bool TrySend(string connection, AgentRequest request);
     // The three below are told once. Nothing is kept for a CodeAlta that is not connected: a session that is
@@ -16,6 +17,12 @@ public interface IClientTransport
     void Stop(string connection, string id);
     void Notify(string connection, AgentNotice notice);
     void RunChanged(string connection, string runId, string project);
+    // The channel of the source of a run (IFactoryClient), at the CodeAlta of the run. Each gives null, or false,
+    // when that CodeAlta is not connected or the call failed.
+    Task<RunSource?> ReadSource(string connection, RunSource source);
+    Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language);
+    Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question);
+    Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession);
 }
 
 // The agent sessions the service waits for. A request goes to the CodeAlta that started its run, and to no
@@ -36,6 +43,14 @@ public sealed class AgentGateway(IClientTransport transport)
         open[request.Id] = entry;
         transport.TrySend(connection, request);
         return entry.Turn.Task;
+    }
+
+    // Replaces the open request of the same id, such as with the answer to a question, and sends it. Who waits
+    // for its turn goes on waiting, for the same turn.
+    public void Resend(AgentRequest request)
+    {
+        if (!open.TryGetValue(request.Id, out var entry) || !open.TryUpdate(request.Id, entry with { Request = request }, entry)) return;
+        transport.TrySend(entry.Connection, request);
     }
 
     public void Connected(string connection)
@@ -65,6 +80,29 @@ public sealed class AgentGateway(IClientTransport transport)
     }
 
     public void Notify(string connection, AgentNotice notice) => transport.Notify(connection, notice);
+
+    // The source is read and a question put there once the CodeAlta of the run is connected, as after a restart of the service.
+    public async Task<RunSource?> ReadSource(string connection, RunSource source, CancellationToken cancellation)
+    {
+        await Reachable(connection, cancellation);
+        return await transport.ReadSource(connection, source);
+    }
+
+    public async Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language, CancellationToken cancellation)
+    {
+        await Reachable(connection, cancellation);
+        return await transport.PostQuestion(connection, source, runId, block, question, language);
+    }
+
+    private async Task Reachable(string connection, CancellationToken cancellation)
+    {
+        while (!transport.IsConnected(connection)) await Task.Delay(250, cancellation);
+    }
+
+    // Null also while the CodeAlta of the run is not connected: the next check asks again.
+    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question) => transport.ReadAnswer(connection, source, question);
+    public Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession) =>
+        transport.SettleQuestion(connection, source, question, answeredInSession);
 }
 
 // Which CodeAlta is behind which connection. A CodeAlta keeps its name over reloads and restarts.
@@ -92,6 +130,8 @@ public sealed class ConnectionRegistry
 
 public sealed class SignalRClientTransport(ClientManager clients, ConnectionRegistry registry, ILogger<SignalRClientTransport> logger) : IClientTransport
 {
+    public bool IsConnected(string connection) => registry.ConnectionOf(connection) != null;
+
     public bool TrySend(string connection, AgentRequest request)
     {
         if (registry.ConnectionOf(connection) is not { } connectionId) return false;
@@ -109,6 +149,29 @@ public sealed class SignalRClientTransport(ClientManager clients, ConnectionRegi
     public void Stop(string connection, string id) => Tell(connection, client => client.StopAgent(id));
     public void Notify(string connection, AgentNotice notice) => Tell(connection, client => client.Notify(notice));
     public void RunChanged(string connection, string runId, string project) => Tell(connection, client => client.RunChanged(runId, project));
+
+    public Task<RunSource?> ReadSource(string connection, RunSource source) => Ask(connection, client => client.ReadSource(source));
+    public Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language) =>
+        Ask(connection, client => client.PostQuestion(source, runId, block, question, language));
+    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question) => Ask(connection, client => client.ReadAnswer(source, question));
+
+    public async Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession) =>
+        await Ask<object>(connection, async client =>
+        {
+            await client.SettleQuestion(source, question, answeredInSession);
+            return true;
+        }) != null;
+
+    private async Task<T?> Ask<T>(string connection, Func<IFactoryClient, Task<T?>> ask) where T : class
+    {
+        if (registry.ConnectionOf(connection) is not { } connectionId) return null;
+        try { return await ask(clients.GetTypedMethods<IFactoryClient>(connectionId)); }
+        catch (Exception error)
+        {
+            logger.LogWarning("The source of a run could not be reached through {Connection}: {Reason}", connection, error.Message);
+            return null;
+        }
+    }
 
     private void Tell(string connection, Func<IFactoryClient, Task> say)
     {

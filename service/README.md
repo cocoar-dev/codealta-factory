@@ -39,7 +39,7 @@ Der Canvas **Factory Flow** eines Projekts öffnet sich über die Suche (`Ctrl+P
 - **Kopieren, Ausschneiden, Einfügen:** Markierte Bausteine mit Cmd/Ctrl+C, X und V oder mit den Knöpfen in der Kopfzeile. Mit ihnen gehen die Verbindungen zwischen ihnen und ihre Anordnung. Die Zwischenablage gilt im ganzen Canvas, auch nach einem Wechsel des Workflows, so wandert ein Baustein zwischen Workflow und Subflow; ein ausgeschnittener Workflow ist vor dem Wechsel zu speichern. Eingefügte Bausteine stehen rechts neben den anderen, eine vergebene ID bekommt eine Nummer (`lint-2`). Skript-Bausteine lassen sich nur in ihren eigenen Workflow einfügen, weil ihre Datei in seinem Ordner liegt.
 - **Als Subflow auslagern:** Mehrere Bausteine markieren (Shift und Rahmen, oder Cmd und Klick), einen Namen für den neuen Workflow geben und **Als Subflow auslagern**. Die Bausteine kommen in den neuen Workflow, der sofort gespeichert wird; an ihrer Stelle steht ein Subflow-Baustein, und der Workflow ist zu speichern. Was in die Bausteine führt, muss einen von ihnen erreichen, dort beginnt der Subflow. Jeder Port, über den sie hinausführen, wird ein Ausgang, und führt ein Port zu mehreren Bausteinen, je einer, mit Port und Ziel im Namen. Skript-Bausteine lassen sich noch nicht auslagern.
 - **Subflows:** Ein Baustein **Subflow** führt einen anderen Workflow des Projekts aus; **Subflow öffnen** zeigt ihn im Editor, **Zurück zu …** führt zurück. In der Laufansicht steht ein Subflow im Hauptflow da, wo der dringendste seiner Bausteine steht, mit dessen Namen („running · tests“). Die Lupe am Block, oder ein Klick auf ihn, öffnet den ganzen Subflow in einer Ebene über dem Board, mit den Ständen seiner Bausteine wie im Hauptflow; die Brotkrume oben führt zurück, ✕ schließt die Ebene.
-- **Agenten verfolgen:** Jeder Agenten-Schritt hat **Session öffnen**. Fragt ein Agent etwas, zeigt der Baustein die Frage, und CodeAlta meldet sie; die Antwort gibst du in der Session.
+- **Agenten verfolgen:** Jeder Agenten-Schritt hat **Session öffnen**. Fragt ein Agent etwas, zeigt der Baustein die Frage, und CodeAlta meldet sie. Bei einem Lauf aus einem Issue führt **Frage in Issue #n** zum Kommentar mit der Frage (siehe [Rückfragen](#rückfragen)).
 - **Abschlussbericht:** Ein beendeter Lauf zeigt, was seine Bausteine gemeldet haben, auch als Markdown zum Kopieren.
 
 ## Einen Workflow von der Kommandozeile ausführen
@@ -110,11 +110,27 @@ Der Test zeigt das Problem, die Korrektur ist klein.
 ```
 ````
 
-- **Rückfrage:** Eine Antwort ohne einen solchen Block ist eine Frage an dich. Der Baustein steht dann auf `asking`, bis ein späterer Turn der Session den Block bringt. Du antwortest in der Session.
+- **Rückfrage:** Eine Antwort ohne einen solchen Block ist eine Frage an dich. Der Baustein steht dann auf `asking`, bis ein späterer Turn der Session den Block bringt. Wo du antwortest, steht unter [Rückfragen](#rückfragen).
 - **Eine Session je Baustein:** Läuft ein Baustein nach einem Rücksprung erneut, geht der neue Auftrag in dieselbe Session.
 - **Modellprofile:** Ein Modellprofil ist ein Name für ein Modell oder einen Tier mit Reasoning-Aufwand. Der Workflow nennt den Namen, dieser Rechner legt im Canvas unter **Modellprofile** fest, was dahinter steht. Ein Workflow mit einem unbekannten Profil zeigt das als Fehler und startet nicht.
 - **Worktree:** Mit `worktree` legt die erste Agenten-Session des Laufs den Worktree an, auf dem festgehaltenen Commit des Zielbranches oder auf dem Stand des Projektordners. Alle weiteren Sessions und Kommandos des Laufs arbeiten darin. Ein Kommando vor dem ersten Agenten scheitert mit einer Meldung, die das sagt. Der Service räumt den Worktree nicht ab; der Abschlussbericht nennt seinen Pfad.
 - **Abschlussbericht:** Mit `report` wird der Agent zusätzlich nach `rootCause`, `fixLocation`, `changedFiles`, `checks`, `missingPrerequisites`, `upstreamFollowUp`, `committed` und `pushed` gefragt. Der Bericht nennt außerdem jede `summary`, den Exit-Code jedes Kommandos und jede Entscheidung.
+
+### Rückfragen
+
+Wo eine Frage steht und woran die Antwort erkannt wird, bestimmt die Quelle des Laufs:
+
+| Quelle | Frage | Antwort |
+| --- | --- | --- |
+| GitHub-Issue | als Kommentar am Issue, mit dem Label `needs-info`, und in der Session | Label entfernen, oder ein Kommentar mit `/factory continue` auf einer eigenen Zeile; oder in der Session |
+| Workitem, Freitext | in der Session, mit einer Meldung von CodeAlta | in der Session |
+
+- **Am Issue:** Der Kommentar beginnt mit dem unsichtbaren Marker `<!-- factory:question run=<lauf> block=<baustein> -->` und ist in der Sprache des Laufs geschrieben. Eigene Kommentare erkennt die Factory am Marker, nicht am Autor. Das Label legt GitHub an, wenn es fehlt. Das Plugin schreibt mit `gh`; fehlt es oder ist es nicht angemeldet, bleibt die Frage in der Session, und der Baustein sagt das.
+- **Antwort erkennen:** Solange ein Baustein auf eine Frage am Issue wartet, liest der Service das Issue alle 3 Minuten (`Factory:QuestionPoll`, etwa als Umgebungsvariable `Factory__QuestionPoll=00:00:30`). Die Antwort sind alle Kommentare nach der Frage ohne Marker. Bei `/factory continue` entfernt die Factory das Label selbst.
+- **Fortsetzen:** Derselbe Lauf geht weiter, im selben Worktree. Die Session, die gefragt hat, bekommt die Antworten als nächsten Turn. Gibt es sie nicht mehr, entsteht eine neue mit dem ganzen Auftrag, und darin stehen Frage und Antworten in den Kommentaren des Issues.
+- **Antwort in der Session:** Der Lauf geht weiter wie bisher. Die Factory entfernt das Label und schreibt die Antwort als Kommentar ans Issue.
+- **Was ein Agent vom Issue sieht:** Vor jedem Agenten-Baustein liest der Service das Issue neu, mit allen Kommentaren als „Autor, Zeit: Text“, und speichert es im Lauf. Ein Kommentar, der während des Laufs dazukommt, steht so im Auftrag des nächsten Agenten. Ist das Issue nicht lesbar, arbeitet der Agent mit dem gespeicherten Stand, und der Baustein sagt das. Jeder Agent eines Laufs aus einem Issue erfährt, dass frühere Fragen der Factory und ihre Antworten gelten: Ein neuer Lauf zum selben Issue fragt nicht noch einmal.
+- **Nach einem Neustart** wird eine Frage nicht noch einmal gestellt, und das Nachfragen geht weiter. Eine Frage, die noch nicht am Issue steht, etwa aus einer früheren Version der Factory, stellt der Baustein beim Start einmal dorthin.
 
 ### Skripte
 

@@ -48,9 +48,11 @@ public sealed class BlockRow
     public string? Reason { get; set; }
     public DateTime StartedAt { get; set; }
     public DateTime? EndedAt { get; set; }
-    // The agent session of the block, and what the agent asked there while the block is asking.
+    // The agent session of the block, and what the agent asked there while the block is asking; QuestionUrl
+    // when the question was also put to the source of the run.
     public string? Session { get; set; }
     public string? Question { get; set; }
+    public string? QuestionUrl { get; set; }
 }
 
 // A call a module made for a block, written before the call and completed with its result.
@@ -61,7 +63,7 @@ public sealed class CallRow
     public string Name { get; set; } = "";
     public string Argument { get; set; } = "";
     public string? Result { get; set; }
-    // How far a call that is still open has come: the last turn of its agent session that was read.
+    // How far a call that is still open has come, such as the question of agent.work it waits on.
     public string? State { get; set; }
     public DateTime StartedAt { get; set; }
     public DateTime? EndedAt { get; set; }
@@ -118,7 +120,8 @@ public sealed class FactoryStore
             "ALTER TABLE runs ADD COLUMN Worktree TEXT NULL", "ALTER TABLE runs ADD COLUMN WorktreeOwner TEXT NULL",
             "ALTER TABLE outputs ADD COLUMN Session TEXT NULL", "ALTER TABLE outputs ADD COLUMN Question TEXT NULL", "ALTER TABLE calls ADD COLUMN State TEXT NULL",
             "CREATE TABLE model_profiles (Name TEXT NOT NULL CONSTRAINT PK_model_profiles PRIMARY KEY, Model TEXT NULL, Tier TEXT NULL, Reasoning TEXT NULL)"
-        ]
+        ],
+        ["ALTER TABLE outputs ADD COLUMN QuestionUrl TEXT NULL"]
     ];
 
     private readonly DbContextOptions<FactoryDb> options;

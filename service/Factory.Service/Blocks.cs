@@ -19,8 +19,8 @@ public sealed class InterruptedException(Message text) : Exception(text.En), IHa
 public sealed record Call(string Key, string Id);
 
 // What a block works with: its run, the outputs so far, and the record of the calls its modules make.
-public sealed partial class BlockContext(FactoryStore store, AgentGateway agents, IBlockResults results, ModelProfiles models, BlockExecution execution,
-    RunRow run, WorkflowDefinition definition, IReadOnlyDictionary<string, string> outputs, CancellationToken cancellation)
+public sealed partial class BlockContext(FactoryStore store, AgentGateway agents, IBlockResults results, ModelProfiles models, FactoryOptions options,
+    BlockExecution execution, RunRow run, WorkflowDefinition definition, IReadOnlyDictionary<string, string> outputs, CancellationToken cancellation)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private int calls;
@@ -29,6 +29,7 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     public AgentGateway Agents => agents;
     public IBlockResults Results => results;
     public ModelProfiles Models => models;
+    public FactoryOptions Options => options;
     public WorkflowDefinition Definition => definition;
     public string Task => run.Task;
     public string Project => run.Project;
@@ -36,7 +37,8 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     public string Connection => run.Connection;
     public string? Space => run.Space;
     public string Language => run.Language;
-    public RunSource? Source { get; } = RunEngine.SourceOf(run);
+    // Read again before an agent works, and when a question is answered there.
+    public RunSource? Source { get; private set; } = RunEngine.SourceOf(run);
     public string? TargetBranch => run.TargetBranch;
     public string? TargetCommit => run.TargetCommit;
     public IReadOnlyDictionary<string, string> Outputs => outputs;
@@ -62,6 +64,20 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     // The title is how a session is found again, so it names the run and the block. One block, one session.
     public string SessionTitle(string name) =>
         $"{Label} · {Short(name.Length == 0 ? execution.BlockId : execution.BlockId + "/" + name, 28)} · {execution.RunId}";
+
+    public async Task SetSource(RunSource source)
+    {
+        Source = source;
+        await results.Source(execution.RunId, source);
+    }
+
+    // What the agent of the block asked last, while the block is asking.
+    public async Task<string?> Question()
+    {
+        await using var db = store.Open();
+        return await db.Blocks.AsNoTracking().Where(b => b.RunId == execution.RunId && b.BlockId == execution.BlockId && b.Round == execution.Round)
+            .Select(b => b.Question).SingleOrDefaultAsync();
+    }
 
     // The worktree of the run once an agent has created it, or null.
     public string? Worktree()
@@ -168,7 +184,7 @@ public sealed class ScriptHost : IAsyncDisposable
 }
 
 // Does the work of a block beside Elsa and reports its port and output when it is done.
-public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGateway agents, ModelProfiles models, IBlockResults results) : IBlockRunner, IAsyncDisposable
+public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGateway agents, ModelProfiles models, IBlockResults results, FactoryOptions options) : IBlockRunner, IAsyncDisposable
 {
     private readonly ConcurrentDictionary<string, (Task Work, CancellationTokenSource Stop)> active = new();
     private readonly CancellationTokenSource stopping = new();
@@ -214,7 +230,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         }
         var definition = JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
         var block = definition.Block(execution.BlockId);
-        var context = new BlockContext(store, agents, results, models, execution, run, definition, outputs, cancellation);
+        var context = new BlockContext(store, agents, results, models, options, execution, run, definition, outputs, cancellation);
         switch (block.Type)
         {
             case "wait":
