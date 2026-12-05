@@ -39,7 +39,8 @@ function spread(handles, handle) {
 function Block({id, data, selected}) {
     // run: where the block stands in the run that is shown: {reached, port, round, since}; absent in the editor.
     // inputs: the sides connections come in; outputs: the side of every port; back: the ports that lead back.
-    const {type, label, ports, counts, detail, join, status, faulty, run, inputs, outputs, back} = data;
+    // peek: opens a subflow of a run over the board.
+    const {type, label, ports, counts, detail, join, status, faulty, run, inputs, outputs, back, peek} = data;
     const updateNode = useUpdateNodeInternals();
     const handles = [...inputs.map(side => ({id: "in-" + side, side, target: true})), ...ports.map(port => ({id: port, side: outputs[port]}))];
     const geometry = JSON.stringify(handles);
@@ -49,6 +50,8 @@ function Block({id, data, selected}) {
     return html`<div className=${"ff-node ff-" + tones[type] + (type === "flow" ? " ff-stack" : "") + (selected ? " selected" : "") + (faulty ? " faulty" : "") + (status ? " ff-" + status : "") + (run && !run.reached ? " ff-idle" : "")}
         title=${run && !run.reached ? t("Not reached yet") : undefined}>
         ${join && html`<span className="ff-join" title=${t("Waits for all incoming branches")}>${icon("merge", 12)}</span>`}
+        ${peek && html`<button type="button" className="ff-peek nodrag nopan" title=${t("Show the subflow")} aria-label=${t("Show the subflow")}
+            onClick=${e => { e.stopPropagation(); peek(); }}>${icon("search", 13)}</button>`}
         ${status === "asking" && html`<span className="ff-ask" title=${t("The agent asks something in its session")}>?</span>`}
         <div className="ff-node-row"><span className="ff-symbol">${icon(symbols[type], 18)}</span>
             <div><strong title=${id}>${type === START || type === END ? t(names[type]) : label || id}</strong><small title=${detail}>${detail}</small></div></div>
@@ -567,6 +570,7 @@ export default function FactoryFlow() {
             return {id, type: "block", position: {x: layout[id][0], y: layout[id][1]}, measured: sizes[id], selected: id === selected || marked.includes(id),
                 draggable: editable, deletable: editable && id !== START && id !== END, connectable: editable,
                 data: {type: block?.type ?? id, label: block?.label, ports, counts, back, ...sides.handles(id), detail: detailOf(id, drawn), join: block?.join === "all", status, run: stands,
+                    peek: shown && subflowOf(id) ? () => { setLayers(current => [...current, id]); select(null); } : undefined,
                     faulty: errors.some(e => members.some(m => e.en.startsWith(m + ":") || e.en.startsWith(m + ".")))}};
         });
         // In a run: every connection it took stands out, and the one into the block where it stands now moves.

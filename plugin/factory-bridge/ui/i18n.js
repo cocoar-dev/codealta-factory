@@ -28,6 +28,7 @@ export const german = {
     "Choose a workflow": "Workflow wählen",
     "no exit": "kein Ausgang",
     "Open subflow": "Subflow öffnen",
+    "Show the subflow": "Subflow anzeigen",
     "Back to {name}": "Zurück zu {name}",
     "Save the workflow first.": "Zuerst den Workflow speichern.",
     "Runs another workflow of the project. Its exits are the ports of this block.": "Führt einen anderen Workflow des Projekts aus. Seine Ausgänge sind die Ports dieses Bausteins.",
