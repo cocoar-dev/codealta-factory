@@ -122,6 +122,39 @@ export function removeBlock(definition, id) {
         connections: definition.connections.filter(c => c.from !== id && c.to !== id), layout};
 }
 
+// What is copied: the blocks, the connections among them, and their places from the top left of the first.
+export function copyOf(definition, ids) {
+    const kept = new Set(ids.filter(id => definition.blocks.some(b => b.id === id)));
+    if (kept.size === 0) return null;
+    const places = layoutOf(definition);
+    const left = Math.min(...[...kept].map(id => places[id][0])), top = Math.min(...[...kept].map(id => places[id][1]));
+    return {blocks: definition.blocks.filter(b => kept.has(b.id)),
+        connections: definition.connections.filter(c => kept.has(c.from) && kept.has(c.to)),
+        layout: Object.fromEntries([...kept].map(id => [id, [places[id][0] - left, places[id][1] - top]]))};
+}
+
+// Puts copied blocks right of the blocks there; a block whose id is taken gets the next free one (lint-2).
+export function paste(definition, copied) {
+    const taken = new Set([START, END, ...definition.blocks.map(b => b.id)]);
+    const renamed = {};
+    for (const block of copied.blocks) {
+        let id = block.id;
+        for (let number = 2; taken.has(id); number++) id = block.id + "-" + number;
+        taken.add(id);
+        renamed[block.id] = id;
+    }
+    const places = layoutOf(definition);
+    const others = Object.entries(places).filter(([id]) => id !== END).map(([, at]) => at);
+    const left = Math.max(...others.map(at => at[0])) + ACROSS, top = Math.min(...others.map(at => at[1]));
+    const layout = {...places};
+    for (const block of copied.blocks) layout[renamed[block.id]] = [left + copied.layout[block.id][0], top + copied.layout[block.id][1]];
+    if (layout[END][0] <= Math.max(...copied.blocks.map(b => layout[renamed[b.id]][0]))) layout[END] = [Math.max(...copied.blocks.map(b => layout[renamed[b.id]][0])) + ACROSS, layout[END][1]];
+    return {definition: {...definition, layout,
+        blocks: [...definition.blocks, ...copied.blocks.map(b => ({...b, id: renamed[b.id]}))],
+        connections: [...definition.connections, ...copied.connections.map(c => ({from: renamed[c.from], port: c.port, to: renamed[c.to]}))]},
+        ids: copied.blocks.map(b => renamed[b.id])};
+}
+
 // What the board of a run shows: every subflow the service put in is one block of type "flow" again, whose ports
 // are those its blocks lead out by. Connections inside it are left out, and those that leave or enter it become its
 // connections, one for each port and target; it opens over the board.

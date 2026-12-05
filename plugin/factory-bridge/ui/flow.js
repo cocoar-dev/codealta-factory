@@ -1,5 +1,5 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
-import {END, START, addBlock, connect, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, sidesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf, arrange} from "./graph.js";
+import {END, START, addBlock, connect, copyOf, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, paste, portsOf, removeBlock, renameBlock, sidesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf, arrange} from "./graph.js";
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {Background, Controls, Handle, MarkerType, ReactFlow, useUpdateNodeInternals} from "@xyflow/react";
 import {Code, Icon, html, useAlta, useRpc, useTheme, useVisible} from "codealta";
@@ -342,6 +342,8 @@ export default function FactoryFlow() {
     // In a run, the subflows open over the board, each inside the one before; in the editor, the workflows to go back to.
     const [layers, setLayers] = useState([]);
     const [trail, setTrail] = useState([]);
+    // The clipboard of the canvas outlives a change of workflow, so blocks move between workflows and subflows.
+    const [clipboard, setClipboard] = useState(null);
     const [sizes, setSizes] = useState({});
     const [conflict, setConflict] = useState(false);
     const [failure, setFailure] = useState(null);
@@ -600,6 +602,50 @@ export default function FactoryFlow() {
         select(node.id); setManaging(false);
     };
     const markedBlocks = definition ? marked.filter(id => definition.blocks.some(b => b.id === id)) : [];
+    const copy = () => {
+        const copied = editing ? copyOf(definition, markedBlocks) : null;
+        if (copied) setClipboard({...copied, from: name});
+        return copied != null;
+    };
+    const cutOut = () => {
+        const ids = markedBlocks;
+        if (!copy()) return;
+        edit(d => ids.reduce(removeBlock, d));
+        setMarked([]);
+        select(null);
+    };
+    const pasteIn = () => {
+        if (!editing || !clipboard) return;
+        // A script lives in a file of the folder of its workflow.
+        if (clipboard.from !== name && clipboard.blocks.some(b => b.type === "script")) {
+            setFailure(t("Script blocks can only be pasted into the workflow they come from: their file lies in its folder."));
+            return;
+        }
+        let ids = [];
+        edit(d => { const done = paste(d, clipboard); ids = done.ids; return done.definition; });
+        setMarked(ids);
+        select(null);
+        fit();
+    };
+    // Cmd or Ctrl with C, X and V while the canvas has the focus, also when the window gave it to the panel around
+    // the canvas; in a field they keep their own meaning.
+    const app = useRef(null);
+    const keys = useRef(null);
+    keys.current = e => {
+        if (!editing || !(e.metaKey || e.ctrlKey) || e.altKey || e.target.closest?.("input, textarea, select, [contenteditable=true]")) return;
+        if (!app.current || !(app.current.contains(e.target) || e.target.contains?.(app.current))) return;
+        const key = e.key.toLowerCase();
+        if (key === "c" && copy()) e.preventDefault();
+        else if (key === "x" && markedBlocks.length > 0) { e.preventDefault(); cutOut(); }
+        else if (key === "v" && clipboard) { e.preventDefault(); pasteIn(); }
+    };
+    useEffect(() => {
+        if (!visible) return;
+        const listen = e => keys.current(e);
+        globalThis.document.addEventListener("keydown", listen);
+        return () => globalThis.document.removeEventListener("keydown", listen);
+    }, [visible]);
+
     // Moves the marked blocks into a new workflow, which is saved at once; the workflow shown gets the Subflow block
     // in their place and is saved by the person.
     const moveOut = async (flow, label) => {
@@ -637,7 +683,7 @@ export default function FactoryFlow() {
     const startable = connected && draft && draft.name === name && !draft.dirty && (draft.errors ?? []).length === 0 &&
         (source === "text" ? task.trim().length > 0 : sourceId.trim().length > 0);
 
-    return html`<div className=${"ff-app " + (theme.dark ? "ff-dark" : "ff-light")}><style>${styles}</style>
+    return html`<div ref=${app} className=${"ff-app " + (theme.dark ? "ff-dark" : "ff-light")}><style>${styles}</style>
         <header className="ff-header"><strong>${t("Factory Flow")}</strong>
             <select aria-label=${t("Workflow")} value=${name ?? ""} disabled=${draft?.dirty || workflows.length === 0 && !draft?.fresh}
                 onChange=${e => { setName(e.target.value); setRunId(null); select(null); setDraft(null); setTrail([]); }}>
@@ -656,6 +702,10 @@ export default function FactoryFlow() {
             <span className="ff-grow"></span>
             ${editing && html`<span className="ff-hint">${draft.dirty ? t("Unsaved changes") : t("Saved")}</span>
                 ${draft.dirty && html`<button type="button" className="ff-button" disabled=${busy} onClick=${discard}>${icon("undo-2")}${t("Discard")}</button>`}
+                <button type="button" className="ff-button" title=${t("Copy (Cmd+C)")} aria-label=${t("Copy (Cmd+C)")} disabled=${markedBlocks.length === 0} onClick=${copy}>${icon("copy")}</button>
+                <button type="button" className="ff-button" title=${t("Cut (Cmd+X)")} aria-label=${t("Cut (Cmd+X)")} disabled=${markedBlocks.length === 0} onClick=${cutOut}>${icon("scissors")}</button>
+                <button type="button" className="ff-button" title=${clipboard ? t("Paste {count} blocks (Cmd+V)", {count: clipboard.blocks.length}) : t("Paste (Cmd+V)")} aria-label=${t("Paste (Cmd+V)")}
+                    disabled=${!clipboard} onClick=${pasteIn}>${icon("clipboard-paste")}</button>
                 <button type="button" className="ff-button" title=${t("Arrange blocks")} aria-label=${t("Arrange blocks")} onClick=${() => { edit(d => ({...d, layout: arrange(d)})); fit(); }}>${icon("layout-grid")}</button>
                 <button type="button" className="ff-button primary" disabled=${!draft.dirty || busy || !connected} onClick=${() => save(false)}>${icon("save")}${t("Save")}</button>`}
             <span className=${"ff-pill " + (connected ? "ok" : "bad")} title=${state.data?.state ?? ""}>${icon(connected ? "plug-zap" : "unplug", 13)}${connected ? t("connected") : t("not connected")}</span>
