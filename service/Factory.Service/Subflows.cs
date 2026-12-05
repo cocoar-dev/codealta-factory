@@ -111,17 +111,17 @@ public static class Subflows
         }).ToArray();
 
         var shown = inner with { Blocks = inner.Blocks.Select(b => b with { Script = null }).ToArray() };
-        var groups = (outer.Groups ?? [])
-            .Select(g => g with { Blocks = g.Blocks.Where(b => b != flow.Id).ToArray() }).Where(g => g.Blocks.Length > 0)
-            .Concat((inner.Groups ?? []).Select(g => g with { Id = prefix + g.Id, Blocks = g.Blocks.Select(b => prefix + b).ToArray() }))
-            .Append(new GroupDefinition { Id = flow.Id, Label = inner.DisplayName ?? name, Blocks = blocks.Select(b => b.Id).ToArray(), Flow = name, Definition = shown })
+        // A subflow that leads straight to an exit leaves no block behind, and nothing to open.
+        var subflows = (outer.Subflows ?? [])
+            .Concat((inner.Subflows ?? []).Select(s => s with { Id = prefix + s.Id, Blocks = s.Blocks.Select(b => prefix + b).ToArray() }))
+            .Concat(blocks.Length == 0 ? [] : [new SubflowDefinition { Id = flow.Id, Label = inner.DisplayName ?? name, Blocks = blocks.Select(b => b.Id).ToArray(), Flow = name, Definition = shown }])
             .ToArray();
 
         return outer with
         {
             Blocks = [.. outer.Blocks.Where(b => b.Id != flow.Id), .. blocks],
             Connections = connections.Distinct().ToArray(),
-            Groups = groups,
+            Subflows = subflows,
         };
     }
 }

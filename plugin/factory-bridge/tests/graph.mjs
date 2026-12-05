@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {addBlock, addToGroup, arrange, arrangeGroup, connect, disconnect, edgeKey, emptyWorkflow, group, groupOf, groupState, incoming, insideOf, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, sidesOf, ungroup, updateBlock, updateGroup, updateWorkflow, validId, viewOf} from "../ui/graph.js";
+import {addBlock, arrange, connect, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, sidesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
 
 // An agent block has one port until it is given others; what the workflow says for all agents is left out when it is empty.
 const withAgent = addBlock(emptyWorkflow(), "agent");
@@ -92,57 +92,42 @@ assert.deepEqual(withFlow.definition.blocks[0], {id: "flow-1", type: "flow", flo
 assert.deepEqual(portsOf("gates", {blocks: [{id: "gates", type: "flow", flow: "quality-gates", ports: ["pass", "fail"]}], connections: []}), ["pass", "fail"]);
 assert.deepEqual(portsOf("exit-1", addBlock(emptyWorkflow(), "exit").definition), []);
 
-// A group is one block: what runs inside it is left out, and its connections out are merged by port and target.
-const gated = {...chain, groups: [{id: "gates", label: "Gates", blocks: ["b", "c", "d"]}]};
-const {definition: shown, merged} = viewOf(gated);
-assert.deepEqual(shown.blocks.map(b => b.id), ["a", "e", "gates"]);
-assert.deepEqual(shown.connections.map(edgeKey), ["start|next|a", "a|pass|gates", "gates|pass|e", "e|pass|end", "gates|fail|a"]);
-assert.deepEqual(merged["gates|fail|a"], ["d|fail|a"]);
+// Blocks move into a subflow: what leads in reaches its start, and every port they lead out by becomes an exit.
+const moved = extract({...chain, layout: snake}, ["b", "c", "d"], "gates", "Gates");
+assert.equal(moved.id, "gates");
+assert.deepEqual(moved.outer.blocks.map(b => b.id), ["a", "e", "gates"]);
+assert.deepEqual(moved.outer.blocks.at(-1), {id: "gates", type: "flow", flow: "gates", ports: ["pass", "fail"]});
+assert.deepEqual(moved.outer.connections.map(edgeKey), ["start|next|a", "e|pass|end", "a|pass|gates", "gates|pass|e", "gates|fail|a"]);
+assert.deepEqual(moved.outer.layout.gates, snake.b);
+assert.equal(moved.outer.layout.c, undefined);
+assert.equal(moved.inner.displayName, "Gates");
+assert.deepEqual(moved.inner.blocks.map(b => [b.id, b.type]), [["b", "command"], ["c", "command"], ["d", "command"], ["pass", "exit"], ["fail", "exit"]]);
+assert.deepEqual(moved.inner.connections.map(edgeKey), ["start|next|b", "b|pass|c", "c|pass|d", "d|pass|pass", "d|fail|fail"]);
+assert.ok(moved.inner.layout.start[0] < moved.inner.layout.b[0] && moved.inner.layout.d[0] < moved.inner.layout.pass[0]);
+// A port that leads to several blocks gives an exit for each, named by port and target.
+const spread = extract({...chain, connections: [...chain.connections, {from: "c", port: "fail", to: "e"}]}, ["b", "c", "d"], "gates");
+assert.deepEqual(spread.outer.blocks.at(-1).ports, ["pass", "fail-a", "fail-e"]);
+assert.ok(spread.outer.connections.some(c => edgeKey(c) === "gates|fail-e|e"));
+// A subflow starts at one block, holds no script yet, and does not take the name of a block that stays.
+assert.equal(extract(chain, ["b", "d"], "x").error, "What leads into these blocks reaches {count} of them; a subflow starts at one.");
+assert.equal(extract({...chain, blocks: chain.blocks.map(b => b.id === "c" ? {id: "c", type: "script", file: "c.ts"} : b)}, ["b", "c"], "x").params.blocks, "c");
+assert.equal(extract(chain, ["b", "c"], "a").id, "a-2");
+
+// In a run, a subflow the service put in is one block again, with the ports its blocks lead out by.
+const ran = {version: 2, blocks: ["a", "gates.b", "gates.c", "e"].map(id => ({id, type: "command", command: "true"})),
+    connections: [["start", "next", "a"], ["a", "pass", "gates.b"], ["gates.b", "pass", "gates.c"], ["gates.c", "pass", "e"], ["gates.b", "fail", "a"], ["gates.c", "fail", "a"], ["e", "pass", "end"]]
+        .map(([from, port, to]) => ({from, port, to})),
+    subflows: [{id: "gates", flow: "quality-gates", label: "Quality gates", blocks: ["gates.b", "gates.c"]}]};
+const {definition: shown, merged} = viewOf(ran);
+assert.deepEqual(shown.blocks.map(b => [b.id, b.type]), [["a", "command"], ["e", "command"], ["gates", "flow"]]);
 assert.deepEqual(portsOf("gates", shown), ["pass", "fail"]);
-assert.ok(arrange(shown).gates);
-const twoFails = {...gated, connections: [...gated.connections, {from: "b", port: "fail", to: "a"}]};
-assert.deepEqual(viewOf(twoFails).merged["gates|fail|a"], ["d|fail|a", "b|fail|a"]);
+assert.deepEqual(merged["gates|fail|a"], ["gates.b|fail|a", "gates.c|fail|a"]);
 
-// Where a closed group stands: the most urgent state among its blocks, with the block it comes from.
-assert.equal(groupState(gated.groups[0], {}), null);
-assert.deepEqual(groupState(gated.groups[0], {b: {block: "b", status: "done"}, c: {block: "c", status: "running"}}), {status: "running", block: "c"});
-assert.deepEqual(groupState(gated.groups[0], {b: {block: "b", status: "failed"}, c: {block: "c", status: "asking"}}), {status: "asking", block: "c"});
-assert.deepEqual(groupState(gated.groups[0], {b: {block: "b", status: "done"}, d: {block: "d", status: "failed"}}), {status: "failed", block: "d"});
-
-// Grouping, renaming, removing and closing keep the groups right.
-const grouped = group(chain, ["b", "c", "start"], "Checks");
-assert.equal(grouped.id, "group-1");
-assert.deepEqual(grouped.definition.groups, [{id: "group-1", label: "Checks", blocks: ["b", "c"]}]);
-const regrouped = group(grouped.definition, ["c", "d"]).definition;
-assert.deepEqual(regrouped.groups.map(g => [g.id, g.blocks]), [["group-1", ["b"]], ["group-2", ["c", "d"]]]);
-assert.equal(groupOf(regrouped, "d").id, "group-2");
-assert.deepEqual(removeBlock(gated, "b").groups[0].blocks, ["c", "d"]);
-assert.equal(removeBlock(removeBlock(removeBlock(gated, "b"), "c"), "d").groups, undefined);
-assert.deepEqual(renameBlock(gated, "c", "check").groups[0].blocks, ["b", "check", "d"]);
-assert.equal(renameBlock(gated, "c", "gates"), gated);
-assert.equal(ungroup(gated, "gates").groups, undefined);
-assert.equal(updateGroup(gated, "gates", {label: "Checks"}).groups[0].label, "Checks");
-
-// The inside of a group shows its blocks, and where its connections come from and lead to, on either side.
-const inside = insideOf({...gated, layout: snake}, "gates");
-assert.equal(inside.label, "Gates");
-assert.deepEqual(inside.definition.blocks.map(b => b.id), ["from:a", "b", "c", "d", "to:e", "to:a"]);
-assert.deepEqual(inside.definition.connections.map(edgeKey), ["from:a|pass|b", "b|pass|c", "c|pass|d", "d|pass|to:e", "d|fail|to:a"]);
-assert.deepEqual(inside.merged["d|fail|to:a"], ["d|fail|a"]);
-assert.deepEqual(inside.definition.layout.b, snake.b);
-assert.ok(inside.definition.layout["from:a"][0] < Math.min(snake.b[0], snake.c[0], snake.d[0]));
-assert.ok(inside.definition.layout["to:e"][0] > Math.max(snake.b[0], snake.c[0], snake.d[0]));
-assert.ok(insideOf(gated, "gates").definition.layout.b, "without places the blocks are arranged");
-assert.equal(insideOf(gated, "missing"), null);
-
-// A new block in an open group goes into the group, right of its blocks; arranging a group moves only its blocks.
-const grown = addToGroup({...gated, layout: snake}, "command", "gates");
-assert.deepEqual(grown.definition.groups[0].blocks, ["b", "c", "d", grown.id]);
-assert.equal(grown.definition.layout[grown.id][0], Math.max(snake.b[0], snake.c[0], snake.d[0]) + 300);
-const rearranged = arrangeGroup({...gated, layout: snake}, "gates");
-assert.deepEqual(rearranged.layout.a, snake.a);
-assert.deepEqual(rearranged.layout.e, snake.e);
-assert.ok(rearranged.layout.b[0] < rearranged.layout.c[0] && rearranged.layout.c[0] < rearranged.layout.d[0]);
+// Where a subflow stands: the most urgent state among its blocks, with the block it comes from.
+const gates = ran.subflows[0];
+assert.equal(subflowState(gates, {}), null);
+assert.deepEqual(subflowState(gates, {"gates.b": {block: "gates.b", status: "done"}, "gates.c": {block: "gates.c", status: "running"}}), {status: "running", block: "gates.c"});
+assert.deepEqual(subflowState(gates, {"gates.b": {block: "gates.b", status: "failed"}, "gates.c": {block: "gates.c", status: "asking"}}), {status: "asking", block: "gates.c"});
 
 assert.deepEqual(latestBlocks({blocks: [{block: "a", round: 0, status: "done"}, {block: "a", round: 1, status: "running"}, {block: "b", round: 0, status: "done"}]}),
     {a: {block: "a", round: 1, status: "running"}, b: {block: "b", round: 0, status: "done"}});

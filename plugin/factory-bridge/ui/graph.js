@@ -15,7 +15,7 @@ export function portsOf(id, definition) {
     if (block.ports) return block.ports;
     if (block.type === "wait") return [];
     if (block.type === "agent") return ["next"];
-    if (block.type === "group" || block.type === "flow") return block.ports ?? [];
+    if (block.type === "flow") return block.ports ?? [];
     if (block.type === "exit") return [];
     // A script of the first stage names no ports: it has the ones its connections use.
     return [...new Set(definition.connections.filter(c => c.from === id).map(c => c.port))];
@@ -92,8 +92,8 @@ export function sidesOf(definition, layout) {
 export function layoutOf(definition) {
     const arranged = arrange(definition);
     const placed = Object.fromEntries(Object.keys(arranged).map(id => [id, definition.layout?.[id] ?? arranged[id]]));
-    // A closed group has a place of its own beside those of its blocks.
-    for (const g of definition.groups ?? []) if (definition.layout?.[g.id]) placed[g.id] = definition.layout[g.id];
+    // In a run, a subflow that was put in stands where its block stood.
+    for (const s of definition.subflows ?? []) if (definition.layout?.[s.id]) placed[s.id] = definition.layout[s.id];
     return placed;
 }
 
@@ -118,55 +118,17 @@ export function removeBlock(definition, id) {
     if (id === START || id === END) return definition;
     const layout = {...definition.layout};
     delete layout[id];
-    return withGroups({...definition, blocks: definition.blocks.filter(b => b.id !== id),
-        connections: definition.connections.filter(c => c.from !== id && c.to !== id), layout},
-        (definition.groups ?? []).map(g => ({...g, blocks: g.blocks.filter(b => b !== id)})));
+    return {...definition, blocks: definition.blocks.filter(b => b.id !== id),
+        connections: definition.connections.filter(c => c.from !== id && c.to !== id), layout};
 }
 
-// Groups without blocks are dropped, and a workflow without groups has no list of them.
-function withGroups(definition, groups) {
-    const kept = groups.filter(g => g.blocks.length > 0);
-    const next = {...definition, groups: kept};
-    if (kept.length === 0) delete next.groups;
-    for (const gone of (definition.groups ?? []).filter(g => !kept.some(k => k.id === g.id))) if (next.layout?.[gone.id]) {
-        next.layout = {...next.layout};
-        delete next.layout[gone.id];
-    }
-    return next;
-}
-
-export const groupOf = (definition, id) => (definition.groups ?? []).find(g => g.blocks.includes(id));
-
-// Puts blocks into a new group; a block leaves the group it was in. The start and the end stay outside.
-export function group(definition, ids, label) {
-    const blocks = ids.filter(id => definition.blocks.some(b => b.id === id));
-    if (blocks.length === 0) return {definition, id: null};
-    let number = 1;
-    const taken = id => definition.blocks.some(b => b.id === id) || (definition.groups ?? []).some(g => g.id === id);
-    while (taken("group-" + number)) number++;
-    const id = "group-" + number;
-    const others = (definition.groups ?? []).map(g => ({...g, blocks: g.blocks.filter(b => !blocks.includes(b))}));
-    return {definition: withGroups(definition, [...others, {id, label: label || undefined, blocks}]), id};
-}
-
-export const ungroup = (definition, id) => withGroups(definition, (definition.groups ?? []).filter(g => g.id !== id));
-
-export function updateGroup(definition, id, patch) {
-    return withGroups(definition, (definition.groups ?? []).map(g => {
-        if (g.id !== id) return g;
-        const next = {...g, ...patch};
-        for (const key of Object.keys(next)) if (next[key] == null || next[key] === "" || next[key] === false) delete next[key];
-        return next;
-    }));
-}
-
-// What the board shows: a group is one block of type "group" whose ports are the ports its blocks lead out by.
-// Connections inside a group are left out, and those that leave or enter it become connections of the group, one
-// for each port and target. Its inside is shown over the board (insideOf), so the board never moves.
-// merged: for every connection shown, the keys of the connections of the workflow it stands for.
+// What the board of a run shows: every subflow the service put in is one block of type "flow" again, whose ports
+// are those its blocks lead out by. Connections inside it are left out, and those that leave or enter it become its
+// connections, one for each port and target; it opens over the board.
+// merged: for every connection shown, the keys of the connections of the run it stands for.
 export function viewOf(definition) {
-    const closed = definition.groups ?? [];
-    const into = id => closed.find(g => g.blocks.includes(id))?.id ?? id;
+    const closed = definition.subflows ?? [];
+    const into = id => closed.find(s => s.blocks.includes(id))?.id ?? id;
     const connections = [], merged = {};
     for (const c of definition.connections) {
         const shown = {from: into(c.from), port: c.port, to: into(c.to)};
@@ -175,77 +137,66 @@ export function viewOf(definition) {
         if (!merged[key]) { merged[key] = []; connections.push(shown); }
         merged[key].push(edgeKey(c));
     }
-    const hidden = new Set(closed.flatMap(g => g.blocks));
-    const layout = definition.layout ? {...definition.layout} : undefined;
-    const blocks = [...definition.blocks.filter(b => !hidden.has(b.id)), ...closed.map(g => {
-        if (layout && !layout[g.id]) {
-            const first = g.blocks.find(b => definition.layout[b]);
-            if (first) layout[g.id] = definition.layout[first];
-        }
-        return {id: g.id, type: "group", label: g.label, members: g.blocks, flow: g.flow,
-            ports: [...new Set(connections.filter(c => c.from === g.id).map(c => c.port))]};
-    })];
-    return {definition: {...definition, blocks, connections, layout}, merged};
+    // A subflow inside another is part of it.
+    const outer = closed.filter(s => !closed.some(o => o !== s && s.id.startsWith(o.id + ".")));
+    const hidden = new Set(closed.flatMap(s => s.blocks));
+    const blocks = [...definition.blocks.filter(b => !hidden.has(b.id)), ...outer.map(s => ({id: s.id, type: "flow", flow: s.flow, label: s.label,
+        members: s.blocks, ports: [...new Set(connections.filter(c => c.from === s.id).map(c => c.port))]}))];
+    return {definition: {...definition, blocks, connections}, merged};
 }
 
-export const OUTSIDE = "outside";
+// Moves blocks into a new workflow that runs as a subflow in their place. What leads into them must reach one block,
+// where the subflow starts. Every port they lead out by becomes an exit of that name, or one per target, named by
+// port and target, where the port leads to several. The answer is {outer, inner, id} or {error, params}.
+export function extract(definition, ids, name, displayName) {
+    const blockOf = id => definition.blocks.find(b => b.id === id);
+    const members = new Set(ids.filter(id => blockOf(id)));
+    if (members.size === 0) return {error: "Select the blocks to move."};
+    const scripts = [...members].filter(id => blockOf(id).type === "script");
+    if (scripts.length > 0) return {error: "Script blocks cannot be moved into a subflow yet: {blocks}.", params: {blocks: scripts.join(", ")}};
+    const incoming = definition.connections.filter(c => !members.has(c.from) && members.has(c.to));
+    const entries = [...new Set(incoming.map(c => c.to))];
+    if (entries.length !== 1) return entries.length === 0 ? {error: "Nothing leads into these blocks."}
+        : {error: "What leads into these blocks reaches {count} of them; a subflow starts at one.", params: {count: entries.length}};
 
-// The inside of a group, shown over the board: its blocks where the layout puts them, and a block of type "outside"
-// for every block a connection comes from (from:<id>, on the left) or leads to (to:<id>, on the right).
-// merged: for every connection shown, the key of the connection of the workflow it is.
-export function insideOf(definition, id, arranged = false) {
-    const found = (definition.groups ?? []).find(g => g.id === id);
-    if (!found) return null;
-    const members = new Set(found.blocks);
-    const connections = [], merged = {};
-    const add = (shown, c) => { const key = edgeKey(shown); if (!merged[key]) { merged[key] = []; connections.push(shown); } merged[key].push(edgeKey(c)); };
-    for (const c of definition.connections) {
-        if (members.has(c.from) && members.has(c.to)) add(c, c);
-        else if (members.has(c.to)) add({from: "from:" + c.from, port: c.port, to: c.to}, c);
-        else if (members.has(c.from)) add({from: c.from, port: c.port, to: "to:" + c.to}, c);
-    }
-    const sources = [...new Set(connections.filter(c => c.from.startsWith("from:")).map(c => c.from))];
-    const targets = [...new Set(connections.filter(c => c.to.startsWith("to:")).map(c => c.to))];
-    const blocks = [...sources.map(s => ({id: s, type: OUTSIDE, label: s.slice(5)})), ...definition.blocks.filter(b => members.has(b.id)),
-        ...targets.map(t => ({id: t, type: OUTSIDE, label: t.slice(3)}))];
-    // The blocks keep their places; without places they are arranged from where the connections come in.
-    const saved = !arranged && found.blocks.every(b => definition.layout?.[b]);
-    const places = saved ? Object.fromEntries(found.blocks.map(b => [b, definition.layout[b]]))
-        : arrange({blocks: definition.blocks.filter(b => members.has(b.id)),
-            connections: [...connections.filter(c => members.has(c.from) && members.has(c.to)),
-                ...connections.filter(c => c.from.startsWith("from:")).map(c => ({from: START, port: "next", to: c.to}))]});
-    const xs = found.blocks.map(b => places[b][0]), ys = found.blocks.map(b => places[b][1]);
-    const left = Math.min(...xs) - ACROSS, right = Math.max(...xs) + ACROSS, top = Math.min(...ys);
-    const layout = Object.fromEntries(found.blocks.map(b => [b, places[b]]));
-    sources.forEach((s, index) => { layout[s] = [left, top + index * DOWN]; });
-    targets.forEach((t, index) => { layout[t] = [right, top + index * DOWN]; });
-    return {definition: {version: 2, blocks, connections, layout}, merged, label: found.label || found.id};
-}
+    const outgoing = definition.connections.filter(c => members.has(c.from) && !members.has(c.to));
+    const targets = port => new Set(outgoing.filter(c => c.port === port).map(c => c.to));
+    const exitOf = c => { const exit = targets(c.port).size > 1 ? c.port + "-" + c.to : c.port; return members.has(exit) || exit === START || exit === END ? exit + "-out" : exit; };
+    const exits = [...new Set(outgoing.map(exitOf))];
+    let id = validId(name) ? name : "subflow";
+    for (let number = 2; definition.blocks.some(b => b.id === id && !members.has(b.id)); number++) id = (validId(name) ? name : "subflow") + "-" + number;
 
-// Arranges the blocks of a group anew, inside it; the board outside keeps its places.
-export function arrangeGroup(definition, id) {
-    const inside = insideOf(definition, id, true);
-    if (!inside) return definition;
-    const members = (definition.groups ?? []).find(g => g.id === id).blocks;
-    return {...definition, layout: {...layoutOf(definition), ...Object.fromEntries(members.map(b => [b, inside.definition.layout[b]]))}};
-}
+    // The subflow keeps the places of its blocks, with its start on the left and its exits on the right.
+    const places = layoutOf(definition);
+    const kept = [...members].map(m => places[m]);
+    const left = Math.min(...kept.map(p => p[0])), top = Math.min(...kept.map(p => p[1])), right = Math.max(...kept.map(p => p[0]));
+    const layout = {[START]: [0, places[entries[0]][1] - top]};
+    for (const m of members) layout[m] = [places[m][0] - left + ACROSS, places[m][1] - top];
+    exits.forEach((exit, index) => { layout[exit] = [right - left + 2 * ACROSS, index * DOWN]; });
+    const inner = {version: 2, ...(displayName ? {displayName} : {}),
+        blocks: [...definition.blocks.filter(b => members.has(b.id)), ...exits.map(exit => ({id: exit, type: "exit"}))],
+        connections: [{from: START, port: "next", to: entries[0]},
+            ...definition.connections.filter(c => members.has(c.from) && members.has(c.to)),
+            ...outgoing.map(c => ({from: c.from, port: c.port, to: exitOf(c)}))],
+        layout};
 
-// A new block in a group goes into the group, right of its blocks.
-export function addToGroup(definition, type, id) {
-    const found = (definition.groups ?? []).find(g => g.id === id);
-    const added = addBlock(definition, type);
-    if (!found) return added;
-    const places = layoutOf(added.definition);
-    const at = [Math.max(...found.blocks.map(b => places[b][0])) + ACROSS, Math.min(...found.blocks.map(b => places[b][1]))];
-    const next = updateGroup(added.definition, id, {blocks: [...found.blocks, added.id]});
-    return {definition: {...next, layout: {...places, [added.id]: at}}, id: added.id};
+    const once = list => list.filter((c, index) => list.findIndex(o => edgeKey(o) === edgeKey(c)) === index);
+    const outerLayout = Object.fromEntries(Object.entries(places).filter(([key]) => !members.has(key)));
+    outerLayout[id] = places[entries[0]];
+    const outer = {...definition,
+        blocks: [...definition.blocks.filter(b => !members.has(b.id)), {id, type: "flow", flow: name, ports: exits}],
+        connections: once([...definition.connections.filter(c => !members.has(c.from) && !members.has(c.to)),
+            ...incoming.map(c => ({from: c.from, port: c.port, to: id})),
+            ...outgoing.map(c => ({from: id, port: exitOf(c), to: c.to}))]),
+        layout: outerLayout};
+    return {outer, inner, id};
 }
 
 const urgency = ["asking", "running", "waiting", "failed", "blocked", "cancelled", "done"];
 
-// Where a closed group stands in a run: the most urgent state among its blocks, with the block it comes from.
-export function groupState(group, latest) {
-    const reached = group.blocks.map(id => latest[id]).filter(Boolean);
+// Where a subflow stands in a run: the most urgent state among its blocks, with the block it comes from.
+export function subflowState(subflow, latest) {
+    const reached = subflow.blocks.map(id => latest[id]).filter(Boolean);
     if (reached.length === 0) return null;
     for (const status of urgency) {
         const block = reached.find(b => b.status === status);
@@ -288,13 +239,12 @@ export function updateWorkflow(definition, patch) {
 export const validId = id => /^[A-Za-z][A-Za-z0-9_-]*$/.test(id) && id !== START && id !== END;
 
 export function renameBlock(definition, id, name) {
-    if (id === name || !validId(name) || definition.blocks.some(b => b.id === name) || (definition.groups ?? []).some(g => g.id === name)) return definition;
+    if (id === name || !validId(name) || definition.blocks.some(b => b.id === name)) return definition;
     const layout = {...definition.layout};
     if (layout[id]) { layout[name] = layout[id]; delete layout[id]; }
     return {...definition,
         blocks: definition.blocks.map(b => b.id === id ? {...b, id: name} : b),
         connections: definition.connections.map(c => ({from: c.from === id ? name : c.from, port: c.port, to: c.to === id ? name : c.to})),
-        ...(definition.groups ? {groups: definition.groups.map(g => ({...g, blocks: g.blocks.map(b => b === id ? name : b)}))} : {}),
         layout};
 }
 

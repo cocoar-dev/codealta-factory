@@ -36,7 +36,7 @@ Der Canvas **Factory Flow** eines Projekts öffnet sich über die Suche (`Ctrl+P
 - **Verwerfen** stellt den gespeicherten Stand wieder her.
 - **Geänderte Datei:** Hat sich `workflow.json` seit dem Lesen geändert, überschreibt der Canvas sie nicht, sondern fragt: **Neu laden** oder **Überschreiben**.
 - **Starten:** Auftragsquelle wählen (Freitext, ein offenes Workitem des Projekts oder eine Issue-Nummer), bei Bedarf den Zielbranch nennen, **Lauf starten**. Der Graph zeigt den Stand jedes Bausteins und ändert sich, während der Lauf arbeitet. Ein wartender Baustein bietet seine Ports als Knöpfe an, ein gescheiterter **Neuer Versuch**, ein fertiger seine Ausgabe.
-- **Gruppen:** Mehrere Bausteine markieren (Shift und Rahmen, oder Cmd und Klick) und **Gruppe bilden**. Auf dem Board ist eine Gruppe ein Knoten, dessen Verbindungen die seiner Bausteine nach Port und Ziel zusammenfassen. Ein Doppelklick oder **Gruppe öffnen** zeigt ihr Inneres in einer Ebene über dem Board, mit den Bausteinen, aus denen Verbindungen kommen, links und denen, zu denen sie führen, rechts; das Board darunter bleibt, wie es ist. In der Ebene bearbeitet man die Gruppe wie das Board, mit Palette und Inspector daneben: Ein neuer Baustein kommt in die Gruppe, **Bausteine anordnen** ordnet ihr Inneres. Die Ebene schließt nur über ✕ oder die Brotkrume. In der Laufansicht steht eine Gruppe da, wo der dringendste ihrer Bausteine steht, mit seinem Namen, und ein Klick öffnet sie.
+- **Als Subflow auslagern:** Mehrere Bausteine markieren (Shift und Rahmen, oder Cmd und Klick), einen Namen für den neuen Workflow geben und **Als Subflow auslagern**. Die Bausteine kommen in den neuen Workflow, der sofort gespeichert wird; an ihrer Stelle steht ein Subflow-Baustein, und der Workflow ist zu speichern. Was in die Bausteine führt, muss einen von ihnen erreichen, dort beginnt der Subflow. Jeder Port, über den sie hinausführen, wird ein Ausgang, und führt ein Port zu mehreren Bausteinen, je einer, mit Port und Ziel im Namen. Skript-Bausteine lassen sich noch nicht auslagern.
 - **Subflows:** Ein Baustein **Subflow** führt einen anderen Workflow des Projekts aus; **Subflow öffnen** zeigt ihn im Editor, **Zurück zu …** führt zurück. In der Laufansicht öffnet ein Klick auf den Subflow sein Inneres in der Ebene über dem Board; die Brotkrume oben führt zurück, ✕ schließt die Ebene.
 - **Agenten verfolgen:** Jeder Agenten-Schritt hat **Session öffnen**. Fragt ein Agent etwas, zeigt der Baustein die Frage, und CodeAlta meldet sie; die Antwort gibst du in der Session.
 - **Abschlussbericht:** Ein beendeter Lauf zeigt, was seine Bausteine gemeldet haben, auch als Markdown zum Kopieren.
@@ -82,8 +82,7 @@ Der Workflow selbst sagt, was für alle Bausteine gilt:
 | `defaultModelProfile` | Das Modellprofil der Agenten, die keines nennen. |
 | `worktree` | `true`: Jeder Lauf arbeitet in einem eigenen Git-Worktree. |
 | `maxRounds` | Wie oft ein Baustein je Lauf startet, bevor der Lauf dort anhält. Standard 3, `0` für kein Limit. Ein neuer Versuch erlaubt eine weitere Runde. |
-| `layout` | Die Positionen der Bausteine und Gruppen im Canvas, je ID als `[x, y]`. Der Service wertet es nicht aus; ohne `layout` ordnet der Canvas als Schlange an, vier Bausteine je Zeile und jede zweite Zeile von rechts nach links. |
-| `groups` | Bausteine, die der Canvas als einen Knoten zeigt: je `id`, `label` und `blocks`. Der Service prüft sie und führt die Bausteine aus wie ohne Gruppe. |
+| `layout` | Die Positionen der Bausteine im Canvas, je ID als `[x, y]`. Der Service wertet es nicht aus; ohne `layout` ordnet der Canvas als Schlange an, vier Bausteine je Zeile und jede zweite Zeile von rechts nach links. |
 
 ### Subflows
 

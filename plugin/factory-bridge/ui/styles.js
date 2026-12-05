@@ -86,7 +86,6 @@ export const styles = `
 .ff-app .ff-check {display:flex;align-items:center;gap:8px;margin-top:10px}
 .ff-panel-actions {display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
 .ff-crumb {display:inline-flex;align-items:center;gap:4px}
-.ff-node.ff-ghost {border-style:dashed;box-shadow:none;background:color-mix(in srgb,var(--sheet) 70%,transparent)}
 .ff-backdrop {position:absolute;inset:0;z-index:9;background:color-mix(in srgb,var(--board) 60%,transparent);backdrop-filter:blur(1px)}
 .ff-overlay {position:absolute;inset:18px;z-index:10;display:flex;flex-direction:column;background:var(--sheet);border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 44px #0005;overflow:hidden}
 .ff-overlay-head {display:flex;align-items:center;gap:4px;padding:8px 10px;border-bottom:1px solid var(--line)}

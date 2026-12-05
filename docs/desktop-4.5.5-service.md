@@ -126,3 +126,7 @@ Am 5. Dezember 2026 im Hauptfenster von CodeAlta Desktop 4.5.5-feature50.1 gepr�
 
 - Ein echter Lauf, in dem ein Gate des Subflows scheitert und der Lauf zum äußeren `implement` zurückgeht. Das decken die Tests des Service ab.
 - Eine Gruppe im Editor mit Rahmen und Shift markieren: Markiert wurde über die Datei, weil sich der Rahmen aus dem Werkzeug nicht ziehen ließ.
+
+### Danach: nur noch Subflows
+
+Gruppen brachten mit jedem Schritt neue Fragen: Ports, die sich aus zufälligen Kanten ergeben, Bearbeiten im Inneren, Gruppen in Gruppen. Sie sind deshalb wieder entfernt. An ihre Stelle tritt **Als Subflow auslagern**, im Hauptfenster geprüft: `lint` und `architecture` aus `quality-gates` markiert (Cmd und Klick) und als `checks` ausgelagert. Der Block `checks` stand an der Stelle von `lint`, mit den Ports `pass` und `fail`; der neue Workflow hatte Start, die beiden Bausteine und die Ausgänge `pass` und `fail`. Gespeichert meldete der Service keinen Fehler. Danach wurde der Test zurückgenommen.

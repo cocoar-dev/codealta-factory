@@ -52,7 +52,7 @@ public class SubflowTests
         Assert.Equal(
             ["start.next -> implement", "implement.pass -> gates.format", "gates.format.pass -> gates.build", "gates.format.fail -> implement", "gates.build.pass -> end", "gates.build.fail -> implement"],
             definition.Connections.Select(c => $"{c.From}.{c.Port} -> {c.To}"));
-        var group = Assert.Single(definition.Groups!);
+        var group = Assert.Single(definition.Subflows!);
         Assert.Equal(("gates", "Quality gates", "quality-gates"), (group.Id, group.Label, group.Flow));
         Assert.Equal(["gates.format", "gates.build"], group.Blocks);
         Assert.Equal(["format", "build", "pass", "fail"], group.Definition!.Blocks.Select(b => b.Id));
@@ -83,7 +83,7 @@ public class SubflowTests
         var judge = definition.Block("all.judge");
         Assert.Equal("Keep the checks quick.\n\nJudge the result.", judge.Prompt);
         Assert.Equal("fast", judge.ModelProfile);
-        Assert.Equal(["all.gates", "all"], definition.Groups!.Select(g => g.Id));
+        Assert.Equal(["all.gates", "all"], definition.Subflows!.Select(g => g.Id));
 
         static string[] Text(WorkflowDefinition d) => d.Connections.Select(c => $"{c.From}.{c.Port} -> {c.To}").ToArray();
     }
