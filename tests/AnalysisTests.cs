@@ -23,5 +23,24 @@ internal static class AnalysisTests
         var after=graph with { Nodes=[..graph.Nodes,new("test","check",0,0,"factory-review",Prompt:"Tests")],
             Edges=[..graph.Edges.Select(e=>e.From=="syntax"?e with {To="test"}:e),new("test","next","qualitaet")] };
         if(after.Errors(profiles).Length!=0 || after.HasCheckBeforePool()) throw new Exception("Quality Gate nach dem Pool muss den gemeinsamen Worktree verwenden können.");
+        FailedGateReachesAnalysis(graph,profiles);
+    }
+
+    private static void FailedGateReachesAnalysis(Graph graph,string[] profiles)
+    {
+        var rework=graph with { Edges=[..graph.Edges,new("syntax","fail","analyse")] };
+        var output=new string('.',5000)+"WebKit navigation timeout in checkout.spec.ts";
+        var run=new Run {Project="p",Graph=rework,Task="Import",Node="analyse",Attempt="second",
+            Profiles=profiles.Select(p=>new Profile(p,"Briefing "+p,"")).ToArray()};
+        if(global::Engine.Prompt(run).Contains("failedGate\":{")) throw new Exception("Erste Analyse hat keinen Gate-Beleg.");
+        run.GateExecutions.Add(new GateExecution("syntax","old","python3",["-m","py_compile","importer.py"],"/w",DateTimeOffset.UtcNow,5,
+            new ToolResult(0,"stale","",false),null));
+        run.GateExecutions.Add(new GateExecution("syntax","gate","python3",["-m","py_compile","importer.py"],"/w",DateTimeOffset.UtcNow,5,
+            new ToolResult(23,"",output,false),null));
+        run.History.Add(new Entry("syntax","fail","gate",null,"python3: exit code 23.",null,null));
+        var prompt=global::Engine.Prompt(run);
+        if(!prompt.Contains("\"exitCode\":23") || !prompt.Contains("\"py_compile\"") || !prompt.Contains("WebKit navigation timeout") ||
+            prompt.Contains(output[..4000]) || !prompt.Contains("\"truncated\":true") || prompt.Contains("stale"))
+            throw new Exception("Analyse nach Fehlerkante braucht Kommando, Exit-Code und begrenzte Ausgabe des auslösenden Gates.");
     }
 }

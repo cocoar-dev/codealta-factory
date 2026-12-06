@@ -110,6 +110,25 @@ internal static class QualityGate
         store.Write(run);
     }
 
+    private const int EvidenceChars = 4000;
+
+    // An analysis reached over a gate's fail edge gets that gate's evidence as data, so it
+    // need not guess which command failed and why.
+    internal static object? FailureEvidence(Run run)
+    {
+        var arrival=run.History.LastOrDefault(e=>e.Port!=null);
+        if (arrival?.Port!="fail") return null;
+        var execution=run.GateExecutions.LastOrDefault(g=>g.Node==arrival.Node && g.Attempt==arrival.Attempt);
+        if (execution?.Result is not {} result) return null;
+        var (stdout,stdoutCut)=Tail(result.Stdout);
+        var (stderr,stderrCut)=Tail(result.Stderr);
+        return new { gate=execution.Node, execution.Program, execution.Arguments, result.ExitCode, stdout, stderr,
+            truncated=result.Truncated || stdoutCut || stderrCut };
+    }
+
+    private static (string Text,bool Cut) Tail(string text) =>
+        text.Length<=EvidenceChars ? (text,false) : (text[^EvidenceChars..],true);
+
     private static FactoryMessage ExitMessage(string program,int code) =>
         new($"{program}: Exit-Code {code}.", $"{program}: exit code {code}.");
 

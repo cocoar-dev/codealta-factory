@@ -124,7 +124,7 @@ public sealed class Engine
             p.Criteria.Any(string.IsNullOrWhiteSpace) || !r.Profiles.Any(x => x.Id == p.ImplementProfile) ||
             !r.Profiles.Any(x => x.Id == p.ReviewProfile)) throw FactoryLanguage.InvalidData("Ziel, Kriterien oder Profile im Plan ungültig.", "Invalid goal, criteria or profiles in the plan.");
     }
-    private static string Prompt(Run r)
+    internal static string Prompt(Run r)
     {
         var profile = r.Profiles.Single(p => p.Id == r.Cast.Profile);
         var english = r.Locale == "en";
@@ -160,7 +160,12 @@ public sealed class Engine
             var members=(next.Members ?? []).Select(m=>new {
                 m.Profile,m.Briefing,role=r.Profiles.First(p=>p.Id==m.Profile).Briefing
             });
-            var input=new {r.Task,context,profile.Briefing,profile.Memory,workflow=r.Graph,available=members,next.AllowTemporary};
+            var failedGate=QualityGate.FailureEvidence(r);
+            var input=new {r.Task,context,failedGate,profile.Briefing,profile.Memory,workflow=r.Graph,available=members,next.AllowTemporary};
+            if (failedGate!=null)
+                guidance += english
+                    ? "\nfailedGate is the quality gate that sent the run back: its command, exit code and the end of its output. Base the packages on this evidence."
+                    : "\nfailedGate ist das Quality Gate, das den Lauf zurückgeschickt hat: Kommando, Exit-Code und das Ende seiner Ausgabe. Leite die Pakete aus diesem Beleg ab.";
             return $"Factory attempt {r.Attempt}\n{guidance}\n" +
                 (english ? $"First use the repository and task context. Delegate missing reproduction details as investigation steps if a package can already be defined. Only when progress requires a human answer, call alta factory block --attempt {r.Attempt} --reason with the concrete question before asking in chat.\nAnalysis task: {r.Block.Prompt}\n" : $"Nutze zuerst Repository und Auftragskontext. Kannst du ein Paket bilden, gib offene Reproduktionsdetails als Prüfauftrag mit. Nur wenn eine Antwort der Person für den nächsten Schritt unverzichtbar ist, melde zuerst die konkrete Frage per alta factory block --attempt {r.Attempt} --reason und frage dann im Chat.\nAnalyseauftrag: {r.Block.Prompt}\n") + JsonSerializer.Serialize(input,Run.Json) +
                 (english ? "\nAnalyze without editing files. The engine starts sessions in the next pool. Do not start agents yourself. " +
