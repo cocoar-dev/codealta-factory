@@ -16,7 +16,7 @@ Vier Agenten und zwei Kommandos. Die Agenten arbeiten im Worktree des Laufs, die
 
 ## Verwenden
 
-Den Ordner nach `.alta/factory/workflows/issue-to-merge/` des Projekts kopieren und im Canvas **Factory Flow** anpassen:
+Den Ordner nach `.alta/factory/workflows/issue-to-merge/` des Projekts kopieren und im Canvas **Factory** anpassen:
 
 - **`lint` und `tests`** sind für ein Python-Projekt geschrieben. Für ein anderes Projekt die Kommandos ersetzen, etwa durch `pnpm lint` und `pnpm test`, und weitere Kommandos dazwischenhängen.
 - **Der Kontext** des Workflows nennt die Regeln für alle Agenten. Hier gehören das Ziel-Repository und die Vorgaben des Projekts hinein.
@@ -25,7 +25,7 @@ Den Ordner nach `.alta/factory/workflows/issue-to-merge/` des Projekts kopieren 
 Starten aus einer Session des Projekts:
 
 ```text
-alta flow start --workflow issue-to-merge --issue 12 --target-branch develop
+alta factory start --workflow issue-to-merge --issue 12 --target-branch develop
 ```
 
 `publish` und `merge` arbeiten mit einem Pull Request, wenn `origin` ein GitHub-Repository ist, und sonst direkt mit dem Branch.

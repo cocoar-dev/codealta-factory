@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The plugin factory, compiled from its sources against the installed CodeAlta, together with the
+       real Factory service: the tests drive the plugin as CodeAlta does and let it talk to the service. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- The plugin's #:package and #:include lines are directives of a file-based program. -->
+    <Features>$(Features);FileBasedProgram</Features>
+    <!-- CodeAlta references the SQLite of its own version, the service that of EF Core. The plugin uses neither. -->
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
+  </PropertyGroup>
+  <!-- Finds the CodeAlta a plugin is built against. Without CodeAltaHome, the build takes the CodeAlta of the
+       global dotnet tool, whatever its version. The references below take its assemblies from $(CodeAltaHome). -->
+  <PropertyGroup Condition="'$(CodeAltaHome)' == ''">
+    <CodeAltaToolStore>$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/.dotnet/tools/.store/codealta</CodeAltaToolStore>
+    <CodeAltaFound Condition="Exists('$(CodeAltaToolStore)')">$([System.IO.Directory]::GetFiles('$(CodeAltaToolStore)', 'CodeAlta.Plugins.Abstractions.dll', System.IO.SearchOption.AllDirectories))</CodeAltaFound>
+    <CodeAltaHome Condition="'$(CodeAltaFound)' != '' and !$(CodeAltaFound.Contains(';'))">$([System.IO.Path]::GetDirectoryName('$(CodeAltaFound)'))</CodeAltaHome>
+  </PropertyGroup>
+  <Target Name="CheckCodeAltaHome" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(CodeAltaHome)' == '' and '$(CodeAltaFound)' == ''" Text="CodeAlta not found under $(CodeAltaToolStore). Install it with 'dotnet tool install -g codealta' or set CodeAltaHome to the folder of CodeAlta.Plugins.Abstractions.dll." />
+    <Error Condition="'$(CodeAltaHome)' == '' and '$(CodeAltaFound)' != ''" Text="Several CodeAlta installations found: $(CodeAltaFound). Set CodeAltaHome to the folder of one of them." />
+  </Target>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <PackageReference Include="Cocoar.SignalARRR.Client" Version="6.0.0-beta.2" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Contracts.cs comes with the service, which compiles it too. -->
+    <Compile Include="../../plugin/factory/plugin.cs;../../plugin/factory/Canvas.cs;../../plugin/factory/Issues.cs" LinkBase="plugin" />
+    <Reference Include="CodeAlta.Plugins.Abstractions" HintPath="$(CodeAltaHome)/CodeAlta.Plugins.Abstractions.dll" />
+    <Reference Include="XenoAtom.CommandLine" HintPath="$(CodeAltaHome)/XenoAtom.CommandLine.dll" />
+    <Reference Include="XenoAtom.Logging" HintPath="$(CodeAltaHome)/XenoAtom.Logging.dll" />
+    <ProjectReference Include="../Factory.Service/Factory.Service.csproj" />
+  </ItemGroup>
+</Project>

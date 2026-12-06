@@ -1,0 +1,152 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Factory.Contracts;
+
+namespace Factory.Plugin.Tests;
+
+// The source of a run from a GitHub issue as the channel of its questions, with a fake GitHub behind gh.
+public class IssueChannelTests
+{
+    private const string Url = "https://github.com/acme/shop/issues/7";
+    private static readonly RunSource Source = new("issue", "7", "Tooltip", Url, null, [], []);
+
+    // Answers the gh api calls of the plugin for issue 7 of acme/shop.
+    private sealed class FakeGitHub
+    {
+        private long next = 100;
+        public readonly List<string> Labels = [];
+        public readonly List<(long Id, string Author, string Body)> Comments = [];
+        public readonly List<string[]> Calls = [];
+        public bool Down;
+
+        public Task<string> Gh(string[] args, string? stdin, CancellationToken token)
+        {
+            Calls.Add(args);
+            if (Down) throw new IOException("gh api: connection refused");
+            switch (args)
+            {
+                case ["api", "repos/acme/shop/issues/7"]:
+                    return Json(new { title = "Tooltip bleibt offen", body = "Auf iOS.", labels = Labels.Select(name => new { name }) });
+                case ["api", "--paginate", "--slurp", "repos/acme/shop/issues/7/comments"]:
+                    return Json(new[] { Comments.Select(c => new { id = c.Id, html_url = Url + "#issuecomment-" + c.Id, user = new { login = c.Author }, created_at = "2026-12-06T10:00:00Z", body = c.Body }) });
+                case ["api", "-X", "POST", "repos/acme/shop/issues/7/comments", "--input", "-"]:
+                    var id = ++next;
+                    Comments.Add((id, "bot", JsonNode.Parse(stdin!)!["body"]!.GetValue<string>()));
+                    return Json(new { id, html_url = Url + "#issuecomment-" + id, created_at = "2026-12-06T10:00:00Z" });
+                case ["api", "-X", "POST", "repos/acme/shop/issues/7/labels", "--input", "-"]:
+                    Labels.AddRange(JsonNode.Parse(stdin!)!["labels"]!.AsArray().Select(l => l!.GetValue<string>()).Except(Labels));
+                    return Json(new { });
+                case ["api", "-X", "DELETE", "repos/acme/shop/issues/7/labels/needs-info"]:
+                    if (!Labels.Remove("needs-info")) throw new IOException("gh api: HTTP 404: Label does not exist (Not Found)");
+                    return Json(new { });
+                default:
+                    throw new IOException("unexpected gh " + string.Join(' ', args));
+            }
+        }
+
+        public void Write(string author, string body) => Comments.Add((++next, author, body));
+
+        private static Task<string> Json(object value) => Task.FromResult(JsonSerializer.Serialize(value));
+    }
+
+    private static (FactoryPlugin, FakeGitHub) Channel()
+    {
+        var github = new FakeGitHub();
+        var plugin = Bridge.Unconnected();
+        plugin.RunGh = github.Gh;
+        return (plugin, github);
+    }
+
+    [Fact]
+    public async Task A_question_is_a_marked_comment_and_the_issue_gets_the_label_needs_info()
+    {
+        var (plugin, github) = Channel();
+        var question = await plugin.PostQuestion(Source, "run1", "triage", "Welche iOS-Version?", "de");
+
+        Assert.NotNull(question);
+        var comment = Assert.Single(github.Comments);
+        Assert.StartsWith("<!-- factory:question run=run1 block=triage -->\n**Rückfrage der Factory**", comment.Body);
+        Assert.Contains("Welche iOS-Version?", comment.Body);
+        Assert.Equal(["needs-info"], github.Labels);
+        Assert.Equal(comment.Id.ToString(), question.CommentId);
+        Assert.Equal(Url + "#issuecomment-" + comment.Id, question.Url);
+    }
+
+    [Fact]
+    public async Task The_question_stays_open_while_the_label_is_there_and_nobody_wrote_factory_continue()
+    {
+        var (plugin, github) = Channel();
+        var question = (await plugin.PostQuestion(Source, "run1", "triage", "Welche iOS-Version?", "en"))!;
+        github.Write("anna", "iOS 18, glaube ich.");
+
+        Assert.Null(await plugin.ReadAnswer(Source, question));
+        Assert.Equal(["needs-info"], github.Labels);
+    }
+
+    [Fact]
+    public async Task Removing_the_label_answers_the_question_with_the_comments_after_it_but_not_those_of_the_Factory()
+    {
+        var (plugin, github) = Channel();
+        github.Write("anna", "Vorher geschrieben.");
+        var question = (await plugin.PostQuestion(Source, "run1", "triage", "Welche iOS-Version?", "en"))!;
+        github.Write("anna", "iOS 18.");
+        github.Write("bot", "<!-- factory:answer -->\nkopiert");
+        github.Labels.Clear();
+
+        var answer = await plugin.ReadAnswer(Source, question);
+
+        Assert.NotNull(answer);
+        Assert.Equal(["anna, 2026-12-06T10:00:00Z: iOS 18."], answer.Replies);
+        Assert.Equal("Tooltip bleibt offen", answer.Source.Title);
+        Assert.Empty(answer.Source.Labels);
+    }
+
+    [Fact]
+    public async Task Factory_continue_answers_the_question_removes_the_label_and_is_left_out_of_the_reply()
+    {
+        var (plugin, github) = Channel();
+        var question = (await plugin.PostQuestion(Source, "run1", "triage", "Welche iOS-Version?", "en"))!;
+        github.Write("anna", "iOS 18.\n/factory continue");
+
+        var answer = await plugin.ReadAnswer(Source, question);
+
+        Assert.NotNull(answer);
+        Assert.Equal(["anna, 2026-12-06T10:00:00Z: iOS 18."], answer.Replies);
+        Assert.Empty(github.Labels);
+        Assert.DoesNotContain("needs-info", answer.Source.Labels);
+    }
+
+    [Fact]
+    public async Task An_answer_in_the_session_settles_the_question_in_the_issue_also_when_the_label_is_gone()
+    {
+        var (plugin, github) = Channel();
+        var question = (await plugin.PostQuestion(Source, "run1", "triage", "Welche iOS-Version?", "en"))!;
+        github.Labels.Clear();
+
+        await plugin.SettleQuestion(Source, question, "iOS 18, Touch-Handler");
+
+        var copied = github.Comments.Last().Body;
+        Assert.StartsWith("<!-- factory:answer -->\n", copied);
+        Assert.Contains("iOS 18, Touch-Handler", copied);
+        Assert.Contains(question.Url, copied);
+    }
+
+    [Fact]
+    public async Task A_GitHub_that_cannot_be_reached_gives_null_instead_of_an_error()
+    {
+        var (plugin, github) = Channel();
+        github.Down = true;
+
+        Assert.Null(await plugin.ReadSource(Source));
+        Assert.Null(await plugin.PostQuestion(Source, "run1", "triage", "?", "en"));
+        Assert.Null(await plugin.ReadAnswer(Source, new SourceQuestion("issue", Url, "1", "2026-12-06T10:00:00Z")));
+    }
+
+    [Fact]
+    public async Task A_source_that_is_no_GitHub_issue_is_not_read()
+    {
+        var (plugin, github) = Channel();
+        Assert.Null(await plugin.ReadSource(Source with { Url = "https://gitlab.com/acme/shop/-/issues/7" }));
+        Assert.Empty(github.Calls);
+    }
+}

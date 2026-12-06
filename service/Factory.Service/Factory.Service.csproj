@@ -15,7 +15,7 @@
   </ItemGroup>
   <ItemGroup>
     <!-- The contracts of the bridge have one source: the file the plugin includes. -->
-    <Compile Include="../../plugin/factory-bridge/Contracts.cs" Link="Contracts.cs" />
+    <Compile Include="../../plugin/factory/Contracts.cs" Link="Contracts.cs" />
     <InternalsVisibleTo Include="Factory.Tests" />
   </ItemGroup>
 </Project>

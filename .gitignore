@@ -1,13 +1,11 @@
 # Build output
 bin/
 obj/
-dist/
 .artifacts/
 TestResults/
 
 # Local state
 *.db*
-demo/.alta/plugins/
 
 # Python
 __pycache__/

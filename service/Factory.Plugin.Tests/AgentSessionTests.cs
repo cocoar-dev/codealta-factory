@@ -1,0 +1,97 @@
+using static Factory.Plugin.Tests.Bridge;
+
+namespace Factory.Plugin.Tests;
+
+// An agent block of a run, from the service over the connection into a session of CodeAlta and back: the plugin
+// creates the session, sends the prompt once and reports the turns that end there.
+public class AgentSessionTests
+{
+    private static async Task<(Bridge Bridge, string Run)> Running(Func<string, string?> answer, bool? worktree = null, object? agent = null)
+    {
+        var bridge = await Start();
+        bridge.Alta.Answer = answer;
+        bridge.Workflow(bridge.Here, "triage", worktree, [agent ?? Agent("triage", "Ordne ein.", "next")], ["start.next -> triage", "triage.next -> end"]);
+        var started = await bridge.Session(bridge.Here.Id, "Tooltip bleibt offen", null, "start", "--workflow", "triage", "--stdin");
+        Assert.Equal(0, started.ExitCode);
+        return (bridge, started.Result["id"]!.GetValue<string>());
+    }
+
+    private static async Task<System.Text.Json.Nodes.JsonNode> Until(Bridge bridge, string run, string status)
+    {
+        System.Text.Json.Nodes.JsonNode shown = null!;
+        try { await Bridge.Until(async () => (shown = await bridge.Show(run))["status"]!.GetValue<string>() == status, "the run is " + status); }
+        catch (TimeoutException) { throw new TimeoutException($"The run is not {status}: {shown}\nCalls: {string.Join("\n", bridge.Alta.Calls.Select(c => string.Join(' ', c.Args)))}"); }
+        return shown;
+    }
+
+    [Fact]
+    public async Task The_agent_works_in_a_session_of_its_own_and_its_answer_ends_the_block()
+    {
+        var (bridge, run) = await Running(_ => Result("next", "Touch-Handler"));
+        await using var _ = bridge;
+        var shown = await Until(bridge, run, "finished");
+
+        var session = Assert.Single(bridge.Alta.Sessions);
+        Assert.Equal(bridge.Here.Id, session.Project);
+        Assert.Equal("Tooltip bleibt offen · triage · " + run, session.Title);
+        Assert.Contains("--no-worktree", session.CreatedWith);
+        Assert.Contains("--no-sub-sessions", session.CreatedWith);
+        var prompt = Assert.Single(session.Turns).Prompt;
+        Assert.StartsWith("Factory ", prompt);
+        Assert.Contains("Ordne ein.", prompt);
+        Assert.Single(bridge.Alta.Sent(session.Id));
+        var block = shown["blocks"]!.AsArray().Single()!;
+        Assert.Equal(session.Id, block["session"]!.GetValue<string>());
+        Assert.Equal("""{"summary":"Touch-Handler"}""", block["output"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task The_session_gets_the_agent_prompt_the_model_and_a_worktree_of_its_own()
+    {
+        var (bridge, run) = await Running(_ => Result("next"), worktree: true,
+            agent: Agent("triage", "Ordne ein.", "factory-review", "anthropic:opus", null, "high"));
+        await using var _ = bridge;
+        await Until(bridge, run, "finished");
+
+        var created = Assert.Single(bridge.Alta.Sessions).CreatedWith;
+        Assert.Equal("factory-review", created[Array.IndexOf(created, "--prompt-id") + 1]);
+        Assert.Equal("anthropic:opus@high", created[Array.IndexOf(created, "--model-ref") + 1]);
+        Assert.Contains("--worktree", created);
+        Assert.DoesNotContain("--tier", created);
+    }
+
+    [Fact]
+    public async Task A_reloaded_plugin_finds_the_session_and_does_not_send_the_prompt_again()
+    {
+        var (bridge, run) = await Running(_ => null);
+        await using var _ = bridge;
+        await Bridge.Until(() => bridge.Alta.Sessions.Count == 1 && bridge.Alta.Sessions[0].Turns.Count == 1, "the prompt is sent");
+
+        await bridge.Reload();
+        var session = bridge.Alta.Sessions[0];
+        bridge.Alta.Finish(session, Result("next", "nach dem Reload"));
+        var shown = await Until(bridge, run, "finished");
+
+        Assert.Single(bridge.Alta.Sessions);
+        Assert.Single(bridge.Alta.Sent(session.Id));
+        Assert.Equal("""{"summary":"nach dem Reload"}""", shown["blocks"]!.AsArray().Single()!["output"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_question_of_the_agent_is_announced_and_the_answer_in_the_session_ends_the_block()
+    {
+        var (bridge, run) = await Running(_ => "Welche iOS-Version ist betroffen?");
+        await using var _ = bridge;
+        await Bridge.Until(async () => (await bridge.Show(run))["blocks"]!.AsArray().Single()!["status"]!.GetValue<string>() == "asking", "the agent asks");
+        var session = bridge.Alta.Sessions.Single();
+        await Bridge.Until(() => !bridge.Ui.Notifications.IsEmpty, "CodeAlta announces the question");
+        var notice = Assert.Single(bridge.Ui.Notifications);
+        Assert.Equal(session.Id, notice.SessionId);
+        Assert.Contains("Welche iOS-Version ist betroffen?", notice.Body);
+
+        bridge.Alta.Say(session, "iOS 18", Result("next", "iOS 18, Touch-Handler"));
+        var shown = await Until(bridge, run, "finished");
+        Assert.Equal("""{"summary":"iOS 18, Touch-Handler"}""", shown["blocks"]!.AsArray().Single()!["output"]!.GetValue<string>());
+        Assert.Single(bridge.Alta.Sent(session.Id));
+    }
+}
