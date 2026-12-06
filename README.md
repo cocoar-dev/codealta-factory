@@ -81,6 +81,9 @@ Ein Workitem oder Issue wird beim Start gelesen und mit dem Lauf gespeichert; `-
 
 Zwei Verbindungen am selben Ausgang starten beide Ziele gleichzeitig. `"join": "all"` lässt einen Baustein auf alle eingehenden Äste warten. `start` und `end` sind feste Namen. Jeder genannte Port braucht eine Verbindung.
 
+> [!WARNING]
+> Skripte und Kommandos laufen im Prozess des Service mit deinen Benutzerrechten, außerhalb der Sandbox und der Berechtigungsabfragen von CodeAlta. Nur die Agenten arbeiten in CodeAlta-Sessions mit deren Regeln. Ein Workflow aus einem fremden Repository verdient deshalb denselben Blick wie ein fremdes Skript.
+
 Der Workflow selbst sagt, was für alle Bausteine gilt:
 
 | Angabe | Bedeutung |
