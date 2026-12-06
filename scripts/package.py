@@ -17,9 +17,9 @@ for path in sorted((root / 'src').glob('*.cs')):
             imports.add(line)
     bodies.append(''.join(lines))
 # The host restores plugin-private dependencies from file-based package directives.
+# Assemblies the host provides, such as SQLite, are references, not packages.
 refs = ElementTree.parse(root / 'Factory.csproj').findall('.//PackageReference')
-directives = ''.join(f'#:package {ref.get("Include")}@{ref.get("Version")}\n'
-                     for ref in refs if ref.get('Include') != 'Microsoft.Data.Sqlite')
+directives = ''.join(f'#:package {ref.get("Include")}@{ref.get("Version")}\n' for ref in refs)
 (package / 'plugin.cs').write_text(directives + '// Generated from src/*.cs by scripts/package.py.\n' + ''.join(sorted(imports)) + '\n' + '\n'.join(bodies))
 assets = sorted((root / 'ui').glob('*.js'))
 for asset in assets:

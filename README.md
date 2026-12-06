@@ -4,9 +4,9 @@
 
 Factory adds a project workflow editor to CodeAlta Desktop. Build a workflow from model prompts, specialist pools, decisions and command-line quality gates. The editor follows the Desktop display language. German and English are supported, with English as the fallback. You can switch languages while editing. Workflow names, your prompts, model output and tool logs keep their original text. New runs use their launch language for generated agent instructions. From a project session you can choose it explicitly with `alta factory start --workflow release-notes --locale en --stdin`.
 
-For a demo on Desktop 4.5.3:
+For a demo in CodeAlta Desktop:
 
-1. Build the plugin with `./scripts/verify.sh` (requires the .NET 10 SDK, CodeAlta Desktop assemblies, Python 3 and Node.js). Extract `dist/factory.zip` into `~/.alta/plugins/` and load it with `alta plugin reload factory --global`.
+1. Build the plugin with `./scripts/verify.sh` (requires the .NET 11 SDK, CodeAlta installed as a global dotnet tool, Python 3 and Node.js). Extract `dist/factory.zip` into `~/.alta/plugins/` and load it with `alta plugin reload factory --global`.
 2. Run `./scripts/prepare-demo.sh /tmp/factory-demo` with a new directory. Make an initial Git commit there so CodeAlta can create a worktree. Open that project in CodeAlta with an available model provider.
 3. In **Settings → General → Language**, choose **English**. In the project menu open **Factory**, select **Release notes** and click **Start run**. Try “Members can now complete checkout from their cart.”
 4. Open **Runs** to inspect the two model sessions and the final text. Each step receives the previous result. To build a different workflow, choose **Manage workflows**.
@@ -27,7 +27,7 @@ Im Projektmenü öffnet **Factory** einen grafischen Ablauf für einen Softwarea
 
 ## Bauen und prüfen
 
-Voraussetzungen sind ein .NET-SDK mit `net10.0`, die installierten Assemblies von CodeAlta 4.5.3, Python 3 und Node.js. Die Projektdatei findet die macOS-arm64-Installation eines lokalen dotnet-Tools. Bei anderem Installationspfad vor dem Build `CodeAltaHome` auf den Ordner mit `CodeAlta.Plugins.Abstractions.dll` setzen. Der Build verwendet `Microsoft.Data.Sqlite` 10.0.15 und `Elsa.Workflows.Core` 3.10.3. Beim ersten Plugin-Build benötigt Desktop Zugriff auf Elsa und dessen Abhängigkeiten über NuGet oder den lokalen Paketcache. SQLite stellt der Host bereit.
+Voraussetzungen sind ein .NET-SDK mit `net11.0`, CodeAlta als globales dotnet-Tool, Python 3 und Node.js. Die Projektdatei sucht die Assemblies von CodeAlta im Tool-Speicher unter `~/.dotnet/tools/.store/codealta/`, unabhängig von Version und Plattform. Liegt CodeAlta woanders oder dort in mehreren Versionen, vor dem Build `CodeAltaHome` auf den Ordner mit `CodeAlta.Plugins.Abstractions.dll` setzen. SQLite bindet der Build aus diesem Ordner ein, also in der Version des Hosts. Dazu kommt das Paket `Elsa.Workflows.Core` 3.10.3. Beim ersten Plugin-Build benötigt Desktop Zugriff auf Elsa und dessen Abhängigkeiten über NuGet oder den lokalen Paketcache.
 
 ```sh
 dotnet build Factory.csproj

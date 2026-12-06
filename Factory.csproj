@@ -1,20 +1,34 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <CodeAltaHome Condition="'$(CodeAltaHome)' == ''">$(HOME)/.dotnet/tools/.store/codealta/4.5.3/codealta.osx-arm64/4.5.3/tools/net10.0/osx-arm64</CodeAltaHome>
+    <EnableDefaultItems>false</EnableDefaultItems>
     <Features Condition="'$(PackedSource)' != ''">$(Features);FileBasedProgram</Features>
     <OutputType Condition="'$(Tests)' == 'true'">Exe</OutputType>
   </PropertyGroup>
+  <!-- Without CodeAltaHome, the build takes the CodeAlta of the global dotnet tool, whatever its version. -->
+  <PropertyGroup Condition="'$(CodeAltaHome)' == ''">
+    <CodeAltaToolStore>$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/.dotnet/tools/.store/codealta</CodeAltaToolStore>
+    <CodeAltaFound Condition="Exists('$(CodeAltaToolStore)')">$([System.IO.Directory]::GetFiles('$(CodeAltaToolStore)', 'CodeAlta.Plugins.Abstractions.dll', System.IO.SearchOption.AllDirectories))</CodeAltaFound>
+    <CodeAltaHome Condition="'$(CodeAltaFound)' != '' and !$(CodeAltaFound.Contains(';'))">$([System.IO.Path]::GetDirectoryName('$(CodeAltaFound)'))</CodeAltaHome>
+  </PropertyGroup>
+  <Target Name="CheckCodeAltaHome" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(CodeAltaHome)' == '' and '$(CodeAltaFound)' == ''" Text="CodeAlta not found under $(CodeAltaToolStore). Install it with 'dotnet tool install -g codealta' or set CodeAltaHome to the folder of CodeAlta.Plugins.Abstractions.dll." />
+    <Error Condition="'$(CodeAltaHome)' == '' and '$(CodeAltaFound)' != ''" Text="Several CodeAlta installations found: $(CodeAltaFound). Set CodeAltaHome to the folder of one of them." />
+  </Target>
   <ItemGroup>
     <Compile Include="src/*.cs" Condition="'$(PackedSource)' == ''" />
     <Compile Include="$(PackedSource)" Condition="'$(PackedSource)' != ''" />
     <Compile Include="tests/*.cs" Condition="'$(Tests)' == 'true'" />
     <Reference Include="CodeAlta.Plugins.Abstractions" HintPath="$(CodeAltaHome)/CodeAlta.Plugins.Abstractions.dll"/>
     <Reference Include="XenoAtom.CommandLine" HintPath="$(CodeAltaHome)/XenoAtom.CommandLine.dll"/>
+    <!-- SQLite comes from the host, so the build uses the version the plugin meets at run time. -->
+    <Reference Include="Microsoft.Data.Sqlite" HintPath="$(CodeAltaHome)/Microsoft.Data.Sqlite.dll"/>
+    <Reference Include="SQLitePCLRaw.core" HintPath="$(CodeAltaHome)/SQLitePCLRaw.core.dll"/>
+    <Reference Include="SQLitePCLRaw.batteries_v2" HintPath="$(CodeAltaHome)/SQLitePCLRaw.batteries_v2.dll"/>
+    <Reference Include="SQLitePCLRaw.provider.e_sqlite3" HintPath="$(CodeAltaHome)/SQLitePCLRaw.provider.e_sqlite3.dll"/>
+    <None Include="$(CodeAltaHome)/libe_sqlite3.*" CopyToOutputDirectory="PreserveNewest" Visible="false"/>
     <PackageReference Include="Elsa.Workflows.Core" Version="3.10.3" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15"/>
   </ItemGroup>
 </Project>
