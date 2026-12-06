@@ -51,6 +51,8 @@ alta flow start --workflow review-lint --stdin                             Auftr
 alta flow start --workflow bugfix --work-item h474                         aus einem Workitem von CodeAlta
 alta flow start --workflow issue-to-merge --issue 12 --target-branch develop
 alta flow list
+alta flow start --workflow github-issue-fix --issue 1 --project factory-sandbox   in einem anderen Projekt
+alta flow list --project factory-sandbox
 alta flow show <run-id>
 alta flow decide <run-id> --block approval --port approve --note "passt"
 alta flow retry <run-id> --block lint
@@ -58,6 +60,8 @@ alta flow report <run-id>                                                  Absch
 ```
 
 `--workflow` nimmt den Namen des Ordners oder den vollen Baumpfad `projects/<projekt>/<name>`.
+
+`start` und `list` gelten für das Projekt der Session. `--project` wählt ein anderes, mit seiner ID, seinem Slug oder seinem Pfad. Der Lauf startet dann dort: mit dessen Workflows, dessen `origin` und dessen Issues. Ein voller Baumpfad muss zum gewählten Projekt passen.
 
 Ein Workitem oder Issue wird beim Start gelesen und mit dem Lauf gespeichert; `--stdin` ergänzt dann den Auftrag. Ein zweiter Start desselben Workflows für dieselbe Quelle liefert den Lauf, der noch unterwegs ist. Ein Issue gehört zum GitHub-Repository von `origin`; ohne `--target-branch` gilt dafür der Standardbranch des Projekts. Der Zielbranch wird von `origin` geholt, und der Lauf hält den Commit fest, auf dem er dabei steht.
 

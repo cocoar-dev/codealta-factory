@@ -279,8 +279,20 @@ public sealed partial class FactoryBridge : PluginBase
     {
         if (projects.TryGetValue(project, out var known)) return known;
         var detail = (await Alta(project, "alta.project.detail", ["project", "show", project], null, token)).Single();
-        return projects[project] = new ProjectFacts(Path.GetFullPath(detail.GetProperty("projectPath").GetString()!), Field(detail, "defaultBranch"));
+        return projects[project] = Facts(detail);
     }
+
+    // --project names a project by id, slug or path; the service knows projects by id.
+    private async Task<string> ResolveProject(string caller, string reference, CancellationToken token)
+    {
+        var detail = (await Alta(caller, "alta.project.detail", ["project", "show", reference], null, token)).Single();
+        var id = Field(detail, "projectId") ?? throw new IOException("alta project show returned no project id.");
+        projects[id] = Facts(detail);
+        return id;
+    }
+
+    private static ProjectFacts Facts(JsonElement detail) =>
+        new(Path.GetFullPath(detail.GetProperty("projectPath").GetString()!), Field(detail, "defaultBranch"));
 
     private async Task<string> ProjectDirectory(string project, CancellationToken token) => (await ProjectOf(project, token)).Directory;
 
@@ -348,8 +360,12 @@ public sealed partial class FactoryBridge : PluginBase
         string? kind, string? id, string? task, string? targetBranch, CancellationToken token)
     {
         var directory = await ProjectDirectory(project, token);
+        var name = Path.GetFileName(directory);
+        if (workflow.StartsWith("projects/", StringComparison.Ordinal) && workflow.Split('/')[1] != name)
+            throw Refused($"Der Workflow {workflow} gehört nicht zum Projekt {name}. Das Projekt mit --project wählen.",
+                $"The workflow {workflow} does not belong to the project {name}. Choose the project with --project.");
         var source = await Source(project, kind, id, task, targetBranch, language, token);
-        var address = workflow.Contains('/') ? workflow : $"projects/{Path.GetFileName(directory)}/{workflow}";
+        var address = workflow.Contains('/') ? workflow : $"projects/{name}/{workflow}";
         return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch));
     }
 
@@ -369,7 +385,7 @@ public sealed partial class FactoryBridge : PluginBase
         yield return new PluginAltaCommandContribution
         {
             Path = "flow",
-            Description = "Start a workflow of the Factory service for this project from a text, a work item or a GitHub issue, read its runs and their completion report, decide at a block that waits for a person, retry a block, or cancel a run.",
+            Description = "Start a workflow of the Factory service for this project, or another one with --project, from a text, a work item or a GitHub issue, read its runs and their completion report, decide at a block that waits for a person, retry a block, or cancel a run.",
             Policy = new PluginAltaCommandPolicy { IsMutating = true },
             CreateCommandNode = CreateCommands
         };
@@ -377,11 +393,12 @@ public sealed partial class FactoryBridge : PluginBase
 
     private AltaCommand CreateCommands(PluginAltaCommandContext context)
     {
-        var root = new AltaCommand("flow", "Workflows of the Factory service for the project of the calling session.") { new CommandUsage(), new HelpOption() };
+        var root = new AltaCommand("flow", "Workflows of the Factory service for the project of the calling session, or for the project of --project.") { new CommandUsage(), new HelpOption() };
 
-        string? workflow = null, issue = null, workItem = null, target = null; var stdin = false;
+        string? workflow = null, issue = null, workItem = null, target = null, projectRef = null; var stdin = false;
         var start = new AltaCommand("start", "Start a workflow of the project. The task comes from stdin, a work item or a GitHub issue.") { new CommandUsage(), new HelpOption() };
         start.Add("workflow=", "The address of the workflow: projects/<project>/<name>, or only <name>.", value => workflow = value);
+        start.Add("project=", "The project to start in: its id, slug or path. Defaults to the project of the calling session.", value => projectRef = value);
         start.Add("work-item=", "A task of CodeAlta in this project: its id or short id.", value => workItem = value);
         start.Add("issue=", "The number of an issue in the GitHub repository of the project.", value => issue = value);
         start.Add("target-branch=", "The branch of origin to work from. For an issue it defaults to the default branch of the project.", value => target = value);
@@ -406,7 +423,7 @@ public sealed partial class FactoryBridge : PluginBase
             var space = context.ResolveSourceSpaceIdAsync == null ? null : await context.ResolveSourceSpaceIdAsync(token);
             var task = stdin ? await context.Stdin.ReadToEndAsync(token) : null;
             return Shown(await StartRun(factory, project, space, HostLanguage, workflow, issue != null ? "issue" : workItem != null ? "workItem" : "text", issue ?? workItem, task, target, token));
-        }));
+        }, projectRef));
         root.Add(start);
 
         string? stopped = null;
@@ -415,8 +432,10 @@ public sealed partial class FactoryBridge : PluginBase
         cancel.Add((_, _) => Run(context, "cancel", async (factory, _, _) => Shown(await factory.Cancel(Required(stopped, "the id of the run")))));
         root.Add(cancel);
 
+        string? listed = null;
         var list = new AltaCommand("list", "List the runs of the project, the newest first.") { new CommandUsage(), new HelpOption() };
-        list.Add((_, _) => Run(context, "list", async (factory, project, _) => (await factory.ListRuns(project)).Select(Summary).ToArray()));
+        list.Add("project=", "The project whose runs to list: its id, slug or path. Defaults to the project of the calling session.", value => listed = value);
+        list.Add((_, _) => Run(context, "list", async (factory, project, _) => (await factory.ListRuns(project)).Select(Summary).ToArray(), listed));
         root.Add(list);
 
         string? runId = null;
@@ -465,12 +484,14 @@ public sealed partial class FactoryBridge : PluginBase
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl })
     };
 
-    private async ValueTask<int> Run(PluginAltaCommandContext context, string name, Func<IFactoryService, string, CancellationToken, Task<object>> action)
+    private async ValueTask<int> Run(PluginAltaCommandContext context, string name, Func<IFactoryService, string, CancellationToken, Task<object>> action,
+        string? projectRef = null)
     {
         try
         {
-            if (context.SourceProjectId is not string project) throw new InvalidOperationException("Run this command from a session of a project.");
+            if (context.SourceProjectId is not string caller) throw new InvalidOperationException("Run this command from a session of a project.");
             var factory = service ?? throw new InvalidOperationException("The Factory service is not connected: " + state + ".");
+            var project = string.IsNullOrWhiteSpace(projectRef) ? caller : await ResolveProject(caller, projectRef, context.CancellationToken);
             var result = await action(factory, project, context.CancellationToken);
             context.Stdout.WriteLine(result is string text ? text : JsonSerializer.Serialize(new { type = "factory.flow." + name, result }, Web));
             return 0;
