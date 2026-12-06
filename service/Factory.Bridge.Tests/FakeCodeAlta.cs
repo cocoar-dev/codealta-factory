@@ -1,0 +1,163 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using CodeAlta.Plugins.Abstractions;
+
+namespace Factory.Bridge.Tests;
+
+// Stands in for the alta commands of CodeAlta that the plugin calls, with their JSONL records: projects, sessions
+// with their turns, tasks and issues. A prompt sent into a session starts a turn; Answer says how it ends.
+internal sealed class FakeCodeAlta : IPluginAltaService
+{
+    public sealed record Project(string Id, string Slug, string Path, string? DefaultBranch = "main");
+    public sealed record Call(string[] Args, string? Stdin, string? SourceProject);
+
+    public sealed class Session(string id, string project, string title, string? worktree, string[] createdWith)
+    {
+        public string Id => id;
+        public string Project => project;
+        public string Title => title;
+        public string? Worktree => worktree;
+        public string[] CreatedWith => createdWith;
+        public bool SubSessions { get; set; } = true;
+        public bool Busy { get; set; }
+        // runId, prompt, status, final answer
+        public List<(string Run, string Prompt, string Status, string? Answer)> Turns { get; } = [];
+    }
+
+    private readonly object gate = new();
+    private int turns;
+    public readonly List<Project> Projects = [];
+    public readonly List<Session> Sessions = [];
+    public readonly ConcurrentQueue<Call> Calls = new();
+    public readonly Dictionary<string, JsonObject> Tasks = [];
+    public readonly Dictionary<int, JsonObject> Issues = [];
+    // The final answer of the turn a prompt starts; null: the turn goes on until a test ends it with Finish.
+    public Func<string, string?> Answer = _ => null;
+
+    public string[][] Sent(string session) => Calls.Where(c => c.Args is ["session", "send", var s, ..] && s == session).Select(c => c.Args).ToArray();
+
+    public Session Add(string project, string title, string? worktree = null)
+    {
+        lock (gate)
+        {
+            var session = new Session("session-" + (Sessions.Count + 1), project, title, worktree, []);
+            Sessions.Add(session);
+            return session;
+        }
+    }
+
+    // A person writes in the session, and the agent answers in a turn of its own.
+    public void Say(Session session, string prompt, string answer)
+    {
+        lock (gate) session.Turns.Add(("turn-" + ++turns, prompt, "completed", answer));
+    }
+
+    // A turn of the session that has not ended, ends with this answer.
+    public void Finish(Session session, string answer)
+    {
+        lock (gate)
+        {
+            var open = session.Turns.FindLastIndex(t => t.Status == "running");
+            session.Turns[open] = session.Turns[open] with { Status = "completed", Answer = answer };
+        }
+    }
+
+    public ValueTask<PluginAltaCommandResult> InvokeAsync(IReadOnlyList<string> args, string? stdin, PluginAltaInvocationOptions? options, CancellationToken cancellationToken)
+    {
+        var call = new Call(args.ToArray(), stdin, options?.SourceProjectId);
+        Calls.Enqueue(call);
+        try
+        {
+            lock (gate) return ValueTask.FromResult(Ok(Handle(call.Args, stdin)));
+        }
+        catch (AltaError error)
+        {
+            return ValueTask.FromResult(new PluginAltaCommandResult
+            {
+                ExitCode = 1, TranscriptJsonl = Row("alta.error", new { code = error.Code, message = error.Message })
+            });
+        }
+    }
+
+    private sealed class AltaError(string code, string message) : Exception(message)
+    {
+        public string Code => code;
+    }
+
+    private static PluginAltaCommandResult Ok(IEnumerable<string> rows) =>
+        new() { ExitCode = 0, TranscriptJsonl = string.Join('\n', rows.Prepend(Row("alta.result", new { exitCode = 0 }))) };
+
+    private static string Row(string type, object fields)
+    {
+        var row = JsonSerializer.SerializeToNode(fields, new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
+        row["type"] = type;
+        return row.ToJsonString();
+    }
+
+    private static string? Option(string[] args, string name)
+    {
+        var at = Array.IndexOf(args, name);
+        return at >= 0 && at + 1 < args.Length ? args[at + 1] : null;
+    }
+
+    private Session SessionOf(string id) =>
+        Sessions.FirstOrDefault(s => s.Id == id) ?? throw new AltaError("session.notFound", "Session '" + id + "' was not found.");
+
+    private IEnumerable<string> Handle(string[] args, string? stdin)
+    {
+        switch (args)
+        {
+            case ["project", "show", var reference]:
+                var project = Projects.FirstOrDefault(p => p.Id == reference || p.Slug == reference || p.Path == reference)
+                    ?? throw new AltaError("project.notFound", $"Project '{reference}' was not found.");
+                return [Row("alta.project.detail", new { projectId = project.Id, slug = project.Slug, projectPath = project.Path, project.DefaultBranch })];
+
+            case ["session", "list", ..]:
+                var listed = Option(args, "--project");
+                return Sessions.Where(s => s.Project == listed).Select(s => Row("alta.session.item", new { sessionId = s.Id, title = s.Title }));
+
+            case ["session", "create", ..]:
+                var worktree = args.Contains("--worktree") ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "factory-worktree-" + Guid.NewGuid().ToString("N"))
+                    : Option(args, "--worktree-path");
+                if (worktree != null) Directory.CreateDirectory(worktree);
+                var created = new Session("session-" + (Sessions.Count + 1), Option(args, "--project")!, Option(args, "--title")!, worktree, args);
+                Sessions.Add(created);
+                return [Row("alta.session.created", new { sessionId = created.Id, worktreeDirectory = created.Worktree })];
+
+            case ["session", "status", var id]:
+                var status = SessionOf(id);
+                return [Row("alta.session.status", new
+                {
+                    sessionId = id, isRunning = status.Busy || status.Turns.Any(t => t.Status == "running"), queuedPromptCount = 0,
+                    options = new { subSessions = status.SubSessions }
+                })];
+
+            case ["session", "send", var id, ..]:
+                var into = SessionOf(id);
+                var run = "turn-" + ++turns;
+                var answer = Answer(stdin ?? "");
+                into.Turns.Add((run, stdin ?? "", answer == null ? "running" : "completed", answer));
+                return [Row("alta.session.submitted", new { sessionId = id, runId = run })];
+
+            case ["session", "turns", var id, ..]:
+                return SessionOf(id).Turns.Select(t => Row("alta.session.turn", new { runId = t.Run, prompt = t.Prompt, status = t.Status }));
+
+            case ["session", "report", var id, ..]:
+                var last = SessionOf(id).Turns.LastOrDefault(t => t.Status == "completed");
+                return [Row("alta.session.report.item", new { sessionId = id, finalAnswer = new { text = last.Answer } })];
+
+            case ["job", "list", ..]:
+                return [];
+
+            case ["task", "show", var task, ..]:
+                return Tasks.TryGetValue(task, out var row) ? [Row("alta.task", row)] : throw new AltaError("task.notFound", "Task '" + task + "' was not found.");
+
+            case ["issue", "show", var number, ..]:
+                return Issues.TryGetValue(int.Parse(number), out var issue) ? [Row("alta.issue", issue)] : throw new AltaError("issue.notFound", "Issue " + number + " was not found.");
+
+            default:
+                throw new AltaError("command.unknown", "The fake does not know: " + string.Join(' ', args));
+        }
+    }
+}

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The plugin factory-bridge, compiled from its sources against the installed CodeAlta, together with the
+       real Factory service: the tests drive the plugin as CodeAlta does and let it talk to the service. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- The plugin's #:package and #:include lines are directives of a file-based program. -->
+    <Features>$(Features);FileBasedProgram</Features>
+    <!-- CodeAlta references the SQLite of its own version, the service that of EF Core. The plugin uses neither. -->
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
+  </PropertyGroup>
+  <Import Project="../../CodeAlta.props" />
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <PackageReference Include="Cocoar.SignalARRR.Client" Version="6.0.0-beta.2" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Contracts.cs comes with the service, which compiles it too. -->
+    <Compile Include="../../plugin/factory-bridge/plugin.cs;../../plugin/factory-bridge/Canvas.cs;../../plugin/factory-bridge/Issues.cs" LinkBase="plugin" />
+    <Reference Include="CodeAlta.Plugins.Abstractions" HintPath="$(CodeAltaHome)/CodeAlta.Plugins.Abstractions.dll" />
+    <Reference Include="XenoAtom.CommandLine" HintPath="$(CodeAltaHome)/XenoAtom.CommandLine.dll" />
+    <Reference Include="XenoAtom.Logging" HintPath="$(CodeAltaHome)/XenoAtom.Logging.dll" />
+    <ProjectReference Include="../Factory.Service/Factory.Service.csproj" />
+  </ItemGroup>
+</Project>

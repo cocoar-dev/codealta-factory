@@ -28,6 +28,9 @@ public sealed partial class FactoryBridge
             ? (match.Groups[1].Value, match.Groups[2].Value)
             : throw new InvalidOperationException("The source is no GitHub issue: " + source.Url);
 
+    // How the plugin calls gh: arguments, standard input, and the output. Tests put a fake GitHub here.
+    internal Func<string[], string?, CancellationToken, Task<string>> RunGh { get; set; } = Gh;
+
     private static async Task<string> Gh(string[] arguments, string? stdin, CancellationToken token)
     {
         var start = new ProcessStartInfo("gh") { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
@@ -41,15 +44,15 @@ public sealed partial class FactoryBridge
         return process.ExitCode == 0 ? await output : throw new IOException("gh " + string.Join(' ', arguments.Take(2)) + ": " + (await error).Trim());
     }
 
-    private static Task<string> GhJson(string method, string path, object body, CancellationToken token) =>
-        Gh(["api", "-X", method, path, "--input", "-"], JsonSerializer.Serialize(body, Web), token);
+    private Task<string> GhJson(string method, string path, object body, CancellationToken token) =>
+        RunGh(["api", "-X", method, path, "--input", "-"], JsonSerializer.Serialize(body, Web), token);
 
     // The issue as it is now, with all its comments.
-    private static async Task<(RunSource Source, IssueComment[] Comments)> ReadIssue(RunSource source, CancellationToken token)
+    private async Task<(RunSource Source, IssueComment[] Comments)> ReadIssue(RunSource source, CancellationToken token)
     {
         var (repository, number) = IssueOf(source);
-        var issue = JsonSerializer.Deserialize<JsonElement>(await Gh(["api", $"repos/{repository}/issues/{number}"], null, token));
-        var pages = JsonSerializer.Deserialize<JsonElement>(await Gh(["api", "--paginate", "--slurp", $"repos/{repository}/issues/{number}/comments"], null, token));
+        var issue = JsonSerializer.Deserialize<JsonElement>(await RunGh(["api", $"repos/{repository}/issues/{number}"], null, token));
+        var pages = JsonSerializer.Deserialize<JsonElement>(await RunGh(["api", "--paginate", "--slurp", $"repos/{repository}/issues/{number}/comments"], null, token));
         var comments = pages.EnumerateArray().SelectMany(page => page.EnumerateArray()).Select(comment => new IssueComment(comment.GetProperty("id").GetInt64(),
             Field(comment, "html_url") ?? "", comment.TryGetProperty("user", out var user) ? Field(user, "login") ?? "" : "", Field(comment, "created_at") ?? "",
             Field(comment, "body") ?? "")).OrderBy(comment => comment.Id).ToArray();
@@ -62,7 +65,7 @@ public sealed partial class FactoryBridge
         }, comments);
     }
 
-    private async Task<RunSource?> ReadSource(RunSource source)
+    internal async Task<RunSource?> ReadSource(RunSource source)
     {
         try { return (await ReadIssue(source, CancellationToken.None)).Source; }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException)
@@ -72,7 +75,7 @@ public sealed partial class FactoryBridge
         }
     }
 
-    private async Task<SourceQuestion?> PostQuestion(RunSource source, string runId, string block, string question, string language)
+    internal async Task<SourceQuestion?> PostQuestion(RunSource source, string runId, string block, string question, string language)
     {
         try
         {
@@ -94,7 +97,7 @@ public sealed partial class FactoryBridge
         }
     }
 
-    private async Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question)
+    internal async Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question)
     {
         try
         {
@@ -118,7 +121,7 @@ public sealed partial class FactoryBridge
     }
 
     // The question was answered in the session: the issue no longer waits, and its comments keep the answer for a later run.
-    private async Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession)
+    internal async Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession)
     {
         try
         {
@@ -138,10 +141,10 @@ public sealed partial class FactoryBridge
     }
 
     // A label that is gone already is fine.
-    private static async Task RemoveLabel(RunSource source)
+    private async Task RemoveLabel(RunSource source)
     {
         var (repository, number) = IssueOf(source);
-        try { await Gh(["api", "-X", "DELETE", $"repos/{repository}/issues/{number}/labels/{NeedsInfo}"], null, CancellationToken.None); }
+        try { await RunGh(["api", "-X", "DELETE", $"repos/{repository}/issues/{number}/labels/{NeedsInfo}"], null, CancellationToken.None); }
         catch (IOException error) when (error.Message.Contains("404", StringComparison.Ordinal) || error.Message.Contains("Not Found", StringComparison.OrdinalIgnoreCase)) { }
     }
 }

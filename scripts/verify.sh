@@ -9,3 +9,5 @@ python3 scripts/package.py
 # Compile the exact consolidated package used by the host together with the test driver.
 dotnet build Factory.csproj -p:Tests=true -p:PackedSource=dist/factory/plugin.cs -p:NuGetAudit=false
 dotnet bin/Debug/net11.0/Factory.dll
+# The Factory service, and the factory-bridge plugin together with it.
+dotnet test service/Factory.slnx

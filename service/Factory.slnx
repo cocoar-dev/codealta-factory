@@ -1,4 +1,5 @@
 <Solution>
   <Project Path="Factory.Service/Factory.Service.csproj" />
   <Project Path="Factory.Tests/Factory.Tests.csproj" />
+  <Project Path="Factory.Bridge.Tests/Factory.Bridge.Tests.csproj" />
 </Solution>

@@ -7,16 +7,7 @@
     <Features Condition="'$(PackedSource)' != ''">$(Features);FileBasedProgram</Features>
     <OutputType Condition="'$(Tests)' == 'true'">Exe</OutputType>
   </PropertyGroup>
-  <!-- Without CodeAltaHome, the build takes the CodeAlta of the global dotnet tool, whatever its version. -->
-  <PropertyGroup Condition="'$(CodeAltaHome)' == ''">
-    <CodeAltaToolStore>$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/.dotnet/tools/.store/codealta</CodeAltaToolStore>
-    <CodeAltaFound Condition="Exists('$(CodeAltaToolStore)')">$([System.IO.Directory]::GetFiles('$(CodeAltaToolStore)', 'CodeAlta.Plugins.Abstractions.dll', System.IO.SearchOption.AllDirectories))</CodeAltaFound>
-    <CodeAltaHome Condition="'$(CodeAltaFound)' != '' and !$(CodeAltaFound.Contains(';'))">$([System.IO.Path]::GetDirectoryName('$(CodeAltaFound)'))</CodeAltaHome>
-  </PropertyGroup>
-  <Target Name="CheckCodeAltaHome" BeforeTargets="ResolveAssemblyReferences">
-    <Error Condition="'$(CodeAltaHome)' == '' and '$(CodeAltaFound)' == ''" Text="CodeAlta not found under $(CodeAltaToolStore). Install it with 'dotnet tool install -g codealta' or set CodeAltaHome to the folder of CodeAlta.Plugins.Abstractions.dll." />
-    <Error Condition="'$(CodeAltaHome)' == '' and '$(CodeAltaFound)' != ''" Text="Several CodeAlta installations found: $(CodeAltaFound). Set CodeAltaHome to the folder of one of them." />
-  </Target>
+  <Import Project="CodeAlta.props" />
   <ItemGroup>
     <Compile Include="src/*.cs" Condition="'$(PackedSource)' == ''" />
     <Compile Include="$(PackedSource)" Condition="'$(PackedSource)' != ''" />

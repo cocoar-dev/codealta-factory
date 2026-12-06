@@ -182,3 +182,6 @@ Deshalb muss ein Skript bei gleichem Stand dieselben Aufrufe in derselben Reihen
 ```sh
 dotnet test service/Factory.slnx
 ```
+
+- `Factory.Tests` prüft den Service gegen einen Nachbau von CodeAlta und Plugin: Engine, Bausteine, Agenten, Rückfragen, Subflows, Neustart.
+- `Factory.Bridge.Tests` lädt das echte Plugin `factory-bridge` aus seinen Quellen, wie CodeAlta es lädt, und verbindet es über SignalR mit dem echten Service. Nur die `alta`-Befehle von CodeAlta und `gh` sind nachgebaut. Geprüft werden die Befehle `alta flow`, die Agenten-Sessions (anlegen, Prompt genau einmal senden, auch nach einem Reload, Rückfragen) und der Kanal über GitHub-Issues. Das Projekt baut gegen das installierte CodeAlta, wie `Factory.csproj` (`CodeAlta.props`).
