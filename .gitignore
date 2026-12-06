@@ -1,6 +1,21 @@
+# Build output
 bin/
 obj/
 dist/
 .artifacts/
+TestResults/
+
+# Local state
 *.db*
 demo/.alta/plugins/
+
+# Python
+__pycache__/
+
+# IDE and OS
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+.DS_Store
