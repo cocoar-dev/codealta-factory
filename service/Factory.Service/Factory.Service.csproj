@@ -10,7 +10,7 @@
     <PackageReference Include="Cocoar.JsEval.Engine" Version="5.0.1" />
     <PackageReference Include="Cocoar.JsEval.TypeScript" Version="5.0.1" />
     <PackageReference Include="Cocoar.JsEval.TsDefinition" Version="5.0.1" />
-    <PackageReference Include="Cocoar.SignalARRR.Server" Version="6.0.0-beta.2" />
+    <PackageReference Include="Cocoar.SignalARRR.Server" Version="6.0.0-beta.3" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
   </ItemGroup>
   <ItemGroup>
