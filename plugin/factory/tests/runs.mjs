@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import {actionOf, countsOf, flowOf, groupRuns, headline, runState, sourceOf} from "../ui/runs.js";
+
+const block = (name, status, more = {}) => ({block: name, round: 0, status, ...more});
+const run = (id, status, blocks, more = {}) => ({id, status, blocks, workflow: "projects/shop/issue-fix", task: "Task " + id,
+    createdAt: "2026-12-09T08:0" + id.length + ":00", ...more});
+const workflows = [{name: "issue-fix", displayName: "Issue fix"}, {name: "release"}, {name: "shared/issue-fix"}];
+
+// The state a run is shown in.
+assert.equal(runState(run("a", "running", [block("triage", "done"), block("implement", "running")])), "running");
+assert.equal(runState(run("a", "running", [block("triage", "asking")])), "asking");
+assert.equal(runState(run("a", "running", [block("approval", "waiting")])), "waiting");
+assert.equal(runState(run("a", "running", [block("lint", "failed")])), "failed");
+assert.equal(runState(run("a", "blocked", [block("lint", "done")])), "failed");
+// A block still at work wins over one that waits beside it.
+assert.equal(runState(run("a", "running", [block("approval", "waiting"), block("docs", "running")])), "running");
+assert.equal(runState(run("a", "finished", [block("merge", "done")])), "finished");
+
+// The workflow of a run is the longest name its address ends with.
+assert.equal(flowOf({workflow: "projects/shop/issue-fix"}, workflows), "issue-fix");
+assert.equal(flowOf({workflow: "shared/issue-fix"}, workflows), "shared/issue-fix");
+assert.equal(flowOf({workflow: "projects/shop/gone"}, workflows), "gone");
+
+// The tiles count the runs of the chosen workflow.
+const asking = run("ask", "running", [block("triage", "asking", {questionUrl: "https://github.com/acme/shop/issues/7#c1", session: "s1"})],
+    {source: {kind: "issue", id: "7", title: "Tooltip stays open"}});
+const waiting = run("wait", "running", [block("approval", "waiting")], {workflow: "projects/shop/release", concurrencyKey: "release"});
+const failed = run("fail1", "blocked", [block("lint", "failed")]);
+const working = run("work12", "running", [block("implement", "running")], {source: {kind: "pr", id: "31", title: "Close the tooltip"}});
+const done = run("done123", "finished", [block("merge", "done")]);
+const stopped = run("stop1234", "cancelled", [block("triage", "done")]);
+const runs = [asking, waiting, failed, working, done, stopped];
+assert.deepEqual(countsOf(runs, "", workflows), {all: 6, needs: 3, running: 1, failed: 1, finished: 1, cancelled: 1});
+assert.deepEqual(countsOf(runs, "release", workflows), {all: 1, needs: 1, running: 0, failed: 0, finished: 0, cancelled: 0});
+
+// Grouped by state: what needs you first, then running, finished, cancelled; newest first inside a group.
+const byState = groupRuns(runs, {query: "", filter: "all", workflow: "", group: "status"}, workflows);
+assert.deepEqual(byState.map(g => [g.key, g.runs.map(r => r.id)]),
+    [["needs", ["fail1", "wait", "ask"]], ["running", ["work12"]], ["finished", ["done123"]], ["cancelled", ["stop1234"]]]);
+// The search looks at task, id, source title, #number and concurrency key; the filter keeps what its tile counts.
+const search = query => groupRuns(runs, {query, filter: "all", workflow: "", group: "none"}, workflows).flatMap(g => g.runs.map(r => r.id));
+assert.deepEqual(search("#7"), ["ask"]);
+assert.deepEqual(search("TOOLTIP"), ["work12", "ask"]);
+assert.deepEqual(search("release"), ["wait"]);
+assert.deepEqual(groupRuns(runs, {query: "", filter: "needs", workflow: "issue-fix", group: "none"}, workflows).flatMap(g => g.runs.map(r => r.id)),
+    ["fail1", "ask"]);
+assert.deepEqual(groupRuns(runs, {query: "", filter: "all", workflow: "", group: "key"}, workflows).map(g => g.key), ["release", ""]);
+assert.equal(groupRuns(runs, {query: "nothing", filter: "all", workflow: "", group: "status"}, workflows).length, 0);
+
+// What a row offers.
+assert.deepEqual(actionOf(asking), {kind: "answer", block: "triage", where: "source", link: "https://github.com/acme/shop/issues/7#c1"});
+assert.deepEqual(actionOf(run("a", "running", [block("triage", "asking", {session: "s1"})])), {kind: "answer", block: "triage", where: "session", link: "s1"});
+const release = {blocks: [{id: "approval", type: "wait", ports: ["approve", "reject"]}], connections: []};
+assert.deepEqual(actionOf(waiting, release), {kind: "decide", block: "approval", ports: ["approve", "reject"]});
+assert.deepEqual(actionOf(waiting), {kind: "decide", block: "approval", ports: []});
+assert.deepEqual(actionOf(failed), {kind: "retry", block: "lint"});
+assert.deepEqual(actionOf(working), {kind: "cancel"});
+assert.equal(actionOf(done), null);
+assert.equal(actionOf(stopped), null);
+
+// What a run is about.
+assert.equal(headline(asking), "Tooltip stays open");
+assert.equal(headline(failed), "Task fail1");
+assert.equal(sourceOf(working), "Pull request #31");
+assert.equal(sourceOf(failed), null);
