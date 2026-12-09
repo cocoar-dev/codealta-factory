@@ -76,7 +76,7 @@ The file lives at `.alta/factory/triggers.json` in a project and can be edited d
 | `tag` | for tag triggers | Tag/label on the source that starts the workflow (case-insensitive). |
 | `cron` | for `schedule` | 5-field **UTC** cron expression (provide either `cron` or `interval`, never both). |
 | `interval` | for `schedule` | `TimeSpan` duration, minimum `00:01:00` (e.g. `"06:00:00"` or `"1.00:00:00"`). |
-| `targetBranch` | no | Target branch for worktree runs. If omitted for `github.issue`/`github.pr` on a workflow with `"worktree": true`, defaults to the project's default branch. |
+| `targetBranch` | no | Target branch for worktree runs. If omitted on a workflow with `"worktree": true`, a `github.pr` run targets the base branch of the pull request and a `github.issue` run the project's default branch. |
 | `task` | no | Custom task prompt. If omitted, the service generates a default prompt referencing the source or schedule rule ID. |
 | `onStart` | no | Source actions executed right after the run starts (`addTags`, `removeTags`). |
 | `onFinish` | no | Source actions executed when the run finishes cleanly (`addTags`, `removeTags`, `commentMarker`). |

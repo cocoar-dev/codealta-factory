@@ -59,9 +59,17 @@ public sealed partial class FactoryPlugin
             Field(comment, "body") ?? "")).OrderBy(comment => comment.Id).ToArray();
         var labels = issue.TryGetProperty("labels", out var named) && named.ValueKind == JsonValueKind.Array
             ? named.EnumerateArray().Select(label => label.ValueKind == JsonValueKind.String ? label.GetString()! : Field(label, "name") ?? "").Where(name => name.Length > 0).ToArray() : [];
+        // The issues API has no branches: a pull request is read once more for them.
+        var (headBranch, baseBranch) = (source.HeadBranch, source.BaseBranch);
+        if (source.Kind == "pr")
+        {
+            var pr = JsonSerializer.Deserialize<JsonElement>(await RunGh(["api", $"repos/{repository}/pulls/{number}"], null, token));
+            headBranch = pr.TryGetProperty("head", out var head) ? Field(head, "ref") : null;
+            baseBranch = pr.TryGetProperty("base", out var @base) ? Field(@base, "ref") : null;
+        }
         return (source with
         {
-            Title = Field(issue, "title") ?? source.Title, Body = Field(issue, "body"), Labels = labels,
+            Title = Field(issue, "title") ?? source.Title, Body = Field(issue, "body"), Labels = labels, HeadBranch = headBranch, BaseBranch = baseBranch,
             Comments = comments.Select(comment => Said(comment.Author, comment.At, comment.Body)).ToArray()
         }, comments);
     }
