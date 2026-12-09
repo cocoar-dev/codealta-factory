@@ -186,7 +186,18 @@ export const styles = `
 .ff-step header {display:flex;align-items:center;gap:8px;justify-content:space-between}
 .ff-step header strong {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ff-reason {color:var(--red);margin-top:6px;overflow-wrap:anywhere}
-.ff-question {margin-top:6px;padding:7px 9px;border-radius:6px;background:color-mix(in srgb,var(--amber) 14%,transparent);white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto}
+.ff-qa-list {display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.ff-qa {display:flex;flex-direction:column;gap:6px}
+.ff-q,.ff-a {padding:7px 9px;border-radius:6px;overflow-wrap:anywhere}
+.ff-q {background:color-mix(in srgb,var(--amber) 14%,transparent)}
+.ff-a {background:color-mix(in srgb,var(--green) 12%,transparent);margin-left:14px}
+.ff-label {display:block;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--sub);margin-bottom:2px}
+.ff-md {max-height:360px;overflow:auto}
+.ff-md > :first-child {margin-top:0}.ff-md > :last-child {margin-bottom:0}
+.ff-answer {display:flex;flex-direction:column;gap:6px}
+.ff-output {margin-top:8px;display:flex;flex-direction:column;gap:8px;align-items:stretch}
+.ff-output h4 {margin:0 0 4px;font-size:12px;color:var(--sub)}
+.ff-output > .bp6-button {align-self:flex-start}
 .ff-now p {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ff-now p+p {margin-top:4px}
 .ff-app .ff-now {margin-top:12px}

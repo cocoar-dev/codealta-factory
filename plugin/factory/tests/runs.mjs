@@ -48,8 +48,7 @@ assert.deepEqual(groupRuns(runs, {query: "", filter: "all", workflow: "", group:
 assert.equal(groupRuns(runs, {query: "nothing", filter: "all", workflow: "", group: "status"}, workflows).length, 0);
 
 // What a row offers.
-assert.deepEqual(actionOf(asking), {kind: "answer", block: "triage", where: "source", link: "https://github.com/acme/shop/issues/7#c1"});
-assert.deepEqual(actionOf(run("a", "running", [block("triage", "asking", {session: "s1"})])), {kind: "answer", block: "triage", where: "session", link: "s1"});
+assert.deepEqual(actionOf(asking), {kind: "answer", block: "triage"});
 const release = {blocks: [{id: "approval", type: "wait", ports: ["approve", "reject"]}], connections: []};
 assert.deepEqual(actionOf(waiting, release), {kind: "decide", block: "approval", ports: ["approve", "reject"]});
 assert.deepEqual(actionOf(waiting), {kind: "decide", block: "approval", ports: []});

@@ -77,11 +77,11 @@ Factory runs **one** local service per machine (`127.0.0.1:5187`). Whenever the 
 
 ### Runs That Need You
 
-The **Runs** view of the canvas puts the runs that wait for a person first, under **Needs you**: an agent that asks a question, a `wait` block that waits for a decision, or a failed block. Its tile counts them, and the **Runs** tab of the header shows the count as a badge. Each row offers the action it needs: **Answer** opens the question (in the issue or PR, or in the session), a `wait` block offers one button per port, and a failed block offers **Retry**.
+The **Runs** view of the canvas puts the runs that wait for a person first, under **Needs you**: an agent that asks a question, a `wait` block that waits for a decision, or a failed block. Its tile counts them, and the **Runs** tab of the header shows the count as a badge. Each row offers the action it needs: **Answer** opens the question with an answer field, a `wait` block offers one button per port, and a failed block offers **Retry**.
 
 ![A run of a release workflow that waits at its approval block: the block is highlighted in the graph, and the Steps tab offers a note for the blocks that follow and the buttons approve and reject](img/factory-run-waiting-dark.webp)
 
-In the run itself, the **Steps** tab offers the same buttons with a note for the blocks that follow. From the CLI: `alta factory decide <run-id> --block <id> --port <port> --note "…"` and `alta factory retry <run-id> --block <id>`.
+In the run itself, the **Steps** tab offers the same: the answer field under the question of an agent, and the buttons of a `wait` block with a note for the blocks that follow. An answer goes to the agent's session as its next prompt; for a run from an issue or pull request it is also posted there and the `questionTag` label is removed. From the CLI: `alta factory answer <run-id> --block <id> --stdin`, `alta factory decide <run-id> --block <id> --port <port> --note "…"`, and `alta factory retry <run-id> --block <id>`.
 
 ### Cancelling Runs, Cleaning Up Worktrees & Deleting Runs
 
