@@ -36,6 +36,39 @@ public class TriggerTests
     }
 
     [Fact]
+    public async Task A_rule_with_a_fault_stops_only_itself_and_a_fault_of_the_file_stops_every_rule()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("plan", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        var rules = new TriggerConfig(Triggers:
+        [
+            new("plan", "github.issue", "plan", Tag: "plan"),
+            new("typo", "github.issues", "plan", Tag: "plan"),
+            new("gone", "github.issue", "missing", Tag: "plan"),
+        ]);
+        var saved = TriggerFiles.Save(factory.Project, JsonSerializer.Serialize(rules, WorkflowDefinition.Json), "", factory.Core.SharedWorkflowsRoot);
+        Assert.Contains(saved.Errors, e => e.En.Contains("no trigger kind 'github.issues'"));
+        Assert.Contains(saved.Errors, e => e.En.Contains("no workflow 'missing'"));
+        factory.Alta.PolledSources = (_, kind, _) => kind == "github.issue"
+            ? [new RunSource("issue", "42", "Dark mode", "https://github.com/acme/app/issues/42", null, ["plan"], [])] : [];
+        factory.Core.Triggers.Watch("alta-1", [new TriggerWatch("project-1", factory.Project, null, "en", "main")]);
+
+        Assert.Equal(1, await factory.Core.Triggers.PollOnceAsync());
+        var run = Assert.Single(await factory.Core.Engine.List("project-1"));
+        Assert.EndsWith("/plan", run.Workflow);
+        var listed = await factory.Core.Triggers.List("project-1");
+        Assert.Empty(listed.Errors);
+        Assert.Empty(listed.Triggers.Single(t => t.Id == "plan").Errors);
+        Assert.Contains(listed.Triggers.Single(t => t.Id == "typo").Errors, e => e.En.Contains("github.issues"));
+        Assert.Contains(listed.Triggers.Single(t => t.Id == "gone").Errors, e => e.En.Contains("missing"));
+
+        await factory.Core.Engine.Decide(run.Id, "hold", "go", null);
+        TriggerFiles.Save(factory.Project, JsonSerializer.Serialize(rules with { Version = 2 }, WorkflowDefinition.Json), null, factory.Core.SharedWorkflowsRoot);
+        Assert.Equal(0, await factory.Core.Triggers.PollOnceAsync());
+        Assert.Contains((await factory.Core.Triggers.List("project-1")).Errors, e => e.En.Contains("version 1"));
+    }
+
+    [Fact]
     public async Task Tag_triggers_allow_different_keys_and_apply_only_the_first_matching_rule_for_each_key()
     {
         await using var factory = new TestFactory();

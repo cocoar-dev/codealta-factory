@@ -72,7 +72,7 @@ The file lives at `.alta/factory/triggers.json` in a project and can be edited d
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `id` | yes | Unique rule identifier (`^[A-Za-z][A-Za-z0-9_-]*$`). |
-| `kind` | yes | Trigger kind: `github.issue`, `github.pr`, or `schedule`. |
+| `kind` | yes | Trigger kind: `github.issue`, `github.pr`, or `schedule`; any other kind is a validation error. |
 | `workflow` | yes | Target workflow: local name (`feature-plan`), `projects/<project>/<name>`, or cross-project `shared/<name>`. |
 | `tag` | for tag triggers | Tag/label on the source that starts the workflow (case-insensitive). |
 | `cron` | for `schedule` | 5-field **UTC** cron expression (provide either `cron` or `interval`, never both). |
@@ -127,7 +127,7 @@ alta factory start --workflow review-fable --pr 42 --concurrency-key analysis:fa
 
 - **Paused while `questionTag` is present.** The poller skips the source until the question is settled and the tag is removed.
 - **Remove the trigger tag in `onStart`.** Removing it via `onStart.removeTags` prevents a cancelled run from restarting on the next poll. Comment on a posted plan and reapply `create Plan` to start another round.
-- **Use distinct question and trigger tags.** While `triggers.json` has validation errors, polling is paused for that project.
+- **Use distinct question and trigger tags.** A rule with a validation error (such as its tag being the `questionTag`, a missing workflow, an unknown `kind` or an invalid cron) does not fire until it is fixed; the other rules of the project keep firing. An error of the file itself (invalid JSON, a `version` other than 1, an invalid `poll`) pauses every rule of the project.
 
 > [!TIP]
 > Recommended two-stage feature pattern:
@@ -138,5 +138,5 @@ alta factory start --workflow review-fable --pr 42 --concurrency-key analysis:fa
 
 ## Managing Triggers in the Canvas & CLI
 
-- **Canvas:** Click **Triggers** in the **Factory** canvas to edit `questionTag` and rules (`id`, `kind`, `workflow`, `tag` / `cron`, `onStart`/`onFinish` tags, `enabled`) with live validation. Advanced fields (`interval`, `task`, `targetBranch`, `onFinish.commentMarker`, `poll`) are edited directly in `.alta/factory/triggers.json`. On connect, the plugin automatically registers all CodeAlta projects that contain `.alta/factory/triggers.json`.
-- **CLI:** Run `alta factory triggers` (optionally with `--project <id|slug|path>`) to inspect every configured rule, its `enabled` state, `lastTriggeredAt`, and `lastRunId`.
+- **Canvas:** Click **Triggers** in the **Factory** canvas to edit `questionTag` and rules (`id`, `kind`, `workflow`, `tag` / `cron`, `onStart`/`onFinish` tags, `enabled`) with live validation. Advanced fields (`interval`, `task`, `targetBranch`, `onFinish.commentMarker`, `poll`) are edited directly in `.alta/factory/triggers.json`; saving a rule in the panel keeps them. A schedule with an `interval` keeps it until a cron is entered. On connect, the plugin automatically registers all CodeAlta projects that contain `.alta/factory/triggers.json`.
+- **CLI:** Run `alta factory triggers` (optionally with `--project <id|slug|path>`) to inspect every configured rule, its `enabled` state, `lastTriggeredAt`, `lastRunId`, and the `errors` that keep it from firing; the top-level `errors` are faults of the file, which pause every rule.

@@ -94,10 +94,25 @@ public sealed class CronSchedule
     }
 }
 
+// What is wrong with a triggers.json: the faults of the file itself stop every rule of the project, the faults of
+// a rule (keyed by its id) stop only that rule.
+public sealed record TriggerFaults(Message[] File, IReadOnlyDictionary<string, Message[]> Rules)
+{
+    public static readonly TriggerFaults None = new([], new Dictionary<string, Message[]>());
+
+    public Message[] All => File.Concat(Rules.Values.SelectMany(m => m)).Distinct().ToArray();
+
+    public bool Stops(TriggerRule rule) => File.Length > 0 || Rules.ContainsKey(rule.Id ?? "");
+}
+
 // Reads, validates and writes .alta/factory/triggers.json for a project.
 public static partial class TriggerFiles
 {
     public const string DefaultQuestionTag = "needs-info";
+
+    // The kinds of rule that fire: the plugin polls GitHub issues and pull requests, the service keeps the schedules.
+    public static readonly string[] Kinds = ["github.issue", "github.pr", "schedule"];
+
     public static readonly TimeSpan DefaultPoll = TimeSpan.FromMinutes(2);
 
     [GeneratedRegex("^[A-Za-z][A-Za-z0-9_-]*$")]
@@ -121,21 +136,24 @@ public static partial class TriggerFiles
         catch (Exception) { return DefaultQuestionTag; }
     }
 
-    public static (TriggerConfig Config, Message[] Errors, string Version, string Text) Read(
+    public static (TriggerConfig Config, TriggerFaults Faults, string Version, string Text) Read(
         string projectDirectory, string? sharedRoot = null, IReadOnlySet<string>? modelProfiles = null)
     {
         var file = PathIn(projectDirectory);
         if (!File.Exists(file))
         {
             var empty = new TriggerConfig(1, null, DefaultQuestionTag, []);
-            return (empty, [], "", JsonSerializer.Serialize(empty, WorkflowDefinition.FileJson) + "\n");
+            return (empty, TriggerFaults.None, "", JsonSerializer.Serialize(empty, WorkflowDefinition.FileJson) + "\n");
         }
         var content = File.ReadAllBytes(file);
         var text = Encoding.UTF8.GetString(content);
         TriggerConfig config;
         try { config = JsonSerializer.Deserialize<TriggerConfig>(text, WorkflowDefinition.Json) ?? new TriggerConfig(); }
-        catch (JsonException error) { return (new TriggerConfig(), [Message.Same("triggers.json: " + error.Message)], VersionOf(content), text); }
-        return (config, Validate(projectDirectory, config, sharedRoot, modelProfiles), VersionOf(content), text);
+        catch (JsonException error)
+        {
+            return (new TriggerConfig(), new TriggerFaults([Message.Same("triggers.json: " + error.Message)], new Dictionary<string, Message[]>()), VersionOf(content), text);
+        }
+        return (config, Check(projectDirectory, config, sharedRoot, modelProfiles), VersionOf(content), text);
     }
 
     public static SaveResult Save(string projectDirectory, string definitionJson, string? expectedVersion,
@@ -155,31 +173,37 @@ public static partial class TriggerFiles
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             File.WriteAllBytes(file, bytes);
         }
-        var (_, errors, version, _) = Read(projectDirectory, sharedRoot, modelProfiles);
-        return new SaveResult(version, errors, false);
+        var (_, faults, version, _) = Read(projectDirectory, sharedRoot, modelProfiles);
+        return new SaveResult(version, faults.All, false);
     }
 
-    public static Message[] Validate(string projectDirectory, TriggerConfig config, string? sharedRoot = null, IReadOnlySet<string>? modelProfiles = null)
+    public static Message[] Validate(string projectDirectory, TriggerConfig config, string? sharedRoot = null, IReadOnlySet<string>? modelProfiles = null) =>
+        Check(projectDirectory, config, sharedRoot, modelProfiles).All;
+
+    public static TriggerFaults Check(string projectDirectory, TriggerConfig config, string? sharedRoot = null, IReadOnlySet<string>? modelProfiles = null)
     {
-        var errors = new List<Message>();
-        if (config.Version != 1) errors.Add(M("Trigger-Formatversion 1 verwenden.", "Use trigger format version 1."));
+        var file = new List<Message>();
+        if (config.Version != 1) file.Add(M("Trigger-Formatversion 1 verwenden.", "Use trigger format version 1."));
         if (config.Poll != null && (!TimeSpan.TryParse(config.Poll, CultureInfo.InvariantCulture, out var poll) || poll < TimeSpan.FromSeconds(10)))
-            errors.Add(M("poll muss eine Zeitspanne ab 00:00:10 sein.", "poll must be a duration of at least 00:00:10."));
+            file.Add(M("poll muss eine Zeitspanne ab 00:00:10 sein.", "poll must be a duration of at least 00:00:10."));
         var questionTag = string.IsNullOrWhiteSpace(config.QuestionTag) ? DefaultQuestionTag : config.QuestionTag.Trim();
         var rules = config.Triggers ?? [];
         var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ruleFaults = new Dictionary<string, List<Message>>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var rule in rules)
         {
+            var errors = ruleFaults.TryGetValue(rule.Id ?? "", out var known) ? known : ruleFaults[rule.Id ?? ""] = [];
             if (string.IsNullOrWhiteSpace(rule.Id) || !RuleId().IsMatch(rule.Id))
                 errors.Add(M($"Trigger-ID '{rule.Id}': Buchstaben, Ziffern, '-' und '_' verwenden, mit einem Buchstaben beginnen.",
                     $"Trigger id '{rule.Id}': use letters, digits, '-' and '_', starting with a letter."));
             else if (!seenIds.Add(rule.Id))
                 errors.Add(M($"Trigger '{rule.Id}' kommt mehrfach vor.", $"Trigger '{rule.Id}' is declared more than once."));
 
-            if (string.IsNullOrWhiteSpace(rule.Kind))
-                errors.Add(M($"{rule.Id}: Trigger-Art (kind) angeben, z. B. github.issue, github.pr oder schedule.",
-                    $"{rule.Id}: name the trigger kind, such as github.issue, github.pr or schedule."));
+            var knownKind = rule.Kind != null && Kinds.Contains(rule.Kind, StringComparer.OrdinalIgnoreCase);
+            if (!knownKind)
+                errors.Add(M($"{rule.Id}: Trigger-Art (kind) '{rule.Kind}' gibt es nicht: github.issue, github.pr oder schedule verwenden.",
+                    $"{rule.Id}: there is no trigger kind '{rule.Kind}': use github.issue, github.pr or schedule."));
 
             if (string.IsNullOrWhiteSpace(rule.Workflow))
             {
@@ -213,7 +237,7 @@ public static partial class TriggerFiles
                 else if (hasInterval && (!TimeSpan.TryParse(rule.Interval, CultureInfo.InvariantCulture, out var interval) || interval < TimeSpan.FromMinutes(1)))
                     errors.Add(M($"{rule.Id}: interval muss mindestens 00:01:00 sein.", $"{rule.Id}: interval must be at least 00:01:00."));
             }
-            else if (!string.IsNullOrWhiteSpace(rule.Kind))
+            else if (knownKind)
             {
                 if (string.IsNullOrWhiteSpace(rule.Tag))
                     errors.Add(M($"{rule.Id}: Tag angeben, der den Workflow auslöst.", $"{rule.Id}: name the tag that triggers the workflow."));
@@ -222,7 +246,8 @@ public static partial class TriggerFiles
                         $"{rule.Id}: the question tag '{questionTag}' cannot also be a trigger tag."));
             }
         }
-        return errors.Distinct().ToArray();
+        return new TriggerFaults(file.Distinct().ToArray(), ruleFaults.Where(f => f.Value.Count > 0)
+            .ToDictionary(f => f.Key, f => f.Value.Distinct().ToArray(), StringComparer.OrdinalIgnoreCase));
     }
 
     public static string ResolveAddress(string projectDirectory, string workflow) =>
@@ -247,7 +272,7 @@ public sealed class TriggerEngine(FactoryStore store, RunEngine engine, ModelPro
 
     public void WatchOne(string connection, TriggerWatch project) => watched[project.Project] = (connection, project);
 
-    public async Task<TriggerStatus[]> List(string project, string? projectDirectory = null)
+    public async Task<TriggerList> List(string project, string? projectDirectory = null)
     {
         var dir = projectDirectory;
         if (dir == null && watched.TryGetValue(project, out var entry)) dir = entry.Watch.ProjectDirectory;
@@ -256,17 +281,17 @@ public sealed class TriggerEngine(FactoryStore store, RunEngine engine, ModelPro
             await using var lookup = store.Open();
             dir = await lookup.Runs.AsNoTracking().Where(r => r.Project == project).OrderByDescending(r => r.CreatedAt).Select(r => r.ProjectDirectory).FirstOrDefaultAsync();
         }
-        if (dir == null) return [];
-        var (config, _, _, _) = TriggerFiles.Read(dir, sharedRoot, await models.Names());
+        if (dir == null) return new TriggerList([], []);
+        var (config, faults, _, _) = TriggerFiles.Read(dir, sharedRoot, await models.Names());
         await using var db = store.Open();
         var latest = (await db.TriggerEvents.AsNoTracking().Where(e => e.Project == project).OrderByDescending(e => e.Id).ToListAsync())
             .GroupBy(e => e.TriggerId).ToDictionary(g => g.Key, g => g.First());
-        return (config.Triggers ?? []).Select(rule =>
+        return new TriggerList((config.Triggers ?? []).Select(rule =>
         {
             latest.TryGetValue(rule.Id, out var ev);
             return new TriggerStatus(project, rule.Id, rule.Kind, rule.Workflow, rule.Tag, rule.Cron ?? rule.Interval,
-                ev?.TriggeredAt.ToString("O"), ev?.RunId, rule.Enabled);
-        }).ToArray();
+                ev?.TriggeredAt.ToString("O"), ev?.RunId, rule.Enabled, faults.Rules.TryGetValue(rule.Id ?? "", out var errors) ? errors : []);
+        }).ToArray(), faults.File);
     }
 
     public async Task<int> PollOnceAsync(CancellationToken cancellation = default)
@@ -283,10 +308,11 @@ public sealed class TriggerEngine(FactoryStore store, RunEngine engine, ModelPro
                 if (!transport.IsConnected(connection)) continue;
                 var file = TriggerFiles.PathIn(project.ProjectDirectory);
                 if (!File.Exists(file)) continue;
-                var (config, errors, _, _) = TriggerFiles.Read(project.ProjectDirectory, sharedRoot, profileNames);
-                if (errors.Length > 0) continue;
+                var (config, faults, _, _) = TriggerFiles.Read(project.ProjectDirectory, sharedRoot, profileNames);
+                if (faults.File.Length > 0) continue;
                 var questionTag = string.IsNullOrWhiteSpace(config.QuestionTag) ? TriggerFiles.DefaultQuestionTag : config.QuestionTag.Trim();
-                var enabled = (config.Triggers ?? []).Where(t => t.Enabled).ToArray();
+                // A rule with a fault waits until it is fixed; the other rules of the project go on.
+                var enabled = (config.Triggers ?? []).Where(t => t.Enabled && !faults.Stops(t)).ToArray();
 
                 // 1. Tag-based source triggers (grouped by kind: github.issue, github.pr, ...).
                 foreach (var group in enabled.Where(t => !string.Equals(t.Kind, "schedule", StringComparison.OrdinalIgnoreCase)).GroupBy(t => t.Kind, StringComparer.OrdinalIgnoreCase))
@@ -378,10 +404,9 @@ public sealed class TriggerEngine(FactoryStore store, RunEngine engine, ModelPro
         if (string.IsNullOrEmpty(run.TriggerId)) return;
         var source = RunEngine.SourceOf(run);
         if (source == null) return;
-        var (config, errors, _, _) = TriggerFiles.Read(run.ProjectDirectory, sharedRoot);
-        if (errors.Length > 0) return;
+        var (config, faults, _, _) = TriggerFiles.Read(run.ProjectDirectory, sharedRoot);
         var rule = (config.Triggers ?? []).FirstOrDefault(t => t.Id == run.TriggerId);
-        if (rule?.OnFinish is not { } onFinish) return;
+        if (rule == null || faults.Stops(rule) || rule.OnFinish is not { } onFinish) return;
         if (!string.IsNullOrWhiteSpace(onFinish.CommentMarker))
         {
             await using var db = store.Open();
