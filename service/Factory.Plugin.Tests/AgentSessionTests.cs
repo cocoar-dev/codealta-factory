@@ -46,6 +46,32 @@ public class AgentSessionTests
     }
 
     [Fact]
+    public async Task An_answer_from_the_canvas_goes_to_the_session_and_the_run_keeps_it_as_answered_in_the_canvas()
+    {
+        var (bridge, run) = await Running(prompt => prompt.StartsWith("Factory ") ? "Welche iOS-Version?" : Result("next", "iOS 18: " + prompt));
+        await using var _ = bridge;
+        await Bridge.Until(async () => (await bridge.Show(run))["blocks"]!.AsArray().Single()!["status"]!.GetValue<string>() == "asking", "the agent asks");
+
+        var wrong = await bridge.Session(bridge.Here.Id, "iOS 18", null, "answer", run, "--block", "fix", "--stdin");
+        Assert.Equal(1, wrong.ExitCode);
+        Assert.Equal("The block 'fix' does not wait for an answer.", wrong.Error);
+        var empty = await bridge.Session(bridge.Here.Id, "  ", null, "answer", run, "--block", "triage", "--stdin");
+        Assert.Equal("Enter an answer.", empty.Error);
+
+        var answered = await bridge.Session(bridge.Here.Id, "iOS 18, auf dem iPhone 15\n", null, "answer", run, "--block", "triage", "--stdin");
+        Assert.Equal(0, answered.ExitCode);
+        var shown = await Until(bridge, run, "finished");
+
+        var session = Assert.Single(bridge.Alta.Sessions);
+        Assert.Equal("iOS 18, auf dem iPhone 15", session.Turns.Last().Prompt);
+        var block = shown["blocks"]!.AsArray().Single()!;
+        Assert.Equal("""{"summary":"iOS 18: iOS 18, auf dem iPhone 15"}""", block["output"]!.GetValue<string>());
+        var said = Assert.Single(block["dialog"]!.AsArray())!;
+        Assert.Equal(("Welche iOS-Version?", "iOS 18, auf dem iPhone 15", "canvas"),
+            (said["question"]!.GetValue<string>(), said["answer"]!.GetValue<string>(), said["answeredIn"]!.GetValue<string>()));
+    }
+
+    [Fact]
     public async Task The_session_gets_the_agent_prompt_the_model_and_a_worktree_of_its_own()
     {
         var (bridge, run) = await Running(_ => Result("next"), worktree: true,

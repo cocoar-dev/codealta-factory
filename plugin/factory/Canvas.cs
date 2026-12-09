@@ -29,7 +29,7 @@ public sealed partial class FactoryPlugin
     private sealed record FlowRequest(string? Name = null, string? NewName = null, string? Definition = null, string? ExpectedVersion = null, bool Force = false,
         string? RunId = null, string? Block = null, int Round = 0, string? Port = null, string? Note = null, string? Task = null, string? RequestId = null,
         string? SourceKind = null, string? SourceId = null, string? TargetBranch = null, string? Language = null,
-        ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null);
+        ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
@@ -143,6 +143,7 @@ public sealed partial class FactoryPlugin
                     request.Name ?? "", request.SourceKind, request.SourceId, request.Task, request.TargetBranch, request.ConcurrencyKey, token));
                 Handle("runs.decide", (factory, _, request, _) => factory.Decide(request.RunId ?? "", request.Block ?? "", request.Port ?? "", request.Note));
                 Handle("runs.retry", (factory, _, request, _) => factory.Retry(request.RunId ?? "", request.Block ?? ""));
+                Handle("runs.answer", (_, _, request, token) => AnswerQuestion(request.RunId ?? "", request.Block ?? "", request.Answer ?? "", token));
                 Handle("runs.cancel", (factory, _, request, _) => factory.Cancel(request.RunId ?? ""));
                 Handle("runs.cleanup", (factory, _, request, _) => factory.CleanupWorktree(request.RunId ?? ""));
                 Handle("runs.delete", async (factory, _, request, _) => { await factory.DeleteRun(request.RunId ?? ""); return true; });

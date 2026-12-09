@@ -140,9 +140,13 @@ public sealed partial class FactoryPlugin
             if (string.IsNullOrWhiteSpace(answeredInSession)) return;
             var (repository, number) = GithubItemOf(source);
             var german = HostLanguage == "de";
+            // An answer sent from the canvas is named so; its record is done with.
+            var canvas = canvasAnswers.FirstOrDefault(a => a.Value == answeredInSession.Trim());
+            var fromCanvas = canvas.Key != null && canvasAnswers.TryRemove(canvas);
+            var (de, en) = fromCanvas ? ("der Factory-Canvas", "the Factory canvas") : ("der Session", "the session");
             var body = "<!-- factory:answer -->\n" + (german
-                ? $"**Antwort in der Session** auf die [Rückfrage]({question.Url})\n\n{answeredInSession.Trim()}\n\n_Diese Antwort hat [CodeAlta](https://codealta.io) aus der Session übertragen._"
-                : $"**Answer in the session** to the [question]({question.Url})\n\n{answeredInSession.Trim()}\n\n_This answer was copied from the session by [CodeAlta](https://codealta.io)._");
+                ? $"**Antwort in {de}** auf die [Rückfrage]({question.Url})\n\n{answeredInSession.Trim()}\n\n_Diese Antwort hat [CodeAlta](https://codealta.io) aus {de} übertragen._"
+                : $"**Answer in {en}** to the [question]({question.Url})\n\n{answeredInSession.Trim()}\n\n_This answer was copied from {en} by [CodeAlta](https://codealta.io)._");
             await GhJson("POST", $"repos/{repository}/issues/{number}/comments", new { body }, CancellationToken.None);
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or JsonException)

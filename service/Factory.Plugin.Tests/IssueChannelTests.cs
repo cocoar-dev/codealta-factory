@@ -145,6 +145,21 @@ public class IssueChannelTests
         Assert.StartsWith("<!-- factory:answer -->\n", copied);
         Assert.Contains("iOS 18, Touch-Handler", copied);
         Assert.Contains(question.Url, copied);
+        Assert.Matches("(Answer in the session|Antwort in der Session)", copied);
+    }
+
+    [Fact]
+    public async Task An_answer_from_the_canvas_is_copied_to_the_issue_as_one_from_the_canvas()
+    {
+        var (plugin, github) = Channel();
+        var question = (await plugin.PostQuestion(Source, "run1", "triage", "Welche iOS-Version?", "en"))!;
+        plugin.canvasAnswers["session-1"] = "iOS 18";
+
+        await plugin.SettleQuestion(Source, question, " iOS 18 ");
+
+        Assert.Matches("(Answer in the Factory canvas|Antwort in der Factory-Canvas)", github.Comments.Last().Body);
+        Assert.Empty(github.Labels);
+        Assert.Empty(plugin.canvasAnswers);
     }
 
     [Fact]
