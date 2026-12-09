@@ -65,7 +65,7 @@ public class AgentTests
         await using var factory = new TestFactory();
         factory.Alta.Answer = _ => "**Five commits**: sorting and a lent filter. Check the gates.";
         factory.Workflow("release", [Command("changes", "echo 'sort books by title'"),
-            new { id = "approval", type = "wait", ports = new[] { "approve", "reject" }, prompt = "Release them?", summarize = true }],
+            new { id = "approval", type = "wait", ports = new[] { "approve", "reject" }, prompt = "Release them?", summarize = true, tier = "quick" }],
             ["start.next -> changes", "changes.pass -> approval", "approval.approve -> end", "approval.reject -> end"]);
         var run = await factory.Start("release");
 
@@ -77,6 +77,8 @@ public class AgentTests
         Assert.Contains("sort books by title", asked.Prompt);
         Assert.DoesNotContain("JSON block:", asked.Prompt);
         Assert.Contains("approval/brief", asked.Title);
+        // The summary runs on the tier the wait block chooses, not on the model of the workflow.
+        Assert.Equal("quick", asked.Tier);
 
         await factory.Core.Engine.Decide(run.Id, "approval", "approve", null);
         await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");

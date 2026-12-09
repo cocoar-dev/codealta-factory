@@ -5,7 +5,7 @@ import {useEffect, useRef, useState} from "react";
 import {InputGroup, Switch, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
 import {at, headline, runState} from "./runs.js";
-import {Action, Field, ModelProfilesEditor, Segmented, Select, Text, describeModel, icon, rich} from "./controls.js";
+import {Action, Field, ModelProfilesEditor, Segmented, Select, Text, describeModel, icon, rich, tiers} from "./controls.js";
 import {names, does, stops, tones, symbols, StateTag, workflowName, span} from "./catalog.js";
 import {when} from "./runview.js";
 
@@ -389,7 +389,12 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
                 onChange=${e => change({prompt: e.target.value || null})}/><//>
             <div className="ff-switch"><${Switch} checked=${block.summarize === true} label=${t("An agent sums up what the decision is about")}
                 onChange=${e => change({summarize: e.target.checked || null})}/>
-            <small>${t("From the task, the source and the results so far. The outputs of the blocks that lead here stay at hand.")}</small></div>`}
+            <small>${t("From the task, the source and the results so far. The outputs of the blocks that lead here stay at hand.")}</small></div>
+            ${block.summarize === true && html`<${Choice} label=${t("Model of the summary")}
+                value=${block.tier ? "tier:" + block.tier : block.modelProfile ? "profile:" + block.modelProfile : ""}
+                none=${t("As the workflow ({value})", {value: definition.defaultModelProfile ?? t("The model of CodeAlta")})}
+                options=${[...tiers.map(tier => ({value: "tier:" + tier, label: t("Tier {tier}", {tier})})), ...modelChoices(models).map(o => ({...o, value: "profile:" + o.value}))]}
+                change=${value => change({tier: value?.startsWith("tier:") ? value.slice(5) : null, modelProfile: value?.startsWith("profile:") ? value.slice(8) : null, model: null})}/>`}`}
         ${block.type === "flow" && html`<${Field} label=${t("Workflow")}>
             <${Select} value=${block.flow} change=${value => change({flow: value || null, ports: workflows.find(w => w.name === value)?.exits ?? []})}
                 options=${[{value: "", label: t("Choose a workflow")}, ...workflows.filter(w => w.name !== current).map(w => ({value: w.name, disabled: !(w.exits?.length),

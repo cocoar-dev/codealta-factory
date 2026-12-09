@@ -33,7 +33,9 @@
       "id": "approval",
       "type": "wait",
       "ports": ["merge", "stop"],
-      "prompt": "Review the pull request of `publish`. **merge** lands it into the target branch; **stop** leaves it open."
+      "prompt": "Review the pull request of `publish`. **merge** lands it into the target branch; **stop** leaves it open.",
+      "summarize": true,
+      "tier": "quick"
     },
     {
       "id": "merge",

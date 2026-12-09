@@ -5,21 +5,26 @@
 // - a decision at a wait block: {port, note};
 // - an agent: the object of its result without the port, such as {summary, plan};
 // - a script or subflow: whatever it gave.
-// A section is {kind: "markdown" | "code", title, content, language}; title null for the main text.
+// A section is {kind: "markdown" | "code", title, content, language}; title null for the main text. A text of one word,
+// such as a path, a name or a branch, shows as code, so that a __name__ in it is not read as bold; an address stays a
+// link. A yes or no shows as ✓ or ✗.
 import {t} from "./i18n.js";
 
 const markdown = (content, title = null) => ({kind: "markdown", title, content});
 const code = (content, title = null, language = "json") => ({kind: "code", title, content, language});
 const isText = value => typeof value === "string" && value.trim() !== "";
 const isTextList = value => Array.isArray(value) && value.length > 0 && value.every(isText);
+const isWord = text => !/\s/.test(text.trim()) && !/^https?:\/\//.test(text.trim()) && !text.includes("`");
+const inline = text => isWord(text) ? "`" + text.trim() + "`" : text.trim();
 
 function fields(object) {
     const sections = [];
     if (isText(object.summary)) sections.push(markdown(object.summary));
     for (const [key, value] of Object.entries(object)) {
         if (key === "summary" || value == null || value === "") continue;
-        if (isText(value)) sections.push(markdown(value, key));
-        else if (isTextList(value)) sections.push(markdown(value.map(item => "- " + item.trim()).join("\n"), key));
+        if (isText(value)) sections.push(markdown(inline(value), key));
+        else if (typeof value === "boolean") sections.push(markdown(value ? "✓ " + t("yes") : "✗ " + t("no"), key));
+        else if (isTextList(value)) sections.push(markdown(value.map(item => "- " + inline(item)).join("\n"), key));
         else sections.push(code(JSON.stringify(value, null, 2), key));
     }
     return sections;

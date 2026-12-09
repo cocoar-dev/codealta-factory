@@ -327,7 +327,8 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         block.Recorded("wait.brief", wait.Id, async call =>
         {
             var german = block.Language == "de";
-            var (model, tier, reasoning) = await Model(block, new AgentSettings("", ports, null, null, null, null, null, false, false, ""));
+            // The model the wait block chooses for its summary, else the one of the workflow.
+            var (model, tier, reasoning) = await Model(block, new AgentSettings("", ports, null, wait.ModelProfile, wait.Model, wait.Tier, wait.Reasoning, false, false, ""));
             var task = new StringBuilder(german
                 ? $"Eine Person entscheidet beim Baustein '{wait.Id}' dieses Laufs zwischen {string.Join(", ", ports)}."
                 : $"A person decides at the block '{wait.Id}' of this run, between {string.Join(", ", ports)}.");

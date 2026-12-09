@@ -38,7 +38,9 @@
     {
       "id": "approval",
       "type": "wait",
-      "ports": ["post", "discard"]
+      "ports": ["post", "discard"],
+      "summarize": true,
+      "tier": "quick"
     },
     {
       "id": "post-review",

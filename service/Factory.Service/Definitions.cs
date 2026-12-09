@@ -176,6 +176,20 @@ public sealed partial record WorkflowDefinition
         if (KeepRuns < 0) errors.Add(M("Die Tage, die ein Lauf bleibt, sind 0 (für immer) oder mehr.", "The days a run is kept are 0 (for good) or more."));
         if (DefaultModelProfile is { } standard && modelProfiles?.Contains(standard) == false)
             errors.Add(M($"Das Standard-Modellprofil '{standard}' gibt es auf diesem Rechner nicht.", $"This computer has no model profile '{standard}', the default of the workflow."));
+        // The model an agent block, or the summary of a wait block, runs on: one choice at most, each one that exists.
+        void ModelChoice(BlockDefinition block)
+        {
+            if (new[] { block.ModelProfile, block.Model, block.Tier }.Count(choice => !string.IsNullOrWhiteSpace(choice)) > 1)
+                errors.Add(M($"{block.Id}: Ein Modellprofil, ein Modell oder einen Tier wählen, nicht mehrere.", $"{block.Id}: choose a model profile, a model or a tier, not several."));
+            if (block.Model is { Length: > 0 } model && !IsModel(model))
+                errors.Add(M($"{block.Id}: Das Modell als provider:modell angeben.", $"{block.Id}: name the model as provider:model."));
+            if (block.Tier is { Length: > 0 } tier && !Tiers.Contains(tier))
+                errors.Add(M($"{block.Id}: Der Tier ist quick, standard oder complex.", $"{block.Id}: the tier is quick, standard or complex."));
+            if (block.Reasoning is { Length: > 0 } effort && !Efforts.Contains(effort))
+                errors.Add(M($"{block.Id}: unbekannter Reasoning-Aufwand '{effort}'.", $"{block.Id}: unknown reasoning effort '{effort}'."));
+            if (block.ModelProfile is { Length: > 0 } profile && modelProfiles?.Contains(profile) == false)
+                errors.Add(M($"{block.Id}: Das Modellprofil '{profile}' gibt es auf diesem Rechner nicht.", $"{block.Id}: this computer has no model profile '{profile}'."));
+        }
         foreach (var block in Blocks)
         {
             if (!Identifier().IsMatch(block.Id))
@@ -201,22 +215,15 @@ public sealed partial record WorkflowDefinition
                 case "wait":
                     if (block.Ports is not { Length: > 0 } ports || ports.Any(string.IsNullOrWhiteSpace) || ports.Distinct().Count() != ports.Length)
                         errors.Add(M($"{block.Id}: Die Ports benennen, zwischen denen eine Person wählt.", $"{block.Id}: name the ports a person can choose."));
+                    // The model of the agent that sums the decision up.
+                    ModelChoice(block);
                     break;
                 case "agent":
                     // A block from a preset has the task of the preset; a preset that is missing is a fault of its own.
                     if (string.IsNullOrWhiteSpace(block.Prompt) && block.Use == null) errors.Add(M($"{block.Id}: Auftrag für den Agenten eingeben.", $"{block.Id}: enter what the agent is to do."));
                     if (block.Ports is { } offered && (offered.Length == 0 || offered.Any(string.IsNullOrWhiteSpace) || offered.Distinct().Count() != offered.Length))
                         errors.Add(M($"{block.Id}: Jeden Port einmal benennen.", $"{block.Id}: name every port once."));
-                    if (new[] { block.ModelProfile, block.Model, block.Tier }.Count(choice => !string.IsNullOrWhiteSpace(choice)) > 1)
-                        errors.Add(M($"{block.Id}: Ein Modellprofil, ein Modell oder einen Tier wählen, nicht mehrere.", $"{block.Id}: choose a model profile, a model or a tier, not several."));
-                    if (block.Model is { Length: > 0 } model && !IsModel(model))
-                        errors.Add(M($"{block.Id}: Das Modell als provider:modell angeben.", $"{block.Id}: name the model as provider:model."));
-                    if (block.Tier is { Length: > 0 } tier && !Tiers.Contains(tier))
-                        errors.Add(M($"{block.Id}: Der Tier ist quick, standard oder complex.", $"{block.Id}: the tier is quick, standard or complex."));
-                    if (block.Reasoning is { Length: > 0 } effort && !Efforts.Contains(effort))
-                        errors.Add(M($"{block.Id}: unbekannter Reasoning-Aufwand '{effort}'.", $"{block.Id}: unknown reasoning effort '{effort}'."));
-                    if (block.ModelProfile is { Length: > 0 } profile && modelProfiles?.Contains(profile) == false)
-                        errors.Add(M($"{block.Id}: Das Modellprofil '{profile}' gibt es auf diesem Rechner nicht.", $"{block.Id}: this computer has no model profile '{profile}'."));
+                    ModelChoice(block);
                     break;
                 case "flow":
                     if (string.IsNullOrWhiteSpace(block.Flow) || !WorkflowFiles.IsFlowReference(block.Flow))
