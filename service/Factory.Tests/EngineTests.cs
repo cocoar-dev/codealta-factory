@@ -67,7 +67,8 @@ public class EngineTests
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN ConcurrencyKey");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN Dialog");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN Brief");
-            await db.Database.ExecuteSqlRawAsync("UPDATE runs SET SourceKey = 'issue:https://github.com/Acme/App/issues/42'");
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Origin");
+            await db.Database.ExecuteSqlRawAsync("UPDATE runs SET SourceKey = 'issue:https://github.com/Acme/App/issues/42', TriggerId = 'nightly'");
             await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 3");
         }
 
@@ -75,6 +76,19 @@ public class EngineTests
         var same = await factory.Core.Engine.Start(factory.Load("hold"), request, "alta-1");
         Assert.Equal(active.Id, same.Id);
         Assert.Equal("default", same.ConcurrencyKey);
+        // A run a trigger started before runs kept their origin says so after the upgrade.
+        Assert.Equal(new RunOrigin("trigger", "nightly"), (await factory.Core.Engine.Get(active.Id, false)).Origin);
+    }
+
+    [Fact]
+    public async Task A_run_keeps_how_it_was_started()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("hold", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        var byAgent = await factory.Core.Engine.Start(factory.Load("hold"), factory.Request("hold") with { Origin = new RunOrigin("agent", "session-1") }, "alta-1");
+        Assert.Equal(new RunOrigin("agent", "session-1"), (await factory.Core.Engine.Get(byAgent.Id, false)).Origin);
+        var byRule = await factory.Core.Engine.Start(factory.Load("hold"), factory.Request("hold"), "alta-1", triggerId: "nightly");
+        Assert.Equal(new RunOrigin("trigger", "nightly"), byRule.Origin);
     }
 
     private const string AskAgent = """

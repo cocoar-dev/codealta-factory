@@ -589,6 +589,22 @@ function SourceChip({run}) {
         : html`${kind === "issue" ? t("Issue") : kind === "pr" ? t("PR") : t("Work item")} <b>${kind === "workItem" ? "" : "#"}${run.source.id}</b>`}<//>`;
 }
 
+// How a run was started: in the canvas, by a rule of triggers.json, by an agent in its session, or with alta factory
+// start without a session (a terminal, or a script of an automation).
+const originSymbols = {canvas: "mouse-pointer-click", trigger: "zap", agent: "bot", alta: "terminal"};
+function originOf(run) {
+    const origin = run.origin;
+    if (!origin) return null;
+    if (origin.kind === "canvas") return {symbol: originSymbols.canvas, text: t("Canvas"), title: t("Started in the Factory canvas")};
+    if (origin.kind === "trigger") return {symbol: originSymbols.trigger, text: t("Trigger {id}", {id: origin.id ?? ""}), title: t("Started by a rule of triggers.json")};
+    if (origin.kind === "agent") return {symbol: originSymbols.agent, text: t("Agent"), title: t("Started by an agent in its session")};
+    return {symbol: originSymbols.alta, text: t("alta command"), title: t("Started with alta factory start, from a terminal or a script of an automation")};
+}
+const OriginChip = ({run}) => {
+    const origin = originOf(run);
+    return origin && html`<${Chip} symbol=${origin.symbol} title=${origin.title}>${origin.text}<//>`;
+};
+
 const when = time => new Date(time).toLocaleString(language(), {dateStyle: "short", timeStyle: "short"});
 
 function ago(time, now) {
@@ -644,7 +660,7 @@ function RunRow({run, definition, workflows, now, open, ...acts}) {
     return html`<div role="row" tabIndex="0" className="ff-row" onClick=${open} onKeyDown=${e => { if (e.key === "Enter") open(); }}>
         <span role="cell"><${StateTag} status=${runState(run)}/></span>
         <div role="cell" className="ff-row-task"><b title=${run.task}>${headline(run)}</b>
-            <div className="ff-sub"><${SourceChip} run=${run}/>
+            <div className="ff-sub"><${SourceChip} run=${run}/><${OriginChip} run=${run}/>
                 ${run.concurrencyKey && run.concurrencyKey !== "default" && html`<${Chip} symbol="key-round" title=${t("Concurrency key")}>${run.concurrencyKey}<//>`}
                 <span className="ff-mono ff-hint">${run.id}</span></div></div>
         <div role="cell" className="ff-cell ff-c-wf"><b>${displayOf(flow, workflows)}</b><div className="ff-mono">${flow}</div></div>
@@ -720,6 +736,7 @@ function RunHead({run, workflows, position, count, step, back, toEditor, openLin
         </div>
         <div className="ff-detail-meta">
             <${SourceChip} run=${run}/>
+            <${OriginChip} run=${run}/>
             <${Chip} symbol="workflow"><b>${displayOf(flow, workflows)}</b><//>
             <${Chip} mono>${run.id}<//>
             ${run.targetCommit && html`<${Chip} symbol="git-branch">${run.targetBranch} · ${run.targetCommit.slice(0, 10)}<//>`}
@@ -854,7 +871,7 @@ function stepLine(block, type) {
 }
 
 // The run beside its board: its steps as a timeline, its details, and the completion report.
-function RunPanel({run, definition, workflows, invoke, busy, back, view, reading, now, highlight}) {
+function RunPanel({run, definition, workflows, invoke, busy, back, view, reading, now, highlight, openSession}) {
     const [tab, setTab] = useState("steps");
     const [report, setReport] = useState(null);
     const list = useRef(null);
@@ -906,6 +923,8 @@ function RunPanel({run, definition, workflows, invoke, busy, back, view, reading
     const details = html`
         ${fact(t("Task"), html`<p className="ff-prose-text">${run.task}</p>`)}
         ${fact(t("Source"), html`<${SourceChip} run=${run}/>${source?.title ? " " + source.title : ""}`)}
+        ${fact(t("Started by"), originOf(run) && html`<span title=${originOf(run).title}>${originOf(run).text}</span>
+            ${run.origin.kind === "agent" && run.origin.id && html` <${Action} variant="minimal" symbol="message-square" iconSize=${13} onClick=${() => openSession(run.origin.id)} text=${t("Open session")}/>`}`)}
         ${fact(t("Workflow"), html`${displayOf(flow, workflows)} <span className="ff-hint">· ${t("version of the run")}</span>`)}
         ${fact(t("Base"), run.targetCommit && html`<span className="ff-mono">${run.targetBranch} · ${run.targetCommit.slice(0, 10)}</span>`)}
         ${fact(t("Concurrency key"), run.concurrencyKey && html`<span className="ff-mono">${run.concurrencyKey}</span>`)}
@@ -1560,7 +1579,7 @@ export default function FactoryFlow() {
                     </section>`}
             </main>
             ${shown ? html`<${RunPanel} run=${shown} definition=${definition} workflows=${workflows} highlight=${selected} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} view=${block => setViewing({id: shown.id, block: block.block, round: block.round})}
-                reading=${step ? step.block + "#" + step.round : null} now=${now}/>`
+                reading=${step ? step.block + "#" + step.round : null} now=${now} openSession=${session => alta.host.openSession(session)}/>`
                 : !editing ? null
                 : managing === "models" ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
                     changed=${() => { models.reload(); state.reload(); document.reload(); }}/>`

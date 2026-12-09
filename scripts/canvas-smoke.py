@@ -235,6 +235,8 @@ def run_steps(window, project, agent):
         row ="[...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes(%s))" % json.dumps(TASK)
         window.until(f"() => {{ const row = {row}; return !!row && [...row.querySelectorAll('button')].some(b => b.textContent.trim() === 'Decide…'); }}",
                      "the run waits for a decision in its row", 45)
+        origin = window.eval(f"() => {row}.querySelector('.ff-sub').innerText")
+        assert "Canvas" in origin, f"the row does not say the run was started in the canvas: {origin!r}"
         need = window.eval("() => [...document.querySelectorAll('.ff-tile')].find(t => t.innerText.includes('Need you'))?.querySelector('b')?.textContent")
         assert need == "1", f"the Need you tile counts {need}"
         window.eval(f"() => {{ [...{row}.querySelectorAll('button')].find(b => b.textContent.trim() === 'Decide…').click(); return true; }}")

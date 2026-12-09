@@ -385,6 +385,15 @@ export const german = {
     "A run where a person chooses it would stop here.": "Ein Lauf, in dem eine Person ihn wählt, würde hier stehen bleiben.",
     "A run whose subflow ends there would stop here.": "Ein Lauf, dessen Subflow dort endet, würde hier stehen bleiben.",
     "A run could not begin.": "Ein Lauf könnte nicht beginnen.",
+    "Canvas": "Canvas",
+    "Started in the Factory canvas": "In der Factory-Canvas gestartet",
+    "Trigger {id}": "Trigger {id}",
+    "Started by a rule of triggers.json": "Von einer Regel in triggers.json gestartet",
+    "Started by an agent in its session": "Von einem Agenten in seiner Session gestartet",
+    "alta command": "alta-Befehl",
+    "Started with alta factory start, from a terminal or a script of an automation": "Mit alta factory start gestartet, aus einem Terminal oder einem Skript einer Automation",
+    "Started by": "Gestartet von",
+    "Open session": "Session öffnen",
 };
 
 export function language() {

@@ -30,6 +30,8 @@ public sealed class RunRow
     public string? WorktreeOwner { get; set; }
     // The trigger rule that started this run (if any), and the question tag active for its project.
     public string? TriggerId { get; set; }
+    // How the run was started: the RunOrigin as JSON.
+    public string? Origin { get; set; }
     public string? QuestionTag { get; set; }
 }
 
@@ -165,7 +167,11 @@ public sealed class FactoryStore
             "CREATE INDEX IX_runs_Project_SourceKey_ConcurrencyKey_Status ON runs (Project, SourceKey, ConcurrencyKey, Status)"
         ],
         ["ALTER TABLE outputs ADD COLUMN Dialog TEXT NULL"],
-        ["ALTER TABLE outputs ADD COLUMN Brief TEXT NULL"]
+        ["ALTER TABLE outputs ADD COLUMN Brief TEXT NULL"],
+        [
+            "ALTER TABLE runs ADD COLUMN Origin TEXT NULL",
+            "UPDATE runs SET Origin = json_object('kind', 'trigger', 'id', TriggerId) WHERE TriggerId IS NOT NULL"
+        ]
     ];
 
     private readonly DbContextOptions<FactoryDb> options;
