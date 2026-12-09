@@ -25,12 +25,18 @@ public sealed class FlowRunner : IAsyncDisposable
 {
     private const string PortKey = "port";
     private readonly ServiceProvider services;
+    private readonly Task registered;
 
     public FlowRunner()
     {
         var collection = new ServiceCollection();
         collection.CreateModule().UseWorkflows().Apply();
         services = collection.BuildServiceProvider();
+        // Elsa registers the activity types of a graph when it first runs one, in a set without a lock (Elsa 3.10,
+        // ActivityRegistry.RegisterAsync): two runs that start at once can break it. Registered here once, before
+        // any run, every type of a graph is known and a run registers nothing.
+        registered = services.GetRequiredService<IActivityRegistry>()
+            .RegisterAsync([typeof(Workflow), typeof(Flowchart), typeof(StartBlock), typeof(EndBlock), typeof(WorkBlock)]);
     }
 
     public Task<FlowPosition> Start(string runId, WorkflowDefinition definition) => Step(runId, definition, null, null, null);
@@ -40,6 +46,7 @@ public sealed class FlowRunner : IAsyncDisposable
 
     private async Task<FlowPosition> Step(string runId, WorkflowDefinition definition, string? state, string? block, string? port)
     {
+        await registered;
         await using var scope = services.CreateAsyncScope();
         var workflow = Build(definition);
         var graph = await scope.ServiceProvider.GetRequiredService<IWorkflowGraphBuilder>().BuildAsync(workflow);
