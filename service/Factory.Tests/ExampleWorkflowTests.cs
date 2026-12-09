@@ -58,7 +58,7 @@ public class ExampleWorkflowTests
         }
         // Every example preset is used by an example, and each reads without fault.
         var presets = Presets.List(Presets.ForProject(project.Directory, project.Shared));
-        Assert.Equal(["implement", "plan", "publish", "review", "triage"], presets.Select(p => p.Name).Order());
+        Assert.Equal(["implement", "plan", "publish", "review", "summarize", "triage"], presets.Select(p => p.Name).Order());
         var used = folders.SelectMany(folder => WorkflowFiles.Load(folder, null, project.Shared, project.Workflows).Blocks).Select(b => b.Use).OfType<string>().ToHashSet();
         Assert.Equal(presets.Select(p => p.Name).Order(), used.Order());
     }

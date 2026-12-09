@@ -37,6 +37,18 @@
       "id": "merge",
       "type": "agent",
       "prompt": "Verify that all pull request checks are green and merge it into the target branch. If checks fail or conflicts exist, ask instead of bypassing them."
+    },
+    {
+      "id": "summarize",
+      "type": "agent",
+      "use": "summarize",
+      "prompt": "At most 300 characters, in English."
+    },
+    {
+      "id": "post",
+      "type": "comment",
+      "body": "Merged: {publish.pullRequest}\n\n{summarize.text}",
+      "marker": "merged"
     }
   ],
   "connections": [
@@ -49,6 +61,8 @@
     { "from": "publish", "port": "next", "to": "approval" },
     { "from": "approval", "port": "merge", "to": "merge" },
     { "from": "approval", "port": "stop", "to": "end" },
-    { "from": "merge", "port": "next", "to": "end" }
+    { "from": "merge", "port": "next", "to": "summarize" },
+    { "from": "summarize", "port": "next", "to": "post" },
+    { "from": "post", "port": "next", "to": "end" }
   ]
 }

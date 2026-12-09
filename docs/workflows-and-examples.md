@@ -9,12 +9,12 @@ Every folder under `examples/` is a valid format-2 workflow continuously verifie
 | Example | Purpose | Worktree | Highlights |
 | --- | --- | --- | --- |
 | [feature-plan](../examples/feature-plan/workflow.json) | Analyze a feature request and write or revise an implementation plan | `false` | Two agents (`analyze` → `plan`) + script [post-plan.ts](../examples/feature-plan/post-plan.ts) posting the plan with marker `factory:plan`. |
-| [feature-implement](../examples/feature-implement/workflow.json) | Implement an approved plan through review, quality gates, and merge | `true` | `implement` ↔ `review` ↔ `quality-gates` subflow → `publish` → `wait` (`approval`) → `merge`. |
+| [feature-implement](../examples/feature-implement/workflow.json) | Implement an approved plan through review, quality gates, and merge | `true` | `implement` ↔ `review` ↔ `quality-gates` subflow → `publish` → `wait` (`approval`) → `merge` → `summarize` → `comment` on the issue. |
 | [quality-gates](../examples/quality-gates/workflow.json) | Reusable subflow for build, formatting, and test checks | inherited | Three `command` blocks (`build` → `lint` → `test`) with `exit` ports `pass` and `fail`. |
 | [issue-to-merge](../examples/issue-to-merge/README.md) | End-to-end bugfix workflow (issue → PR → merge) | `true` | `triage` → `implement` ↔ `review` → `lint` → `tests` → `publish` → `merge`. |
 | [pr-review](../examples/pr-review/workflow.json) | Parallel pull request review from three perspectives, without a script | `false` | `github` (`fetch-diff`: `gh pr diff {number}`) → fan-out (`architecture`, `security`, `tests-docs`) → fan-in (`synthesize`, `join: "all"`) → `wait` (`approval`) → `comment` (`post-review`: `{synthesize.review}` with the marker `review`). |
 | [review-lint](../examples/review-lint/workflow.json) | Minimal script example with fan-out/fan-in and approval | `false` | Two parallel script blocks (`security.ts`, `usability.ts`) → `lint` (`join: "all"`) → `approval`. |
-| [agents](../examples/agents) | Agent presets used by the workflows above | — | `triage`, `plan`, `implement`, `review` (`pass` / `rework`), and `publish`; see [Agent Presets](../README.md#agent-presets). |
+| [agents](../examples/agents) | Agent presets used by the workflows above | — | `triage`, `plan`, `implement`, `review` (`pass` / `rework`), `publish` (returns `pullRequest`), and `summarize` (returns `text` for people); see [Agent Presets](../README.md#agent-presets). |
 | [triggers.json](../examples/triggers.json) | Sample trigger configuration wiring all four core flows | — | Maps `create Plan`, `implement`, `bug`, and PR tag `review` to their matching workflows. |
 
 ### Using the Templates
