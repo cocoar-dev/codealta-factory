@@ -297,6 +297,9 @@ def run_steps(window, project, agent):
         window.until("() => document.querySelector('.ff-prefix')?.textContent.trim() === 'git'", "the inspector of the git block")
         # Quality gates has a group of its own; a check of one's own is a gate on the board, and the inspector lists it.
         window.eval("() => { const b = [...document.querySelectorAll('.ff-acc')].find(b => b.textContent.trim().startsWith('Quality gates') && b.getAttribute('aria-expanded') === 'false'); b?.click(); return true; }")
+        # A group of a single block lists its templates only, not the block a second time under its own name.
+        doubled = window.eval("() => [...document.querySelectorAll('.ff-acc-sec')].filter(s => s.querySelector('.ff-tpls-own') && s.querySelector('.ff-pal')).length")
+        assert doubled == 0, f"{doubled} groups of a single block show the block again"
         click(window, ".ff-pal-tpl", "Own command")
         window.until("() => (document.querySelector('.react-flow__node[data-id=\"checks-1\"]')?.innerText ?? '').toLowerCase().includes('gate')", "the Quality gates block")
         window.until("() => !!document.querySelector('.ff-check-row')", "the checks in its inspector")

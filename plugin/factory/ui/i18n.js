@@ -486,6 +486,7 @@ export const german = {
     "Runs the checks of the workflow in order, in the worktree of the run. The first that fails stops the others and takes fail.": "Führt die Prüfungen des Workflows der Reihe nach im Worktree des Laufs aus. Die erste, die scheitert, stoppt die übrigen und nimmt fail.",
     "A run whose checks pass would stop here.": "Ein Lauf, dessen Prüfungen bestehen, bliebe hier stehen.",
     "Own command": "Eigener Befehl",
+    "Own arguments": "Eigene Argumente",
     "From AGENTS.md": "Aus AGENTS.md",
     ".NET": ".NET",
     "pnpm": "pnpm",

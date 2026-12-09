@@ -678,7 +678,7 @@ const templates = {
         ["pnpm", "lint · type-check · test", {checks: [{name: "lint", command: "pnpm lint"}, {name: "types", command: "pnpm type-check"}, {name: "tests", command: "pnpm test"}]}]],
     labels: [["Set a label", "+ label", {add: ["label"]}], ["Remove a label", "− label", {remove: ["label"]}], ["Replace a label", "− old + new", {add: ["new"], remove: ["old"]}]],
     comment: [["Post the plan", "factory:plan", {body: "## Plan\n\n{plan.summary}", marker: "plan"}], ["Post the pull request", "Ready for review: {publish.pullRequest}", {body: "Ready for review: {publish.pullRequest}", marker: "review-ready"}]],
-    git: [["Diff against the base", "diff {base}", {args: "diff {base}"}], ["Log since the base", "log --oneline {base}..HEAD", {args: "log --oneline {base}..HEAD"}],
+    git: [["Own arguments", "git …", {}], ["Diff against the base", "diff {base}", {args: "diff {base}"}], ["Log since the base", "log --oneline {base}..HEAD", {args: "log --oneline {base}..HEAD"}],
         ["Status", "status --short", {args: "status --short"}]],
     github: [["Diff of the pull request", "pr diff {number}", {args: "pr diff {number}"}], ["Wait for the checks", "pr checks {number} --watch", {args: "pr checks {number} --watch"}]],
 };
@@ -706,20 +706,25 @@ function Palette({presets, add, outline, selected, choose, problems}) {
         e.dataTransfer.setData("application/x-factory-block", JSON.stringify({type, preset: preset ? {origin: preset.origin, name: preset.name} : null, fields}));
         e.dataTransfer.effectAllowed = "copy";
     };
+    const template = type => ([label, what, fields]) => html`<button type="button" key=${label} draggable="true"
+        className=${"ff-pal-tpl ff-" + tones[type]} title=${t("Adds a {type} block filled in like this", {type: t(names[type])})}
+        onClick=${() => add(type, null, fields)} onDragStart=${drag(type, null, fields)}><span>${t(label)}</span><code>${what}</code></button>`;
+    const shownOf = (type, matchedBlock) => (templates[type] ?? []).filter(([label, what]) => matchedBlock || fits(t(label), what));
     const row = (key, type, name, hint, preset, matchedBlock) => {
-        const shown = (templates[type] ?? []).filter(([label, what]) => matchedBlock || fits(t(label), what));
+        const shown = shownOf(type, matchedBlock);
         return html`<${Fragment} key=${key}>
             <button type="button" draggable="true" className=${"ff-pal ff-" + tones[type] + (preset ? " ff-pal-preset" : "")}
                 title=${t("Drag onto the board, or click to add")} onClick=${() => add(type, preset)} onDragStart=${drag(type, preset)}>
                 <span className="ff-symbol">${icon(symbols[type], 15)}</span><span className="ff-pal-name">${name}</span>
                 ${preset ? html`<span className="ff-origin" title=${preset.path}>${preset.origin === "shared" ? t("shared") : t("project")}</span>` : html`<span className="ff-drag">${icon("grip-vertical", 14)}</span>`}
                 <small>${hint}</small></button>
-            ${shown.length > 0 && html`<div className="ff-tpls">${shown.map(([label, what, fields]) => html`<button type="button" key=${label} draggable="true"
-                className=${"ff-pal-tpl ff-" + tones[type]} title=${t("Adds a {type} block filled in like this", {type: t(names[type])})}
-                onClick=${() => add(type, null, fields)} onDragStart=${drag(type, null, fields)}><span>${t(label)}</span><code>${what}</code></button>`)}</div>`}
+            ${shown.length > 0 && html`<div className="ff-tpls">${shown.map(template(type))}</div>`}
         <//>`;
     };
-    const rowsOf = group => group.id === "agents"
+    // A group of a single block, such as Git, is that block: its templates are its rows, the first one the block as it comes.
+    const rowsOf = group => group.types?.length === 1
+        ? shownOf(group.types[0], fits(t(group.name), t(names[group.types[0]]), t(hints[group.types[0]]))).map(template(group.types[0]))
+        : group.id === "agents"
         ? [fits(t(names.agent), t(hints.agent)) && row("agent", "agent", t(names.agent), t(hints.agent)),
             ...presets.filter(preset => fits(preset.displayName, preset.name, preset.description))
                 .map(preset => row(preset.origin + "/" + preset.name, "agent", preset.displayName ?? preset.name, preset.description ?? "", preset))].filter(Boolean)
@@ -728,7 +733,8 @@ function Palette({presets, add, outline, selected, choose, problems}) {
             const anyTemplate = (templates[type] ?? []).some(([label, what]) => fits(t(label), what));
             return (matched || anyTemplate) && row(type, type, t(names[type]), t(hints[type]), null, matched);
         }).filter(Boolean);
-    const countOf = group => group.id === "agents" ? presets.length + 1 : group.types.reduce((n, type) => n + 1 + (templates[type]?.length ?? 0), 0);
+    const countOf = group => group.id === "agents" ? presets.length + 1 : group.types.length === 1
+        ? templates[group.types[0]].length : group.types.reduce((n, type) => n + 1 + (templates[type]?.length ?? 0), 0);
     const count = id => problems.filter(problem => problem.block === id).length;
     const sections = paletteGroups.map(group => {
         const rows = rowsOf(group);
@@ -738,7 +744,7 @@ function Palette({presets, add, outline, selected, choose, problems}) {
             <button type="button" className=${"ff-acc ff-" + group.tone} aria-expanded=${expanded} onClick=${() => toggle(group.id)}>
                 ${icon("chevron-right", 13)}<span className="ff-acc-sym">${icon(group.symbol, 13)}</span><span className="ff-acc-name">${t(group.name)}</span>
                 <span className="ff-acc-count">${q ? rows.length : countOf(group)}</span></button>
-            ${expanded && html`<div className="ff-acc-body">${group.note && html`<p className="ff-acc-note">${t(group.note)}</p>`}${rows}</div>`}</section>`;
+            ${expanded && html`<div className="ff-acc-body">${group.note && html`<p className="ff-acc-note">${t(group.note)}</p>`}${group.types?.length === 1 ? html`<div className="ff-tpls ff-tpls-own">${rows}</div>` : rows}</div>`}</section>`;
     }).filter(Boolean);
     const outlineOpen = open.has("outline");
     return html`<aside className="ff-side">

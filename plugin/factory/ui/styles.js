@@ -93,6 +93,7 @@ export const styles = `
 .ff-acc-body {padding:2px 0 6px}
 .ff-app .ff-acc-note {font-size:11.5px;color:var(--sub);margin:0 4px 4px 31px}
 .ff-tpls {display:grid;gap:1px;margin:-2px 0 4px 41px;padding-left:6px;border-left:1px solid var(--line)}
+.ff-tpls-own {margin:0 0 4px 25px;padding-left:0;border-left:0}
 .ff-pal-tpl {display:flex;flex-direction:column;align-items:flex-start;width:100%;padding:2px 6px;border:0;border-radius:6px;background:none;color:inherit;font:inherit;font-size:12px;text-align:left;cursor:grab}
 .ff-pal-tpl:hover {background:color-mix(in srgb,var(--ink) 7%,transparent)}
 .ff-app .ff-pal-tpl code {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;background:none;color:var(--sub);font-size:10.5px}
