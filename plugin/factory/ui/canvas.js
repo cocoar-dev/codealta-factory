@@ -585,9 +585,10 @@ function Decision({run, block, definition, invoke, busy, decided}) {
     </div>`;
 }
 
-// One step of a run to read in full, over the whole canvas: what its agent asked and was answered, its result or the
-// output of its command, or what a person decides there. The answer field and the decision stand at its foot. Not
-// aria-modal, as the other dialogs of the canvas: CodeAlta holds every tab of the window while a modal dialog is open.
+// One step of a run to read in full, over the board of the run, with the head of the run and its steps beside it: what
+// its agent asked and was answered, its result or the output of its command, or what a person decides there. The
+// answer field and the decision stand at its foot. Not aria-modal: CodeAlta holds every tab of the window while a
+// modal dialog is open.
 function StepView({run, block, definition, invoke, busy, close, openSession, openLink}) {
     const [output, setOutput] = useState(null);
     useEffect(() => {
@@ -595,7 +596,7 @@ function StepView({run, block, definition, invoke, busy, close, openSession, ope
         if (block.status === "done") invoke("runs.output", {runId: run.id, block: block.block, round: block.round}, false).then(result => setOutput(result));
     }, [run.id, block.block, block.round, block.status]);
     const source = run.source && run.source.kind !== "text" ? run.source : null;
-    return html`<section className="ff-stepview" role="dialog" aria-label=${block.block} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
+    return html`<section className="ff-stepview" role="region" aria-label=${block.block} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
         <header className="ff-stepview-head">
             <div className="ff-stepview-title"><h2>${block.block}</h2><${StateTag} status=${block.status}>${block.port ? " → " + block.port : ""}<//>
                 <span className="ff-hint">${headline(run)}${block.round > 0 ? " · " + t("Round {round}", {round: block.round + 1}) : ""}</span></div>
@@ -628,7 +629,7 @@ function stepLine(block, type) {
 }
 
 // The run beside its board: its steps as a timeline, its details, and the completion report.
-function RunPanel({run, definition, workflows, invoke, busy, back, view, now, highlight}) {
+function RunPanel({run, definition, workflows, invoke, busy, back, view, reading, now, highlight}) {
     const [tab, setTab] = useState("steps");
     const [report, setReport] = useState(null);
     const list = useRef(null);
@@ -661,7 +662,7 @@ function RunPanel({run, definition, workflows, invoke, busy, back, view, now, hi
             const key = block.block + "#" + block.round;
             const {line, action, symbol, primary} = stepLine(block, typeOf(block.block));
             const time = block.status === "cancelled" ? "" : block.endedAt ? t("took {time}", {time: span(at(block.startedAt), at(block.endedAt))}) : block.status === "failed" ? "" : t("for {time}", {time: span(at(block.startedAt), now)});
-            return html`<div key=${key} className=${"ff-tl ff-" + block.status + (block === pointed ? " ff-hl" : "")}>
+            return html`<div key=${key} className=${"ff-tl ff-" + block.status + (block === pointed ? " ff-hl" : "") + (key === reading ? " ff-reading-now" : "")}>
                 <section className="alta-card bp6-card ff-step">
                 <header><strong title=${block.block}>${block.block}</strong><${StateTag} status=${block.status}>${block.port ? " → " + block.port : ""}<//></header>
                 <p className="ff-hint">${[block.round > 0 ? t("Round {round}", {round: block.round + 1}) : "", time].filter(Boolean).join(" · ")}</p>
@@ -806,7 +807,7 @@ export default function FactoryFlow() {
     const [view, setView] = useState("editor");
     const [listing, setListing] = useState({filter: "all", query: "", workflow: "", group: "status"});
     const [starting, setStarting] = useState(false);
-    // The step read over the whole canvas: {id, block, round}; round null for the newest of the block.
+    // The step read over the board of its run: {id, block, round}; round null for the newest of the block.
     const [viewing, setViewing] = useState(null);
     // The definitions of the runs the overview shows that are not over, read once each: a run keeps its definition.
     const [plans, setPlans] = useState({});
@@ -926,6 +927,9 @@ export default function FactoryFlow() {
 
     // A run is shown on the board in place of the editor.
     const openRun = id => { setRunId(id); setView("runs"); select(null); setMarked([]); setManaging(false); };
+    // A step is read on the board of its run: it closes when another run, or none, is shown.
+    useEffect(() => { if (viewing && viewing.id !== runId) setViewing(null); }, [runId]);
+    const readStep = (id, block) => { openRun(id); setViewing({id, block, round: null}); };
     const showRuns = () => { if (view === "runs") setRunId(null); setView("runs"); select(null); setMarked([]); };
     // Back to the editor, with the workflow of a run when one is given.
     const toEditor = flow => {
@@ -1145,9 +1149,8 @@ export default function FactoryFlow() {
     const files = read && read.name === name ? parse(read.definition).blocks.map(b => b.file) : [];
     const connected = state.data?.connected === true;
     const needing = countsOf(runs.data ?? [], "", []).needs;
-    // The run of the step read: the one shown on the board when it is that one (it is read with its outputs), else as the list has it.
-    const viewed = viewing && (shown?.id === viewing.id ? shown : (runs.data ?? []).find(run => run.id === viewing.id));
-    const step = viewed && [...viewed.blocks].reverse().find(b => b.block === viewing.block && (viewing.round == null || b.round === viewing.round));
+    // The step read on the board, of the run shown there.
+    const step = viewing && shown?.id === viewing.id && [...shown.blocks].reverse().find(b => b.block === viewing.block && (viewing.round == null || b.round === viewing.round));
     // The detail of a run steps through the runs in the order of the overview.
     const ordered = groupRuns(runs.data ?? [], listing, workflows).flatMap(group => group.runs);
     const position = ordered.findIndex(r => r.id === runId);
@@ -1213,7 +1216,7 @@ export default function FactoryFlow() {
         </header>
         ${notices.length > 0 && html`<div className="ff-notices">${notices}</div>`}
         ${view === "runs" && !runId ? html`<main className="ff-work ff-runs-main"><${RunsOverview} runs=${runs.data ?? []} workflows=${workflows} plans=${plans} listing=${listing} change=${setListing}
-            open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${(id, block) => setViewing({id, block, round: null})} decide=${(id, block) => setViewing({id, block, round: null})}/></main>`
+            open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${readStep} decide=${readStep}/></main>`
         : html`${shown && html`<${RunHead} run=${shown} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
             back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now}/>`}
         <div className="ff-work">
@@ -1227,6 +1230,8 @@ export default function FactoryFlow() {
                     <span className="ff-symbol">${icon(symbols[b.type], 12)}</span><span>${b.label || b.id}</span></button>`)}
             </aside>`}
             <main className="ff-board">
+                ${step && html`<${StepView} run=${shown} block=${step} definition=${definition} invoke=${invoke} busy=${busy}
+                    close=${() => setViewing(null)} openSession=${session => alta.host.openSession(session)} openLink=${url => alta.host.openLink(url)}/>`}
                 ${below ? html`<${ReactFlow} nodes=${below.nodes} edges=${below.edges} nodeTypes=${types} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
                     nodesDraggable=${editing && !overlay} nodesConnectable=${editing && !overlay} edgesReconnectable=${editing && !overlay} elementsSelectable=${true}
                     onNodesChange=${moved} onPaneClick=${() => select(null)}
@@ -1251,7 +1256,8 @@ export default function FactoryFlow() {
                                 <${Background}/><${Controls} showInteractive=${false}/><//></div>
                     </section>`}
             </main>
-            ${shown ? html`<${RunPanel} run=${shown} definition=${definition} workflows=${workflows} highlight=${selected} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} view=${block => setViewing({id: shown.id, block: block.block, round: block.round})} now=${now}/>`
+            ${shown ? html`<${RunPanel} run=${shown} definition=${definition} workflows=${workflows} highlight=${selected} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} view=${block => setViewing({id: shown.id, block: block.block, round: block.round})}
+                reading=${step ? step.block + "#" + step.round : null} now=${now}/>`
                 : !editing ? null
                 : managing === "models" ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
                     changed=${() => { models.reload(); state.reload(); document.reload(); }}/>`
@@ -1283,7 +1289,5 @@ export default function FactoryFlow() {
         ${starting && (editing || view === "runs") && html`<${StartDialog} workflows=${workflows} name=${view === "editor" ? name : shown ? flowOf(shown, workflows) : listing.workflow || name}
             fixed=${view === "editor"} readyOf=${readyOf} keyOf=${keyOf} invoke=${invoke} busy=${busy}
             failure=${failure} started=${started => { setStarting(false); runs.reload(); openRun(started.id); }} close=${() => setStarting(false)}/>`}
-        ${step && html`<${StepView} run=${viewed} block=${step} definition=${viewed === shown ? definition : plans[viewed.id]} invoke=${invoke} busy=${busy}
-            close=${() => setViewing(null)} openSession=${session => alta.host.openSession(session)} openLink=${url => alta.host.openLink(url)}/>`}
     </div>`;
 }
