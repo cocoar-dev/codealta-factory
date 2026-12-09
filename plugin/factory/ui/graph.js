@@ -11,7 +11,8 @@ export function portsOf(id, definition) {
     if (id === END) return [];
     const block = definition.blocks.find(b => b.id === id);
     if (!block) return [];
-    if (block.type === "command") return ["pass", "fail"];
+    if (block.type === "command" || block.type === "git" || block.type === "github") return ["pass", "fail"];
+    if (block.type === "labels" || block.type === "comment") return ["next"];
     if (block.ports) return block.ports;
     if (block.type === "wait") return [];
     if (block.type === "agent") return ["next"];
@@ -39,6 +40,25 @@ export function depthsOf(definition) {
     return depth;
 }
 
+// Whether a connection leads back (a loop): walking the workflow from the start, it goes to a block on the way that
+// led to it. Connections that meet at a block, as at an exit, are not loops.
+export function loopsOf(definition) {
+    const next = {};
+    for (const c of definition.connections) (next[c.from] ??= []).push(c);
+    const back = new Set(), done = new Set(), onWay = new Set();
+    const walk = id => {
+        onWay.add(id);
+        for (const c of next[id] ?? []) {
+            if (onWay.has(c.to)) back.add(edgeKey(c));
+            else if (!done.has(c.to)) walk(c.to);
+        }
+        onWay.delete(id);
+        done.add(id);
+    };
+    for (const id of [START, ...definition.blocks.map(b => b.id)]) if (!done.has(id)) walk(id);
+    return c => back.has(edgeKey(c));
+}
+
 export const ACROSS = 300, DOWN = 150, PER_ROW = 4;
 
 // Columns by the distance from the start, four to a row, and every second row runs right to left like a snake, so
@@ -62,31 +82,178 @@ export function arrange(definition) {
     return layout;
 }
 
-const opposite = {left: "right", right: "left", top: "bottom", bottom: "top"};
 
-// Where every connection leaves its block and enters the next one. A connection back to a block nearer the start
-// leaves below and enters from above. Any other into another row leaves below or above and runs between the rows,
-// and one in the same row leaves on the side where its target lies, so that a row can run right to left.
-// A port has one side: that of its first connection.
-export function sidesOf(definition, layout) {
-    const depth = depthsOf(definition);
-    const connections = {}, outputs = {}, inputs = {};
-    for (const c of definition.connections) {
-        const back = c.to !== END && depth[c.to] <= depth[c.from];
-        const [a, b] = [layout[c.from], layout[c.to]];
-        // A connection to a block that is not there is an error the editor shows; it is not drawn.
-        if (!a || !b) continue;
-        const toward = Math.abs(b[1] - a[1]) > 60 ? (b[1] > a[1] ? "bottom" : "top") : b[0] < a[0] ? "left" : "right";
-        const out = (outputs[c.from] ??= {})[c.port] ??= back ? "bottom" : toward;
-        const into = back ? "top" : opposite[out];
-        (inputs[c.to] ??= new Set()).add(into);
-        connections[edgeKey(c)] = {back, out, in: into};
+// The size of a block on the board when it has not been measured yet.
+export const BLOCK = {w: 200, h: 58};
+const GAP = 26, STEP = 12, NEAR = 4;
+
+// Where a handle on a side of a block sits: the middle of that side.
+export function anchorOf(rect, side) {
+    return side === "left" ? [rect.x, rect.y + rect.h / 2] : side === "right" ? [rect.x + rect.w, rect.y + rect.h / 2]
+        : side === "top" ? [rect.x + rect.w / 2, rect.y] : [rect.x + rect.w / 2, rect.y + rect.h];
+}
+
+// The points a connection runs through, from the handle it leaves to the handle it enters. A connection without a
+// lane takes the default step path: across or down to the middle, then over and on.
+export function pointsOf(route, from, to) {
+    const [s, t] = [route.start ?? anchorOf(from, route.out), route.end ?? anchorOf(to, route.in)];
+    const lane = route.lane;
+    if (lane?.kind === "outer") return [s, [lane.x, s[1]], [lane.x, lane.y], [t[0], lane.y], t];
+    if (lane) return [s, [s[0], lane.y], [t[0], lane.y], t];
+    if (route.out === "left" || route.out === "right") {
+        const middle = (s[0] + t[0]) / 2;
+        return s[1] === t[1] ? [s, t] : [s, [middle, s[1]], [middle, t[1]], t];
     }
-    const handles = id => ({
-        inputs: id === START ? [] : [...(inputs[id] ?? new Set(["left"]))],
-        outputs: Object.fromEntries(portsOf(id, definition).map(port => [port, outputs[id]?.[port] ?? "right"])),
-    });
-    return {connections, handles};
+    const middle = (s[1] + t[1]) / 2;
+    return s[0] === t[0] ? [s, t] : [s, [s[0], middle], [t[0], middle], t];
+}
+
+// The SVG path through these points, with rounded corners.
+export function pathOf(points, radius = 10) {
+    const toward = (from, to, length) => {
+        const distance = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
+        return [from[0] + (to[0] - from[0]) * length / distance, from[1] + (to[1] - from[1]) * length / distance];
+    };
+    const length = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+    let path = "M" + points[0].join(" ");
+    for (let i = 1; i < points.length - 1; i++) {
+        const [before, corner, after] = [points[i - 1], points[i], points[i + 1]];
+        const r = Math.min(radius, length(before, corner) / 2, length(corner, after) / 2);
+        path += " L" + toward(corner, before, r).join(" ") + " Q" + corner.join(" ") + " " + toward(corner, after, r).join(" ");
+    }
+    return path + " L" + points[points.length - 1].join(" ");
+}
+
+// Where the name of a port sits on its line: a little way from the handle it leaves, or past the first corner when
+// the line turns at once.
+export function tagOf(points) {
+    const lengths = points.slice(1).map((p, i) => Math.hypot(p[0] - points[i][0], p[1] - points[i][1]));
+    const total = lengths.reduce((a, b) => a + b, 0);
+    let distance = Math.min(lengths[0] >= 50 ? 22 : lengths[0] + 40, total / 2);
+    for (let i = 0; i < lengths.length; i++) {
+        if (distance <= lengths[i]) {
+            const share = distance / (lengths[i] || 1);
+            return [points[i][0] + (points[i + 1][0] - points[i][0]) * share, points[i][1] + (points[i + 1][1] - points[i][1]) * share];
+        }
+        distance -= lengths[i];
+    }
+    return points[points.length - 1];
+}
+
+// Whether a line through these points runs through a block other than the ones it joins (the ends excepted).
+export function crosses(points, rects) {
+    for (let i = 0; i < points.length - 1; i++) {
+        const [[x1, y1], [x2, y2]] = [points[i], points[i + 1]];
+        const [left, right, top, bottom] = [Math.min(x1, x2), Math.max(x1, x2), Math.min(y1, y2), Math.max(y1, y2)];
+        for (const r of rects) {
+            if (right > r.x + NEAR && left < r.x + r.w - NEAR && bottom > r.y + NEAR && top < r.y + r.h - NEAR) return true;
+        }
+    }
+    return false;
+}
+
+// Where every connection leaves its block and enters the next one, and the lane it runs in when the direct way would
+// pass behind a block. A connection that leads back (a loop) in the same row leaves and enters from
+// above and runs in a lane over the row; from another row it runs straight up or down when its blocks stand in one
+// column and nothing is in the way, and else leaves on the outer side, runs up beside all blocks and over them, and comes down into the top of its block.
+// Any other connection leaves on the side where its target lies; when that way would pass behind a block, it runs in a
+// lane under its row.
+// Lanes that run side by side keep a step apart. A port has one side: that of its first connection.
+// size(id): the measured size of a block, {w, h}.
+export function routesOf(definition, layout, size = () => BLOCK) {
+    const loops = loopsOf(definition);
+    const rectOf = id => layout[id] && {x: layout[id][0], y: layout[id][1], ...(size(id) ?? BLOCK)};
+    const ids = Object.keys(layout).filter(id => layout[id]);
+    const rects = Object.fromEntries(ids.map(id => [id, rectOf(id)]));
+    const all = Object.values(rects);
+    const bounds = all.length === 0 ? {left: 0, right: 0, top: 0}
+        : {left: Math.min(...all.map(r => r.x)), right: Math.max(...all.map(r => r.x + r.w)), top: Math.min(...all.map(r => r.y))};
+    const others = (...skip) => ids.filter(id => !skip.includes(id)).map(id => rects[id]);
+    const lanes = [];
+    // The next free lane of a kind over the span from a to b: a step further out for every lane it would overlap.
+    const laneOf = (kind, a, b, base) => {
+        const [low, high] = [Math.min(a, b), Math.max(a, b)];
+        const taken = lanes.filter(l => l.kind === kind && l.high >= low && l.low <= high).length;
+        lanes.push({kind, low, high});
+        return base + (kind === "bottom" ? 1 : -1) * (GAP + taken * STEP);
+    };
+    const connections = {}, outputs = {}, entering = {};
+    let outers = 0;
+    // The blocks beside a connection's row band and span: what a lane under or over that row must clear.
+    const bandOf = (from, to) => all.filter(r => r.x + r.w > Math.min(from.x, to.x) && r.x < Math.max(from.x + from.w, to.x + to.w)
+        && r.y + r.h > Math.min(from.y, to.y) - 30 && r.y < Math.max(from.y + from.h, to.y + to.h) + 30);
+    // The side a handle enters from, for a connection leaving on side out.
+    const entry = (out, from, to) => out === "left" || out === "right"
+        ? (to.x + to.w / 2 >= from.x + from.w / 2 ? "left" : "right")
+        : (to.y + to.h / 2 >= from.y + from.h / 2 ? "top" : "bottom");
+    for (const c of definition.connections) {
+        const [from, to] = [rects[c.from], rects[c.to]];
+        // A connection to a block that is not there is an error the editor shows; it is not drawn.
+        if (!from || !to) continue;
+        const back = loops(c);
+        const sameRow = Math.abs(from.y - to.y) <= 60;
+        // A port keeps the side of its first connection: its other connections leave there too.
+        const fixed = outputs[c.from]?.[c.port];
+        const horizontal = to.x + to.w / 2 < from.x + from.w / 2 ? "left" : "right";
+        const vertical = to.y < from.y ? "top" : "bottom";
+        const clear = route => !crosses(pointsOf(route, from, to), others(c.from, c.to));
+        let route;
+        if (back && sameRow && (!fixed || fixed === "top")) {
+            route = {out: "top", in: "top", lane: {kind: "top", y: laneOf("top", from.x + from.w / 2, to.x + to.w / 2, Math.min(...bandOf(from, to).map(r => r.y)))}};
+        } else {
+            // The way straight across or down first, then the other one; for a loop between rows, up or down first.
+            const sides = fixed ? [fixed] : back ? [vertical, horizontal] : sameRow ? [horizontal, vertical] : [vertical, horizontal];
+            // A loop between rows runs straight up or down only when its blocks stand in one column; else around.
+            const aligned = Math.abs(from.x + from.w / 2 - (to.x + to.w / 2)) < 40;
+            route = sides.map(out => ({out, in: entry(out, from, to)})).find(r => clear(r) && (!back || aligned));
+            if (!route && back) {
+                // Around all blocks: out on the outer side, up beside them, over them, and down into its block.
+                const right = fixed ? fixed !== "left" : from.x + from.w / 2 >= (bounds.left + bounds.right) / 2;
+                const x = right ? bounds.right + GAP + outers * STEP : bounds.left - GAP - outers * STEP;
+                outers++;
+                route = {out: fixed ?? (right ? "right" : "left"), in: "top", lane: {kind: "outer", x, y: laneOf("top", Math.min(x, to.x), Math.max(x, to.x + to.w), bounds.top)}};
+            } else if (!route) {
+                // Under the row of both blocks, in a lane just below the blocks beside the way.
+                const y = laneOf("bottom", from.x + from.w / 2, to.x + to.w / 2, Math.max(...bandOf(from, to).map(r => r.y + r.h)));
+                route = {out: fixed ?? "bottom", in: to.y > y ? "top" : "bottom", lane: {kind: "bottom", y}};
+            }
+        }
+        (outputs[c.from] ??= {})[c.port] ??= route.out;
+        (entering[c.to] ??= []).push({c, route});
+        connections[edgeKey(c)] = {back, ...route, target: "in-" + edgeKey(c)};
+    }
+    // The handles of every block: a port each, and an input for every line that comes in, spread along their side.
+    // A port that leads nowhere sits beside the first port of its block that leads somewhere. Lines that come into one
+    // side keep out of each other's way: the one from further off enters further in. A single line into a side that comes
+    // straight from a port facing it enters in line with that port. offset: from the left or top of the side.
+    const along = (side, rect) => side === "top" || side === "bottom" ? rect.w : rect.h;
+    const flat = side => side === "top" || side === "bottom";
+    const placed = {};
+    for (const id of ids) {
+        const rect = rects[id];
+        const outs = portsOf(id, definition).map(port => ({id: port, side: outputs[id]?.[port] ?? Object.values(outputs[id] ?? {})[0] ?? "right"}));
+        const ins = (entering[id] ?? []).map(({c, route}) => {
+            const points = pointsOf(route, rects[c.from], rect);
+            const from = points[Math.max(0, points.length - 3)];
+            const middle = flat(route.in) ? rect.x + rect.w / 2 : rect.y + rect.h / 2;
+            const distance = (flat(route.in) ? from[0] : from[1]) - middle;
+            return {id: "in-" + edgeKey(c), side: route.in, target: true, c, route, order: distance < -5 ? -1e6 - distance : distance > 5 ? 1e6 - distance : 0};
+        });
+        if (ins.length === 0 && id !== START) ins.push({id: "in-left", side: "left", target: true, order: 0});
+        placed[id] = ["top", "right", "bottom", "left"].flatMap(side => {
+            const group = [...outs.filter(h => h.side === side), ...ins.filter(h => h.side === side).sort((a, b) => a.order - b.order)];
+            return group.map((h, i) => ({...h, offset: along(side, rect) * (i + 1) / (group.length + 1)}));
+        });
+    }
+    for (const id of ids) for (const h of placed[id]) {
+        if (!h.c || h.route.lane || placed[id].filter(o => o.side === h.side).length > 1) continue;
+        const source = placed[h.c.from]?.find(o => !o.target && o.id === h.c.port);
+        if (!source || flat(source.side) !== flat(h.side)) continue;
+        const at = (flat(h.side) ? rects[h.c.from].x - rects[id].x : rects[h.c.from].y - rects[id].y) + source.offset;
+        if (at > 12 && at < along(h.side, rects[id]) - 12) h.offset = at;
+    }
+    const handles = id => (placed[id] ?? []).map(({id: handle, side, target, offset}) => ({id: handle, side, target: target === true, offset}));
+    return {connections, handles, rects};
 }
 
 export function layoutOf(definition) {
@@ -98,7 +265,8 @@ export function layoutOf(definition) {
 }
 
 // A new block of a type, or an agent block that uses a preset (named after it: triage, triage-2, …).
-export function addBlock(definition, type, preset = null) {
+// place: where the block goes, [x, y]; without one it goes right of all blocks. fields: what a template fills in.
+export function addBlock(definition, type, preset = null, place = null, fields = null) {
     let id;
     if (preset) {
         let number = 1;
@@ -115,12 +283,45 @@ export function addBlock(definition, type, preset = null) {
         : type === "agent" ? {id, type, prompt: "", ports: ["next"]}
         : type === "flow" ? {id, type, flow: "", ports: []}
         : type === "exit" ? {id, type}
+        : type === "labels" ? {id, type, add: [], remove: [], ...fields}
+        : type === "comment" ? {id, type, body: "", ...fields}
+        : type === "git" || type === "github" ? {id, type, args: "", ...fields}
         : {id, type, command: ""};
     const layout = layoutOf(definition);
     const others = Object.entries(layout).filter(([key]) => key !== END).map(([, at]) => at);
-    const at = [Math.max(...others.map(p => p[0])) + ACROSS, Math.min(...others.map(p => p[1]))];
-    if (layout[END][0] <= at[0]) layout[END] = [at[0] + ACROSS, layout[END][1]];
+    const at = place ?? [Math.max(...others.map(p => p[0])) + ACROSS, Math.min(...others.map(p => p[1]))];
+    if (!place && layout[END][0] <= at[0]) layout[END] = [at[0] + ACROSS, layout[END][1]];
     return {definition: {...definition, blocks: [...definition.blocks, block], layout: {...layout, [id]: at}}, id};
+}
+
+// Where a block added after another one goes: right of it, or the first free place below that.
+export function placeAfter(definition, id) {
+    const layout = layoutOf(definition);
+    if (!layout[id] || id === END) return null;
+    const at = [layout[id][0] + ACROSS, layout[id][1]];
+    const taken = ([x, y]) => Object.values(layout).some(p => Math.abs(p[0] - x) < ACROSS - 60 && Math.abs(p[1] - y) < DOWN - 40);
+    while (taken(at)) at[1] += DOWN;
+    return at;
+}
+
+// The ports of a block that lead nowhere. A command, git or gh only needs pass: a fail that leads nowhere stops the run.
+export const fixedPorts = type => type === "command" || type === "git" || type === "github";
+export const openPorts = (definition, id) => (id === END ? [] : fixedPorts(definition.blocks.find(b => b.id === id)?.type) ? ["pass"] : portsOf(id, definition))
+    .filter(port => !definition.connections.some(c => c.from === id && c.port === port));
+
+// What is wrong with a workflow, by block: the ports that lead nowhere, seen in the draft at once, and the other faults
+// the service found when it read or saved the file. Such a fault names its block first ("merge: …"); its own note on
+// a port that leads nowhere is left out, as the draft says that itself.
+export function problemsOf(definition, errors = []) {
+    const problems = [START, ...definition.blocks.map(b => b.id)].flatMap(id => openPorts(definition, id).map(port => ({block: id, port})));
+    const ids = new Set([START, ...definition.blocks.map(b => b.id)]);
+    for (const message of errors) {
+        const en = typeof message === "string" ? message : message.en ?? "";
+        if (/^\S+\.\S+: connect the port\.$/.test(en) || en === "Connect 'start' to a block.") continue;
+        const head = /^([A-Za-z][\w-]*)[.:]/.exec(en)?.[1];
+        problems.push({block: ids.has(head) ? head : null, message});
+    }
+    return problems;
 }
 
 export function removeBlock(definition, id) {
@@ -326,4 +527,31 @@ export function latestBlocks(run) {
     const latest = {};
     for (const block of run?.blocks ?? []) if (!latest[block.block] || latest[block.block].round <= block.round) latest[block.block] = block;
     return latest;
+}
+// What a git or gh block, or a comment, names in braces: the values of the run, and in a comment also the fields of
+// the output of a block ({review.findings}) and the report so far. The service fills them in.
+export const runPlaceholders = ["number", "repo", "url", "base", "target"];
+export const placeholdersOf = text => [...String(text ?? "").matchAll(/\{([A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*)\}/g)].map(m => m[1]);
+
+// The values of the run for its placeholders, as the service has them; none where the run has no such thing.
+export function runValues(run) {
+    const source = run?.source;
+    const item = source && (source.kind === "issue" || source.kind === "pr") ? source : null;
+    return {number: item?.id ?? null, repo: /github\.com\/([^/]+\/[^/]+)\/(?:issues|pull)\//.exec(source?.url ?? "")?.[1] ?? null,
+        url: source && source.kind !== "text" ? source.url : null, base: run?.targetCommit ?? null, target: run?.targetBranch ?? null};
+}
+
+// A value for the shell as the service quotes it: plain characters as they are, anything else in quotes.
+export const quoted = value => /^[A-Za-z0-9._/:@%+=,-]+$/.test(value) ? value : "'" + value.replace(/'/g, "'\\''") + "'";
+
+// The command line a git or gh block runs in a run, or null when the run has no value for one of its placeholders.
+export function commandOf(block, run) {
+    const values = runValues(run);
+    let missing = false;
+    const args = String(block.args ?? "").replace(/\{([A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*)\}/g, (_, name) => {
+        const value = values[name];
+        if (value == null) { missing = true; return ""; }
+        return quoted(String(value));
+    });
+    return missing ? null : (block.type === "git" ? "git " : "gh ") + args;
 }

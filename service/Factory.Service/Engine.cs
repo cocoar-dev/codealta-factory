@@ -131,7 +131,9 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 Definition = JsonSerializer.Serialize(definition, WorkflowDefinition.Json),
                 Space = request.Space, Language = language, ConcurrencyKey = concurrencyKey,
                 Source = request.Source == null ? null : JsonSerializer.Serialize(request.Source, WorkflowDefinition.Json), SourceKey = sourceKey,
-                TargetBranch = branch, TargetCommit = commit, TriggerId = triggerId, QuestionTag = resolvedQuestionTag
+                TargetBranch = branch, TargetCommit = commit, TriggerId = triggerId, QuestionTag = resolvedQuestionTag,
+                Origin = (request.Origin ?? (triggerId == null ? null : new RunOrigin("trigger", triggerId))) is { } origin
+                    ? JsonSerializer.Serialize(origin, WorkflowDefinition.Json) : null
             };
             db.Runs.Add(run);
             db.States.Add(new RunStateRow { RunId = id, State = position.State });
@@ -543,7 +545,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         blocks.OrderBy(b => b.Id).Select(b => new BlockInfo(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
             b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
             b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief)).ToArray(),
-        run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"), run.ConcurrencyKey, run.QuestionTag);
+        run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"), run.ConcurrencyKey, run.QuestionTag,
+        run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json));
 
     internal static RunSource? SourceOf(RunRow run) =>
         run.Source == null ? null : JsonSerializer.Deserialize<RunSource>(run.Source, WorkflowDefinition.Json);

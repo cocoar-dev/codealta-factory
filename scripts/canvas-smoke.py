@@ -217,7 +217,7 @@ def run_steps(window, project, agent):
     def opens():
         window.alta("canvas", "open", "plugin:factory/factory", "--project", project)
         window.until(CONNECTED, "the canvas connects to the service", 45)
-        window.until("() => document.querySelector('.ff-app').innerText.includes('Release check (release)')", "the editor lists the workflow")
+        window.until("() => document.querySelector('.ff-app').innerText.includes('Release check · release')", "the editor lists the workflow")
 
     def starts_a_run():
         click(window, ".ff-seg button", "Runs")
@@ -235,6 +235,8 @@ def run_steps(window, project, agent):
         row ="[...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes(%s))" % json.dumps(TASK)
         window.until(f"() => {{ const row = {row}; return !!row && [...row.querySelectorAll('button')].some(b => b.textContent.trim() === 'Decide…'); }}",
                      "the run waits for a decision in its row", 45)
+        origin = window.eval(f"() => {row}.querySelector('.ff-sub').innerText")
+        assert "Canvas" in origin, f"the row does not say the run was started in the canvas: {origin!r}"
         need = window.eval("() => [...document.querySelectorAll('.ff-tile')].find(t => t.innerText.includes('Need you'))?.querySelector('b')?.textContent")
         assert need == "1", f"the Need you tile counts {need}"
         window.eval(f"() => {{ [...{row}.querySelectorAll('button')].find(b => b.textContent.trim() === 'Decide…').click(); return true; }}")
@@ -264,17 +266,52 @@ def run_steps(window, project, agent):
 
     def offers_presets():
         click(window, ".ff-seg button", "Editor")
-        click(window, ".ff-palette", "Check", "the preset Check in the palette")
-        # The block from it is named after it, shows its ports, and its inspector shows the preset and its task.
+        click(window, ".ff-pal", "Check", "the preset Check in the palette")
+        # The block from it is named after it, shows its ports that lead nowhere yet, and its inspector shows the preset and its task.
         window.until("() => !!document.querySelector('.react-flow__node[data-id=\"check\"]') && !!document.querySelector('.ff-preset')"
                      " && document.querySelector('.ff-preset').innerText.includes('Checks the release notes')", "the block of the preset and its inspector")
         node = window.eval("() => document.querySelector('.react-flow__node[data-id=\"check\"]').innerText")
-        assert "Preset Check" in node and "rework" in node, f"the node shows {node!r}"
+        assert "Check" in node and "rework · connect" in node, f"the node shows {node!r}"
+        # Its ports that lead nowhere are problems in the bar; the inspector connects one of them.
+        window.until("() => document.querySelector('.ff-warn')?.textContent.trim() === '2 problems'", "the bar counts the open ports")
+        window.eval("""() => { const select = document.querySelector('.ff-panel select[aria-label="Where pass leads"]');
+            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'end');
+            select.dispatchEvent(new Event('change', {bubbles: true})); return true; }""")
+        window.until("() => document.querySelector('.ff-warn')?.textContent.trim() === '1 problem'", "the inspector connects a port")
         click(window, ".ff-app button", "Discard")
+
+    def adds_git_and_github_blocks():
+        # A search opens the group with a match: the template Replace a label adds a labels block filled in.
+        window.eval("""() => { const i = document.querySelector('.ff-search input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'replace');
+            i.dispatchEvent(new Event('input', {bubbles: true})); return true; }""")
+        click(window, ".ff-pal-tpl", "Replace a label")
+        window.until("() => (document.querySelector('.react-flow__node[data-id=\"labels-1\"]')?.innerText ?? '').includes('+new')", "the labels block from the template")
+        node = window.eval("() => document.querySelector('.react-flow__node[data-id=\"labels-1\"]').innerText")
+        assert "−old" in node, f"the labels block shows {node!r}"
+        # Git has a group of its own; its block shows git and its arguments, and its inspector the fixed git in front.
+        window.eval("""() => { const i = document.querySelector('.ff-search input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '');
+            i.dispatchEvent(new Event('input', {bubbles: true})); return true; }""")
+        window.eval("() => { const b = [...document.querySelectorAll('.ff-acc')].find(b => b.textContent.trim().startsWith('Git') && b.getAttribute('aria-expanded') === 'false'); b?.click(); return true; }")
+        click(window, ".ff-pal-tpl", "Status")
+        window.until("() => (document.querySelector('.react-flow__node[data-id=\"git-1\"]')?.innerText ?? '').includes('status --short')", "the git block from the template")
+        window.until("() => document.querySelector('.ff-prefix')?.textContent.trim() === 'git'", "the inspector of the git block")
+        click(window, ".ff-app button", "Discard")
+
+    def duplicates_and_deletes():
+        # The workflow actions are in the menu beside the workflow.
+        click(window, ".ff-bar button[aria-label=\"Workflow actions\"]", "", "the workflow menu")
+        click(window, ".ff-menu button", "Duplicate")
+        window.until("() => [...document.querySelectorAll('.ff-bar select')][0]?.value === 'release-copy'", "the copy is shown")
+        assert os.path.isfile(os.path.join(project, ".alta", "factory", "workflows", "release-copy", "workflow.json")), "the copy has no file"
+        click(window, ".ff-bar button[aria-label=\"Workflow actions\"]", "", "the workflow menu")
+        click(window, ".ff-menu button", "Delete workflow")
+        click(window, ".ff-menu-form button", "Confirm delete")
+        window.until("() => ![...document.querySelectorAll('.ff-bar select option')].some(o => o.value === 'release-copy')", "the copy is deleted")
+        assert not os.path.exists(os.path.join(project, ".alta", "factory", "workflows", "release-copy")), "the copy is still there"
 
     def keeps_trigger_fields():
         click(window, ".ff-seg button", "Editor")
-        click(window, ".ff-app button", "Triggers")
+        click(window, ".ff-app button", "Edit triggers")
         click(window, ".ff-panel .ff-run", "nightly")
         click(window, ".ff-panel .ff-actions button", "Save")
         time.sleep(1.5)
@@ -302,7 +339,9 @@ def run_steps(window, project, agent):
     check("The row of a waiting run decides, and the run finishes", decides)
     check("The report of the finished run renders", reports)
     check("The output of a command reads as text, not JSON", shows_output_to_read)
-    check("The palette offers an agent preset, and a block from it shows it", offers_presets)
+    check("The palette offers an agent preset; its open ports are problems, and the inspector connects them", offers_presets)
+    check("The palette adds labels and git blocks from their templates", adds_git_and_github_blocks)
+    check("The workflow menu duplicates and deletes a workflow", duplicates_and_deletes)
     check("Saving a trigger rule in the panel keeps interval and task", keeps_trigger_fields)
     def answers_a_question():
         click(window, ".ff-seg button", "Runs")

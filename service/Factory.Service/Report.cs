@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Factory.Contracts;
 
@@ -50,10 +51,11 @@ public static class CompletionReport
             var block = definition.Block(row.BlockId);
             using var output = JsonDocument.Parse(row.Output ?? "null");
             var result = output.RootElement;
-            if (block.Type == "command")
+            if (block.Type is "command" or "git" or "github")
             {
                 var code = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("exitCode", out var exit) ? exit.GetRawText() : "?";
-                Add(M("Kommando", "Command") is var heading ? At(heading, row.BlockId) : null!, $"{block.Command} → Exit {code}");
+                var line = block.Type == "command" ? block.Command : (block.Type == "git" ? "git " : "gh ") + block.Args;
+                Add(M("Kommando", "Command") is var heading ? At(heading, row.BlockId) : null!, $"{line} → Exit {code}");
                 continue;
             }
             if (block.Type == "exit")
@@ -80,5 +82,18 @@ public static class CompletionReport
         }
         var title = source is { Kind: not "text", Title: { } named } ? (source.Kind == "issue" ? $"#{source.Id} · {named}" : $"{source.Id} · {named}") : run.Task.Split('\n', 2)[0].Trim();
         return new RunReport(title, sections.ToArray());
+    }
+
+    // The sections of a report as Markdown, for a comment on the source of a run.
+    public static string Markdown(RunReport report, string language)
+    {
+        var body = new StringBuilder();
+        foreach (var section in report.Sections)
+        {
+            body.Append("## ").Append(section.Heading.In(language)).Append('\n');
+            foreach (var line in section.Lines) body.Append(section.Lines.Length == 1 ? "" : "- ").Append(line).Append('\n');
+            body.Append('\n');
+        }
+        return body.ToString().Trim();
     }
 }

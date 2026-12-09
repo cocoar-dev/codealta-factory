@@ -421,14 +421,7 @@ public sealed class TriggerEngine(FactoryStore store, RunEngine engine, ModelPro
             var rows = await db.Blocks.AsNoTracking().Where(b => b.RunId == run.Id && b.Status == BlockStatus.Done).OrderBy(b => b.Id).ToListAsync();
             var report = CompletionReport.Of(run, JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!,
                 rows.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.Id).ToList());
-            var body = new StringBuilder();
-            foreach (var section in report.Sections)
-            {
-                body.Append("## ").Append(section.Heading.In(run.Language)).Append('\n');
-                foreach (var line in section.Lines) body.Append(section.Lines.Length == 1 ? "" : "- ").Append(line).Append('\n');
-                body.Append('\n');
-            }
-            await transport.PostSourceComment(run.Connection, source, $"{onFinish.CommentMarker} run={run.Id}", body.ToString().Trim());
+            await transport.PostSourceComment(run.Connection, source, $"{onFinish.CommentMarker} run={run.Id}", CompletionReport.Markdown(report, run.Language));
         }
         var add = onFinish.AddTags ?? [];
         var remove = onFinish.RemoveTags ?? [];

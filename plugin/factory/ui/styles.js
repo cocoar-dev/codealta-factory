@@ -7,6 +7,10 @@ export function themeVars(theme) {
         "--accent": s[0], "--blue": s[0], "--green": s[1], "--amber": s[2], "--red": s[3], "--violet": s[4], "--mint": s[5], "--rose": s[6],
         "--panel2": `color-mix(in srgb, ${theme.text} 3%, ${theme.surface})`, "--panel3": `color-mix(in srgb, ${theme.text} 8%, ${theme.surface})`,
         "--line-strong": `color-mix(in srgb, ${theme.text} 24%, ${theme.surface})`,
+        // Loops back and subflows need hues the series do not keep apart from wait and script: Blueprint's orange and indigo.
+        "--orange": theme.dark ? "#ec9a3c" : "#c87619", "--indigo": theme.dark ? "#9881f3" : "#634dbf",
+        // The blocks of git and GitHub: green for what changes the issue, brown for git, dark gray for the GitHub CLI.
+        "--tracker": s[1], "--git": theme.dark ? "#d0a06c" : "#946638", "--hub": theme.dark ? "#c5cbd3" : "#404854",
         "--font": theme.fontFamily, colorScheme: theme.dark ? "dark" : "light",
     };
 }
@@ -16,14 +20,15 @@ export const styles = `
 .ff-app * {box-sizing:border-box}
 .ff-app :focus-visible {outline:2px solid var(--accent);outline-offset:1px}
 .ff-app h2 {font-size:13px;font-weight:600;margin:0}
-.ff-app h3 {font-size:11px;font-weight:600;color:var(--sub);letter-spacing:.04em;margin:16px 0 6px;text-transform:uppercase}
+/* The window sizes the headings of a canvas; small headings keep their size, scaled with the text of the window. */
+.ff-app h3,.canvas-html .ff-app h3 {font-size:calc(11px * var(--ui-text-scale,1));font-weight:600;color:var(--sub);letter-spacing:.04em;margin:16px 0 6px;text-transform:uppercase}
 .ff-app p {margin:0}
 .ff-app code {font-size:12px}
 .ff-hint {color:var(--sub);font-size:12px}
 .ff-grow {flex:1}
 
 /* The bar of the canvas, as the bar of an artifact. */
-.ff-bar {display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:none;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--sheet)}
+.ff-bar {position:relative;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:none;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--sheet)}
 .ff-bar .bp6-button {flex:none;white-space:nowrap}
 .ff-emblem {display:grid;place-items:center;width:24px;height:24px;color:var(--sub)}
 .ff-title {font-size:13px;font-weight:600;margin-right:6px}
@@ -32,6 +37,23 @@ export const styles = `
 .ff-app .bp6-html-select select {padding-right:26px;text-overflow:ellipsis}
 .ff-app .ff-bar .bp6-input-group {width:200px}
 .ff-divider {width:1px;align-self:stretch;margin:2px 4px;background:var(--line)}
+.ff-unsaved {display:inline-flex;align-items:center;gap:5px;color:var(--orange);font-size:12px}
+.ff-dot {width:7px;height:7px;border-radius:50%;background:currentColor}
+.ff-app .ff-warn.bp6-button {border:1px solid color-mix(in srgb,var(--red) 45%,transparent);background:color-mix(in srgb,var(--red) 11%,transparent);color:var(--red);font-weight:600;box-shadow:none}
+.ff-app .ff-warn.bp6-button .bp6-icon,.ff-app .ff-warn.bp6-button svg {color:var(--red)}
+.ff-pop-anchor {position:relative;display:inline-flex}
+.ff-popover {position:absolute;z-index:30;top:calc(100% + 6px);left:0;width:360px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);box-shadow:0 14px 40px -14px #000}
+.ff-popover.ff-pop-right {left:auto;right:0}
+.ff-popover h4,.canvas-html .ff-popover h4 {margin:0;padding:2px 6px 6px;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--sub)}
+.ff-menu {width:220px;display:flex;flex-direction:column}
+.ff-app .ff-menu .bp6-button {justify-content:flex-start;width:100%}
+.ff-menu-form {width:300px;padding:10px 12px}
+.ff-menu-form .ff-field {margin-top:0}
+.ff-problem-row {display:grid;grid-template-columns:18px 1fr;gap:2px 8px;width:100%;padding:6px;border:0;border-radius:6px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.ff-problem-row:hover {background:color-mix(in srgb,var(--red) 9%,transparent)}
+.ff-problem-row>svg {color:var(--red);margin-top:2px}
+.ff-problem-row small {grid-column:2;color:var(--sub);font-size:12px}
+.ff-pop-note {padding:6px;font-size:11.5px}
 .ff-count {display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--amber);color:var(--sheet);font-size:11px;font-weight:700}
 
 .ff-notices {display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
@@ -39,10 +61,78 @@ export const styles = `
 .ff-notice-row {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 
 .ff-work {display:flex;flex:1;min-height:0}
-.ff-side {width:248px;flex:none;display:flex;flex-direction:column;gap:2px;padding:10px;border-right:1px solid var(--line);background:var(--sheet);overflow:auto}
+.ff-side {width:248px;flex:none;display:flex;flex-direction:column;gap:2px;padding:10px;border-right:1px solid var(--line);background:var(--sheet);overflow:hidden auto}
 .ff-side h2,.ff-side h3 {padding:0 4px}
 .ff-side h3:first-child {margin-top:4px}
-.ff-panel {width:328px;flex:none;padding:12px 14px;border-left:1px solid var(--line);background:var(--sheet);overflow:auto}
+.ff-search {position:relative;flex:none}
+.ff-search>svg {position:absolute;z-index:1;left:8px;top:7px;color:var(--sub);pointer-events:none}
+.ff-app .ff-search .bp6-input {padding-left:28px}
+.ff-side-hint {margin:6px 4px 2px;color:var(--sub);font-size:11.5px}
+.ff-pal {display:grid;grid-template-columns:26px 1fr auto;align-items:center;gap:0 9px;width:100%;padding:4px 6px;border:0;border-radius:6px;background:none;color:inherit;font:inherit;text-align:left;cursor:grab}
+.ff-pal:hover {background:color-mix(in srgb,var(--ink) 7%,transparent)}
+.ff-pal .ff-symbol {grid-row:span 2}
+.ff-pal-name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ff-pal small {grid-column:2/4;color:var(--sub);font-size:11.5px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ff-drag {color:var(--line-strong);opacity:0;display:inline-flex}
+.ff-pal:hover .ff-drag {opacity:1}
+.ff-pal-preset .ff-symbol {position:relative}
+.ff-pal-preset .ff-symbol::after {content:"";position:absolute;right:-2px;bottom:-2px;width:9px;height:9px;border-radius:3px;background:var(--sheet);box-shadow:inset 0 0 0 2px var(--tone)}
+.ff-origin {font-size:10.5px;color:var(--sub);border:1px solid var(--line);border-radius:999px;padding:0 6px;line-height:16px}
+/* Groups of the palette that open and close, and the templates under their blocks. */
+.ff-acc-sec {border-top:1px solid var(--line);margin-top:6px;padding-top:4px}
+.ff-side-hint+.ff-acc-sec {border-top:0}
+.ff-acc {display:flex;align-items:center;gap:7px;width:100%;padding:5px 4px;border:0;border-radius:6px;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.ff-acc:hover {background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.ff-acc>svg:first-child {color:var(--sub);transition:transform .15s;flex:none}
+.ff-acc[aria-expanded=true]>svg:first-child {transform:rotate(90deg)}
+.ff-acc-sym {display:grid;place-items:center;width:20px;height:20px;border-radius:5px;background:color-mix(in srgb,var(--tone) 16%,transparent);color:var(--tone);flex:none}
+.ff-acc-name {font-size:11px;font-weight:650;letter-spacing:.04em;text-transform:uppercase}
+.ff-acc-count {margin-left:auto;min-width:20px;text-align:center;font-size:11px;color:var(--sub);border:1px solid var(--line);border-radius:999px;padding:0 6px}
+.ff-acc-body {padding:2px 0 6px}
+.ff-app .ff-acc-note {font-size:11.5px;color:var(--sub);margin:0 4px 4px 31px}
+.ff-tpls {display:grid;gap:1px;margin:-2px 0 4px 41px;padding-left:6px;border-left:1px solid var(--line)}
+.ff-pal-tpl {display:flex;flex-direction:column;align-items:flex-start;width:100%;padding:2px 6px;border:0;border-radius:6px;background:none;color:inherit;font:inherit;font-size:12px;text-align:left;cursor:grab}
+.ff-pal-tpl:hover {background:color-mix(in srgb,var(--ink) 7%,transparent)}
+.ff-app .ff-pal-tpl code {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;background:none;color:var(--sub);font-size:10.5px}
+/* Labels, the comment, git and gh on the board and in the inspector. */
+.ff-detail.ff-lbls {gap:3px}
+.ff-lbl {flex:none;font-size:10.5px;font-weight:600;border-radius:4px;padding:0 4px;line-height:15px}
+.ff-lbl-add {color:var(--green);background:color-mix(in srgb,var(--green) 14%,transparent)}
+.ff-lbl-rem {color:var(--red);background:color-mix(in srgb,var(--red) 11%,transparent)}
+.ff-detail .ff-tool {font-weight:650;color:var(--tone)}
+.ff-detail em.ff-mono {font-size:10.5px}
+.ff-lbl-big {display:inline-flex;align-items:center;gap:2px;font-size:12px;line-height:20px;padding:0 2px 0 7px;border-radius:999px}
+.ff-lbl-big button {display:grid;place-items:center;padding:2px;border:0;border-radius:50%;background:none;color:inherit;cursor:pointer}
+.ff-chips {display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:4px;border:1px solid var(--line-strong);border-radius:4px;background:var(--sheet)}
+/* The window styles every field of a canvas; inside the chips the field is bare. */
+.ff-app .ff-chips .ff-chip-input,.canvas-html .ff-app .ff-chips .ff-chip-input {flex:1;min-width:110px;min-height:22px;padding:0 4px;border:0;outline:0;box-shadow:none;background:none;color:var(--ink);font:inherit;font-size:13px}
+.ff-labels-preview {margin-top:12px;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+.ff-preview-head {display:flex;align-items:center;gap:6px;color:var(--sub);font-size:12px}
+.ff-preview-head svg {color:var(--ink)}
+.ff-preview-head b {color:var(--ink)}
+.ff-gh-labels {display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.ff-gh-label {padding:0 9px;border:1px solid var(--line-strong);border-radius:999px;background:var(--panel3);font-size:12px;font-weight:600;line-height:20px}
+.ff-gh-new {border-color:color-mix(in srgb,var(--green) 55%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,var(--green) 30%,transparent)}
+.ff-gh-new::before {content:"+ ";color:var(--green)}
+.ff-gh-gone {text-decoration:line-through;opacity:.55}
+.ff-app .ff-preview-note {margin-top:6px;font-size:11.5px}
+.ff-holders {display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}
+.ff-holders-title {width:100%;color:var(--sub);font-size:12px}
+.ff-holder {display:inline-flex;align-items:baseline;gap:5px;max-width:100%;padding:1px 7px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);color:inherit;font:inherit;cursor:pointer}
+.ff-holder:hover {border-color:var(--accent)}
+.ff-holder code {font-size:11.5px}
+.ff-holder small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sub);font-size:11px}
+.ff-prefixed {display:flex;align-items:stretch}
+.ff-prefix {display:grid;place-items:center;padding:0 8px;border:1px solid var(--line-strong);border-right:0;border-radius:4px 0 0 4px;background:var(--panel3);color:var(--sub)}
+.ff-app .ff-prefixed .bp6-input-group {flex:1}
+.ff-app .ff-prefixed .bp6-input {border-radius:0 4px 4px 0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.ff-app textarea.bp6-input.ff-mono {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.ff-runs-as {margin-top:6px;font-size:11.5px;overflow-wrap:anywhere}
+.ff-hint-line {display:flex;gap:6px;margin-top:8px;color:var(--sub);font-size:11.5px}
+.ff-hint-line svg,.ff-info svg {flex:none;margin-top:1px}
+.ff-info {display:flex;gap:8px;margin-top:12px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--accent) 25%,transparent);border-radius:6px;background:color-mix(in srgb,var(--accent) 9%,transparent);font-size:12px}
+.ff-outline-row .ff-bad {margin-left:auto;display:inline-flex;align-items:center;gap:3px;color:var(--red);font-size:11px;flex:none}
+.ff-panel {width:352px;flex:none;padding:12px 14px;border-left:1px solid var(--line);background:var(--sheet);overflow:auto}
 .ff-panel-head {display:flex;align-items:center;gap:8px;margin:10px 0 4px}
 .ff-board {position:relative;flex:1;min-width:0}
 
@@ -53,6 +143,8 @@ export const styles = `
 .ff-app textarea.bp6-input {min-height:72px;resize:vertical}
 .ff-app textarea.bp6-input.ff-prose {font-family:inherit;font-size:13px}
 .ff-app textarea.bp6-input.tall {min-height:170px}
+.ff-app textarea.bp6-input.ff-four {min-height:92px}
+.ff-app textarea.bp6-input.ff-body {min-height:112px}
 .ff-app .ff-check {margin:12px 0 0}
 .ff-actions {display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
 .ff-list {display:grid;gap:6px}
@@ -60,14 +152,65 @@ export const styles = `
 .ff-list-row>code,.ff-list-row>.bp6-input-group {flex:1;min-width:0}
 
 /* Rows of a list: a block to add, a run, a trigger, a model profile. */
-.ff-palette,.ff-run {border:1px solid transparent;background:transparent;color:inherit;font:inherit;cursor:pointer;border-radius:6px;text-align:left;width:100%;padding:5px 6px;display:flex;align-items:center;gap:9px}
-.ff-palette:not(:disabled):hover,.ff-run:hover {background:color-mix(in srgb,var(--ink) 7%,transparent)}
-.ff-palette-child {padding:3px 6px 3px 26px;font-size:12px;position:relative}
-.ff-palette-child::before {content:"";position:absolute;left:15px;top:0;bottom:0;border-left:1px solid var(--line)}
-.ff-palette-child .ff-symbol {width:20px;height:20px}
-.ff-preset {display:flex;flex-direction:column;gap:6px;margin:4px 0 8px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel2)}
-.ff-preset summary {cursor:pointer;color:var(--sub);font-size:12px}
-.ff-preset .ff-md {max-height:260px;overflow:auto;margin-top:6px}
+.ff-run {border:1px solid transparent;background:transparent;color:inherit;font:inherit;cursor:pointer;border-radius:6px;text-align:left;width:100%;padding:5px 6px;display:flex;align-items:center;gap:9px}
+.ff-run:hover {background:color-mix(in srgb,var(--ink) 7%,transparent)}
+
+/* The inspector: the kind of block, its id and what it does, then sections. */
+.ff-ins-top {--tone:var(--sub)}
+.ff-eyebrow {display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--tone)}
+.ff-ins-head {display:flex;align-items:center;gap:10px;margin-top:6px}
+.ff-ins-head .ff-symbol {width:32px;height:32px;border-radius:8px}
+.ff-name {flex:1;min-width:0;display:flex;align-items:center;gap:4px;padding:2px 6px;margin-left:-6px;border:1px solid transparent;border-radius:4px;background:none;color:inherit;font:inherit;font-size:16px;font-weight:650;text-align:left}
+.ff-name>span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ff-renamable {cursor:text}
+.ff-renamable:hover {border-color:var(--line-strong)}
+.ff-renamable>svg {margin-left:auto;color:var(--sub);flex:none}
+.ff-app .ff-name-input {flex:1}
+.ff-ins-sub {margin-top:6px;color:var(--sub);font-size:12px}
+.ff-ins-sub b {color:var(--ink)}
+.ff-sec {margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
+.ff-app h3.ff-sec-title,.canvas-html .ff-app h3.ff-sec-title {display:flex;align-items:center;gap:6px;margin:0}
+.ff-sec-title .ff-grow~* {text-transform:none;letter-spacing:0;font-weight:400}
+.ff-app .ff-sec-title .bp6-button {font-size:12px;min-height:20px;padding:0 6px}
+.ff-sec-text {margin-top:6px}
+.ff-app .ff-narrow {width:90px}
+.ff-app .ff-field .ff-narrow.bp6-input-group {width:90px}
+.ff-switch {display:flex;flex-direction:column;gap:2px;margin-top:10px}
+.ff-app .ff-switch .bp6-control {margin:0}
+.ff-switch small {padding-left:38px;color:var(--sub);font-size:12px}
+.ff-problem {margin-top:10px;padding:8px 10px;border-radius:6px;border:1px solid color-mix(in srgb,var(--red) 30%,transparent);background:color-mix(in srgb,var(--red) 11%,transparent);font-size:12.5px;overflow-wrap:anywhere}
+.ff-problem b {color:var(--red)}
+.ff-problem .ff-actions {margin-top:6px}
+.ff-preset {margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+.ff-preset-head {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ff-preset-head b {font-weight:650}
+.ff-preset>.ff-hint {margin-top:4px}
+.ff-app .ff-preset .ff-actions {margin-top:10px;gap:4px}
+.ff-app .ff-preset .ff-actions .bp6-button,.ff-app .ff-problem .bp6-button {font-size:12px;min-height:22px}
+.ff-task {position:relative;margin-top:8px;padding:7px 9px;border-left:3px solid color-mix(in srgb,var(--rose) 45%,transparent);background:var(--sheet);border-radius:0 6px 6px 0;font-size:12px;max-height:76px;overflow:hidden}
+.ff-task::after {content:"";position:absolute;left:0;right:0;bottom:0;height:26px;background:linear-gradient(transparent,var(--sheet))}
+.ff-task.ff-whole {max-height:none}
+.ff-task.ff-whole::after {display:none}
+.ff-task .ff-md {max-height:none;overflow:visible}
+.ff-meta-row {display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:8px;font-size:12px;color:var(--sub)}
+.ff-meta-row code {color:var(--ink);margin-left:3px}
+.ff-conn {display:grid;grid-template-columns:92px 14px minmax(0,1fr) 26px;gap:6px;align-items:center;margin-top:8px}
+.ff-conn>svg {color:var(--sub)}
+.ff-port {display:inline-flex;align-items:center;gap:4px;min-width:0;justify-self:start;max-width:100%;padding:2px 7px;border:1px solid var(--line-strong);border-radius:999px;font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ff-port-back {border-color:color-mix(in srgb,var(--orange) 60%,transparent);color:var(--orange)}
+.ff-port-open {border-color:var(--red);color:var(--red)}
+.ff-app .ff-conn .ff-bad select {box-shadow:0 0 0 1px var(--red);border-color:var(--red)}
+.ff-loops {display:inline-flex;align-items:center;gap:4px;padding:0 7px;border-radius:999px;background:color-mix(in srgb,var(--orange) 16%,transparent);color:var(--orange);font-size:11px}
+.ff-add-port {display:grid;grid-template-columns:1fr auto;gap:6px;margin-top:10px}
+.ff-conn-note {margin-top:6px;font-size:11.5px}
+.ff-more {margin-top:16px;padding-top:10px;border-top:1px solid var(--line)}
+.ff-more>summary {cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--sub)}
+.ff-more>summary::-webkit-details-marker {display:none}
+.ff-more>summary::before {content:"▸";transition:transform .15s}
+.ff-more[open]>summary::before {transform:rotate(90deg)}
+.ff-more>summary .ff-hint {text-transform:none;letter-spacing:0;font-weight:400;font-size:12px}
+.ff-more>:not(summary) {margin-top:8px}
+.ff-foot-note {margin-top:14px;font-size:11.5px}
 .ff-run {display:grid;gap:3px;padding:7px 8px}
 .ff-run[aria-pressed=true] {background:color-mix(in srgb,var(--accent) 14%,transparent);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
 .ff-run b {font-weight:550;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -76,7 +219,7 @@ export const styles = `
 .ff-outline-row {display:flex;align-items:center;gap:8px;width:100%;padding:3px 6px;border:0;border-radius:5px;background:none;color:var(--sub);font:inherit;font-size:12px;text-align:left;cursor:pointer}
 .ff-outline-row:hover,.ff-outline-row[aria-pressed=true] {background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--ink)}
 .ff-outline-row .ff-symbol {height:18px;width:18px;border-radius:5px}
-.ff-outline-row>span:not(.ff-symbol):not(.bp6-tag) {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ff-outline-row>span:not(.ff-symbol):not(.bp6-tag):not(.ff-bad) {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ff-recent {justify-content:space-between;padding:4px 6px}
 
 /* A choice among a few values, as the views of a tab of the window. */
@@ -160,18 +303,51 @@ export const styles = `
 .ff-dialog-foot {display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--line);background:var(--panel2)}
 
 /* Blocks have a hue each, from the window's series colors. */
-.ff-mint {--tone:var(--mint)}.ff-violet {--tone:var(--violet)}.ff-amber {--tone:var(--amber)}.ff-blue {--tone:var(--blue)}.ff-rose {--tone:var(--rose)}
+.ff-indigo {--tone:var(--indigo)}.ff-tracker {--tone:var(--tracker)}.ff-git {--tone:var(--git)}.ff-hub {--tone:var(--hub)}.ff-mint {--tone:var(--mint)}.ff-violet {--tone:var(--violet)}.ff-amber {--tone:var(--amber)}.ff-blue {--tone:var(--blue)}.ff-rose {--tone:var(--rose)}
 .ff-symbol {display:grid;place-items:center;flex:none;border-radius:7px;height:26px;width:26px;background:color-mix(in srgb,var(--tone) 16%,transparent);color:var(--tone)}
 .ff-node {position:relative;width:200px;border:1px solid var(--line);border-left:4px solid var(--tone);border-radius:10px;background:var(--sheet);color:var(--ink);padding:9px 11px;text-align:left;box-shadow:0 6px 18px -12px #000}
 .ff-node .ff-symbol {height:32px;width:32px;border-radius:8px}
 .ff-node.selected {border-color:var(--tone);box-shadow:0 0 0 2px color-mix(in srgb,var(--tone) 35%,transparent),0 6px 18px -12px #000}
 .ff-node.faulty {border-color:var(--red);border-left-color:var(--red)}
 .ff-node-row {display:flex;align-items:center;gap:10px}
-.ff-node-row>div {min-width:0}
+.ff-node-row>div {min-width:0;flex:1}
 .ff-node-row strong {display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:132px}
-.ff-node-row small {display:block;color:var(--sub);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:132px}
-.ff-ports {display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:8px;padding-top:6px;border-top:1px solid var(--line);color:var(--sub);font-size:11px}
-.ff-ports span {display:inline-flex;align-items:center;gap:3px}
+.ff-detail {display:flex;align-items:center;gap:4px;color:var(--sub);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:132px}
+.ff-detail.ff-mono {display:block;font-size:10.5px}
+.ff-detail.ff-missing {color:var(--red)}
+.ff-detail:not(.ff-mono):not(:has(em)) {display:block}
+.ff-detail em {font-style:normal;overflow:hidden;text-overflow:ellipsis}
+.ff-pre {flex:none;font-size:9.5px;font-weight:650;letter-spacing:.03em;text-transform:uppercase;color:var(--tone);border:1px solid color-mix(in srgb,var(--tone) 45%,transparent);border-radius:4px;padding:0 3px;line-height:13px}
+.ff-plus {flex:none;font-weight:700;color:var(--tone)}
+.ff-join {flex:none;align-self:flex-start;display:grid;place-items:center;color:var(--sub)}
+.ff-fault {position:absolute;z-index:2;top:-8px;right:-8px;width:18px;height:18px;border-radius:50%;background:var(--red);color:#fff;display:grid;place-items:center;font-size:11px;font-weight:800}
+.ff-node .react-flow__handle.ff-open {border-color:var(--red);background:var(--sheet);box-shadow:0 0 0 3px color-mix(in srgb,var(--red) 22%,transparent)}
+/* A port that leads nowhere: a dotted stub with its name, where a connection starts. */
+.ff-stub {position:absolute;width:0;height:0;z-index:2}
+.ff-stub-bottom {top:100%}.ff-stub-top {top:0}.ff-stub-right {left:100%}.ff-stub-left {left:0}
+.ff-stub>i {position:absolute;pointer-events:none}
+.ff-stub-bottom>i {left:-.8px;top:5px;height:38px;border-left:1.6px dashed var(--red)}
+.ff-stub-top>i {left:-.8px;bottom:5px;height:38px;border-left:1.6px dashed var(--red)}
+.ff-stub-right>i {top:-.8px;left:5px;width:38px;border-top:1.6px dashed var(--red)}
+.ff-stub-left>i {top:-.8px;right:5px;width:38px;border-top:1.6px dashed var(--red)}
+.ff-stub>.ff-ptag {position:absolute}
+.ff-stub-bottom>.ff-ptag {top:51px;transform:translateX(-50%)}
+.ff-stub-top>.ff-ptag {bottom:51px;transform:translateX(-50%)}
+.ff-stub-right>.ff-ptag {left:44px;transform:translateY(-50%)}
+.ff-stub-left>.ff-ptag {right:44px;transform:translateY(-50%)}
+/* The name of a port on its line, next to the handle it leaves. */
+.ff-ptag {position:absolute;z-index:4;display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:9px;border:1px solid var(--line-strong);background:var(--sheet);color:var(--ink);font:inherit;font-size:11px;font-weight:600;line-height:16px;white-space:nowrap;pointer-events:none}
+.ff-ptag-back {border-color:color-mix(in srgb,var(--orange) 60%,transparent);color:var(--orange)}
+.ff-ptag-open {border-color:var(--red);color:var(--red);background:color-mix(in srgb,var(--red) 9%,var(--sheet));pointer-events:auto;cursor:pointer}
+.ff-ptag-open[aria-pressed=true] {box-shadow:0 0 0 2px color-mix(in srgb,var(--red) 35%,transparent)}
+.ff-tip {position:absolute;left:calc(100% + 10px);top:-8px;width:210px;padding:6px 9px;border-radius:6px;background:var(--ink);color:var(--sheet);font-size:11.5px;font-weight:400;line-height:1.35;white-space:normal;text-align:left;box-shadow:0 6px 18px -12px #000;pointer-events:none}
+.ff-tip::before {content:"";position:absolute;left:-5px;top:12px;border:5px solid transparent;border-left:0;border-right-color:var(--ink)}
+.ff-legend {position:absolute;z-index:5;right:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;max-width:calc(100% - 80px);padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);color:var(--sub);font-size:11.5px}
+.ff-legend span {display:inline-flex;align-items:center;gap:6px}
+.ff-legend svg {width:26px;height:8px}
+.ff-legend path {fill:none;stroke-width:1.6}
+.ff-l-next {stroke:var(--sub)}.ff-l-back {stroke:var(--orange);stroke-dasharray:5 4}.ff-l-open {stroke:var(--red);stroke-dasharray:3 3}
+.ff-pending {position:absolute;z-index:5;left:50%;top:12px;transform:translateX(-50%);padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);box-shadow:0 6px 18px -12px #000;font-size:12px}
 .ff-node-state {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
 .ff-node-state .bp6-tag {max-width:100%}
 .ff-round {color:var(--sub);font-size:11px}
@@ -181,10 +357,10 @@ export const styles = `
 .ff-node.ff-running,.ff-node.ff-waiting,.ff-node.ff-asking,.ff-node.ff-failed {border-color:var(--status);box-shadow:0 0 0 3px color-mix(in srgb,var(--status) 28%,transparent),0 6px 18px -12px #000}
 .ff-node .react-flow__handle {width:9px;height:9px}
 .ff-badge {position:absolute;top:-9px;height:20px;min-width:20px;border-radius:10px;background:var(--amber);color:var(--sheet);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 5px}
-.ff-join {left:-9px}
 .ff-ask {right:-9px;font-size:12px}
 .ff-app .ff-peek {position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:6px;border:1px solid var(--line);background:var(--sheet);color:var(--violet);display:grid;place-items:center;padding:0;cursor:pointer}
-.ff-app .ff-peek:hover {background:color-mix(in srgb,var(--violet) 14%,var(--sheet))}
+.ff-app .ff-peek {color:var(--indigo)}
+.ff-app .ff-peek:hover {background:color-mix(in srgb,var(--indigo) 14%,var(--sheet))}
 .ff-board .react-flow__edge.selected .react-flow__edge-path {stroke:var(--accent) !important;stroke-width:2.4px !important}
 
 /* A run: where it stands now and its steps. */

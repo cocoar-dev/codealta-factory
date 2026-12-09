@@ -36,6 +36,8 @@ internal sealed class FakeCodeAlta : IClientTransport
     // the answer a check of a question finds, and what was asked and settled.
     public RunSource? Issue;
     public bool CanPost = true;
+    // False: the issue or pull request cannot be reached, so its labels and comments fail.
+    public bool SourceReachable = true;
     public SourceAnswer? Answered;
     public readonly ConcurrentQueue<RunSource> SourceReads = new();
     public readonly ConcurrentQueue<(string Run, string Block, string Question, string Language)> Posted = new();
@@ -131,12 +133,14 @@ internal sealed class FakeCodeAlta : IClientTransport
 
     public Task<bool> UpdateSourceTags(string connection, RunSource source, string[] add, string[] remove)
     {
+        if (!SourceReachable) return Task.FromResult(false);
         TagUpdates.Enqueue((source, add, remove));
         return Task.FromResult(true);
     }
 
     public Task<string?> PostSourceComment(string connection, RunSource source, string? marker, string body)
     {
+        if (!SourceReachable) return Task.FromResult<string?>(null);
         Comments.Enqueue((source, marker, body));
         return Task.FromResult<string?>(source.Url + "#comment-" + Comments.Count);
     }

@@ -12,7 +12,7 @@ Every folder under `examples/` is a valid format-2 workflow continuously verifie
 | [feature-implement](../examples/feature-implement/workflow.json) | Implement an approved plan through review, quality gates, and merge | `true` | `implement` ↔ `review` ↔ `quality-gates` subflow → `publish` → `wait` (`approval`) → `merge`. |
 | [quality-gates](../examples/quality-gates/workflow.json) | Reusable subflow for build, formatting, and test checks | inherited | Three `command` blocks (`build` → `lint` → `test`) with `exit` ports `pass` and `fail`. |
 | [issue-to-merge](../examples/issue-to-merge/README.md) | End-to-end bugfix workflow (issue → PR → merge) | `true` | `triage` → `implement` ↔ `review` → `lint` → `tests` → `publish` → `merge`. |
-| [pr-review](../examples/pr-review/workflow.json) | Parallel pull request review from three perspectives | `false` | [fetch-diff.ts](../examples/pr-review/fetch-diff.ts) → fan-out (`architecture`, `security`, `tests-docs`) → fan-in (`synthesize`, `join: "all"`) → `wait` (`approval`) → [post-review.ts](../examples/pr-review/post-review.ts). |
+| [pr-review](../examples/pr-review/workflow.json) | Parallel pull request review from three perspectives, without a script | `false` | `github` (`fetch-diff`: `gh pr diff {number}`) → fan-out (`architecture`, `security`, `tests-docs`) → fan-in (`synthesize`, `join: "all"`) → `wait` (`approval`) → `comment` (`post-review`: `{synthesize.review}` with the marker `review`). |
 | [review-lint](../examples/review-lint/workflow.json) | Minimal script example with fan-out/fan-in and approval | `false` | Two parallel script blocks (`security.ts`, `usability.ts`) → `lint` (`join: "all"`) → `approval`. |
 | [agents](../examples/agents) | Agent presets used by the workflows above | — | `triage`, `plan`, `implement`, `review` (`pass` / `rework`), and `publish`; see [Agent Presets](../README.md#agent-presets). |
 | [triggers.json](../examples/triggers.json) | Sample trigger configuration wiring all four core flows | — | Maps `create Plan`, `implement`, `bug`, and PR tag `review` to their matching workflows. |
@@ -30,7 +30,7 @@ cp examples/triggers.json .alta/factory/triggers.json
 
 Open the **Factory** canvas, adapt the commands in `quality-gates` to your stack (e.g. `pnpm build` / `pnpm test` instead of `dotnet`), and assign model profiles if desired. The agent blocks of the examples use the [agent presets](../README.md#agent-presets) of `examples/agents`: adapt a preset once, and every workflow that uses it follows from its next run on.
 
-![An issue-to-merge workflow in the Editor of the canvas, with the quality-gates subflow as one block and the settings of the selected review agent block](img/factory-editor-dark.webp)
+![The feature-implement workflow in the Editor of the canvas, with the quality-gates subflow as one block and the inspector of the selected review block from a preset](img/factory-editor-dark.webp)
 
 ## Cross-Project Workflows (`shared/`)
 

@@ -70,10 +70,11 @@ Factory runs **one** local service per machine (`127.0.0.1:5187`). Whenever the 
 
 ## Day-to-Day Management
 
-### Renaming & Deleting Workflows
+### Renaming, Duplicating & Deleting Workflows
 
-- The workflow settings of the **Factory** Editor (shown when no block is selected) provide **Rename workflow** and **Delete workflow**.
+- The **⋯** menu beside the workflow in the bar of the **Factory** Editor has **Rename or move…**, **Duplicate**, and **Delete workflow…**; save or discard the changes first.
 - **Rename** can also move a workflow between project-local (`my-flow`) and cross-project (`shared/my-flow`).
+- **Duplicate** copies the folder of the workflow, scripts included, to the first free name of `<name>-copy`, `<name>-copy-2`, ….
 - Active runs store their expanded definition in `factory.db` and continue unaffected if a workflow is renamed or deleted.
 
 ### Runs That Need You

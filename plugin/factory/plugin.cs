@@ -581,7 +581,7 @@ public sealed partial class FactoryPlugin : PluginBase
     }
 
     private async Task<RunInfo> StartRun(IFactoryService factory, string project, string? space, string language, string workflow,
-        string? kind, string? id, string? task, string? targetBranch, string? concurrencyKey, CancellationToken token)
+        string? kind, string? id, string? task, string? targetBranch, string? concurrencyKey, RunOrigin origin, CancellationToken token)
     {
         var directory = await ProjectDirectory(project, token);
         var name = Path.GetFileName(directory);
@@ -590,7 +590,7 @@ public sealed partial class FactoryPlugin : PluginBase
                 $"The workflow {workflow} does not belong to the project {name}. Choose the project with --project.");
         var source = await Source(project, kind, id, task, targetBranch, language, token);
         var address = workflow.Contains('/') ? workflow : $"projects/{name}/{workflow}";
-        return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch, concurrencyKey));
+        return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch, concurrencyKey, origin));
     }
 
     private static string Markdown(RunReport report, string language)
@@ -650,7 +650,9 @@ public sealed partial class FactoryPlugin : PluginBase
             var space = context.ResolveSourceSpaceIdAsync == null ? null : await context.ResolveSourceSpaceIdAsync(token);
             var task = stdin ? await context.Stdin.ReadToEndAsync(token) : null;
             var sourceKind = issue != null ? "issue" : pr != null ? "pr" : workItem != null ? "workItem" : "text";
-            return Shown(await StartRun(factory, project, space, HostLanguage, workflow, sourceKind, issue ?? pr ?? workItem, task, target, concurrencyKey, token));
+            // A call from a session is an agent's; without one it comes from a terminal or from a script of an automation.
+            var origin = context.SourceSessionId is { } session ? new RunOrigin("agent", session) : new RunOrigin("alta");
+            return Shown(await StartRun(factory, project, space, HostLanguage, workflow, sourceKind, issue ?? pr ?? workItem, task, target, concurrencyKey, origin, token));
         }, projectRef));
         root.Add(start);
 

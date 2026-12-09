@@ -119,6 +119,7 @@ public sealed partial class FactoryPlugin
                     factory.SaveWorkflow(directory, request.Name ?? "", request.Definition ?? "", request.Force ? null : request.ExpectedVersion ?? ""));
                 Handle("workflow.delete", async (factory, directory, request, _) => { await factory.DeleteWorkflow(directory, request.Name ?? ""); return true; });
                 Handle("workflow.rename", async (factory, directory, request, _) => { await factory.RenameWorkflow(directory, request.Name ?? "", request.NewName ?? ""); return true; });
+                Handle("workflow.duplicate", (factory, directory, request, _) => factory.DuplicateWorkflow(directory, request.Name ?? ""));
                 Handle("triggers.read", (factory, directory, _, _) => factory.ReadTriggers(directory));
                 Handle("triggers.save", async (factory, directory, request, token) =>
                 {
@@ -141,7 +142,7 @@ public sealed partial class FactoryPlugin
                 Handle("runs.report", (factory, _, request, _) => factory.GetReport(request.RunId ?? ""));
                 // The sessions of the run belong to the space of this tab, and its agents are written to in the language of the window.
                 Handle("runs.start", (factory, _, request, token) => StartRun(factory, project, canvas.SpaceId, request.Language == "de" ? "de" : "en",
-                    request.Name ?? "", request.SourceKind, request.SourceId, request.Task, request.TargetBranch, request.ConcurrencyKey, token));
+                    request.Name ?? "", request.SourceKind, request.SourceId, request.Task, request.TargetBranch, request.ConcurrencyKey, new RunOrigin("canvas"), token));
                 Handle("runs.decide", (factory, _, request, _) => factory.Decide(request.RunId ?? "", request.Block ?? "", request.Port ?? "", request.Note));
                 Handle("runs.retry", (factory, _, request, _) => factory.Retry(request.RunId ?? "", request.Block ?? ""));
                 Handle("runs.answer", (_, _, request, token) => AnswerQuestion(request.RunId ?? "", request.Block ?? "", request.Answer ?? "", token));

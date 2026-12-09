@@ -103,13 +103,19 @@ public class WorkflowFileTests
     }
 
     [Fact]
-    public async Task Workflows_can_be_renamed_and_deleted_and_finished_runs_can_be_deleted()
+    public async Task Workflows_can_be_renamed_duplicated_and_deleted_and_finished_runs_can_be_deleted()
     {
         await using var factory = new TestFactory();
         WorkflowFiles.Save(factory.Project, "old-flow", Two, "");
         WorkflowFiles.Rename(factory.Project, "old-flow", "new-flow");
         Assert.DoesNotContain("old-flow", WorkflowFiles.Names(factory.Project));
         Assert.Contains("new-flow", WorkflowFiles.Names(factory.Project));
+
+        File.WriteAllText(Path.Combine(WorkflowFiles.FolderOf(factory.Project, "new-flow"), "step.ts"), "export const result = {};");
+        Assert.Equal("new-flow-copy", WorkflowFiles.Duplicate(factory.Project, "new-flow"));
+        Assert.Equal("new-flow-copy-2", WorkflowFiles.Duplicate(factory.Project, "new-flow"));
+        Assert.True(File.Exists(Path.Combine(WorkflowFiles.FolderOf(factory.Project, "new-flow-copy"), "step.ts")));
+        Assert.Contains("new-flow-copy", WorkflowFiles.Names(factory.Project));
 
         WorkflowFiles.Delete(factory.Project, "new-flow");
         Assert.DoesNotContain("new-flow", WorkflowFiles.Names(factory.Project));

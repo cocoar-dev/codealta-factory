@@ -122,6 +122,10 @@ alta factory start --workflow review-opus --pr 42 --concurrency-key analysis:opu
 alta factory start --workflow review-fable --pr 42 --concurrency-key analysis:fable
 ```
 
+## Labels and Comments as Steps
+
+What `onStart` and `onFinish` do can also be steps of the workflow: a `labels` block at its start (`"add": ["planning"], "remove": ["create Plan"]`) and at its end, and a `comment` block with a `marker` for what `commentMarker` posts. Such steps work however the run started: from a rule here, by hand, or from a CodeAlta automation with an `issue@labeled:<label>` trigger that calls `alta factory start --issue <number>`. See [Building Blocks](../README.md#building-blocks).
+
 ## Safeguards & Interaction with Questions
 
 - **Paused while `questionTag` is present.** The poller skips the source until the question is settled and the tag is removed.
