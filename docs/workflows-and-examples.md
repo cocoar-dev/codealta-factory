@@ -12,11 +12,26 @@ They build on one another: look at an issue, plan it, carry it out, review a pul
 | --- | --- | --- | --- |
 | [issue-triage](../plugin/factory/samples/workflows/issue-triage/workflow.json) | A safe first workflow: checks an issue against the code base, without changing anything | `false` | `triage` → `comment` (`post`: the goal and the acceptance criteria, marker `triage`) → `labels` (`mark`: `triaged`). Unclear issues get a question instead. |
 | [feature-plan](../plugin/factory/samples/workflows/feature-plan/workflow.json) | Writes or revises an implementation plan as a comment on the issue | `false` | `plan` → `comment` (`post`: `{plan.plan}` with the marker `factory:plan`), which `issue-to-merge` follows. |
-| [issue-to-merge](../plugin/factory/samples/workflows/issue-to-merge/README.md) | Carries out an issue, or its plan, up to a merged pull request after a person approves | `true` | `triage` → `implement` → `gates` (subflow `quality-gates`) → `review` → `publish` → `wait` (`approval`) → `merge` → `summarize` → `comment`; failed gates and review findings go back to `implement`. |
+| [issue-to-merge](../plugin/factory/samples/workflows/issue-to-merge/README.md) | Carries out an issue, or its plan, up to a merged pull request after a person approves | `true` | `implement` → `gates` (subflow `quality-gates`) → `review` → `publish` → `wait` (`approval`) → `merge` → `summarize` → `comment`; failed gates and review findings go back to `implement`. It takes its criteria from the comments of `issue-triage` or `feature-plan`, so it reads the code base once. |
 | [pr-review](../plugin/factory/samples/workflows/pr-review/workflow.json) | Parallel pull request review from three perspectives | `false` | `github` (`fetch-diff`: `gh pr diff {number}`) → fan-out (`architecture`, `security`, `tests-docs`) → fan-in (`synthesize`, `join: "all"`) → `wait` (`approval`) → `comment` (`post-review`, marker `review`). |
 | [quality-gates](../plugin/factory/samples/workflows/quality-gates/workflow.json) | The checks of a project in one place, run as a subflow | inherited | One Quality gates block (`build`, `format`, `tests`, for .NET) with the exits `pass` and `fail`. Put in your commands once; every workflow that runs it checks the same way, and with `runsChecks` its agents are told the checks. |
-| [agents](../plugin/factory/samples/agents) | Agent presets the workflows use | — | `triage` (Markdown `criteria`), `plan`, `implement`, `review` (`pass` / `rework`), `publish` (returns `pullRequest`), and `summarize` (returns `text` for people); see [Agent Presets](../README.md#agent-presets). |
+| [agents](../plugin/factory/samples/agents) | Agent presets the workflows use | — | `triage` (Markdown `criteria`, tier `standard`), `plan`, `implement`, `review` (`pass` / `rework`, tier `standard`), `publish` (returns `pullRequest`, tier `quick`), and `summarize` (returns `text` for people, tier `quick`); see [Agent Presets](../README.md#agent-presets). |
 | [triggers.json](../plugin/factory/samples/triggers.json) | Labels that start the workflows, as triggers of the Factory | — | `factory-triage`, `factory-plan`, `factory-implement`, and on pull requests `factory-review`. |
+
+### Tokens and Models in the Samples
+
+The samples spend the strong model only where it pays off:
+
+- **Checks before the review.** In `issue-to-merge` the Quality gates run first, and the review reads only code that builds and passes its tests. With `runsChecks` the agents do not run the checks themselves.
+- **One reading of the code base.** `issue-to-merge` has no triage of its own: it takes the criteria of an `issue-triage` or `feature-plan` comment.
+- **A tier for each kind of work.** Mechanical work runs on `quick`: `publish`, `merge`, `summarize` and `synthesize` in `pr-review`. Reading code runs on `standard`: `triage`, `review` and the three reviewers of `pr-review`. `implement` and `plan` take the model of the workflow, for which a strong one pays off.
+
+A tier is not a model: each person says in the settings of CodeAlta which models `quick`, `standard` and `complex` are. To run a block on a **local model**, such as `summarize` on an LLM of this computer:
+
+1. Add a model profile that names it, such as `local` → `llama:qwen3-coder`, under **Model profiles** (in the canvas or on the settings page).
+2. Choose it as the model profile of the block in its inspector (`"modelProfile": "local"`). A block that chooses a model, a tier or a profile replaces what its preset chooses.
+
+To move every `quick` block at once, make a local model the first of the `quick` tier in the settings of CodeAlta. A sample cannot name a profile itself: a profile that does not exist on a computer is a fault of the workflow there.
 
 ### Installing the Samples
 
@@ -88,6 +103,7 @@ Each `agent` block may specify at most **one** of `modelProfile`, `tier`, or `mo
 
 1. **Direct on the block:** `model` (`provider:model`) or `tier` (`quick` / `standard` / `complex`), with optional `reasoning`.
 2. **Alias on the block:** `modelProfile` (e.g. `"modelProfile": "reviewer"`).
+   A block from a [preset](../README.md#agent-presets) that chooses none of these takes what the preset chooses, as if the block chose it; a block that chooses one replaces the preset's choice.
 3. **Workflow default:** `defaultModelProfile` on the workflow (for subflows, the subflow's `defaultModelProfile` applies to its inner agents).
 4. **CodeAlta default:** If none is set, the session uses CodeAlta's default model.
 
