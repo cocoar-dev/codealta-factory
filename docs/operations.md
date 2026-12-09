@@ -53,12 +53,13 @@ Factory runs **one** local service per machine (`127.0.0.1:5187`). Whenever the 
 | `service.lock` | Inter-process lock held during auto-start. |
 | `service.log` | Combined stdout/stderr log of the auto-started service. |
 | `workflows/<name>/` | Cross-project shared workflows (`shared/<name>`). |
+| `agents/<name>.md` | Cross-project [agent presets](../README.md#agent-presets) (`"use": "<name>"` or `"shared/<name>"`). |
 
 ## Environment Variables
 
 | Variable | Default | Applies to | Description |
 | --- | --- | --- | --- |
-| `FACTORY_HOME` | `~/.alta/factory` | Service & plugin | Base folder for `factory.db`, `service.json`, `bin/`, and `workflows/`. |
+| `FACTORY_HOME` | `~/.alta/factory` | Service & plugin | Base folder for `factory.db`, `service.json`, `bin/`, `workflows/`, and `agents/`. |
 | `FACTORY_PORT` | `5187` | Service | Local port on `127.0.0.1` (`0` picks an ephemeral OS port). |
 | `FACTORY_AUTOSTART` | enabled (`1`) | Plugin | Set to `0` to disable automatic service launch. |
 | `FACTORY_SERVICE_COMMAND` | — | Plugin | Custom command to start the service (overrides default lookup). |

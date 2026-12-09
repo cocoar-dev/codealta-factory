@@ -124,7 +124,7 @@ A project can define in `.alta/factory/triggers.json` (or in the canvas **Trigge
 | Type | Fields | Ports |
 | --- | --- | --- |
 | `script` | `file`: a `.ts` or `.js` file inside the workflow folder; `ports`: allowed exit ports | As listed in `ports`; if omitted, inferred from outgoing connections |
-| `agent` | `prompt`: task instructions; `ports`; `profile`: CodeAlta agent prompt; `modelProfile`, or directly `model` (`provider:model`) or `tier`, each with optional `reasoning`; `report`; `subSessions` | As listed in `ports`, else `next`. Chosen by the agent |
+| `agent` | `prompt`: task instructions; `use`: an [agent preset](#agent-presets) whose task `prompt` adds to; `ports`; `profile`: CodeAlta agent prompt; `modelProfile`, or directly `model` (`provider:model`) or `tier`, each with optional `reasoning`; `report`; `subSessions` | As listed in `ports` (or the preset's), else `next`. Chosen by the agent |
 | `command` | `command`: shell command string executed in the run's worktree (or project directory) | `pass` on exit code 0, else `fail` |
 | `wait` | `ports`: choices presented to a person; `prompt`: what the person decides (Markdown, shown with the decision); `summarize`: an agent sums up for the person what the decision is about (on for new wait blocks) | As listed in `ports` |
 | `flow` | `flow`: name of another workflow run as a subflow (`<name>` or `shared/<name>`); `ports`: its exits | The `exit` blocks of the subflow |
@@ -176,6 +176,30 @@ The test reproduces the issue and the fix is minimal.
 - **Model profiles:** A model profile is a global alias stored on this machine (configured under **Model profiles** in the canvas) mapping a name to a `provider:model` or CodeAlta tier with optional reasoning effort. See [Model Profiles](docs/workflows-and-examples.md#model-profiles-global-model-aliases).
 - **Worktree:** With `"worktree": true`, the first agent session creates the git worktree at the pinned target commit (or current project state). Subsequent sessions and commands reuse that worktree. Running a command before the first agent fails with an explicit error. The service does not auto-delete worktrees; clean them up with `alta factory cleanup <run-id>` or in the canvas.
 - **Completion report (`report: true`):** Prompts the agent to include `rootCause`, `fixLocation`, `changedFiles`, `checks`, `missingPrerequisites`, `upstreamFollowUp`, `committed`, and `pushed`. The report also lists every `summary`, command exit code, and human decision.
+
+### Agent Presets
+
+A special agent block, such as **Triage** or **Review**, is kept once as a preset and used in any workflow with `"use"`. A preset is a Markdown file: simple front matter (`displayName`, `description`, `ports`, `outputs`, `profile`, `modelProfile` / `model` / `tier`, `reasoning`, `report`, `subSessions`; lists separated by commas) and the task of the agent as its text.
+
+```markdown
+---
+displayName: Review
+description: Reviews the diff in the worktree and passes it or sends it back with findings.
+ports: pass, rework
+outputs: findings
+---
+Review the diff in the worktree: is the behavior correct, do the tests prove it …
+```
+
+```json
+{"id": "review", "type": "agent", "use": "review", "prompt": "Check against the acceptance criteria from `triage`."}
+```
+
+- **Where presets live:** `<project>/.alta/factory/agents/<name>.md`, or shared on this machine in `$FACTORY_HOME/agents/<name>.md` (`~/.alta/factory/agents/`). `"use": "review"` looks in the project first, then shared; `"use": "shared/review"` only shared.
+- **What the block adds:** Its `prompt` is added under the task of the preset ("Additionally for this workflow"); the fields of `outputs` are named as fields of the result block. What the block sets itself (`ports`, model, profile, `report`, …) goes before the preset.
+- **Versions:** A run keeps every preset at the version it started with (shown with the step as `useVersion`); a change of a preset reaches only new runs, in every workflow that uses it.
+- **In the canvas:** The palette lists the presets under **Agents**. The inspector of a block from a preset shows it, opens its file, takes additional instructions, and can **Detach** the block into an agent block of its own. A missing or broken preset is a fault of the workflow.
+- **Bundled:** [examples/agents](examples/agents) has `triage`, `plan`, `implement`, `review`, and `publish`, used by the example workflows.
 
 ### Questions and Clarifications
 
