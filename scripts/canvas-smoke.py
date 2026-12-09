@@ -127,6 +127,10 @@ def prepare(base, agent):
         json.dump(workflow, f, indent=2)
     triggers = {"version": 1, "triggers": [{"id": "nightly", "kind": "schedule", "workflow": "release", "interval": "1.00:00:00",
                                            "task": "Nightly release check", "enabled": False}]}
+    # An agent preset the palette offers.
+    os.makedirs(os.path.join(project, ".alta", "factory", "agents"))
+    with open(os.path.join(project, ".alta", "factory", "agents", "check.md"), "w") as f:
+        f.write("---\ndisplayName: Check\ndescription: Checks the release notes.\nports: pass, rework\n---\nCheck the release notes against the commits.\n")
     with open(os.path.join(project, ".alta", "factory", "triggers.json"), "w") as f:
         json.dump(triggers, f, indent=2)
     if agent:
@@ -258,6 +262,16 @@ def run_steps(window, project, agent):
                      "the output of the command shows as text with its exit code, not as JSON")
         click(window, ".ff-stepview-head button[aria-label=\"Close\"]", "", "the close button of the step")
 
+    def offers_presets():
+        click(window, ".ff-seg button", "Editor")
+        click(window, ".ff-palette", "Check", "the preset Check in the palette")
+        # The block from it is named after it, shows its ports, and its inspector shows the preset and its task.
+        window.until("() => !!document.querySelector('.react-flow__node[data-id=\"check\"]') && !!document.querySelector('.ff-preset')"
+                     " && document.querySelector('.ff-preset').innerText.includes('Checks the release notes')", "the block of the preset and its inspector")
+        node = window.eval("() => document.querySelector('.react-flow__node[data-id=\"check\"]').innerText")
+        assert "Preset Check" in node and "rework" in node, f"the node shows {node!r}"
+        click(window, ".ff-app button", "Discard")
+
     def keeps_trigger_fields():
         click(window, ".ff-seg button", "Editor")
         click(window, ".ff-app button", "Triggers")
@@ -288,6 +302,7 @@ def run_steps(window, project, agent):
     check("The row of a waiting run decides, and the run finishes", decides)
     check("The report of the finished run renders", reports)
     check("The output of a command reads as text, not JSON", shows_output_to_read)
+    check("The palette offers an agent preset, and a block from it shows it", offers_presets)
     check("Saving a trigger rule in the panel keeps interval and task", keeps_trigger_fields)
     def answers_a_question():
         click(window, ".ff-seg button", "Runs")
