@@ -271,8 +271,9 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
 
     public Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name) => Answer(async () =>
     {
-        var (_, errors, version, text) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name, core.SharedWorkflowsRoot), await core.Models.Names(), core.SharedWorkflowsRoot);
-        return new WorkflowDocument(name, version, text, errors, ModuleTypes.Declarations);
+        var folder = WorkflowFiles.FolderOf(projectDirectory, name, core.SharedWorkflowsRoot);
+        var (_, errors, version, text) = WorkflowFiles.Read(folder, await core.Models.Names(), core.SharedWorkflowsRoot);
+        return new WorkflowDocument(name, version, text, errors, ModuleTypes.Declarations, Path.GetFullPath(folder));
     });
 
     public Task<SaveResult> SaveWorkflow(string projectDirectory, string name, string definition, string? expectedVersion) =>

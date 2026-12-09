@@ -635,7 +635,7 @@ function RunPanel({run, definition, workflows, invoke, busy, back, openSession, 
                 ${block.question && html`<p className="ff-question">${block.question}</p>`}
                 ${block.reason && html`<p className="ff-reason">${said(block.reason)}</p>`}
                 ${block.status === "asking" && html`<p className="ff-hint" style=${{marginTop: 6}}>${block.questionUrl
-                    ? t("Answer in the issue, then remove the label needs-info, or answer in the session.")
+                    ? t("Answer in the issue, then remove the label {tag}, or answer in the session.", {tag: run.questionTag || "needs-info"})
                     : t("Answer in the session. The run goes on when the agent has its result.")}</p>`}
                 ${ports.length > 0 && html`<${Field} label=${t("Note for the blocks that follow")}>
                     <${Text} value=${notes[key]} change=${value => setNotes({...notes, [key]: value})}/><//>`}
@@ -1240,7 +1240,7 @@ export default function FactoryFlow() {
                     }}
                     models=${models.data ?? []} profiles=${catalog.data?.profiles ?? []}
                     canOpen=${files.includes(definition.blocks.find(b => b.id === selected)?.file)}
-                    openScript=${file => alta.host.openFile(".alta/factory/workflows/" + name + "/" + file)}/>`
+                    openScript=${file => alta.host.openFile(name.startsWith("shared/") ? read.folder + "/" + file : ".alta/factory/workflows/" + name + "/" + file)}/>`
                 : html`<${WorkflowSettings} name=${name} definition=${definition} edit=${edit} models=${models.data ?? []} busy=${busy} dirty=${draft?.dirty}
                     manageModels=${() => setManaging("models")} manageTriggers=${() => setManaging("triggers")}
                     onRename=${async newName => {

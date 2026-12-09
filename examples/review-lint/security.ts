@@ -14,6 +14,6 @@ function verdict(text: string) {
   return found ? JSON.parse(found[0]) : { ok: false, note: text };
 }
 
-export const result = answer.NeedsInput
-  ? { port: "next", output: { ok: false, note: "Question: " + answer.NeedsInput } }
-  : { port: "next", output: verdict(answer.Text) };
+export const result = answer.needsInput
+  ? { port: "next", output: { ok: false, note: "Question: " + answer.needsInput } }
+  : { port: "next", output: verdict(answer.text) };

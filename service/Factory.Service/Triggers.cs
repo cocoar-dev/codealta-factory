@@ -50,6 +50,7 @@ public sealed class CronSchedule
             if (slash.Length == 2 && (!int.TryParse(slash[1], NumberStyles.None, CultureInfo.InvariantCulture, out step) || step <= 0))
                 return false;
             int from, to;
+            var sunday = false;
             if (slash[0] == "*")
             {
                 (from, to) = (min, max);
@@ -61,7 +62,12 @@ public sealed class CronSchedule
                     !int.TryParse(range[0], NumberStyles.None, CultureInfo.InvariantCulture, out from) ||
                     !int.TryParse(range[1], NumberStyles.None, CultureInfo.InvariantCulture, out to))
                     return false;
-                if (wrapSevenToZero && to == 7) to = 6;
+                // Sunday is 0 or 7: a range that ends at 7 (such as 5-7) takes in Sunday when its step reaches 7.
+                if (wrapSevenToZero && to == 7)
+                {
+                    sunday = from <= 7 && (7 - from) % step == 0;
+                    to = 6;
+                }
                 if (from < min || to > max || from > to) return false;
             }
             else
@@ -72,6 +78,7 @@ public sealed class CronSchedule
                 to = slash.Length == 2 ? max : from;
             }
             for (var v = from; v <= to; v += step) allowed[v] = true;
+            if (sunday) allowed[0] = true;
         }
         return allowed.Any(v => v);
     }

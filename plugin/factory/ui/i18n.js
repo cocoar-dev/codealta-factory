@@ -228,7 +228,7 @@ export const german = {
     "Worktree": "Worktree",
     "As Markdown, to copy": "Als Markdown, zum Kopieren",
     "Answer in the session. The run goes on when the agent has its result.": "In der Session antworten. Der Lauf geht weiter, sobald der Agent sein Ergebnis hat.",
-    "Answer in the issue, then remove the label needs-info, or answer in the session.": "Im Issue antworten und danach das Label needs-info entfernen, oder in der Session antworten.",
+    "Answer in the issue, then remove the label {tag}, or answer in the session.": "Im Issue antworten und danach das Label {tag} entfernen, oder in der Session antworten.",
     "Question in issue #{number}": "Frage in Issue #{number}",
     "Open session": "Session öffnen",
     "Task source": "Auftragsquelle",

@@ -72,7 +72,7 @@ public sealed record BlockInfo(string Block, int Round, string Status, string? P
 // Definition is the workflow as it was when the run started, without the text of its scripts; a list of runs leaves it out.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
     string CreatedAt, string Task, string? Definition, RunSource? Source = null, string? Worktree = null,
-    string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null);
+    string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null, string? QuestionTag = null);
 
 // A name for a model (provider:model) or a tier, with a reasoning effort. Workflows name the profile.
 public sealed record ModelProfile(string Name, string? Model, string? Tier, string? Reasoning);
@@ -85,7 +85,8 @@ public sealed record RunReport(string Title, ReportSection[] Sections);
 public sealed record WorkflowSummary(string Name, string? DisplayName, int Errors, string[]? Exits = null);
 
 // Definition is the JSON of workflow.json. Version changes whenever the file does. Modules are the type declarations of what scripts import.
-public sealed record WorkflowDocument(string Name, string Version, string Definition, Message[] Errors, string Modules);
+// Folder is the full path of the workflow's folder: a shared workflow is not in the project.
+public sealed record WorkflowDocument(string Name, string Version, string Definition, Message[] Errors, string Modules, string Folder);
 
 public sealed record SaveResult(string Version, Message[] Errors, bool Conflict);
 
