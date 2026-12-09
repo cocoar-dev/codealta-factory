@@ -4,10 +4,7 @@
 
 Factory builds and runs workflows made of agent, script, command, subflow, and approval blocks — from issue to merge, or for any other work that can be broken down into repeatable steps.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/factory-runs-waiting-dark.webp">
-  <img alt="The Runs view of the Factory canvas: tiles count the runs that need you, run, failed and finished; a release run waits for an approve or reject decision, finished issue runs are listed below" src="docs/img/factory-runs-waiting-light.webp">
-</picture>
+![The Runs view of the Factory canvas: tiles count the runs that need you, run, failed and finished; a release run waits for an approve or reject decision, finished issue runs are listed below](docs/img/factory-runs-waiting-dark.webp)
 
 Two components work together:
 
@@ -68,10 +65,7 @@ A workflow is a folder in the repository (`.alta/factory/workflows/<name>/`) or 
 
 Open the **Factory** canvas for a project via Search (`Ctrl+P` → "Open canvas: Factory") or with `alta canvas open factory`. Its header switches between two views: **Editor** builds workflows, **Runs** follows them.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/factory-editor-dark.webp">
-  <img alt="The Editor view: the palette of blocks and the outline on the left, the graph of an issue-to-merge workflow in the middle, the settings of the selected review agent block on the right" src="docs/img/factory-editor-light.webp">
-</picture>
+![The Editor view: the palette of blocks and the outline on the left, the graph of an issue-to-merge workflow in the middle, the settings of the selected review agent block on the right](docs/img/factory-editor-dark.webp)
 
 - **Build & Manage:** Click **New workflow**, add blocks from the palette, and connect a block's output port to the next block's input (drag, or click output then input). The **Outline** lists the blocks from start to end; a click selects one and brings it into view. The right panel edits the selected block, or workflow-level settings when nothing is selected, where the workflow can be **renamed** (including moving between project-local and `shared/`) or **deleted**.
 - **Save:** Writes `workflow.json` even while validation errors remain, and displays them inline. For new script blocks, the service creates a starter `.ts`/`.js` file; **Open script** opens it in CodeAlta's editor.
@@ -82,10 +76,7 @@ Open the **Factory** canvas for a project via Search (`Ctrl+P` → "Open canvas:
 - **Runs at a glance:** The Runs view counts the runs that **need you** (an agent asks, a wait block waits for a decision, or a block failed), that run, failed, and finished; a tile filters the list. Search by task, issue, or run id, filter by workflow, and group by state, day, source, issue or PR, workflow, or concurrency key. Each row shows where the run stands and the action it needs: **Answer**, one button per port of a wait block, **Retry**, or cancel.
 - **Follow a run:** Click a run to open it: the graph updates live as each block runs, and the side panel has three tabs. **Steps** lists the steps, newest first, with **Open session** and **Show output**; a click on a block in the graph jumps to its step. **Details** holds the task, source, base commit, worktree, and concurrency key, and lets you **Remove worktree** (only when clean) or **Delete run** once the run is finished or cancelled. **Report** shows the completion report.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/factory-run-running-dark.webp">
-  <img alt="A run of the issue-to-merge workflow while its implement block runs: triage is done, the blocks still to come are dimmed, and the Steps tab lists the steps, newest first" src="docs/img/factory-run-running-light.webp">
-</picture>
+![A run of the issue-to-merge workflow while its implement block runs: triage is done, the blocks still to come are dimmed, and the Steps tab lists the steps, newest first](docs/img/factory-run-running-dark.webp)
 
 - **Copy, Cut & Paste:** Select blocks and use Cmd/Ctrl+C, X, and V (or the header buttons). Connections between selected blocks and their relative layout are preserved. The clipboard persists across workflow switches, making it easy to move blocks between a workflow and a subflow (save after cutting before switching). Colliding IDs are suffixed (`lint-2`). Script blocks can only be pasted within their own workflow because their script file lives in its folder.
 - **Move into a Subflow:** Multi-select blocks (Shift-drag or Cmd-click), enter a name, and click **Move into a subflow**. The selected blocks are saved as a new workflow and replaced by a `flow` block. Incoming edges must enter a single entry block; outgoing edges become `exit` blocks. Script blocks cannot be moved into a subflow yet.
