@@ -322,7 +322,9 @@ def run_steps(window, project, agent):
         window.eval(f"() => ({TYPE.replace('HTMLTextAreaElement', 'HTMLInputElement')})('.ff-auto-form input', 'release-me')")
         click(window, ".ff-auto-form button", "Create")
         window.until("() => [...document.querySelectorAll('.ff-auto')].some(a => /on the label release-me/.test(a.innerText) && /off/.test(a.innerText))", "the automation, made off")
-        made = [r for r in window.alta("automation", "list") if r.get("type") == "alta.automation" and r.get("name") == "Factory: release on the label release-me"]
+        # The workflow shown is the first one: release, or ask with --agent.
+        shown = window.eval("() => [...document.querySelectorAll('.ff-bar select')][0]?.value")
+        made = [r for r in window.alta("automation", "list") if r.get("type") == "alta.automation" and r.get("name") == f"Factory: {shown} on the label release-me"]
         assert made and made[0].get("script") == "factory/start" and not made[0].get("enabled"), f"the automation is not as made: {made}"
 
     def moves_to_its_own_window():

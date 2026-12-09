@@ -1,0 +1,85 @@
+// The dialogs over the canvas: start a run, clean up runs.
+import {language, t} from "./i18n.js";
+import {useState} from "react";
+import {Callout, InputGroup, TextArea} from "@blueprintjs/core";
+import {html} from "codealta";
+import {at, displayOf} from "./runs.js";
+import {Action, Field, Segmented, Select, Text} from "./controls.js";
+
+// The form that starts a run, over the canvas: of the workflow in the editor, or of one to choose.
+export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, busy, failure, started, close}) {
+    const [flow, setFlow] = useState(name ?? workflows[0]?.name ?? "");
+    const [source, setSource] = useState("text");
+    const [sourceId, setSourceId] = useState("");
+    const [task, setTask] = useState("");
+    const [branch, setBranch] = useState("");
+    const [concurrencyKey, setConcurrencyKey] = useState("");
+    const [items, setItems] = useState(null);
+    const choose = async kind => {
+        setSource(kind);
+        setSourceId("");
+        if (kind === "workItem" && items == null) setItems(await invoke("workitems", {}, false) ?? []);
+    };
+    const ready = readyOf(flow);
+    const filled = source === "text" ? task.trim().length > 0 : sourceId.trim().length > 0;
+    const known = keyOf(flow);
+    const start = async () => {
+        const run = await invoke("runs.start", {name: flow, task: task.trim(), sourceKind: source, sourceId: source === "text" ? null : sourceId.trim(),
+            targetBranch: branch.trim() || null, concurrencyKey: concurrencyKey.trim() || null, language: language()});
+        if (run) started(run);
+    };
+    // Not aria-modal: the dialog covers only this canvas, and CodeAlta holds every tab of the window while a modal dialog is open.
+    return html`<div className="ff-backdrop" onClick=${close}></div>
+        <section className="ff-dialog" role="dialog" aria-label=${t("Start a run")} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
+            <header className="ff-dialog-head"><h2>${t("Start a run")}</h2>
+                <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></header>
+            <div className="ff-dialog-body">
+                ${fixed ? html`<p className="ff-hint">${t("Workflow")} <b>${displayOf(flow, workflows)}</b> · ${t("saved version")}</p>`
+                    : html`<${Field} label=${t("Workflow")}><${Select} value=${flow} change=${setFlow}
+                        options=${workflows.map(w => ({value: w.name, label: displayOf(w.name, workflows) + (w.displayName ? " (" + w.name + ")" : "")}))}/><//>`}
+                <${Field} label=${t("Task source")}><${Segmented} fill label=${t("Task source")} value=${source} change=${choose}
+                    options=${[{value: "text", label: t("Free text")}, {value: "issue", label: t("GitHub issue")}, {value: "pr", label: t("Pull request")}, {value: "workItem", label: t("Work item")}]}/><//>
+                ${source === "workItem" && html`<${Field} label=${t("Work item")}><${Select} value=${sourceId} change=${setSourceId}
+                    options=${[{value: "", label: items == null ? t("Loading…") : items.length === 0 ? t("No open work item") : t("Choose a work item")},
+                        ...(items ?? []).map(item => ({value: item.shortId, label: item.shortId + " · " + item.title}))]}/><//>`}
+                ${(source === "issue" || source === "pr") && html`<${Field} label=${source === "pr" ? t("Pull request number") : t("Issue number")}>
+                    <${Text} inputMode="numeric" value=${sourceId} placeholder="12" change=${setSourceId}/><//>`}
+                <${Field} label=${source === "text" ? t("Task") : t("Additional instructions (optional)")}>
+                    <${TextArea} fill autoFocus className="ff-prose" value=${task} placeholder=${source === "text" ? t("What should this run do?") : ""} onChange=${e => setTask(e.target.value)}/><//>
+                <${Field} label=${t("Target branch (optional)")}>
+                    <${Text} value=${branch} placeholder=${t("default branch")} spellCheck=${false} change=${setBranch}/><//>
+                <${Field} label=${t("Concurrency key (optional)")}>
+                    <${Text} value=${concurrencyKey} placeholder=${known ?? (known === null && source !== "text" ? "default" : "")} spellCheck=${false} maxLength=${128} change=${setConcurrencyKey}/><//>
+                <p className="ff-hint" style=${{marginTop: 4}}>${t("Runs of one source with the same key never run at the same time; different keys run in parallel.")}</p>
+                ${!ready && html`<p className="ff-reason">${t("Save the workflow without faults to start a run.")}</p>`}
+                ${failure && html`<${Callout} compact intent="danger" style=${{marginTop: 10}} role="alert">${failure}<//>`}
+            </div>
+            <footer className="ff-dialog-foot">
+                <${Action} variant="minimal" onClick=${close} text=${t("Cancel")}/>
+                <${Action} intent="primary" symbol="play" disabled=${!ready || !filled || busy} onClick=${start} text=${t("Start run")}/></footer>
+        </section>`;
+}
+// Removes the finished and cancelled runs of the project that ended more than so many days ago, with their worktrees.
+export function CleanupDialog({runs, invoke, busy, failure, done, close}) {
+    const [days, setDays] = useState("30");
+    const count = Number.isFinite(Number(days)) && days !== "" ? Math.max(0, Math.floor(Number(days))) : null;
+    const over = count == null ? [] : runs.filter(run => (run.status === "finished" || run.status === "cancelled")
+        && Date.now() - at(run.endedAt ?? run.createdAt) > count * 86400000);
+    const clean = async () => { const outcome = await invoke("runs.clean", {days: count}); if (outcome) done(outcome); };
+    return html`<div className="ff-backdrop" onClick=${close}></div>
+        <section className="ff-dialog" role="dialog" aria-label=${t("Clean up runs")} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
+            <header className="ff-dialog-head"><h2>${t("Clean up runs")}</h2>
+                <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></header>
+            <div className="ff-dialog-body">
+                <${Field} label=${t("Finished and cancelled runs that ended more than so many days ago")}>
+                    <${InputGroup} type="number" min="0" className="ff-narrow" autoFocus value=${days} onChange=${e => setDays(e.target.value)}/><//>
+                <p className="ff-hint">${t("Their worktrees go with them; a run whose worktree has changes not committed stays. Runs that are on their way stay too. 0: all finished and cancelled runs.")}</p>
+                <p className="ff-hint">${t("Without this, a run goes after the days its workflow keeps runs (30 when it says nothing).")}</p>
+                ${failure && html`<${Callout} compact intent="danger" style=${{marginTop: 10}} role="alert">${failure}<//>`}
+            </div>
+            <footer className="ff-dialog-foot">
+                <${Action} variant="minimal" onClick=${close} text=${t("Cancel")}/>
+                <${Action} intent="danger" symbol="trash-2" disabled=${count == null || over.length === 0 || busy} onClick=${clean}
+                    text=${over.length === 1 ? t("Remove 1 run") : t("Remove {count} runs", {count: over.length})}/></footer>
+        </section>`;
+}

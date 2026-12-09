@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readdirSync, readFileSync} from "node:fs";
 import {german, language, said, t, translate} from "../ui/i18n.js";
 
 const parameters = message => [...message.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort();
@@ -11,10 +11,12 @@ for (const [en, de] of Object.entries(german)) {
 }
 
 // Every text the canvas shows has a German version.
-const source = ["canvas.js", "settings.js", "controls.js"].map(file => readFileSync(new URL("../ui/" + file, import.meta.url), "utf8")).join("\n");
+// Every script of the canvas and the settings page, but the texts and the graph, which show no text of their own.
+const scripts = readdirSync(new URL("../ui/", import.meta.url)).filter(file => file.endsWith(".js") && !["i18n.js", "graph.js", "styles.js"].includes(file));
+const source = scripts.map(file => readFileSync(new URL("../ui/" + file, import.meta.url), "utf8")).join("\n");
 for (const [, key] of source.matchAll(/\b(?:t|rich)\("([^"]+)"/g))
     assert.ok(Object.hasOwn(german, key), "Missing German translation: " + key);
-for (const [, entries] of source.matchAll(/^const (?:names|hints|states)\s*=\s*\{([^\n]+)\};/gm))
+for (const [, entries] of source.matchAll(/^(?:export )?const (?:names|hints|states)\s*=\s*\{([^\n]+)\};/gm))
     for (const [, key] of entries.matchAll(/:\s*"([^"]+)"/g))
         assert.ok(Object.hasOwn(german, key), "Missing German translation of a name: " + key);
 
