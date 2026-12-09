@@ -92,6 +92,11 @@ public sealed record RunReport(string Title, ReportSection[] Sections);
 // Exits: the blocks of type "exit" of a workflow, the ports it has as a subflow.
 public sealed record WorkflowSummary(string Name, string? DisplayName, int Errors, string[]? Exits = null);
 
+// An agent preset the editor offers: its name as a block uses it, where it lies (project or shared) and its file, the
+// version of its file, and what it sets. Prompt is its task.
+public sealed record PresetSummary(string Name, string Origin, string Path, string Version, string Prompt, string? DisplayName, string? Description,
+    string[]? Ports, string[]? Outputs, string? Profile, string? ModelProfile, string? Model, string? Tier, string? Reasoning, bool? Report);
+
 // Definition is the JSON of workflow.json. Version changes whenever the file does. Modules are the type declarations of what scripts import.
 // Folder is the full path of the workflow's folder: a shared workflow is not in the project.
 public sealed record WorkflowDocument(string Name, string Version, string Definition, Message[] Errors, string Modules, string Folder);
@@ -171,6 +176,7 @@ public interface IFactoryService
     Task<RunInfo> CleanupWorktree(string runId);
     Task DeleteRun(string runId);
     Task<WorkflowSummary[]> ListWorkflows(string projectDirectory);
+    Task<PresetSummary[]> ListAgentPresets(string projectDirectory);
     Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name);
     // expectedVersion: the version that was read; "" for a workflow that must not exist yet; null to write whatever is there.
     Task<SaveResult> SaveWorkflow(string projectDirectory, string name, string definition, string? expectedVersion);

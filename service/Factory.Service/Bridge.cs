@@ -259,6 +259,11 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<RunInfo> GetRun(string runId, bool includeOutputs) => Answer(() => core.Engine.Get(runId, includeOutputs));
     public Task<string?> GetBlockOutput(string runId, string block, int round) => Answer(() => core.Engine.GetBlockOutput(runId, block, round));
 
+    public Task<PresetSummary[]> ListAgentPresets(string projectDirectory) => Answer(() => Task.FromResult(
+        Presets.List(Presets.ForProject(projectDirectory, core.SharedWorkflowsRoot))
+            .Select(p => new PresetSummary(p.Name, p.Origin, p.Path, p.Version, p.Prompt, p.DisplayName, p.Description, p.Ports, p.Outputs, p.Profile,
+                p.ModelProfile, p.Model, p.Tier, p.Reasoning, p.Report)).ToArray()));
+
     public Task<WorkflowSummary[]> ListWorkflows(string projectDirectory) => Answer(async () =>
     {
         var profiles = await core.Models.Names();

@@ -35,6 +35,10 @@ public static class Presets
         return new PresetRoots(inProject ? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(root)!, "agents") : null, shared);
     }
 
+    // The presets a project sees: its own, then the shared ones.
+    public static PresetRoots ForProject(string projectDirectory, string? sharedWorkflowsRoot = null) =>
+        Roots(WorkflowFiles.Root(projectDirectory), WorkflowFiles.Root(projectDirectory), sharedWorkflowsRoot);
+
     public static bool IsReference(string use) =>
         use.StartsWith("shared/", StringComparison.Ordinal) ? WorkflowFiles.Name().IsMatch(use["shared/".Length..]) : WorkflowFiles.Name().IsMatch(use);
 
