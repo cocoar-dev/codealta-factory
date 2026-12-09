@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Smoke test of the Factory canvas in a real CodeAlta Desktop.
+
+Installs the plugin and the service of this checkout into a throwaway CodeAlta profile, starts CodeAlta Desktop on
+it beside the normal instance, and drives the canvas through the MCP server of that window: it opens the canvas,
+starts a run in the dialog, decides at its wait block, reads its report, saves a trigger rule in the Triggers panel,
+and moves the canvas to a window of its own and back. Nothing of ~/.alta is used: the profile, the service folder and
+the ports are its own, and all of it is removed at the end (keep it with --keep).
+
+Usage: scripts/canvas-smoke.py [--alta <path of alta>] [--keep]
+Needs CodeAlta Desktop (alta on PATH, or --alta), the .NET SDK, git, rsync and python3. Takes about a minute.
+"""
+import argparse, json, os, shutil, signal, socket, subprocess, sys, tempfile, time, urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TASK = "Smoke test: approve the release"
+results = []
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Window:
+    """The MCP server of the CodeAlta window: its tools, a script in its page, and alta commands."""
+
+    def __init__(self, port):
+        self.url = f"http://127.0.0.1:{port}/mcp"
+
+    def call(self, tool, arguments=None):
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments or {}}}
+        request = urllib.request.Request(self.url, json.dumps(body).encode(), method="POST",
+                                         headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+        text = urllib.request.urlopen(request, timeout=120).read().decode()
+        lines = [line[5:].strip() for line in text.splitlines() if line.startswith("data:")]
+        answer = json.loads(lines[-1] if lines else text)
+        if "error" in answer:
+            raise RuntimeError(f"{tool}: {answer['error']}")
+        return "\n".join(b.get("text", "") for b in answer["result"].get("content", []) if b.get("type") == "text")
+
+    def eval(self, function):
+        """Runs a JavaScript function in the page and returns what it returned."""
+        text = self.call("evaluate_script", {"function": function})
+        fenced = text.split("```json", 1)
+        return json.loads(fenced[1].split("```", 1)[0]) if len(fenced) == 2 else None
+
+    def alta(self, *args):
+        records = [json.loads(line) for line in self.call("alta", {"args": list(args)}).splitlines() if line.startswith("{")]
+        error = next((r for r in records if r.get("type") == "alta.error"), None)
+        if error:
+            raise RuntimeError(f"alta {' '.join(args[:2])}: {error.get('message')}")
+        return records
+
+    def until(self, function, what, seconds=30):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            try:
+                if self.eval(function):
+                    return True
+            except (RuntimeError, OSError, ValueError):
+                pass
+            time.sleep(0.5)
+        raise AssertionError("waited in vain: " + what)
+
+
+CONNECTED = "() => (document.querySelector('.ff-app')?.innerText ?? '').split('\\n').includes('connected')"
+
+# Page helpers: the canvas is plain DOM; React needs the native value setter and an input event to see typed text.
+CLICK = """(selector, text) => { const el = [...document.querySelectorAll(selector)].find(e => e.textContent.trim().startsWith(text));
+    if (!el) return false; el.click(); return true; }"""
+
+
+def click(window, selector, text, what=None):
+    window.until(f"() => ({CLICK})({json.dumps(selector)}, {json.dumps(text)})", what or f"{text} in {selector}", 20)
+
+
+def to_page(window, which):
+    """Shows the page of a window (0 the first, -1 the newest). A profile without a model provider opens Settings in
+    a new window, over its tabs: it is closed, so the canvas shows."""
+    pages = [line.split(":")[0].strip() for line in window.call("list_pages").splitlines() if line[:1].isdigit()]
+    window.call("select_page", {"pageId": int(pages[which])})
+    time.sleep(1)
+    window.eval("""() => { const close = [...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.title) === 'Close settings');
+        close?.click(); return !!close; }""")
+
+
+def check(name, step):
+    # The steps build on each other: after a failure the others are skipped, not failed for the same cause.
+    if any(status == "FAIL" for status, _, _ in results):
+        results.append(("SKIP", name, ""))
+        return
+    try:
+        step()
+        results.append(("PASS", name, ""))
+    except Exception as error:  # noqa: BLE001 - every failure of a step is reported with its cause
+        results.append(("FAIL", name, f"{error}"))
+
+
+def prepare(base):
+    project = os.path.join(base, "project")
+    flows = os.path.join(project, ".alta", "factory", "workflows", "release")
+    os.makedirs(flows)
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    subprocess.run(["git", "-c", "user.name=smoke", "-c", "user.email=smoke@example.invalid", "commit", "-q", "--allow-empty", "-m", "init"],
+                   cwd=project, check=True)
+    workflow = {
+        "version": 2, "displayName": "Release check", "worktree": False,
+        "blocks": [{"id": "changes", "type": "command", "command": "git log --oneline -1"},
+                   {"id": "approval", "type": "wait", "ports": ["approve", "reject"]}],
+        "connections": [{"from": "start", "port": "next", "to": "changes"}, {"from": "changes", "port": "pass", "to": "approval"},
+                        {"from": "approval", "port": "approve", "to": "end"}, {"from": "approval", "port": "reject", "to": "end"}]}
+    with open(os.path.join(flows, "workflow.json"), "w") as f:
+        json.dump(workflow, f, indent=2)
+    triggers = {"version": 1, "triggers": [{"id": "nightly", "kind": "schedule", "workflow": "release", "interval": "1.00:00:00",
+                                           "task": "Nightly release check", "enabled": False}]}
+    with open(os.path.join(project, ".alta", "factory", "triggers.json"), "w") as f:
+        json.dump(triggers, f, indent=2)
+    return project
+
+
+def main():
+    options = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    options.add_argument("--alta", default=shutil.which("alta") or "alta", help="the alta of CodeAlta Desktop")
+    options.add_argument("--keep", action="store_true", help="keep the profile, the project and the service folder")
+    args = options.parse_args()
+
+    # The real path: on macOS the temporary folder is a link, and CodeAlta knows the project by where it really is.
+    base = os.path.realpath(tempfile.mkdtemp(prefix="factory-smoke-"))
+    profile, home = os.path.join(base, "profile"), os.path.join(base, "factory")
+    mcp_port, service_port = free_port(), free_port()
+    env = {**os.environ, "FACTORY_HOME": home, "FACTORY_PORT": str(service_port), "FACTORY_AUTOSTART": "1"}
+    project = prepare(base)
+    subprocess.run([os.path.join(ROOT, "scripts", "install-plugin.sh")], env={**env, "ALTA_PLUGINS": os.path.join(profile, "plugins")},
+                   check=True, stdout=subprocess.DEVNULL)
+    log = open(os.path.join(base, "alta.log"), "w")
+    subprocess.Popen([args.alta, "--profile", profile, "--automated", "--mcp-port", str(mcp_port), project],
+                     env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    window = Window(mcp_port)
+    try:
+        deadline = time.time() + 90
+        while True:
+            try:
+                if any(p.get("id") == "factory" and p.get("state") == "running"
+                       for record in window.alta("plugin", "list") for p in record.get("plugins", [])):
+                    break
+            except OSError:
+                pass
+            if time.time() > deadline:
+                raise SystemExit("CodeAlta Desktop did not start with the factory plugin; see " + os.path.join(base, "alta.log"))
+            time.sleep(1)
+        # The window keeps the language, and it opens a little after the plugin runs. The steps read English texts.
+        while True:
+            try:
+                window.alta("settings", "set", "general.language", "en")
+                break
+            except RuntimeError:
+                if time.time() > deadline:
+                    raise
+                time.sleep(1)
+        run_steps(window, project)
+    finally:
+        subprocess.run([args.alta, "--profile", profile, "--exit"], env={**env, "CODEALTA_AUTOMATED": "1"},
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        try:
+            with open(os.path.join(home, "service.json")) as f:
+                os.kill(json.load(f)["processId"], signal.SIGTERM)
+        except (OSError, ValueError, KeyError):
+            pass
+        if not args.keep:
+            shutil.rmtree(base, ignore_errors=True)
+
+    for status, name, detail in results:
+        print(f"{status:5}  {name}" + (f"  — {detail}" if detail else ""))
+    if args.keep:
+        print("Kept " + base)
+    sys.exit(1 if any(status == "FAIL" for status, _, _ in results) else 0)
+
+
+def run_steps(window, project):
+    def opens():
+        window.alta("canvas", "open", "plugin:factory/factory", "--project", project)
+        window.until(CONNECTED, "the canvas connects to the service", 45)
+        window.until("() => document.querySelector('.ff-app').innerText.includes('approval')", "the outline lists the blocks")
+
+    def starts_a_run():
+        click(window, ".ff-seg button", "Runs")
+        click(window, ".ff-app button", "New run")
+        window.until("() => !!document.querySelector('.ff-dialog')", "the start dialog")
+        assert window.eval("() => !document.querySelector('[aria-modal=\"true\"]')"), "the start dialog is modal and holds the window"
+        window.eval("""() => { const area = document.querySelector('.ff-dialog textarea');
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, %s);
+            area.dispatchEvent(new Event('input', {bubbles: true})); return true; }""" % json.dumps(TASK))
+        click(window, ".ff-dialog-foot button", "Start run")
+        window.until("() => !document.querySelector('.ff-dialog')", "the dialog closes")
+
+    def decides():
+        # A start opens the new run: back to the list of all runs.
+        click(window, ".ff-app button", "All runs")
+        row ="[...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes(%s))" % json.dumps(TASK)
+        window.until(f"() => {{ const row = {row}; return !!row && [...row.querySelectorAll('button')].some(b => b.textContent.trim() === 'approve'); }}",
+                     "the run waits with its ports in the row", 45)
+        need = window.eval("() => [...document.querySelectorAll('.ff-tile')].find(t => t.innerText.includes('Need you'))?.querySelector('b')?.textContent")
+        assert need == "1", f"the Need you tile counts {need}"
+        window.eval(f"() => {{ [...{row}.querySelectorAll('button')].find(b => b.textContent.trim() === 'approve').click(); return true; }}")
+        window.until("() => [...document.querySelectorAll('.ff-group')].some(g => g.querySelector('.ff-group-head')?.innerText.startsWith('Finished')"
+                     f" && g.innerText.includes({json.dumps(TASK)}))", "the run finishes", 45)
+
+    def reports():
+        window.eval("() => { [...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes(%s)).click(); return true; }" % json.dumps(TASK))
+        click(window, ".ff-tabs button", "Report")
+        window.until("() => !!document.querySelector('.ff-report h3')", "the report of the finished run")
+
+    def keeps_trigger_fields():
+        click(window, ".ff-seg button", "Editor")
+        click(window, ".ff-app button", "Triggers")
+        click(window, ".ff-panel .ff-run", "nightly")
+        click(window, ".ff-panel .ff-actions button", "Save")
+        time.sleep(1.5)
+        with open(os.path.join(project, ".alta", "factory", "triggers.json")) as f:
+            rule = json.load(f)["triggers"][0]
+        assert rule.get("interval") == "1.00:00:00" and rule.get("task") == "Nightly release check", f"the saved rule lost fields: {rule}"
+        assert window.eval("() => !document.querySelector('.ff-panel .bp6-callout.bp6-intent-danger')"), "the panel shows errors"
+
+    def moves_to_its_own_window():
+        tab = next(r["tab"] for r in window.alta("window", "list", "--tabs") if r.get("type") == "alta.window.tab" and "plugin:factory" in r["tab"])
+        window.alta("window", "tab", "move", tab, "--to", "new")
+        time.sleep(3)
+        to_page(window, -1)
+        window.until(CONNECTED, "the canvas connects in its own window", 20)
+
+    def moves_back():
+        tab = next(r["tab"] for r in window.alta("window", "list", "--tabs") if r.get("type") == "alta.window.tab" and "plugin:factory" in r["tab"])
+        window.alta("window", "tab", "move", tab, "--to", "main")
+        time.sleep(3)
+        to_page(window, 0)
+        window.until(CONNECTED, "the canvas connects again in the main window", 20)
+
+    check("The canvas opens, connects and shows the workflow", opens)
+    check("A run starts from the dialog, which does not hold the window", starts_a_run)
+    check("The row of a waiting run decides, and the run finishes", decides)
+    check("The report of the finished run renders", reports)
+    check("Saving a trigger rule in the panel keeps interval and task", keeps_trigger_fields)
+    check("The canvas works in a window of its own", moves_to_its_own_window)
+    check("The canvas works again when moved back to the main window", moves_back)
+
+
+if __name__ == "__main__":
+    main()

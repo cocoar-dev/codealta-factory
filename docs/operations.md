@@ -109,10 +109,18 @@ Run the full local verification suite:
 This checks:
 
 1. Syntax of all canvas scripts (`node --check plugin/factory/ui/*.js`)
-2. Canvas unit tests (`plugin/factory/tests/*.mjs`, including `graph.mjs` and `i18n.mjs`)
+2. Canvas unit tests (`plugin/factory/tests/*.mjs`: the workflow graph, the Runs view, the trigger form, and the texts in both languages)
 3. Service and plugin integration tests (`dotnet test service/Factory.slnx`: `Factory.Tests` + `Factory.Plugin.Tests`)
 
-GitHub Actions runs [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) on pushes to `main` and pull requests (canvas checks + `Factory.Tests` in Release configuration). `Factory.Plugin.Tests` requires the installed `codealta` tool and runs locally (or with `CodeAltaHome`).
+GitHub Actions runs [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) on pushes to `main` and pull requests (canvas checks, `Factory.Tests` in Release configuration, and `install-plugin.sh` into temporary folders). `Factory.Plugin.Tests` requires the installed `codealta` tool and runs locally (or with `CodeAltaHome`).
+
+Before a release, run the smoke test of the canvas in a real CodeAlta Desktop:
+
+```sh
+./scripts/canvas-smoke.py            # --alta <path> for another build, --keep to keep its folders
+```
+
+It installs this checkout into a throwaway CodeAlta profile with a service of its own (nothing of `~/.alta` is used), starts CodeAlta Desktop beside the normal instance, and drives the canvas through the MCP server of its window: open and connect, start a run in the dialog, decide at the wait block, read the report, save a trigger rule in the panel, and move the canvas to a window of its own and back. It prints one line per step and exits with 1 when a step fails.
 
 ## Troubleshooting
 
