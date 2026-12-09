@@ -27,7 +27,11 @@ public sealed partial class FactoryPlugin : PluginBase
     private volatile IFactoryService? service;
     private volatile string state = "not connected";
 
-    private sealed record ServiceFile(string Url, string Token);
+    private sealed record ServiceFile(string Url, string Token, int ProcessId = 0);
+
+    // Overrideable in tests; null uses the default detached launcher.
+    internal Func<string, CancellationToken, Task<bool>>? LaunchService { get; set; }
+    internal bool? AutoStartEnabled { get; set; }
 
     // A session the plugin watches for the service. Request is the request as the service sent it last, and
     // Reported the last turn the service was told of: a request that comes again sets it back to the turn the
@@ -60,13 +64,23 @@ public sealed partial class FactoryPlugin : PluginBase
             instance = Guid.NewGuid().ToString("N");
             await Services.State.WriteJsonAsync(PluginStateScope.User, "instance", instance, token);
         }
+        var lastLaunch = DateTime.MinValue;
         while (!token.IsCancellationRequested)
         {
+            var path = Path.Combine(Home, "service.json");
+            ServiceFile? file = null;
             try
             {
-                var path = Path.Combine(Home, "service.json");
-                if (!File.Exists(path)) throw new IOException("the service is not running (no " + path + ")");
-                var file = JsonSerializer.Deserialize<ServiceFile>(await File.ReadAllTextAsync(path, token), Web)!;
+                if (!File.Exists(path))
+                {
+                    if (await TryAutoStart(path, null, lastLaunch, token) is { Attempted: true } attempt)
+                    {
+                        lastLaunch = attempt.At;
+                        if (attempt.Ready) continue;
+                    }
+                    throw new IOException("the service is not running (no " + path + ")");
+                }
+                file = JsonSerializer.Deserialize<ServiceFile>(await File.ReadAllTextAsync(path, token), Web)!;
                 await using var connection = HARRRConnection.Create(builder => builder.WithUrl(file.Url + "/hub",
                     options => options.AccessTokenProvider = () => Task.FromResult<string?>(file.Token)));
                 var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -82,7 +96,16 @@ public sealed partial class FactoryPlugin : PluginBase
                 state = "not connected (the service closed the connection)";
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
-            catch (Exception error) { state = "not connected (" + error.Message + ")"; }
+            catch (Exception error)
+            {
+                state = "not connected (" + error.Message + ")";
+                if (file != null && !IsProcessAlive(file.ProcessId))
+                {
+                    var attempt = await TryAutoStart(path, file, lastLaunch, token);
+                    if (attempt.Attempted) lastLaunch = attempt.At;
+                    if (attempt.Ready) continue;
+                }
+            }
             finally
             {
                 var was = service;
@@ -91,6 +114,144 @@ public sealed partial class FactoryPlugin : PluginBase
             }
             await Task.Delay(TimeSpan.FromSeconds(3), token);
         }
+    }
+
+    private bool ShouldAutoStart => AutoStartEnabled ?? !string.Equals(Environment.GetEnvironmentVariable("FACTORY_AUTOSTART"), "0", StringComparison.Ordinal);
+
+    private static bool IsProcessAlive(int pid)
+    {
+        if (pid <= 0) return false;
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private async Task<(bool Attempted, bool Ready, DateTime At)> TryAutoStart(string servicePath, ServiceFile? stale, DateTime lastLaunch, CancellationToken token)
+    {
+        if (!ShouldAutoStart) return (false, false, lastLaunch);
+        var now = DateTime.UtcNow;
+        if (now - lastLaunch < TimeSpan.FromSeconds(15)) return (false, false, lastLaunch);
+
+        Directory.CreateDirectory(Home);
+        var lockPath = Path.Combine(Home, "service.lock");
+        FileStream? lockStream = null;
+        try
+        {
+            lockStream = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException)
+        {
+            // Another CodeAlta instance is starting the service right now.
+            await Task.Delay(TimeSpan.FromSeconds(1), token);
+            return (false, File.Exists(servicePath), lastLaunch);
+        }
+
+        try
+        {
+            // Re-check under the lock: another process may have finished starting the service.
+            if (File.Exists(servicePath))
+            {
+                try
+                {
+                    var current = JsonSerializer.Deserialize<ServiceFile>(await File.ReadAllTextAsync(servicePath, token), Web);
+                    if (current != null && (stale == null || current.Url != stale.Url || current.Token != stale.Token) && IsProcessAlive(current.ProcessId))
+                        return (false, true, lastLaunch);
+                }
+                catch (Exception) { }
+                if (stale != null && !IsProcessAlive(stale.ProcessId))
+                {
+                    try { File.Delete(servicePath); } catch (IOException) { }
+                }
+            }
+
+            state = "starting Factory service…";
+            var launched = await (LaunchService ?? LaunchDetachedService)(Home, token);
+            if (!launched) return (true, false, now);
+
+            var deadline = DateTime.UtcNow.AddSeconds(12);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (File.Exists(servicePath)) return (true, true, now);
+                await Task.Delay(200, token);
+            }
+            return (true, File.Exists(servicePath), now);
+        }
+        finally
+        {
+            lockStream.Dispose();
+        }
+    }
+
+    // Starts the service as a detached process that survives plugin reload and CodeAlta restart.
+    private Task<bool> LaunchDetachedService(string home, CancellationToken token)
+    {
+        var custom = Environment.GetEnvironmentVariable("FACTORY_SERVICE_COMMAND");
+        string? fileName = null;
+        string[] args = [];
+        if (!string.IsNullOrWhiteSpace(custom))
+        {
+            fileName = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh";
+            args = OperatingSystem.IsWindows() ? ["/c", custom] : ["-c", custom];
+        }
+        else
+        {
+            var bin = Path.Combine(home, "bin");
+            var nativeExe = Path.Combine(bin, OperatingSystem.IsWindows() ? "Factory.Service.exe" : "Factory.Service");
+            var dll = Path.Combine(bin, "Factory.Service.dll");
+            if (File.Exists(nativeExe))
+            {
+                fileName = nativeExe;
+            }
+            else if (File.Exists(dll))
+            {
+                fileName = "dotnet";
+                args = [dll];
+            }
+            else if (FindServiceProject() is { } csproj)
+            {
+                fileName = "dotnet";
+                args = ["run", "--project", csproj];
+            }
+        }
+        if (fileName == null) return Task.FromResult(false);
+
+        var logPath = Path.Combine(home, "service.log");
+        ProcessStartInfo start;
+        if (OperatingSystem.IsWindows())
+        {
+            start = new ProcessStartInfo(fileName) { UseShellExecute = false, CreateNoWindow = true };
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+        }
+        else
+        {
+            // Detach from SIGHUP and redirect stdio to service.log so reload/exit does not kill the service.
+            start = new ProcessStartInfo("/bin/sh") { UseShellExecute = false };
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add("nohup \"$@\" >>\"$FACTORY_SERVICE_LOG\" 2>&1 </dev/null &");
+            start.ArgumentList.Add("factory-launch");
+            start.ArgumentList.Add(fileName);
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            start.Environment["FACTORY_SERVICE_LOG"] = logPath;
+        }
+        start.Environment["FACTORY_HOME"] = home;
+        using var launched = Process.Start(start);
+        return Task.FromResult(launched != null);
+    }
+
+    private string? FindServiceProject()
+    {
+        var pkg = Context?.PackageDirectory;
+        if (string.IsNullOrEmpty(pkg)) return null;
+        var dir = new DirectoryInfo(pkg);
+        for (var i = 0; i < 4 && dir != null; i++, dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "service", "Factory.Service", "Factory.Service.csproj");
+            if (File.Exists(candidate)) return candidate;
+        }
+        return null;
     }
 
     private sealed class Client(FactoryPlugin bridge) : IFactoryClient
