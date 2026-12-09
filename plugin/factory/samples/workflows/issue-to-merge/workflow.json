@@ -10,7 +10,7 @@
       "id": "implement",
       "type": "agent",
       "use": "implement",
-      "prompt": "Follow the plan and the acceptance criteria in the comments of the issue, if there are any; otherwise work out what the issue asks for, and say in `summary` what you took as its criteria."
+      "prompt": "Follow the plan and the acceptance criteria in the comments of the issue, if there are any, and the notes for the implementation of a triage comment; otherwise work out what the issue asks for, and say in `summary` what you took as its criteria."
     },
     {
       "id": "gates",

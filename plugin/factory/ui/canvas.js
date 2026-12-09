@@ -67,8 +67,9 @@ export default function FactoryFlow() {
     useSyncExternalStore(watchLanguage, language);
 
     const state = useRpc("state", {});
-    // Where the canvas of this project was: the view, the workflow, the run and the filters of the runs. It comes back
-    // when the canvas opens again, in a window of its own as well: the windows share their storage.
+    // Where the canvas of this project was: the view, the workflow, the run and how the runs are grouped. It comes back
+    // when the canvas opens again, in a window of its own as well: the windows share their storage. The filters of the
+    // runs do not: a filter from long ago would hide runs without anybody noticing.
     const [saved] = useState(() => { try { return JSON.parse(globalThis.localStorage?.getItem(viewKey(alta)) ?? "null") ?? {}; } catch { return {}; } });
     const [name, setName] = useState(saved.name ?? null);
     const [draft, setDraft] = useState(null);       // {name, version, definition, errors, dirty, fresh}
@@ -112,7 +113,7 @@ export default function FactoryFlow() {
     const [managing, setManaging] = useState(false);
     // The editor shows one workflow; the runs are all runs of the project, and one of them on its workflow.
     const [view, setView] = useState(saved.view === "runs" ? "runs" : "editor");
-    const [listing, setListing] = useState({filter: "all", query: "", workflow: "", group: "status", ...saved.listing});
+    const [listing, setListing] = useState({filter: "all", query: "", workflow: "", group: saved.group ?? "status"});
     const [starting, setStarting] = useState(false);
     const [cleaning, setCleaning] = useState(false);
     // The step read over the board of its run: {id, block, round}; round null for the newest of the block.
@@ -133,9 +134,9 @@ export default function FactoryFlow() {
         if (runs.data && runId != null && runId === saved.runId && !runs.data.some(r => r.id === runId)) setRunId(null);
     }, [runs.data]);
     useEffect(() => {
-        try { globalThis.localStorage?.setItem(viewKey(alta), JSON.stringify({view, name: draft?.fresh ? saved.name : name, runId, listing})); }
+        try { globalThis.localStorage?.setItem(viewKey(alta), JSON.stringify({view, name: draft?.fresh ? saved.name : name, runId, group: listing.group})); }
         catch { /* A window without storage forgets it. */ }
-    }, [view, name, runId, listing, draft?.fresh]);
+    }, [view, name, runId, listing.group, draft?.fresh]);
 
     // What was read becomes the draft, unless the draft has changes of its own. A draft without changes
     // takes the faults of what was read: they change when a model profile is added or renamed.

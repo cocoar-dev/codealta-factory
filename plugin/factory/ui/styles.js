@@ -480,4 +480,6 @@ export const styles = `
 .ff-auto .ff-hint {flex-basis:100%}
 .ff-auto-form {margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:7px;background:var(--panel2)}
 .ff-app .ff-narrow-wide {max-width:180px}
+.ff-filtered {display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:6px 10px;border-radius:6px;background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--ink);font-size:12.5px}
+.ff-filtered svg {color:var(--accent)}
 `;

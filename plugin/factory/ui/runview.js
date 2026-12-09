@@ -99,6 +99,10 @@ export function RunsOverview({runs, workflows, plans, listing, change, open, now
     const [closed, setClosed] = useState([]);
     const set = patch => change({...listing, ...patch});
     const counts = countsOf(runs, listing.workflow, workflows);
+    // What narrows the list, in words: the workflow, the tile and the search.
+    const tileNames = {needs: t("Need you"), running: t("Running"), failed: t("Failed"), finished: t("Finished")};
+    const filtered = [listing.workflow && displayOf(listing.workflow, workflows), listing.filter !== "all" && tileNames[listing.filter],
+        listing.query.trim() && "“" + listing.query.trim() + "”"].filter(Boolean);
     const groups = groupRuns(runs, listing, workflows);
     const tiles = [["needs", "ff-tile-warn", t("Need you")], ["running", "ff-tile-run", t("Running")], ["failed", "ff-tile-bad", t("Failed")],
         ["finished", "ff-tile-ok", t("Finished")], ["all", "", t("All runs")]];
@@ -116,8 +120,10 @@ export function RunsOverview({runs, workflows, plans, listing, change, open, now
                 options=${[{value: "status", label: t("State")}, {value: "day", label: t("Day")}, {value: "source", label: t("Source")}, {value: "item", label: t("Issue / PR")},
                     {value: "workflow", label: t("Workflow")}, {value: "key", label: t("Key")}, {value: "none", label: t("None")}]}/></span>
             <span className="ff-grow"></span>
-            ${listing.filter !== "all" && html`<${Action} variant="minimal" symbol="x" onClick=${() => set({filter: "all"})} text=${t("Clear filter")}/>`}
         </div>
+        ${filtered.length > 0 && html`<div className="ff-filtered" role="status">${icon("filter", 13)}<span>${t("Filtered:")} <b>${filtered.join(" · ")}</b></span>
+            <span className="ff-hint">${t("{shown} of {all} runs", {shown: groups.reduce((n, g) => n + g.runs.length, 0), all: runs.length})}</span>
+            <${Action} variant="minimal" symbol="x" onClick=${() => set({filter: "all", query: "", workflow: ""})} text=${t("Show all")}/></div>`}
         ${runs.length === 0 ? html`<div className="ff-runs-empty"><${NonIdealState} icon=${icon("list", 40)} description=${t("No runs yet")}/></div>`
         : groups.length === 0 ? html`<div className="ff-runs-empty"><${NonIdealState} icon=${icon("search", 40)} description=${t("No run matches")}/></div>`
         : groups.map(group => {
