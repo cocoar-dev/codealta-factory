@@ -35,6 +35,20 @@ public class TriggerTests
         Assert.Contains(errors, e => e.En.Contains("invalid cron"));
     }
 
+    [Theory]
+    [InlineData("0 8 * * 5-7", "fri sat sun")]
+    [InlineData("0 8 * * 1-7/2", "mon wed fri sun")]
+    [InlineData("0 8 * * 0,7", "sun")]
+    [InlineData("0 8 * * 1-5", "mon tue wed thu fri")]
+    public void Sunday_is_both_0_and_7_in_cron_ranges(string cron, string days)
+    {
+        Assert.True(CronSchedule.TryParse(cron, out var schedule));
+        // 2026-12-06 is a Sunday.
+        var week = Enumerable.Range(0, 7).Select(day => new DateTime(2026, 12, 6, 8, 0, 0, DateTimeKind.Utc).AddDays(day));
+        var names = week.Where(schedule!.Matches).Select(d => d.DayOfWeek.ToString()[..3].ToLowerInvariant());
+        Assert.Equal(days.Split(' ').Order(), names.Order());
+    }
+
     [Fact]
     public async Task A_rule_with_a_fault_stops_only_itself_and_a_fault_of_the_file_stops_every_rule()
     {
@@ -160,6 +174,8 @@ public class TriggerTests
         // 2. Plan agent asks a question using the configured questionTag ("waiting-for-user").
         await factory.Until(() => !factory.Alta.Posted.IsEmpty, "plan agent posts question");
         Assert.Equal("waiting-for-user", Assert.Single(factory.Alta.PostedQuestionTags));
+        // The canvas names the label to remove from what the run says.
+        Assert.Equal("waiting-for-user", (await factory.Core.Engine.Get(planRun.Id, false)).QuestionTag);
         labels.Add("waiting-for-user");
 
         // 3. Even if someone sets "implement" while the question is open, poller does not start a second workflow.
