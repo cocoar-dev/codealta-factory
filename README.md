@@ -126,7 +126,7 @@ A project can define in `.alta/factory/triggers.json` (or in the canvas **Trigge
 | `script` | `file`: a `.ts` or `.js` file inside the workflow folder; `ports`: allowed exit ports | As listed in `ports`; if omitted, inferred from outgoing connections |
 | `agent` | `prompt`: task instructions; `ports`; `profile`: CodeAlta agent prompt; `modelProfile`, or directly `model` (`provider:model`) or `tier`, each with optional `reasoning`; `report`; `subSessions` | As listed in `ports`, else `next`. Chosen by the agent |
 | `command` | `command`: shell command string executed in the run's worktree (or project directory) | `pass` on exit code 0, else `fail` |
-| `wait` | `ports`: choices presented to a person; `prompt`: what the person decides (Markdown, shown with the decision) | As listed in `ports` |
+| `wait` | `ports`: choices presented to a person; `prompt`: what the person decides (Markdown, shown with the decision); `summarize`: an agent sums up for the person what the decision is about (on for new wait blocks) | As listed in `ports` |
 | `flow` | `flow`: name of another workflow run as a subflow (`<name>` or `shared/<name>`); `ports`: its exits | The `exit` blocks of the subflow |
 | `exit` | none; the block `id` is the exit port name | none. Ends a subflow and continues from the matching port of the parent `flow` block |
 

@@ -71,7 +71,7 @@ public sealed record StartRunRequest(string Workflow, string Project, string Pro
 // StartedAt and EndedAt are times in UTC.
 public sealed record BlockInfo(string Block, int Round, string Status, string? Port, string? Output, Message? Reason,
     string? Session = null, string? Question = null, string? StartedAt = null, string? EndedAt = null, string? QuestionUrl = null,
-    DialogEntry[]? Dialog = null);
+    DialogEntry[]? Dialog = null, string? Brief = null);
 
 // A question an agent of a block asked the person, and its answer once there is one. AnsweredIn: source (the issue
 // or pull request of the run), session (the agent's session) or canvas (the Factory canvas or alta factory answer).

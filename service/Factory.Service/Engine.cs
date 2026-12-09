@@ -38,6 +38,8 @@ public interface IBlockResults
     Task Asking(BlockExecution execution, string? question, Message? hint, string? questionUrl = null);
     // The person answered the question the block asks: in the source of the run, the agent's session, or the canvas.
     Task Answered(BlockExecution execution, string answer, string answeredIn);
+    // What an agent wrote for the person who decides at a wait block.
+    Task Brief(BlockExecution execution, string brief);
     // A remark about the work of the block while it runs, such as that it works with the source as it was saved.
     Task Note(BlockExecution execution, Message note);
     // The source of the run as it was read again.
@@ -315,6 +317,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         row.Dialog = JsonSerializer.Serialize(dialog, WorkflowDefinition.Json);
     });
 
+    public Task Brief(BlockExecution execution, string brief) => Change(execution, (_, row) => row.Brief = brief);
+
     private static List<DialogEntry> DialogOf(BlockRow row) =>
         row.Dialog == null ? [] : JsonSerializer.Deserialize<List<DialogEntry>>(row.Dialog, WorkflowDefinition.Json) ?? [];
 
@@ -538,7 +542,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         blocks.Where(b => b.Status != BlockStatus.Done).Select(b => b.BlockId).Distinct().Order().ToArray(),
         blocks.OrderBy(b => b.Id).Select(b => new BlockInfo(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
             b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
-            b.Dialog == null ? null : DialogOf(b).ToArray())).ToArray(),
+            b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief)).ToArray(),
         run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"), run.ConcurrencyKey, run.QuestionTag);
 
     internal static RunSource? SourceOf(RunRow run) =>

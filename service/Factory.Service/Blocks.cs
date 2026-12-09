@@ -235,6 +235,15 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         switch (block.Type)
         {
             case "wait":
+                // The block waits for the person from the start; the brief comes while it waits. Without one the person
+                // still decides on the outputs before the block.
+                if (block.Summarize != true) return;
+                try { await results.Brief(execution, await AgentModule.Brief(context, block, definition.PortsOf(block))); }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    await results.Note(execution, new Message("Die Zusammenfassung für die Entscheidung ist gescheitert: " + error.Message,
+                        "The summary for the decision failed: " + error.Message));
+                }
                 return;
             case "exit":
                 // A subflow run on its own ends at its exit as at the end, and says which exit it was.

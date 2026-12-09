@@ -321,9 +321,34 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         return Cut(JsonNode.Parse(output))?.ToJsonString(Json) ?? "null";
     }
 
+    // What a person decides at a wait block, written for them by an agent from the run so far: what the decision is
+    // about and what to check. The agent works with the model of the workflow and decides, asks and changes nothing.
+    internal static Task<string> Brief(BlockContext block, BlockDefinition wait, string[] ports) =>
+        block.Recorded("wait.brief", wait.Id, async call =>
+        {
+            var german = block.Language == "de";
+            var (model, tier, reasoning) = await Model(block, new AgentSettings("", ports, null, null, null, null, null, false, false, ""));
+            var task = new StringBuilder(german
+                ? $"Eine Person entscheidet beim Baustein '{wait.Id}' dieses Laufs zwischen {string.Join(", ", ports)}."
+                : $"A person decides at the block '{wait.Id}' of this run, between {string.Join(", ", ports)}.");
+            if (!string.IsNullOrWhiteSpace(wait.Prompt)) task.Append(german ? " Was der Workflow dazu sagt: " : " What the workflow says about it: ").Append(wait.Prompt.Trim());
+            task.Append("\n\n").Append(german
+                ? "Schreib für diese Person, in kurzem Markdown (höchstens 15 Zeilen), worum es bei der Entscheidung geht, was die bisherigen Ergebnisse zeigen und was sie vor der Wahl prüfen sollte. Entscheide nicht selbst, frag nichts, ändere keine Datei und schreib keinen JSON-Block."
+                : "Write for that person, in short Markdown (at most 15 lines), what the decision is about, what the results so far show, and what to check before choosing. Do not decide, ask nothing, change no file, and write no JSON block.");
+            var id = call.Id;
+            // Only the run, not how an agent block ends: the brief has no port to choose.
+            var prompt = Prompt(block, new AgentSettings(task.ToString(), ports, null, null, null, null, null, false, false, ""), id, ending: false);
+            var request = new AgentRequest(id, block.Project, block.Space, block.SessionTitle("brief"), prompt, null, model, tier, reasoning, "", null, false, null);
+            var turn = await Turn(block, request);
+            block.Agents.Stop(id, block.Connection);
+            if (!turn.Ok) throw new InvalidOperationException(turn.Error ?? "no reason given");
+            return (turn.Text ?? "").Trim();
+        }, resumable: true);
+
     // What the agent is sent: the context of the workflow, the prompt, what the run is about and has found so
-    // far, and how to end. The first line is how the prompt is found again in the session.
-    internal static string Prompt(BlockContext block, AgentSettings settings, string id)
+    // far, and how to end (ending: the JSON block and the question rule of an agent block). The first line is how
+    // the prompt is found again in the session.
+    internal static string Prompt(BlockContext block, AgentSettings settings, string id, bool ending = true)
     {
         var german = block.Language == "de";
         var text = new StringBuilder($"Factory {id}\n");
@@ -344,6 +369,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             var outputs = block.Outputs.Select(o => JsonSerializer.Serialize(o.Key) + ":" + Shortened(o.Value));
             text.Append(german ? "Bisherige Ergebnisse der Bausteine: {" : "Results of the blocks so far: {").Append(string.Join(",", outputs)).Append("}\n");
         }
+        if (!ending) return text.ToString();
         var choice = string.Join(german ? " oder " : " or ", settings.Ports.Select(port => "\"" + port + "\""));
         text.Append('\n').Append(german ? "Wenn du fertig bist, beende deine Antwort mit einem JSON-Block:" : "When you are done, end your answer with a JSON block:")
             .Append("\n```json\n{\"port\": ").Append(choice).Append(", \"summary\": \"…\"}\n```\n");
