@@ -363,7 +363,7 @@ public sealed class RunModule(BlockContext block, IScriptEngine engine) : IJsMod
     public string Directory => block.Directory;
     [Description("The git worktree the run works in, or null. Commands run there once it exists.")]
     public string? Worktree => block.Worktree();
-    [Description("Where the task comes from: { kind: \"text\" | \"workItem\" | \"issue\", id, title, url, body, labels, comments }, or null.")]
+    [Description("Where the task comes from: { kind: \"text\" | \"workItem\" | \"issue\" | \"pr\", id, title, url, body, labels, comments }, or null.")]
     public object? Source => block.Source == null ? null : engine.JsonParse(JsonSerializer.Serialize(block.Source, WorkflowDefinition.Json));
     [Description("The branch of origin the run is based on, or null.")]
     public string? TargetBranch => block.TargetBranch;

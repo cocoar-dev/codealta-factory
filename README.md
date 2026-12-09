@@ -1,11 +1,27 @@
 # Factory for CodeAlta
 
+[![CI](https://github.com/cocoar-dev/codealta-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/cocoar-dev/codealta-factory/actions/workflows/ci.yml)
+
 Factory builds and runs workflows made of agent, script, command, subflow, and approval blocks — from issue to merge, or for any other work that can be broken down into repeatable steps.
 
 Two components work together:
 
 - The **Factory service** (`service/Factory.Service`) executes workflows on top of Elsa. It runs as a single local background process per machine alongside CodeAlta.
 - The **`factory` plugin** (`plugin/factory`) connects CodeAlta to the service: it supplies what belongs to CodeAlta (agent sessions with their git worktrees, work items, issues, pull requests, agent profiles, and models) and adds the **Factory** canvas plus the `alta factory` CLI commands.
+
+```mermaid
+flowchart LR
+  C["CodeAlta Desktop<br/>(factory plugin · Canvas · alta factory)"] <-- "SignalR · 127.0.0.1:5187<br/>bearer token" --> S["Factory.Service<br/>(Elsa · SQLite · TS/JS scripts)"]
+  C <--> A["CodeAlta Sessions & Worktrees"]
+  C <--> G["Source Channel (gh: Issues / PRs)"]
+```
+
+## Prerequisites
+
+- **CodeAlta Desktop** (plugin runtime)
+- **.NET 10 SDK** (to build and run `Factory.Service`; `Factory.Plugin.Tests` additionally targets `.NET 11` against the installed `codealta` tool)
+- **GitHub CLI (`gh`)** *(optional)* — required for GitHub issue/PR sources, question comments, and GitHub tag triggers
+- **Node.js** *(optional)* — required only for running canvas syntax checks and unit tests via `./scripts/verify.sh`
 
 ## Documentation
 
@@ -51,10 +67,10 @@ Open the **Factory** canvas for a project via Search (`Ctrl+P` → "Open canvas:
 - **Save:** Writes `workflow.json` even while validation errors remain, and displays them inline. For new script blocks, the service creates a starter `.ts`/`.js` file; **Open script** opens it in CodeAlta's editor.
 - **Discard:** Reverts unsaved canvas edits back to the saved file.
 - **External changes:** If `workflow.json` changed on disk since it was loaded, the canvas refuses to overwrite it silently and asks to **Reload** or **Overwrite**.
-- **Triggers:** The **Triggers** tab edits `.alta/factory/triggers.json` with live validation (see [Triggers & Schedules](docs/triggers-and-schedules.md)).
+- **Triggers:** The **Triggers** panel edits `.alta/factory/triggers.json` with live validation (see [Triggers & Schedules](docs/triggers-and-schedules.md)).
 - **Start & Clean Up:** Choose a source (free text, an open project work item, a GitHub issue number, or a pull request number), optionally set a target branch, and click **Start run**. The graph updates live as each block runs: waiting blocks offer port decision buttons, failed blocks offer **Retry**, and completed blocks show their output. Finished or cancelled runs let you **Remove worktree** (only when clean) or **Delete run** directly in the canvas.
 - **Copy, Cut & Paste:** Select blocks and use Cmd/Ctrl+C, X, and V (or the header buttons). Connections between selected blocks and their relative layout are preserved. The clipboard persists across workflow switches, making it easy to move blocks between a workflow and a subflow (save after cutting before switching). Colliding IDs are suffixed (`lint-2`). Script blocks can only be pasted within their own workflow because their script file lives in its folder.
-- **Extract to Subflow:** Multi-select blocks (Shift-drag or Cmd-click), enter a name, and click **Extract to subflow**. The selected blocks are saved as a new workflow and replaced by a `flow` block. Incoming edges must enter a single entry block; outgoing edges become `exit` blocks. Script blocks cannot be extracted yet.
+- **Move into a Subflow:** Multi-select blocks (Shift-drag or Cmd-click), enter a name, and click **Move into a subflow**. The selected blocks are saved as a new workflow and replaced by a `flow` block. Incoming edges must enter a single entry block; outgoing edges become `exit` blocks. Script blocks cannot be moved into a subflow yet.
 - **Subflows:** A `flow` block runs another workflow; **Open subflow** opens it in the editor and **Back to …** returns. In run view, a `flow` block displays the most urgent inner state (e.g. `running · tests`). Clicking the block or its inspect icon opens the full subflow overlay with live inner states.
 - **Follow Agents:** Every agent block provides **Open session**. When an agent asks a question, the block shows the question and CodeAlta sends a notification. For issue/PR runs, a direct link jumps to the posted question comment (see [Questions and Clarifications](#questions-and-clarifications)).
 - **Completion Report:** Finished runs render a structured summary of all block outputs, including a copyable Markdown view.
@@ -89,7 +105,7 @@ A work item, issue, or pull request is read at start time and stored with the ru
 
 ## Triggers & Schedules (`.alta/factory/triggers.json`)
 
-A project can define in `.alta/factory/triggers.json` (or in the canvas **Triggers** tab) which tags or schedules trigger which workflow — independently of the underlying tracker (`github.issue`, `github.pr`, `schedule`). `questionTag` configures the clarification label (default `needs-info`). At most one active workflow runs per source at a time, and polling skips any source currently carrying `questionTag`. See [docs/triggers-and-schedules.md](docs/triggers-and-schedules.md) for the full reference and [examples/triggers.json](examples/triggers.json) for a starter file.
+A project can define in `.alta/factory/triggers.json` (or in the canvas **Triggers** panel) which tags or schedules trigger which workflow — independently of the underlying tracker (`github.issue`, `github.pr`, `schedule`). `questionTag` configures the clarification label (default `needs-info`). At most one active workflow runs per source at a time, and polling skips any source currently carrying `questionTag`. See [docs/triggers-and-schedules.md](docs/triggers-and-schedules.md) for the full reference and [examples/triggers.json](examples/triggers.json) for a starter file.
 
 ## Building Blocks
 

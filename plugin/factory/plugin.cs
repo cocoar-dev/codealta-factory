@@ -597,7 +597,7 @@ public sealed partial class FactoryPlugin : PluginBase
         yield return new PluginAltaCommandContribution
         {
             Path = "factory",
-            Description = "Start a workflow of the Factory service for this project, or another one with --project, from a text, a work item or a GitHub issue, read its runs and their completion report, decide at a block that waits for a person, retry a block, or cancel a run.",
+            Description = "Start a workflow of the Factory service for this project, or another one with --project, from text, a work item, a GitHub issue, or a pull request; inspect runs, triggers, and reports; decide at a wait block, retry a block, cancel a run, or clean up its worktree.",
             Policy = new PluginAltaCommandPolicy { IsMutating = true },
             CreateCommandNode = CreateCommands
         };

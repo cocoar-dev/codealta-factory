@@ -63,7 +63,7 @@ In addition to free text, CodeAlta work items, and GitHub issues, Factory suppor
   alta factory start --workflow pr-review --pr 42
   alta factory start --workflow shared/pr-review --pr 42 --project my-app
   ```
-- **Canvas:** Choose **Pull Request** in the start panel and enter the PR number.
+- **Canvas:** Choose **Pull request** in the start panel and enter the PR number.
 - **Triggers:** Configure `"kind": "github.pr"` with a tag (e.g. `"tag": "review"`) in `.alta/factory/triggers.json`.
 
 On start, the plugin reads the PR via `gh api repos/<owner>/<repo>/pulls/<number>` along with its comments, prepends `Branch: <head> -> <base>` to the body, and defaults the target branch to the PR's base branch unless `--target-branch` is specified. Questions and answers work just like issues — directly in PR comments via `questionTag` or `/factory continue`.

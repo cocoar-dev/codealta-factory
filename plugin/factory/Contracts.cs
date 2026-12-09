@@ -49,7 +49,7 @@ public sealed record AgentTurn(string Id, string? Session, string? Turn, bool Ok
 
 public sealed record AgentNotice(string Session, string Title, Message Body);
 
-// Where the task of a run comes from: text (typed), workItem (a task of CodeAlta) or issue (GitHub).
+// Where the task of a run comes from: text (typed), workItem (a task of CodeAlta), issue (GitHub issue) or pr (GitHub pull request).
 // A comment reads "author, time: text".
 public sealed record RunSource(string Kind, string? Id, string? Title, string? Url, string? Body, string[] Labels, string[] Comments);
 

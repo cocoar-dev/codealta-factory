@@ -23,7 +23,7 @@ flowchart LR
 
 ## Schema of `.alta/factory/triggers.json`
 
-The file lives at `.alta/factory/triggers.json` in a project and can be edited directly or through the **Triggers** tab in the **Factory** canvas. See [examples/triggers.json](../examples/triggers.json) for a full template.
+The file lives at `.alta/factory/triggers.json` in a project and can be edited directly or through the **Triggers** panel in the **Factory** canvas. See [examples/triggers.json](../examples/triggers.json) for a full template.
 
 ```json
 {
@@ -123,5 +123,5 @@ Four rules prevent runaway loops and concurrent conflicts on the same issue or p
 
 ## Managing Triggers in the Canvas & CLI
 
-- **Canvas:** Click **Triggers** in the **Factory** canvas to edit `questionTag`, `poll`, and rules with live validation and toggle switches (`enabled`). On connect, the plugin automatically registers all CodeAlta projects that contain `.alta/factory/triggers.json`.
+- **Canvas:** Click **Triggers** in the **Factory** canvas to edit `questionTag` and rules (`id`, `kind`, `workflow`, `tag` / `cron`, `onStart`/`onFinish` tags, `enabled`) with live validation. Advanced fields (`interval`, `task`, `targetBranch`, `onFinish.commentMarker`, `poll`) are edited directly in `.alta/factory/triggers.json`. On connect, the plugin automatically registers all CodeAlta projects that contain `.alta/factory/triggers.json`.
 - **CLI:** Run `alta factory triggers` (optionally with `--project <id|slug|path>`) to inspect every configured rule, its `enabled` state, `lastTriggeredAt`, and `lastRunId`.
