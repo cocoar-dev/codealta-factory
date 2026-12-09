@@ -39,8 +39,12 @@ internal sealed class FakeCodeAlta : IClientTransport
     public SourceAnswer? Answered;
     public readonly ConcurrentQueue<RunSource> SourceReads = new();
     public readonly ConcurrentQueue<(string Run, string Block, string Question, string Language)> Posted = new();
+    public readonly ConcurrentQueue<string?> PostedQuestionTags = new();
     public readonly ConcurrentQueue<SourceQuestion> AnswerChecks = new();
     public readonly ConcurrentQueue<(SourceQuestion Question, string? Answer)> Settled = new();
+    public readonly ConcurrentQueue<(RunSource Source, string[] Add, string[] Remove)> TagUpdates = new();
+    public readonly ConcurrentQueue<(RunSource Source, string? Marker, string Body)> Comments = new();
+    public Func<string, string, string[], RunSource[]>? PolledSources;
 
     public bool IsConnected(string connection)
     {
@@ -101,24 +105,40 @@ internal sealed class FakeCodeAlta : IClientTransport
         return Task.FromResult(Issue);
     }
 
-    public Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language)
+    public Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language, string? questionTag = null)
     {
         if (!CanPost) return Task.FromResult<SourceQuestion?>(null);
         Posted.Enqueue((runId, block, question, language));
+        PostedQuestionTags.Enqueue(questionTag);
         var id = (1000 + Posted.Count).ToString();
-        return Task.FromResult<SourceQuestion?>(new SourceQuestion("issue", source.Url + "#issuecomment-" + id, id, DateTime.UtcNow.ToString("O")));
+        return Task.FromResult<SourceQuestion?>(new SourceQuestion(source.Kind, source.Url + "#issuecomment-" + id, id, DateTime.UtcNow.ToString("O")));
     }
 
-    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question)
+    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null)
     {
         AnswerChecks.Enqueue(question);
         return Task.FromResult(Answered);
     }
 
-    public Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession)
+    public Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null)
     {
         Settled.Enqueue((question, answeredInSession));
         return Task.FromResult(true);
+    }
+
+    public Task<RunSource[]> PollTaggedSources(string connection, string projectDirectory, string kind, string[] tags) =>
+        Task.FromResult(PolledSources?.Invoke(projectDirectory, kind, tags) ?? []);
+
+    public Task<bool> UpdateSourceTags(string connection, RunSource source, string[] add, string[] remove)
+    {
+        TagUpdates.Enqueue((source, add, remove));
+        return Task.FromResult(true);
+    }
+
+    public Task<string?> PostSourceComment(string connection, RunSource source, string? marker, string body)
+    {
+        Comments.Enqueue((source, marker, body));
+        return Task.FromResult<string?>(source.Url + "#comment-" + Comments.Count);
     }
 
     // The turn to report: the one of the prompt, or the first one after the turn the request has seen.
@@ -164,8 +184,11 @@ internal sealed class TestFactory : IAsyncDisposable
     public FactoryCore Core { get; private set; }
     public string Project => Path.Combine(folder, "project");
 
-    public TestFactory()
+    private readonly TimeProvider? clock;
+
+    public TestFactory(TimeProvider? clock = null)
     {
+        this.clock = clock;
         Directory.CreateDirectory(Project);
         Alta.WorktreeRoot = folder;
         Core = Open();
@@ -173,7 +196,7 @@ internal sealed class TestFactory : IAsyncDisposable
 
     private FactoryCore Open()
     {
-        var core = new FactoryCore(Path.Combine(folder, "factory.db"), Alta, new FactoryOptions(QuestionPoll: TimeSpan.FromMilliseconds(50)));
+        var core = new FactoryCore(Path.Combine(folder, "factory.db"), Alta, new FactoryOptions(QuestionPoll: TimeSpan.FromMilliseconds(50)), clock);
         Alta.Gateway = core.Agents;
         return core;
     }

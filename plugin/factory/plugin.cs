@@ -90,6 +90,7 @@ public sealed partial class FactoryPlugin : PluginBase
                 var methods = connection.GetTypedMethods<IFactoryService>();
                 await methods.Register(instance);
                 service = methods;
+                _ = RegisterWatchedProjects(methods, token);
                 state = "connected to " + file.Url;
                 Announce("state.changed", null, new { });
                 await closed.Task.WaitAsync(token);
@@ -254,6 +255,25 @@ public sealed partial class FactoryPlugin : PluginBase
         return null;
     }
 
+    private async Task RegisterWatchedProjects(IFactoryService factory, CancellationToken token)
+    {
+        try
+        {
+            var rows = await Alta("", "alta.project", ["project", "list"], null, token);
+            var watches = new List<TriggerWatch>();
+            foreach (var row in rows)
+            {
+                var id = Field(row, "projectId") ?? Field(row, "id");
+                var path = Field(row, "projectPath") ?? Field(row, "path");
+                if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(path)) continue;
+                if (!File.Exists(Path.Combine(path, ".alta", "factory", "triggers.json"))) continue;
+                watches.Add(new TriggerWatch(id, Path.GetFullPath(path), null, HostLanguage, Field(row, "defaultBranch")));
+            }
+            await factory.WatchProjects(watches.ToArray());
+        }
+        catch (Exception) { /* Minimal test hosts may not implement project list; triggers are still registered on save/open. */ }
+    }
+
     private sealed class Client(FactoryPlugin bridge) : IFactoryClient
     {
         public Task RunChanged(string runId, string project)
@@ -288,10 +308,18 @@ public sealed partial class FactoryPlugin : PluginBase
         });
 
         public Task<RunSource?> ReadSource(RunSource source) => bridge.ReadSource(source);
-        public Task<SourceQuestion?> PostQuestion(RunSource source, string runId, string block, string question, string language) =>
-            bridge.PostQuestion(source, runId, block, question, language);
-        public Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question) => bridge.ReadAnswer(source, question);
-        public Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession) => bridge.SettleQuestion(source, question, answeredInSession);
+        public Task<SourceQuestion?> PostQuestion(RunSource source, string runId, string block, string question, string language, string? questionTag = null) =>
+            bridge.PostQuestion(source, runId, block, question, language, questionTag);
+        public Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question, string? questionTag = null) =>
+            bridge.ReadAnswer(source, question, questionTag);
+        public Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null) =>
+            bridge.SettleQuestion(source, question, answeredInSession, questionTag);
+        public Task<RunSource[]> PollTaggedSources(string projectDirectory, string kind, string[] tags) =>
+            bridge.PollTaggedSources(projectDirectory, kind, tags);
+        public Task<bool> UpdateSourceTags(RunSource source, string[] add, string[] remove) =>
+            bridge.UpdateSourceTags(source, add, remove);
+        public Task<string?> PostSourceComment(RunSource source, string? marker, string body) =>
+            bridge.PostSourceComment(source, marker, body);
     }
 
     private async Task<JsonElement[]> Alta(string project, string type, string[] args, string? stdin, CancellationToken token)
@@ -513,6 +541,29 @@ public sealed partial class FactoryPlugin : PluginBase
             return (string.IsNullOrEmpty(task) ? (german ? $"Bearbeite GitHub-Issue #{number}: {title} ({url})." : $"Work on GitHub issue #{number}: {title} ({url}).") : task,
                 new RunSource("issue", number.ToString(), title, url, Field(row, "description"), labels, comments), targetBranch);
         }
+        if (kind == "pr")
+        {
+            if (!int.TryParse(id?.TrimStart('#'), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) || number <= 0)
+                throw Refused("Eine positive Pull-Request-Nummer angeben.", "Give a positive pull request number.");
+            var facts = await ProjectOf(project, token);
+            var remote = GithubRemote().Match(await Origin(facts.Directory, token));
+            if (!remote.Success) throw Refused("Für einen Start aus einem Pull Request muss origin auf ein GitHub-Repository zeigen.", "To start from a pull request, origin must point to a GitHub repository.");
+            var repository = $"{remote.Groups[1].Value}/{remote.Groups[2].Value}";
+            var url = $"https://github.com/{repository}/pull/{number}";
+            var pr = JsonSerializer.Deserialize<JsonElement>(await RunGh(["api", $"repos/{repository}/pulls/{number}"], null, token));
+            var title = Field(pr, "title") ?? "#" + number;
+            var headRef = pr.TryGetProperty("head", out var head) ? Field(head, "ref") : null;
+            var baseRef = pr.TryGetProperty("base", out var @base) ? Field(@base, "ref") : null;
+            var body = Field(pr, "body");
+            if (!string.IsNullOrEmpty(headRef) || !string.IsNullOrEmpty(baseRef))
+                body = $"Branch: {headRef ?? "?"} -> {baseRef ?? "?"}\n\n{body ?? ""}".Trim();
+            var stub = new RunSource("pr", number.ToString(), title, url, body, [], []);
+            var full = (await ReadSource(stub)) ?? stub;
+            full = full with { Body = body };
+            targetBranch ??= baseRef ?? facts.DefaultBranch;
+            return (string.IsNullOrEmpty(task) ? (german ? $"Prüfe Pull Request #{number}: {title} ({url})." : $"Review pull request #{number}: {title} ({url}).") : task,
+                full, targetBranch);
+        }
         if (string.IsNullOrEmpty(task)) throw Refused("Auftrag eingeben.", "Enter a task.");
         return (task, null, targetBranch);
     }
@@ -556,19 +607,21 @@ public sealed partial class FactoryPlugin : PluginBase
     {
         var root = new AltaCommand("factory", "Workflows of the Factory service for the project of the calling session, or for the project of --project.") { new CommandUsage(), new HelpOption() };
 
-        string? workflow = null, issue = null, workItem = null, target = null, projectRef = null; var stdin = false;
-        var start = new AltaCommand("start", "Start a workflow of the project. The task comes from stdin, a work item or a GitHub issue.") { new CommandUsage(), new HelpOption() };
+        string? workflow = null, issue = null, pr = null, workItem = null, target = null, projectRef = null; var stdin = false;
+        var start = new AltaCommand("start", "Start a workflow of the project. The task comes from stdin, a work item, a GitHub issue, or a pull request.") { new CommandUsage(), new HelpOption() };
         start.Add("workflow=", "The address of the workflow: projects/<project>/<name>, shared/<name>, or only <name>.", value => workflow = value);
         start.Add("project=", "The project to start in: its id, slug or path. Defaults to the project of the calling session.", value => projectRef = value);
         start.Add("work-item=", "A task of CodeAlta in this project: its id or short id.", value => workItem = value);
         start.Add("issue=", "The number of an issue in the GitHub repository of the project.", value => issue = value);
+        start.Add("pr=", "The number of a pull request in the GitHub repository of the project.", value => pr = value);
         start.Add("target-branch=", "The branch of origin to work from. For an issue it defaults to the default branch of the project.", value => target = value);
-        start.Add("stdin", "Read the task, or what to add to the issue or work item, from standard input.", _ => stdin = true);
+        start.Add("stdin", "Read the task, or what to add to the issue, PR or work item, from standard input.", _ => stdin = true);
         start.Add((_, _) => Run(context, "start", async (factory, project, token) =>
         {
             if (string.IsNullOrWhiteSpace(workflow)) throw new InvalidOperationException("Name the workflow with --workflow.");
-            if (issue != null && workItem != null) throw new InvalidOperationException("Give one source: --issue or --work-item.");
-            if (issue == null && workItem == null && !stdin) throw new InvalidOperationException("Give the task with --stdin, or a source with --issue or --work-item.");
+            var sources = new[] { issue, pr, workItem }.Count(v => v != null);
+            if (sources > 1) throw new InvalidOperationException("Give one source: --issue, --pr or --work-item.");
+            if (sources == 0 && !stdin) throw new InvalidOperationException("Give the task with --stdin, or a source with --issue, --pr or --work-item.");
             // A run starts sessions of its own: a caller that may not do that itself must not do it this way.
             if (context.HasSourceToolGuardAsync != null && await context.HasSourceToolGuardAsync(token))
                 throw new InvalidOperationException("The tool permissions of this automated run cannot be passed on to the sessions of a workflow.");
@@ -583,7 +636,8 @@ public sealed partial class FactoryPlugin : PluginBase
             }
             var space = context.ResolveSourceSpaceIdAsync == null ? null : await context.ResolveSourceSpaceIdAsync(token);
             var task = stdin ? await context.Stdin.ReadToEndAsync(token) : null;
-            return Shown(await StartRun(factory, project, space, HostLanguage, workflow, issue != null ? "issue" : workItem != null ? "workItem" : "text", issue ?? workItem, task, target, token));
+            var sourceKind = issue != null ? "issue" : pr != null ? "pr" : workItem != null ? "workItem" : "text";
+            return Shown(await StartRun(factory, project, space, HostLanguage, workflow, sourceKind, issue ?? pr ?? workItem, task, target, token));
         }, projectRef));
         root.Add(start);
 
@@ -627,6 +681,12 @@ public sealed partial class FactoryPlugin : PluginBase
         retry.Add((_, _) => Run(context, "retry", async (factory, _, _) =>
             Shown(await factory.Retry(Required(runId, "the id of the run"), Required(failed, "the block with --block")))));
         root.Add(retry);
+
+        string? triggerProject = null;
+        var triggers = new AltaCommand("triggers", "List the configured triggers and schedules of the project.") { new CommandUsage(), new HelpOption() };
+        triggers.Add("project=", "The project whose triggers to list: its id, slug or path.", value => triggerProject = value);
+        triggers.Add((_, _) => Run(context, "triggers", async (factory, project, _) => await factory.ListTriggers(project), triggerProject));
+        root.Add(triggers);
         return root;
     }
 

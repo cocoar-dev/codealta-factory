@@ -53,30 +53,49 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> gates = new();
     public IBlockRunner Runner { get; set; } = null!;
+    public Func<RunRow, Task>? OnFinished { get; set; }
 
     private static Message M(string de, string en) => new(de, en);
+
+    public static string? SourceKeyOf(RunSource? source) =>
+        source is { Kind: not "text" } s ? $"{s.Kind}:{s.Url ?? s.Id}" : null;
+
+    public async Task<bool> HasActiveSource(string project, string sourceKey)
+    {
+        await using var db = store.Open();
+        return await db.Runs.AsNoTracking().AnyAsync(r =>
+            r.Project == project && r.SourceKey == sourceKey && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked));
+    }
 
     private static WorkflowDefinition Definition(RunRow run) =>
         JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
 
     private FactoryException NoRun(string runId) => new(M($"Den Lauf '{runId}' gibt es nicht.", $"There is no run '{runId}'."));
 
-    public async Task<RunInfo> Start(WorkflowDefinition definition, StartRunRequest request, string connection)
+    public async Task<RunInfo> Start(WorkflowDefinition definition, StartRunRequest request, string connection, string? triggerId = null, string? questionTag = null)
     {
         if (string.IsNullOrWhiteSpace(request.Task)) throw new WorkflowException([M("Auftrag eingeben.", "Enter a task.")]);
-        // A second start for the same issue or work item is the run that is on its way.
-        var sourceKey = request.Source is { Kind: not "text" } source ? $"{source.Kind}:{source.Url ?? source.Id}" : null;
+        // A second start for the same issue/PR/work item returns the running run of the same workflow, and refuses
+        // starting a conflicting second workflow on the same source while one is already active.
+        var sourceKey = SourceKeyOf(request.Source);
         if (sourceKey != null)
         {
             await using var db = store.Open();
-            var known = await db.Runs.AsNoTracking().Where(r => r.Project == request.Project && r.Workflow == request.Workflow && r.SourceKey == sourceKey && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked))
+            var active = await db.Runs.AsNoTracking()
+                .Where(r => r.Project == request.Project && r.SourceKey == sourceKey && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked))
                 .OrderByDescending(r => r.CreatedAt).FirstOrDefaultAsync();
-            if (known != null) return await Get(known.Id, true);
+            if (active != null)
+            {
+                if (active.Workflow == request.Workflow) return await Get(active.Id, true);
+                throw new FactoryException(M($"Auf dieser Quelle läuft bereits '{active.Workflow}' (Lauf {active.Id}).",
+                    $"Workflow '{active.Workflow}' is already active on this source (run {active.Id})."));
+            }
         }
         var branch = string.IsNullOrWhiteSpace(request.TargetBranch) ? null : request.TargetBranch.Trim();
         var commit = branch == null ? null : await Git.FetchCommit(request.ProjectDirectory, branch);
         var id = Guid.NewGuid().ToString("N")[..12];
         var position = await flow.Start(id, definition);
+        var resolvedQuestionTag = string.IsNullOrWhiteSpace(questionTag) ? TriggerFiles.QuestionTagOf(request.ProjectDirectory) : questionTag.Trim();
         List<BlockExecution> started;
         await using (var db = store.Open())
         {
@@ -87,7 +106,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 Definition = JsonSerializer.Serialize(definition, WorkflowDefinition.Json),
                 Space = request.Space, Language = request.Language == "de" ? "de" : "en",
                 Source = request.Source == null ? null : JsonSerializer.Serialize(request.Source, WorkflowDefinition.Json), SourceKey = sourceKey,
-                TargetBranch = branch, TargetCommit = commit
+                TargetBranch = branch, TargetCommit = commit, TriggerId = triggerId, QuestionTag = resolvedQuestionTag
             };
             db.Runs.Add(run);
             db.States.Add(new RunStateRow { RunId = id, State = position.State });
@@ -144,6 +163,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     public async Task Completed(BlockExecution execution, string port, JsonElement output)
     {
         var started = new List<BlockExecution>();
+        RunRow? finishedRun = null;
         var gate = gates.GetOrAdd(execution.RunId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
         try
@@ -151,6 +171,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             await using var db = store.Open();
             var run = await db.Runs.FindAsync(execution.RunId);
             if (run == null || run.Status == RunStatus.Cancelled) return;
+            var wasFinished = run.Status == RunStatus.Finished;
             var rows = await db.Blocks.Where(b => b.RunId == execution.RunId).ToListAsync();
             var row = rows.SingleOrDefault(r => r.BlockId == execution.BlockId && r.Round == execution.Round);
             if (row == null || row.Status == BlockStatus.Done) return;
@@ -177,11 +198,17 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             }
             // The output and the new state are saved together or not at all.
             started = Apply(db, run, definition, position, rows);
+            if (!wasFinished && run.Status == RunStatus.Finished) finishedRun = run;
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
         }
         finally { gate.Release(); }
         foreach (var next in started) Runner.Start(next);
+        if (finishedRun != null && OnFinished != null)
+        {
+            try { await OnFinished(finishedRun); }
+            catch (Exception) { }
+        }
     }
 
     public async Task Failed(BlockExecution execution, Message reason)

@@ -116,6 +116,14 @@ public sealed partial class FactoryPlugin
                     request.Name == null ? null : await factory.ReadWorkflow(directory, request.Name));
                 Handle("workflow.save", (factory, directory, request, _) =>
                     factory.SaveWorkflow(directory, request.Name ?? "", request.Definition ?? "", request.Force ? null : request.ExpectedVersion ?? ""));
+                Handle("triggers.read", (factory, directory, _, _) => factory.ReadTriggers(directory));
+                Handle("triggers.save", async (factory, directory, request, token) =>
+                {
+                    var saved = await factory.SaveTriggers(directory, request.Definition ?? "", request.Force ? null : request.ExpectedVersion ?? "");
+                    await RegisterWatchedProjects(factory, token);
+                    return saved;
+                });
+                Handle("triggers.list", (factory, _, _, _) => factory.ListTriggers(project));
                 Handle("models.list", (factory, _, _, _) => factory.ListModelProfiles());
                 Handle("models.save", (factory, _, request, _) => factory.SaveModelProfile(request.Profile ?? new ModelProfile("", null, null, null), request.Previous));
                 Handle("models.delete", (factory, _, request, _) => factory.DeleteModelProfile(request.Name ?? ""));

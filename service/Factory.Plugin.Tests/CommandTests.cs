@@ -77,8 +77,8 @@ public class CommandTests
 
     [Theory]
     [InlineData(new[] { "start", "--stdin" }, "Name the workflow with --workflow.")]
-    [InlineData(new[] { "start", "--workflow", "hold" }, "Give the task with --stdin, or a source with --issue or --work-item.")]
-    [InlineData(new[] { "start", "--workflow", "hold", "--issue", "1", "--work-item", "a1b2" }, "Give one source: --issue or --work-item.")]
+    [InlineData(new[] { "start", "--workflow", "hold" }, "Give the task with --stdin, or a source with --issue, --pr or --work-item.")]
+    [InlineData(new[] { "start", "--workflow", "hold", "--issue", "1", "--work-item", "a1b2" }, "Give one source: --issue, --pr or --work-item.")]
     public async Task A_start_without_what_it_needs_is_refused(string[] args, string error)
     {
         await using var bridge = await WithWorkflow();

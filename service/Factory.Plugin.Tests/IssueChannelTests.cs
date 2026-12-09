@@ -36,8 +36,9 @@ public class IssueChannelTests
                 case ["api", "-X", "POST", "repos/acme/shop/issues/7/labels", "--input", "-"]:
                     Labels.AddRange(JsonNode.Parse(stdin!)!["labels"]!.AsArray().Select(l => l!.GetValue<string>()).Except(Labels));
                     return Json(new { });
-                case ["api", "-X", "DELETE", "repos/acme/shop/issues/7/labels/needs-info"]:
-                    if (!Labels.Remove("needs-info")) throw new IOException("gh api: HTTP 404: Label does not exist (Not Found)");
+                case ["api", "-X", "DELETE", var deletePath] when deletePath.StartsWith("repos/acme/shop/issues/7/labels/"):
+                    var removed = Uri.UnescapeDataString(deletePath["repos/acme/shop/issues/7/labels/".Length..]);
+                    if (!Labels.Remove(removed)) throw new IOException("gh api: HTTP 404: Label does not exist (Not Found)");
                     return Json(new { });
                 default:
                     throw new IOException("unexpected gh " + string.Join(' ', args));
@@ -148,5 +149,24 @@ public class IssueChannelTests
         var (plugin, github) = Channel();
         Assert.Null(await plugin.ReadSource(Source with { Url = "https://gitlab.com/acme/shop/-/issues/7" }));
         Assert.Empty(github.Calls);
+    }
+
+    [Fact]
+    public async Task Custom_question_tag_tag_updates_and_marked_comments_work_for_issues_and_prs()
+    {
+        var (plugin, github) = Channel();
+        var prSource = new RunSource("pr", "7", "Fix", "https://github.com/acme/shop/pull/7", null, [], []);
+
+        var question = await plugin.PostQuestion(prSource, "run2", "plan", "Clarify scope?", "en", "waiting-user");
+        Assert.NotNull(question);
+        Assert.Equal(["waiting-user"], github.Labels);
+        Assert.Contains("`waiting-user`", github.Comments.Last().Body);
+
+        Assert.True(await plugin.UpdateSourceTags(prSource, ["plan-ready"], ["waiting-user"]));
+        Assert.Equal(["plan-ready"], github.Labels);
+
+        var url = await plugin.PostSourceComment(prSource, "plan run=run2", "## Plan\nStep 1");
+        Assert.NotNull(url);
+        Assert.StartsWith("<!-- factory:plan run=run2 -->\n## Plan", github.Comments.Last().Body);
     }
 }

@@ -40,7 +40,11 @@ public static class FactoryApp
         builder.Services.AddSignalARRR(options => options.AddServerMethodsFrom(typeof(FactoryHub).Assembly));
         builder.Services.AddSingleton<ConnectionRegistry>();
         builder.Services.AddSingleton<IClientTransport, SignalRClientTransport>();
-        var options = FactoryOptions.Default with { QuestionPoll = builder.Configuration.GetValue<TimeSpan?>("Factory:QuestionPoll") ?? FactoryOptions.Default.QuestionPoll };
+        var options = FactoryOptions.Default with
+        {
+            QuestionPoll = builder.Configuration.GetValue<TimeSpan?>("Factory:QuestionPoll") ?? FactoryOptions.Default.QuestionPoll,
+            TriggerPoll = builder.Configuration.GetValue<TimeSpan?>("Factory:TriggerPoll") ?? FactoryOptions.Default.TriggerPoll
+        };
         builder.Services.AddSingleton(services => new FactoryCore(Path.Combine(home, "factory.db"), services.GetRequiredService<IClientTransport>(), options));
 
         var app = builder.Build();
@@ -66,6 +70,7 @@ public static class FactoryApp
         {
             ServiceFile.Write(home, new ServiceFile.Content(Address(app), token, Environment.ProcessId));
             _ = Resume(app);
+            _ = PollTriggers(app);
         });
         app.Lifetime.ApplicationStopped.Register(() => File.Delete(ServiceFile.PathIn(home)));
         return app;
@@ -75,5 +80,24 @@ public static class FactoryApp
     {
         try { await app.Services.GetRequiredService<FactoryCore>().Engine.ResumeAll(); }
         catch (Exception error) { app.Logger.LogError(error, "The runs that were in progress could not be taken up again."); }
+    }
+
+    private static async Task PollTriggers(WebApplication app)
+    {
+        var core = app.Services.GetRequiredService<FactoryCore>();
+        var stop = app.Lifetime.ApplicationStopping;
+        using var timer = new PeriodicTimer(core.Options.EffectiveTriggerPoll);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stop))
+            {
+                try { await core.Triggers.PollOnceAsync(stop); }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    app.Logger.LogWarning(error, "Trigger poll failed.");
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
     }
 }

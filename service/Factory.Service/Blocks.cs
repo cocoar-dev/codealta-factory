@@ -37,6 +37,7 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     public string Connection => run.Connection;
     public string? Space => run.Space;
     public string Language => run.Language;
+    public string QuestionTag => string.IsNullOrWhiteSpace(run.QuestionTag) ? TriggerFiles.DefaultQuestionTag : run.QuestionTag;
     // Read again before an agent works, and when a question is answered there.
     public RunSource? Source { get; private set; } = RunEngine.SourceOf(run);
     public string? TargetBranch => run.TargetBranch;
@@ -167,7 +168,7 @@ public sealed class ScriptHost : IAsyncDisposable
 
     // The modules a script can import. The type declarations for editors are made from the same list.
     public static void AddModules(IServiceCollection collection) =>
-        collection.AddJsEval(b => b.AddModule<CliModule>().AddModule<AgentModule>().AddModule<RunModule>());
+        collection.AddJsEval(b => b.AddModule<CliModule>().AddModule<AgentModule>().AddModule<RunModule>().AddModule<SourceModule>());
 
     // Returns the JSON of what the script exports as `result`.
     public async Task<string> Run(string code, bool typeScript, BlockContext block)

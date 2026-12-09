@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Cocoar.SignalARRR.Server;
 using Cocoar.SignalARRR.Server.ExtensionMethods;
 using Factory.Contracts;
+using Microsoft.EntityFrameworkCore;
 
 namespace Factory.Service;
 
@@ -20,9 +21,12 @@ public interface IClientTransport
     // The channel of the source of a run (IFactoryClient), at the CodeAlta of the run. Each gives null, or false,
     // when that CodeAlta is not connected or the call failed.
     Task<RunSource?> ReadSource(string connection, RunSource source);
-    Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language);
-    Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question);
-    Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession);
+    Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language, string? questionTag = null);
+    Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null);
+    Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null);
+    Task<RunSource[]> PollTaggedSources(string connection, string projectDirectory, string kind, string[] tags);
+    Task<bool> UpdateSourceTags(string connection, RunSource source, string[] add, string[] remove);
+    Task<string?> PostSourceComment(string connection, RunSource source, string? marker, string body);
 }
 
 // The agent sessions the service waits for. A request goes to the CodeAlta that started its run, and to no
@@ -88,10 +92,22 @@ public sealed class AgentGateway(IClientTransport transport)
         return await transport.ReadSource(connection, source);
     }
 
-    public async Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language, CancellationToken cancellation)
+    public async Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language, string? questionTag, CancellationToken cancellation)
     {
         await Reachable(connection, cancellation);
-        return await transport.PostQuestion(connection, source, runId, block, question, language);
+        return await transport.PostQuestion(connection, source, runId, block, question, language, questionTag);
+    }
+
+    public async Task<string?> PostSourceComment(string connection, RunSource source, string? marker, string body, CancellationToken cancellation)
+    {
+        await Reachable(connection, cancellation);
+        return await transport.PostSourceComment(connection, source, marker, body);
+    }
+
+    public async Task<bool> UpdateSourceTags(string connection, RunSource source, string[] add, string[] remove, CancellationToken cancellation)
+    {
+        await Reachable(connection, cancellation);
+        return await transport.UpdateSourceTags(connection, source, add, remove);
     }
 
     private async Task Reachable(string connection, CancellationToken cancellation)
@@ -100,9 +116,10 @@ public sealed class AgentGateway(IClientTransport transport)
     }
 
     // Null also while the CodeAlta of the run is not connected: the next check asks again.
-    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question) => transport.ReadAnswer(connection, source, question);
-    public Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession) =>
-        transport.SettleQuestion(connection, source, question, answeredInSession);
+    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null) =>
+        transport.ReadAnswer(connection, source, question, questionTag);
+    public Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null) =>
+        transport.SettleQuestion(connection, source, question, answeredInSession, questionTag);
 }
 
 // Which CodeAlta is behind which connection. A CodeAlta keeps its name over reloads and restarts.
@@ -151,16 +168,26 @@ public sealed class SignalRClientTransport(ClientManager clients, ConnectionRegi
     public void RunChanged(string connection, string runId, string project) => Tell(connection, client => client.RunChanged(runId, project));
 
     public Task<RunSource?> ReadSource(string connection, RunSource source) => Ask(connection, client => client.ReadSource(source));
-    public Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language) =>
-        Ask(connection, client => client.PostQuestion(source, runId, block, question, language));
-    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question) => Ask(connection, client => client.ReadAnswer(source, question));
+    public Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language, string? questionTag = null) =>
+        Ask(connection, client => client.PostQuestion(source, runId, block, question, language, questionTag));
+    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null) =>
+        Ask(connection, client => client.ReadAnswer(source, question, questionTag));
 
-    public async Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession) =>
+    public async Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null) =>
         await Ask<object>(connection, async client =>
         {
-            await client.SettleQuestion(source, question, answeredInSession);
+            await client.SettleQuestion(source, question, answeredInSession, questionTag);
             return true;
         }) != null;
+
+    public async Task<RunSource[]> PollTaggedSources(string connection, string projectDirectory, string kind, string[] tags) =>
+        await Ask<RunSource[]>(connection, async client => await client.PollTaggedSources(projectDirectory, kind, tags)) ?? [];
+
+    public async Task<bool> UpdateSourceTags(string connection, RunSource source, string[] add, string[] remove) =>
+        await Ask<object>(connection, async client => await client.UpdateSourceTags(source, add, remove) ? true : null) != null;
+
+    public Task<string?> PostSourceComment(string connection, RunSource source, string? marker, string body) =>
+        Ask(connection, client => client.PostSourceComment(source, marker, body));
 
     private async Task<T?> Ask<T>(string connection, Func<IFactoryClient, Task<T?>> ask) where T : class
     {
@@ -207,6 +234,12 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         return Task.CompletedTask;
     }
 
+    public Task WatchProjects(TriggerWatch[] projects)
+    {
+        core.Triggers.Watch(Instance, projects ?? []);
+        return Task.CompletedTask;
+    }
+
     public Task AgentStarted(AgentSession session)
     {
         core.Agents.Started(session);
@@ -244,6 +277,17 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
 
     public Task<SaveResult> SaveWorkflow(string projectDirectory, string name, string definition, string? expectedVersion) =>
         Answer(async () => WorkflowFiles.Save(projectDirectory, name, definition, expectedVersion, await core.Models.Names(), core.SharedWorkflowsRoot));
+
+    public Task<TriggerDocument> ReadTriggers(string projectDirectory) => Answer(async () =>
+    {
+        var (_, errors, version, text) = TriggerFiles.Read(projectDirectory, core.SharedWorkflowsRoot, await core.Models.Names());
+        return new TriggerDocument(version, text, errors);
+    });
+
+    public Task<SaveResult> SaveTriggers(string projectDirectory, string definition, string? expectedVersion) =>
+        Answer(async () => TriggerFiles.Save(projectDirectory, definition, expectedVersion, core.SharedWorkflowsRoot, await core.Models.Names()));
+
+    public Task<TriggerStatus[]> ListTriggers(string project) => Answer(() => core.Triggers.List(project));
 
     public Task<ModelProfile[]> ListModelProfiles() => Answer(() => core.Models.List());
     public Task<ModelProfile[]> SaveModelProfile(ModelProfile profile, string? previous) => Answer(() => core.Models.Save(profile, previous));
