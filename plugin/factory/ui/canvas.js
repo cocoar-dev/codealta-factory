@@ -722,8 +722,9 @@ function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, busy, fail
             targetBranch: branch.trim() || null, concurrencyKey: concurrencyKey.trim() || null, language: language()});
         if (run) started(run);
     };
+    // Not aria-modal: the dialog covers only this canvas, and CodeAlta holds every tab of the window while a modal dialog is open.
     return html`<div className="ff-backdrop" onClick=${close}></div>
-        <section className="ff-dialog" role="dialog" aria-modal="true" aria-label=${t("Start a run")} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
+        <section className="ff-dialog" role="dialog" aria-label=${t("Start a run")} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
             <header className="ff-dialog-head"><h2>${t("Start a run")}</h2>
                 <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></header>
             <div className="ff-dialog-body">
