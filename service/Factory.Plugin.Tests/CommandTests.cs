@@ -33,6 +33,21 @@ public class CommandTests
         Assert.Empty(Runs(await bridge.Flow(bridge.Other.Id, "list")));
     }
 
+    [Fact]
+    public async Task A_start_passes_the_concurrency_key_to_the_service()
+    {
+        await using var bridge = await WithWorkflow();
+        var first = await bridge.Session(bridge.Here.Id, "Analyse", null, "start", "--workflow", "hold", "--stdin", "--concurrency-key", "analysis:opus");
+        var second = await bridge.Session(bridge.Here.Id, "Andere Analyse", null, "start", "--workflow", "hold", "--stdin", "--concurrency-key", "analysis:opus");
+        var third = await bridge.Session(bridge.Here.Id, "Andere Analyse", null, "start", "--workflow", "hold", "--stdin", "--concurrency-key", "analysis:fable");
+
+        Assert.Equal(0, first.ExitCode);
+        Assert.Equal(1, second.ExitCode);
+        Assert.Contains(first.Result["id"]!.GetValue<string>(), second.Error);
+        Assert.Equal(0, third.ExitCode);
+        Assert.Equal("analysis:fable", third.Result["concurrencyKey"]!.GetValue<string>());
+    }
+
     [Theory]
     [InlineData("slug")]
     [InlineData("path")]

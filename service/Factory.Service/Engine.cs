@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Factory.Contracts;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Factory.Service;
@@ -57,15 +58,24 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
 
     private static Message M(string de, string en) => new(de, en);
 
-    public static string? SourceKeyOf(RunSource? source) =>
-        source is { Kind: not "text" } s ? $"{s.Kind}:{s.Url ?? s.Id}" : null;
-
-    public async Task<bool> HasActiveSource(string project, string sourceKey)
+    public static string? SourceKeyOf(RunSource? source)
     {
-        await using var db = store.Open();
-        return await db.Runs.AsNoTracking().AnyAsync(r =>
-            r.Project == project && r.SourceKey == sourceKey && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked));
+        if (source is null or { Kind: "text" }) return null;
+        // GitHub preserves repository casing in its API while a manual start can use the spelling in origin.
+        var identity = source.Url ?? source.Id;
+        if (source.Kind is "issue" or "pr" && identity?.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase) == true)
+            identity = identity.ToLowerInvariant();
+        return $"{source.Kind}:{identity}";
     }
+
+    internal static string? ConcurrencyKeyOf(string? configured, string? sourceKey) =>
+        configured?.Trim() ?? (sourceKey == null ? null : "default");
+
+    private static Task<RunRow?> ActiveRun(FactoryDb db, string project, string? sourceKey, string concurrencyKey) =>
+        db.Runs.AsNoTracking()
+            .Where(r => r.Project == project && r.SourceKey == sourceKey && r.ConcurrencyKey == concurrencyKey
+                && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked))
+            .OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Id).FirstOrDefaultAsync();
 
     private static WorkflowDefinition Definition(RunRow run) =>
         JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
@@ -75,23 +85,19 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     public async Task<RunInfo> Start(WorkflowDefinition definition, StartRunRequest request, string connection, string? triggerId = null, string? questionTag = null)
     {
         if (string.IsNullOrWhiteSpace(request.Task)) throw new WorkflowException([M("Auftrag eingeben.", "Enter a task.")]);
-        // A second start for the same issue/PR/work item returns the running run of the same workflow, and refuses
-        // starting a conflicting second workflow on the same source while one is already active.
+        var configuredKey = request.ConcurrencyKey ?? definition.ConcurrencyKey;
+        if (WorkflowDefinition.ConcurrencyKeyError(configuredKey) is { } keyError) throw new FactoryException(keyError);
         var sourceKey = SourceKeyOf(request.Source);
-        if (sourceKey != null)
+        var concurrencyKey = ConcurrencyKeyOf(configuredKey, sourceKey);
+        var branch = string.IsNullOrWhiteSpace(request.TargetBranch) ? null : request.TargetBranch.Trim();
+        var language = request.Language == "de" ? "de" : "en";
+        if (concurrencyKey != null)
         {
             await using var db = store.Open();
-            var active = await db.Runs.AsNoTracking()
-                .Where(r => r.Project == request.Project && r.SourceKey == sourceKey && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked))
-                .OrderByDescending(r => r.CreatedAt).FirstOrDefaultAsync();
-            if (active != null)
-            {
-                if (active.Workflow == request.Workflow) return await Get(active.Id, true);
-                throw new FactoryException(M($"Auf dieser Quelle läuft bereits '{active.Workflow}' (Lauf {active.Id}).",
-                    $"Workflow '{active.Workflow}' is already active on this source (run {active.Id})."));
-            }
+            if (await ActiveRun(db, request.Project, sourceKey, concurrencyKey) is { } active)
+                return await ExistingRun(active);
         }
-        var branch = string.IsNullOrWhiteSpace(request.TargetBranch) ? null : request.TargetBranch.Trim();
+
         var commit = branch == null ? null : await Git.FetchCommit(request.ProjectDirectory, branch);
         var id = Guid.NewGuid().ToString("N")[..12];
         var position = await flow.Start(id, definition);
@@ -99,12 +105,27 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         List<BlockExecution> started;
         await using (var db = store.Open())
         {
+            // SQLite takes the write lock before reading, so the active-run check and insert are atomic
+            // even for separate connections. Preparing the flow and fetching Git are outside the transaction.
+            if (concurrencyKey != null) await db.Database.OpenConnectionAsync();
+            await using var transaction = concurrencyKey == null ? null
+                : ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: false);
+            if (transaction != null)
+            {
+                await db.Database.UseTransactionAsync(transaction);
+                if (await ActiveRun(db, request.Project, sourceKey, concurrencyKey!) is { } active)
+                {
+                    await transaction.RollbackAsync();
+                    return await ExistingRun(active);
+                }
+            }
+
             var run = new RunRow
             {
                 Id = id, Workflow = request.Workflow, Project = request.Project, ProjectDirectory = request.ProjectDirectory,
                 Connection = connection, Task = request.Task, CreatedAt = DateTime.UtcNow,
                 Definition = JsonSerializer.Serialize(definition, WorkflowDefinition.Json),
-                Space = request.Space, Language = request.Language == "de" ? "de" : "en",
+                Space = request.Space, Language = language, ConcurrencyKey = concurrencyKey,
                 Source = request.Source == null ? null : JsonSerializer.Serialize(request.Source, WorkflowDefinition.Json), SourceKey = sourceKey,
                 TargetBranch = branch, TargetCommit = commit, TriggerId = triggerId, QuestionTag = resolvedQuestionTag
             };
@@ -112,10 +133,23 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             db.States.Add(new RunStateRow { RunId = id, State = position.State });
             started = Apply(db, run, definition, position, []);
             await db.SaveChangesAsync();
+            if (transaction != null) await transaction.CommitAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
         }
         foreach (var execution in started) Runner.Start(execution);
         return await Get(id, true);
+
+        Task<RunInfo> ExistingRun(RunRow active)
+        {
+            // Keep the original same-workflow behavior for callers using the implicit source key.
+            // On a named key, only an equivalent manual start reuses the active run.
+            if (triggerId == null && active.Workflow == request.Workflow
+                && (configuredKey == null || (active.Task, active.TargetBranch, active.Space, active.Language) == (request.Task, branch, request.Space, language)))
+                return Get(active.Id, true);
+            throw new FactoryException(M(
+                $"Den Schlüssel '{concurrencyKey}' hält bereits der Workflow '{active.Workflow}' (Lauf {active.Id}).",
+                $"Concurrency key '{concurrencyKey}' is held by workflow '{active.Workflow}' (run {active.Id})."));
+        }
     }
 
     // Brings the rows of a run in line with where Elsa says it stands. Returns the executions that are new.
@@ -170,8 +204,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         {
             await using var db = store.Open();
             var run = await db.Runs.FindAsync(execution.RunId);
-            if (run == null || run.Status == RunStatus.Cancelled) return;
-            var wasFinished = run.Status == RunStatus.Finished;
+            if (run == null || run.Status is RunStatus.Finished or RunStatus.Cancelled) return;
             var rows = await db.Blocks.Where(b => b.RunId == execution.RunId).ToListAsync();
             var row = rows.SingleOrDefault(r => r.BlockId == execution.BlockId && r.Round == execution.Round);
             if (row == null || row.Status == BlockStatus.Done) return;
@@ -198,7 +231,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             }
             // The output and the new state are saved together or not at all.
             started = Apply(db, run, definition, position, rows);
-            if (!wasFinished && run.Status == RunStatus.Finished) finishedRun = run;
+            if (run.Status == RunStatus.Finished) finishedRun = run;
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
         }
@@ -221,7 +254,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             var run = await db.Runs.FindAsync(execution.RunId);
             var rows = await db.Blocks.Where(b => b.RunId == execution.RunId).ToListAsync();
             var row = rows.SingleOrDefault(r => r.BlockId == execution.BlockId && r.Round == execution.Round);
-            if (run == null || row == null || row.Status is BlockStatus.Done or BlockStatus.Cancelled) return;
+            if (run == null || run.Status is RunStatus.Finished or RunStatus.Cancelled
+                || row == null || row.Status is BlockStatus.Done or BlockStatus.Cancelled) return;
             row.Status = BlockStatus.Failed;
             row.Reason = reason.ToWire();
             row.Question = null;
@@ -347,6 +381,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             await using var db = store.Open();
             var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
             if (run.Status == RunStatus.Cancelled) throw new FactoryException(M("Der Lauf wurde abgebrochen.", "The run was cancelled."));
+            if (run.Status == RunStatus.Finished) throw new FactoryException(M("Der Lauf ist schon beendet.", "The run has ended already."));
             var rows = await db.Blocks.Where(b => b.RunId == runId).ToListAsync();
             var row = rows.FirstOrDefault(r => r.BlockId == block && r.Status == BlockStatus.Failed)
                 ?? throw new FactoryException(M($"'{block}' ist nicht gescheitert.", $"'{block}' has not failed."));
@@ -483,7 +518,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         blocks.Where(b => b.Status != BlockStatus.Done).Select(b => b.BlockId).Distinct().Order().ToArray(),
         blocks.OrderBy(b => b.Id).Select(b => new BlockInfo(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
             b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl)).ToArray(),
-        run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"));
+        run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"), run.ConcurrencyKey);
 
     internal static RunSource? SourceOf(RunRow run) =>
         run.Source == null ? null : JsonSerializer.Deserialize<RunSource>(run.Source, WorkflowDefinition.Json);

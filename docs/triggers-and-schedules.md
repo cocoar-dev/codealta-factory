@@ -105,14 +105,27 @@ Supported syntax per field: `*`, `*/n`, single values (`5`), ranges (`1-5`), ste
 - **Restart catch-up cap:** If the service was offline, `CronSchedule` looks back at most **7 days** and fires once rather than queuing a backlog.
 - **Intervals (`interval`):** Fires on the first poll and then whenever at least the configured `TimeSpan` has elapsed since the previous start.
 
+## Concurrency keys
+
+Factory admits one active run for each combination of project, source and key. A run holds its key in the `running` and `blocked` states, including while it waits for an answer or approval. Finishing or cancelling the run releases the key.
+
+- Issues, PRs and work items use the key `default` unless the workflow sets `concurrencyKey` in `workflow.json`. Set it in the canvas workflow settings as well. A manual start can override it with the key field in the canvas or with `--concurrency-key`.
+- Use the same key for workflows that write to the same source. Distinct keys such as `analysis:opus` and `analysis:fable` allow separate analyses to run in parallel. Keys are case-sensitive and surrounding spaces are trimmed.
+- Free-text and scheduled runs can overlap by default, subject to the schedule rule's own limit. An explicitly configured key groups source-free runs within the project.
+- For the implicit `default` key, a manual start of the same workflow returns the active run. For an explicitly configured key, the same workflow, task, target branch, space and language return the active run. Other manual starts on an occupied key report which run holds it. If several tags match, the first rule for each key takes precedence. A trigger on an occupied key can try again on a later poll while its tag is still present.
+
+For a model comparison, configure each workflow's model profile and use a separate key on the same PR.
+
+```text
+alta factory start --workflow review-opus --pr 42 --concurrency-key analysis:opus
+alta factory start --workflow review-fable --pr 42 --concurrency-key analysis:fable
+```
+
 ## Safeguards & Interaction with Questions
 
-Four rules prevent runaway loops and concurrent conflicts on the same issue or pull request:
-
-1. **At most one active run per source:** While any run for `(project, sourceKey)` is `running` or `blocked`, no trigger starts a second run — regardless of which workflow is configured. Manually starting the same workflow returns the active run; starting a different workflow on the same active source is rejected.
-2. **Paused while `questionTag` is present:** If a source currently carries the configured `questionTag` (default `needs-info`), the poller skips it until the question is settled and the tag is removed.
-3. **Remove the trigger tag in `onStart`:** Removing the trigger tag immediately via `onStart.removeTags` prevents cancelled runs from restarting in an infinite loop — and naturally enables **plan iteration**: comment feedback on the posted plan, re-apply `create Plan`, and round 2 revises the previous `<!-- factory:plan ... -->` comment.
-4. **Conflict-free tag validation:** `questionTag` cannot also be a trigger `tag`. While `triggers.json` has validation errors, polling is paused for that project.
+- **Paused while `questionTag` is present.** The poller skips the source until the question is settled and the tag is removed.
+- **Remove the trigger tag in `onStart`.** Removing it via `onStart.removeTags` prevents a cancelled run from restarting on the next poll. Comment on a posted plan and reapply `create Plan` to start another round.
+- **Use distinct question and trigger tags.** While `triggers.json` has validation errors, polling is paused for that project.
 
 > [!TIP]
 > Recommended two-stage feature pattern:

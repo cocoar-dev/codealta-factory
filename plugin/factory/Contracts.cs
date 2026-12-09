@@ -61,7 +61,7 @@ public sealed record SourceAnswer(RunSource Source, string[] Replies);
 
 // Language is the language of the texts the service writes for agents, de or en.
 public sealed record StartRunRequest(string Workflow, string Project, string ProjectDirectory, string Task,
-    string? Space = null, string Language = "en", RunSource? Source = null, string? TargetBranch = null);
+    string? Space = null, string Language = "en", RunSource? Source = null, string? TargetBranch = null, string? ConcurrencyKey = null);
 
 // Status is running, asking (an agent needs an answer: Question, in its Session, and at QuestionUrl when it was put
 // to the source of the run), waiting (for a decision), failed, done, or cancelled (with its run).
@@ -72,7 +72,7 @@ public sealed record BlockInfo(string Block, int Round, string Status, string? P
 // Definition is the workflow as it was when the run started, without the text of its scripts; a list of runs leaves it out.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
     string CreatedAt, string Task, string? Definition, RunSource? Source = null, string? Worktree = null,
-    string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null);
+    string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null);
 
 // A name for a model (provider:model) or a tier, with a reasoning effort. Workflows name the profile.
 public sealed record ModelProfile(string Name, string? Model, string? Tier, string? Reasoning);

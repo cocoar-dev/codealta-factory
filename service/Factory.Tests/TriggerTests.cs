@@ -36,6 +36,33 @@ public class TriggerTests
     }
 
     [Fact]
+    public async Task Tag_triggers_allow_different_keys_and_apply_only_the_first_matching_rule_for_each_key()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("plan", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        factory.Workflow("implement", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        factory.Workflow("analysis", new { concurrencyKey = "analysis" }, [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        var rules = new TriggerConfig(Triggers:
+        [
+            new("plan", "github.issue", "plan", Tag: "plan"),
+            new("implement", "github.issue", "implement", Tag: "implement"),
+            new("analysis", "github.issue", "analysis", Tag: "analysis"),
+        ]);
+        var saved = TriggerFiles.Save(factory.Project, JsonSerializer.Serialize(rules, WorkflowDefinition.Json), "", factory.Core.SharedWorkflowsRoot);
+        Assert.Empty(saved.Errors);
+        factory.Alta.PolledSources = (_, _, _) => [new RunSource("issue", "42", "Dark mode", "https://github.com/acme/app/issues/42", null,
+            ["plan", "implement", "analysis"], [])];
+        factory.Core.Triggers.Watch("alta-1", [new TriggerWatch("project-1", factory.Project, null, "en", "main")]);
+
+        Assert.Equal(2, await factory.Core.Triggers.PollOnceAsync());
+        var runs = await factory.Core.Engine.List("project-1");
+        Assert.Equal(["analysis", "default"], runs.Select(run => run.ConcurrencyKey).Order());
+        Assert.DoesNotContain(runs, run => run.Workflow.EndsWith("/implement"));
+        Assert.Equal(0, await factory.Core.Triggers.PollOnceAsync());
+        Assert.Equal(2, (await factory.Core.Engine.List("project-1")).Length);
+    }
+
+    [Fact]
     public async Task Tag_trigger_starts_plan_protects_questions_runs_source_module_and_transitions_to_implement()
     {
         await using var factory = new TestFactory();

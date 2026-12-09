@@ -125,6 +125,8 @@ export const german = {
     "Context for every agent": "Kontext für jeden Agenten",
     "What every agent of this workflow is told first": "Was jeder Agent dieses Workflows zuerst erfährt",
     "Default model profile": "Standard-Modellprofil",
+    "Concurrency key": "Schlüssel für parallele Läufe",
+    "Concurrency key (optional)": "Schlüssel für parallele Läufe (optional)",
     "The model of CodeAlta": "Das Modell von CodeAlta",
     "Model profiles": "Modellprofile",
     "A run works in a git worktree of its own": "Ein Lauf arbeitet in einem eigenen Git-Worktree",

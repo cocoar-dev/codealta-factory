@@ -569,7 +569,7 @@ public sealed partial class FactoryPlugin : PluginBase
     }
 
     private async Task<RunInfo> StartRun(IFactoryService factory, string project, string? space, string language, string workflow,
-        string? kind, string? id, string? task, string? targetBranch, CancellationToken token)
+        string? kind, string? id, string? task, string? targetBranch, string? concurrencyKey, CancellationToken token)
     {
         var directory = await ProjectDirectory(project, token);
         var name = Path.GetFileName(directory);
@@ -578,7 +578,7 @@ public sealed partial class FactoryPlugin : PluginBase
                 $"The workflow {workflow} does not belong to the project {name}. Choose the project with --project.");
         var source = await Source(project, kind, id, task, targetBranch, language, token);
         var address = workflow.Contains('/') ? workflow : $"projects/{name}/{workflow}";
-        return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch));
+        return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch, concurrencyKey));
     }
 
     private static string Markdown(RunReport report, string language)
@@ -607,7 +607,7 @@ public sealed partial class FactoryPlugin : PluginBase
     {
         var root = new AltaCommand("factory", "Workflows of the Factory service for the project of the calling session, or for the project of --project.") { new CommandUsage(), new HelpOption() };
 
-        string? workflow = null, issue = null, pr = null, workItem = null, target = null, projectRef = null; var stdin = false;
+        string? workflow = null, issue = null, pr = null, workItem = null, target = null, projectRef = null, concurrencyKey = null; var stdin = false;
         var start = new AltaCommand("start", "Start a workflow of the project. The task comes from stdin, a work item, a GitHub issue, or a pull request.") { new CommandUsage(), new HelpOption() };
         start.Add("workflow=", "The address of the workflow: projects/<project>/<name>, shared/<name>, or only <name>.", value => workflow = value);
         start.Add("project=", "The project to start in: its id, slug or path. Defaults to the project of the calling session.", value => projectRef = value);
@@ -615,6 +615,7 @@ public sealed partial class FactoryPlugin : PluginBase
         start.Add("issue=", "The number of an issue in the GitHub repository of the project.", value => issue = value);
         start.Add("pr=", "The number of a pull request in the GitHub repository of the project.", value => pr = value);
         start.Add("target-branch=", "The branch of origin to work from. For an issue it defaults to the default branch of the project.", value => target = value);
+        start.Add("concurrency-key=", "Override the workflow's key. Only one active run may hold the key per project and source.", value => concurrencyKey = value);
         start.Add("stdin", "Read the task, or what to add to the issue, PR or work item, from standard input.", _ => stdin = true);
         start.Add((_, _) => Run(context, "start", async (factory, project, token) =>
         {
@@ -637,7 +638,7 @@ public sealed partial class FactoryPlugin : PluginBase
             var space = context.ResolveSourceSpaceIdAsync == null ? null : await context.ResolveSourceSpaceIdAsync(token);
             var task = stdin ? await context.Stdin.ReadToEndAsync(token) : null;
             var sourceKind = issue != null ? "issue" : pr != null ? "pr" : workItem != null ? "workItem" : "text";
-            return Shown(await StartRun(factory, project, space, HostLanguage, workflow, sourceKind, issue ?? pr ?? workItem, task, target, token));
+            return Shown(await StartRun(factory, project, space, HostLanguage, workflow, sourceKind, issue ?? pr ?? workItem, task, target, concurrencyKey, token));
         }, projectRef));
         root.Add(start);
 
@@ -706,7 +707,7 @@ public sealed partial class FactoryPlugin : PluginBase
 
     private static object Shown(RunInfo run) => new
     {
-        run.Id, run.Workflow, run.Project, run.Status, Error = run.Error?.In(HostLanguage), run.Waiting, run.Task, run.CreatedAt,
+        run.Id, run.Workflow, run.Project, run.Status, Error = run.Error?.In(HostLanguage), run.Waiting, run.Task, run.CreatedAt, run.ConcurrencyKey,
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree,
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl })
     };
