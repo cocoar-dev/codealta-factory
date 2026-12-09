@@ -28,7 +28,6 @@ The file lives at `.alta/factory/triggers.json` in a project and can be edited d
 ```json
 {
   "version": 1,
-  "poll": "00:02:00",
   "questionTag": "needs-info",
   "triggers": [
     {
@@ -63,7 +62,7 @@ The file lives at `.alta/factory/triggers.json` in a project and can be edited d
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `version` | `1` | Format version; must be `1`. |
-| `poll` | `"00:02:00"` | Validated `TimeSpan` (minimum `00:00:10`). The service's global poll loop interval is controlled by `Factory__TriggerPoll` (default `00:02:00`, see [Operations](operations.md#environment-variables)). |
+| `poll` | — | Validated `TimeSpan` (minimum `00:00:10`), not used yet: every project is polled at the interval of `Factory__TriggerPoll` (default `00:02:00`, see [Operations](operations.md#environment-variables)). |
 | `questionTag` | `"needs-info"` | Project-specific label used when an agent asks a question. Must **not** also be used as a trigger `tag`. |
 | `triggers` | `[]` | List of trigger rules. |
 
@@ -101,7 +100,7 @@ Schedules (`"kind": "schedule"`) are evaluated in **UTC**:
 
 Supported syntax per field: `*`, `*/n`, single values (`5`), ranges (`1-5`), stepped ranges (`0-30/10`), and comma-separated lists (`1,15`).
 
-- **No overlap:** If the previous run started by a schedule rule is still `running` or `blocked`, the next firing is skipped.
+- **No overlap:** While the previous run started by a schedule rule is still `running` or `blocked`, the rule does not fire. When that run ends, the rule fires at the next poll if a scheduled time passed meanwhile — once, not once per missed time.
 - **Restart catch-up cap:** If the service was offline, `CronSchedule` looks back at most **7 days** and fires once rather than queuing a backlog.
 - **Intervals (`interval`):** Fires on the first poll and then whenever at least the configured `TimeSpan` has elapsed since the previous start.
 

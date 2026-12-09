@@ -45,7 +45,7 @@ The script copies `plugin/factory` to `~/.alta/plugins/factory` and publishes th
 alta plugin reload factory
 ```
 
-If the service is not running when the plugin connects, **the plugin starts it automatically** as a detached process (survives plugin reloads and CodeAlta restarts; logs go to `~/.alta/factory/service.log`). Set `FACTORY_AUTOSTART=0` to disable auto-start and run the service manually during development:
+If the service is not running when the plugin connects, **the plugin starts it automatically** as a detached process (survives plugin reloads and CodeAlta restarts; on macOS and Linux its output goes to `~/.alta/factory/service.log`). Set `FACTORY_AUTOSTART=0` to disable auto-start and run the service manually during development:
 
 ```sh
 dotnet run --project service/Factory.Service
@@ -67,7 +67,7 @@ Open the **Factory** canvas for a project via Search (`Ctrl+P` → "Open canvas:
 
 ![The Editor view: the palette of blocks and the outline on the left, the graph of an issue-to-merge workflow in the middle, the settings of the selected review agent block on the right](docs/img/factory-editor-dark.webp)
 
-- **Build & Manage:** Click **New workflow**, add blocks from the palette, and connect a block's output port to the next block's input (drag, or click output then input). The **Outline** lists the blocks from start to end; a click selects one and brings it into view. The right panel edits the selected block, or workflow-level settings when nothing is selected, where the workflow can be **renamed** (including moving between project-local and `shared/`) or **deleted**.
+- **Build & Manage:** Click **New workflow**, add blocks from the palette, and connect a block's output port to the next block's input (drag, or click output then input). The **Outline** lists `start`, the blocks in the order of `workflow.json`, and `end`; a click selects one and brings it into view. The right panel edits the selected block, or workflow-level settings when nothing is selected, where the workflow can be **renamed** (including moving between project-local and `shared/`) or **deleted**.
 - **Save:** Writes `workflow.json` even while validation errors remain, and displays them inline. For new script blocks, the service creates a starter `.ts`/`.js` file; **Open script** opens it in CodeAlta's editor.
 - **Discard:** Reverts unsaved canvas edits back to the saved file.
 - **External changes:** If `workflow.json` changed on disk since it was loaded, the canvas refuses to overwrite it silently and asks to **Reload** or **Overwrite**.
@@ -110,7 +110,7 @@ alta factory report <run-id>                                                  Co
 
 `start`, `list`, and `triggers` default to the calling session's project. Pass `--project` (project ID, slug, or path) to target another project with its workflows, `origin`, and issues/PRs.
 
-A work item, issue, or pull request is read at start time and stored with the run. Use `--stdin` to append instructions. Issues and pull requests resolve against the GitHub repository in `origin`. The branch defaults to the project's default branch for an issue and to the base branch for a PR. Factory fetches the branch from `origin` and pins its commit for the run.
+A work item, issue, or pull request is read at start time and stored with the run. Use `--stdin` to give the task in place of the default task line ("Work on GitHub issue #…"); the work item, issue, or pull request stays attached to the run. Issues and pull requests resolve against the GitHub repository in `origin`. The branch defaults to the project's default branch for an issue and to the base branch for a PR. Factory fetches the branch from `origin` and pins its commit for the run.
 
 A source has one active run by default. To run independent analyses on the same source, set `concurrencyKey` in the workflow or override it with `--concurrency-key`. [Concurrency and trigger behavior](docs/triggers-and-schedules.md#concurrency-keys)
 
@@ -129,7 +129,7 @@ A project can define in `.alta/factory/triggers.json` (or in the canvas **Trigge
 | `flow` | `flow`: name of another workflow run as a subflow (`<name>` or `shared/<name>`); `ports`: its exits | The `exit` blocks of the subflow |
 | `exit` | none; the block `id` is the exit port name | none. Ends a subflow and continues from the matching port of the parent `flow` block |
 
-Two connections from the same output port run both targets in parallel. `"join": "all"` makes a block wait for all incoming branches. `start` and `end` are reserved names. Every declared port must be connected.
+Two connections from the same output port run both targets in parallel. `"join": "all"` makes a block wait for all incoming branches. `start` and `end` are reserved names. Every declared port must be connected, except `fail` of a `command` block: a command that fails with no `fail` connection stops the run with a reason.
 
 > [!WARNING]
 > Scripts and commands execute inside the Factory service process with your OS user permissions, outside CodeAlta's sandbox and permission prompts. Only agent blocks run inside CodeAlta sessions under their permission rules. Review workflows from untrusted repositories before running them.
@@ -222,7 +222,7 @@ On save, the service generates `.alta/factory/workflows/modules.d.ts` and `tscon
 ## Restart & Recovery Behavior
 
 - **CodeAlta or plugin reload:** Workflows keep running in the service. On reconnect, the plugin rediscovers active agent sessions by title and never duplicates sessions or prompts.
-- **Service restart:** Active blocks resume automatically. Recorded `agent.Work`, `agent.Ask`, `cli.Run`, `source.Comment`, and `source.UpdateTags` calls that already finished return their cached result immediately; active or asking agents continue being watched. A `cli.Run` that was mid-flight when the service stopped is not blindly re-executed: the block pauses, and **Retry** (`alta factory retry`) replays just that call.
+- **Service restart:** Active blocks resume automatically. Recorded `agent.Work`, `agent.Ask`, `cli.Run`, `source.Comment`, and `source.UpdateTags` calls that already finished return their cached result immediately; active or asking agents continue being watched. A `cli.Run`, `source.Comment`, or `source.UpdateTags` call that was mid-flight when the service stopped is not blindly re-executed: the block pauses, and **Retry** (`alta factory retry`) replays just that call.
 - **Script error:** Retrying a failed script block restarts it from the beginning.
 
 Because completed calls are replayed from the log on restart, scripts must make deterministic calls in the same order for the same state; divergence stops the block with an explicit error.

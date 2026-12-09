@@ -36,7 +36,7 @@ Factory runs **one** local service per machine (`127.0.0.1:5187`). Whenever the 
 
 - `~/.alta/factory/service.lock` prevents multiple CodeAlta instances from racing to start the service simultaneously.
 - A **15-second cooldown** applies between auto-start attempts.
-- Standard output and errors go to `~/.alta/factory/service.log`.
+- On macOS and Linux, standard output and errors go to `~/.alta/factory/service.log`; on Windows the service starts without a log file.
 - Set `FACTORY_AUTOSTART=0` to disable auto-start and run the service manually while developing:
   ```sh
   FACTORY_AUTOSTART=0
@@ -96,7 +96,7 @@ In the run itself, the **Steps** tab offers the same buttons with a note for the
 | **Plugin reload / CodeAlta restart** | The service keeps running. On reconnect, the plugin rediscovers active agent sessions by title and never duplicates prompts. |
 | **Service restart** | Active runs resume automatically (`ResumeAll`). Completed `agent.Work`, `agent.Ask`, `cli.Run`, `source.Comment`, and `source.UpdateTags` calls return their recorded results immediately; active or asking agents continue being watched. |
 | **Interrupted `cli.Run` on restart** | Not blindly re-run: the block pauses, and `alta factory retry <run-id> --block <id>` (or **Retry** in the canvas) re-executes only that call. |
-| **Triggers & open questions** | `trigger_events` prevents duplicate firings; open `factory:question` comments are not re-posted after a restart. |
+| **Triggers & open questions** | A tag rule starts no second run for a source while one is active for its concurrency key, and `onStart` removes the trigger tag; `trigger_events` records each firing for the timing of schedules. Open `factory:question` comments are not re-posted after a restart. |
 
 ## Development, Tests & CI
 
