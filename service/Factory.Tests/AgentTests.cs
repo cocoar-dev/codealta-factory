@@ -85,6 +85,26 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task The_note_of_a_decision_that_sends_the_work_back_stands_out_in_the_prompt()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => Result("next", "done");
+        factory.Workflow("ship", [Agent("implement", "Build it.", "next"), Wait("approval", "merge", "rework")],
+            ["start.next -> implement", "implement.next -> approval", "approval.rework -> implement", "approval.merge -> end"]);
+        var run = await factory.Start("ship");
+        await factory.Until(run.Id, r => r.Waiting.SequenceEqual(["approval"]), "the run waits for the approval");
+
+        await factory.Core.Engine.Decide(run.Id, "approval", "rework", "Hide the line until the first load succeeds.");
+        await factory.Until(run.Id, r => r.Blocks.Count(b => b.Block == "approval") == 2 && r.Waiting.SequenceEqual(["approval"]), "the work comes back");
+
+        Assert.DoesNotContain("A person chose", factory.Alta.Sent.ToArray()[0].Request.Prompt);
+        Assert.Contains("A person chose 'rework' at the block 'approval', which leads to you, and wrote: Hide the line until the first load succeeds.\n",
+            factory.Alta.Sent.ToArray()[1].Request.Prompt);
+        run = await factory.Core.Engine.Decide(run.Id, "approval", "merge", null);
+        Assert.Equal(RunStatus.Finished, run.Status);
+    }
+
+    [Fact]
     public async Task A_brief_that_fails_leaves_a_note_and_the_decision()
     {
         await using var factory = new TestFactory();

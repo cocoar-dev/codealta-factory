@@ -371,6 +371,10 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             var outputs = block.Outputs.Select(o => JsonSerializer.Serialize(o.Key) + ":" + Shortened(o.Value));
             text.Append(german ? "Bisherige Ergebnisse der Bausteine: {" : "Results of the blocks so far: {").Append(string.Join(",", outputs)).Append("}\n");
         }
+        foreach (var (wait, port, note) in NotesTo(block))
+            text.Append('\n').Append(german
+                ? $"Eine Person hat am Baustein '{wait}' „{port}“ gewählt, das zu dir führt, und dazu geschrieben: {note}\n"
+                : $"A person chose '{port}' at the block '{wait}', which leads to you, and wrote: {note}\n");
         if (!ending) return text.ToString();
         var choice = string.Join(german ? " oder " : " or ", settings.Ports.Select(port => "\"" + port + "\""));
         text.Append('\n').Append(german ? "Wenn du fertig bist, beende deine Antwort mit einem JSON-Block:" : "When you are done, end your answer with a JSON block:")
@@ -380,6 +384,24 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             ? "Brauchst du vorher eine Antwort der Person, stelle deine Frage und lass den Block weg."
             : "If you need an answer from the person first, ask your question and leave the block out.");
         return text.ToString();
+    }
+
+    // The notes of the people's last decisions at wait blocks whose chosen port leads to this block, such as the
+    // note of a rework. They are in the results too, but there an agent can pass over them.
+    static IEnumerable<(string Wait, string Port, string Note)> NotesTo(BlockContext block)
+    {
+        var definition = block.Definition;
+        foreach (var wait in definition.Blocks.Where(b => b.Type == "wait"))
+        {
+            if (!block.Outputs.TryGetValue(wait.Id, out var output)) continue;
+            using var decision = JsonDocument.Parse(output);
+            if (decision.RootElement.ValueKind != JsonValueKind.Object
+                || !decision.RootElement.TryGetProperty("port", out var port) || port.ValueKind != JsonValueKind.String
+                || !decision.RootElement.TryGetProperty("note", out var note) || note.ValueKind != JsonValueKind.String
+                || string.IsNullOrWhiteSpace(note.GetString())) continue;
+            if (definition.Connections.Any(c => c.From == wait.Id && c.Port == port.GetString() && c.To == block.Execution.BlockId))
+                yield return (wait.Id, port.GetString()!, note.GetString()!.Trim());
+        }
     }
 }
 
