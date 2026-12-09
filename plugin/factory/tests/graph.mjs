@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {addBlock, arrange, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, sidesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
+import {addBlock, arrange, loopsOf, openPorts, pathOf, placeAfter, problemsOf, tagOf, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, pointsOf, crosses, portsOf, removeBlock, renameBlock, routesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
 
 // An agent block has one port until it is given others; what the workflow says for all agents is left out when it is empty.
 const withAgent = addBlock(emptyWorkflow(), "agent");
@@ -77,16 +77,68 @@ const snake = arrange(chain);
 assert.deepEqual([snake.start, snake.a, snake.b, snake.c], [[0, 0], [300, 0], [600, 0], [900, 0]]);
 assert.ok(snake.d[1] > 0 && snake.d[0] === 900 && snake.e[0] === 600 && snake.end[0] === 300);
 
-// A connection leaves on the side where its target lies; one back to a block nearer the start leaves below and enters from above.
-const sides = sidesOf(chain, snake);
-assert.deepEqual(sides.connections["c|pass|d"], {back: false, out: "bottom", in: "top"});
-assert.deepEqual(sides.connections["d|pass|e"], {back: false, out: "left", in: "right"});
-assert.deepEqual(sides.connections["d|fail|a"], {back: true, out: "bottom", in: "top"});
-assert.deepEqual(sidesOf(chain, {...snake, d: [0, 240]}).connections["c|pass|d"], {back: false, out: "bottom", in: "top"});
-assert.deepEqual(sides.handles("d"), {inputs: ["top"], outputs: {pass: "left", fail: "bottom"}});
-assert.deepEqual(sides.handles("a").inputs.sort(), ["left", "top"]);
-assert.deepEqual(sides.handles("start").inputs, []);
-assert.equal(sidesOf({...chain, connections: [...chain.connections, {from: "a", port: "fail", to: "gone"}]}, snake).connections["a|fail|gone"], undefined);
+// A connection leaves on the side where its target lies. A loop to another row runs straight up when its blocks stand
+// in one column and nothing is in the way, and else around all blocks, out on the outer side and into the top.
+// The connection that closes a circle leads back; connections that meet at one block do not.
+assert.deepEqual(chain.connections.filter(loopsOf(chain)).map(edgeKey), ["d|fail|a"]);
+const meet = {blocks: [{id: "x", type: "command"}, {id: "y", type: "command"}, {id: "out", type: "exit"}],
+    connections: [["start", "next", "x"], ["x", "pass", "y"], ["x", "fail", "out"], ["y", "fail", "out"]].map(([from, port, to]) => ({from, port, to}))};
+assert.deepEqual(meet.connections.filter(loopsOf(meet)), []);
+const sideOf = ({back, out, in: into}) => ({back, out, in: into});
+const sides = routesOf(chain, snake);
+assert.deepEqual(sideOf(sides.connections["c|pass|d"]), {back: false, out: "bottom", in: "top"});
+assert.deepEqual(sideOf(sides.connections["d|pass|e"]), {back: false, out: "left", in: "right"});
+assert.equal(sides.connections["d|pass|e"].target, "in-d|pass|e");
+const around = sides.connections["d|fail|a"];
+assert.deepEqual([around.out, around.in, around.lane.kind], ["right", "top", "outer"]);
+assert.ok(around.lane.x > 900 + 220 && around.lane.y < 0);
+assert.deepEqual(sideOf(routesOf(chain, {...snake, d: [0, 240]}).connections["c|pass|d"]), {back: false, out: "bottom", in: "top"});
+const column = routesOf(chain, {...snake, d: [300, 240], e: [0, 240], end: [0, 480]});
+assert.deepEqual(sideOf(column.connections["d|fail|a"]), {back: true, out: "top", in: "bottom"});
+assert.equal(column.handles("d").find(h => h.id === "fail").side, "top");
+assert.deepEqual(column.handles("a").filter(h => h.target).map(h => h.side).sort(), ["bottom", "left"]);
+// A line straight from a port into a side of its own enters in line with that port.
+const fail = column.handles("d").find(h => h.id === "fail"), into = column.handles("a").find(h => h.id === "in-d|fail|a");
+assert.equal(snake.a[0] + into.offset, 300 + fail.offset);
+// Lines into one side are spread along it: the one from further off enters further in.
+const twice = routesOf({...chain, connections: [...chain.connections, {from: "e", port: "fail", to: "a"}]}, snake);
+const tops = twice.handles("a").filter(h => h.side === "top").map(h => h.id);
+assert.deepEqual(tops.length, 2);
+assert.deepEqual(sides.handles("start").filter(h => h.target), []);
+assert.equal(routesOf({...chain, connections: [...chain.connections, {from: "a", port: "fail", to: "gone"}]}, snake).connections["a|fail|gone"], undefined);
+
+// A loop in the same row runs in a lane over the row; one whose straight way is blocked runs around all blocks.
+const row = {version: 2, blocks: ["a", "b", "c"].map(id => ({id, type: "command", command: "true"})),
+    connections: [["start", "next", "a"], ["a", "pass", "b"], ["b", "pass", "c"], ["c", "pass", "end"], ["c", "fail", "a"]].map(([from, port, to]) => ({from, port, to}))};
+const flat2 = {start: [0, 0], a: [300, 0], b: [600, 0], c: [900, 0], end: [900, 240]};
+const loop = routesOf(row, flat2).connections["c|fail|a"];
+assert.deepEqual([loop.out, loop.in, loop.lane.kind], ["top", "top", "top"]);
+assert.ok(loop.lane.y < 0);
+const blocked = routesOf(chain, {...snake, b: [900, 120]}).connections["d|fail|a"];
+assert.equal(blocked.lane.kind, "outer");
+// A forward connection whose way passes a block runs in a lane under its row.
+const skip = {...row, connections: [...row.connections, {from: "a", port: "fail", to: "c"}]};
+const under = routesOf(skip, flat2).connections["a|fail|c"];
+assert.deepEqual([under.out, under.lane.kind], ["bottom", "bottom"]);
+assert.ok(under.lane.y > 64);
+
+// In every example workflow, no line runs behind a block it does not join.
+import {readdirSync, readFileSync, existsSync} from "node:fs";
+const examples = new URL("../../../examples/", import.meta.url);
+for (const name of readdirSync(examples)) {
+    const file = new URL(name + "/workflow.json", examples);
+    if (!existsSync(file)) continue;
+    const definition = JSON.parse(readFileSync(file, "utf8"));
+    for (const placed of [layoutOf(definition), arrange(definition)]) {
+        const routes = routesOf(definition, placed);
+        for (const c of definition.connections) {
+            const route = routes.connections[edgeKey(c)];
+            if (!route) continue;
+            const others = Object.entries(routes.rects).filter(([id]) => id !== c.from && id !== c.to).map(([, rect]) => rect);
+            assert.ok(!crosses(pointsOf(route, routes.rects[c.from], routes.rects[c.to]), others), name + ": " + edgeKey(c) + " runs behind a block");
+        }
+    }
+}
 
 // A subflow block has the exits of its workflow as ports; an exit has none.
 const withFlow = addBlock(emptyWorkflow(), "flow");
@@ -163,5 +215,27 @@ assert.equal(presetDefinition.blocks[0].preset, undefined);
 assert.equal(presetPrompt(triage, " iOS too "), "Reproduce it.\n\nBesides the summary, your result block has the fields: criteria.\n\nAdditionally for this workflow:\niOS too");
 const detached = detach(updateBlock(presetDefinition, "triage", {prompt: "iOS too"}), "triage", triage).blocks[0];
 assert.deepEqual(detached, {id: "triage", type: "agent", prompt: presetPrompt(triage, "iOS too"), ports: ["next", "unclear"], tier: "standard", report: true});
+
+// What is wrong: a port that leads nowhere (a fail of a command may), and the faults of the service by block, without
+// its own note on such a port.
+const faulty = {blocks: [{id: "a", type: "agent", ports: ["done", "stuck"]}, {id: "c", type: "command", command: "make"}],
+    connections: [{from: "start", port: "next", to: "a"}, {from: "a", port: "done", to: "c"}, {from: "c", port: "pass", to: "end"}]};
+assert.deepEqual(openPorts(faulty, "a"), ["stuck"]);
+assert.deepEqual(openPorts(faulty, "c"), []);
+assert.deepEqual(problemsOf(faulty, [{en: "a.stuck: connect the port.", de: "x"}, {en: "c: name every port once.", de: "y"}, {en: "Something else.", de: "z"}]),
+    [{block: "a", port: "stuck"}, {block: "c", message: {en: "c: name every port once.", de: "y"}}, {block: null, message: {en: "Something else.", de: "z"}}]);
+assert.deepEqual(problemsOf({blocks: [], connections: []}).map(p => [p.block, p.port]), [["start", "next"]]);
+
+// A block added after another one stands right of it, or below where that place is taken; it goes there.
+const lined = {blocks: [{id: "a", type: "agent"}, {id: "b", type: "agent"}], connections: [], layout: {start: [0, 0], a: [300, 0], b: [600, 0], end: [900, 0]}};
+assert.deepEqual(placeAfter(lined, "a"), [600, 150]);
+assert.deepEqual(placeAfter(lined, "end"), null);
+const placed = addBlock(lined, "command", null, [600, 150]).definition;
+assert.deepEqual([placed.layout["command-1"], placed.layout.end], [[600, 150], [900, 0]]);
+
+// A line has rounded corners, and the name of its port sits near the handle it leaves, past a corner that comes at once.
+assert.equal(pathOf([[0, 0], [0, 40], [100, 40]]), "M0 0 L0 30 Q0 40 10 40 L100 40");
+assert.deepEqual(tagOf([[0, 0], [0, 200]]), [0, 22]);
+assert.deepEqual(tagOf([[940, 358], [972, 358], [972, 20], [560, 20]]), [972, 318]);
 
 console.log("PASS editing a workflow definition");

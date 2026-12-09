@@ -30,7 +30,7 @@ cp examples/triggers.json .alta/factory/triggers.json
 
 Open the **Factory** canvas, adapt the commands in `quality-gates` to your stack (e.g. `pnpm build` / `pnpm test` instead of `dotnet`), and assign model profiles if desired. The agent blocks of the examples use the [agent presets](../README.md#agent-presets) of `examples/agents`: adapt a preset once, and every workflow that uses it follows from its next run on.
 
-![An issue-to-merge workflow in the Editor of the canvas, with the quality-gates subflow as one block and the settings of the selected review agent block](img/factory-editor-dark.webp)
+![The feature-implement workflow in the Editor of the canvas, with the quality-gates subflow as one block and the inspector of the selected review block from a preset](img/factory-editor-dark.webp)
 
 ## Cross-Project Workflows (`shared/`)
 

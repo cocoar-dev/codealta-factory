@@ -217,7 +217,7 @@ def run_steps(window, project, agent):
     def opens():
         window.alta("canvas", "open", "plugin:factory/factory", "--project", project)
         window.until(CONNECTED, "the canvas connects to the service", 45)
-        window.until("() => document.querySelector('.ff-app').innerText.includes('Release check (release)')", "the editor lists the workflow")
+        window.until("() => document.querySelector('.ff-app').innerText.includes('Release check · release')", "the editor lists the workflow")
 
     def starts_a_run():
         click(window, ".ff-seg button", "Runs")
@@ -264,17 +264,35 @@ def run_steps(window, project, agent):
 
     def offers_presets():
         click(window, ".ff-seg button", "Editor")
-        click(window, ".ff-palette", "Check", "the preset Check in the palette")
-        # The block from it is named after it, shows its ports, and its inspector shows the preset and its task.
+        click(window, ".ff-pal", "Check", "the preset Check in the palette")
+        # The block from it is named after it, shows its ports that lead nowhere yet, and its inspector shows the preset and its task.
         window.until("() => !!document.querySelector('.react-flow__node[data-id=\"check\"]') && !!document.querySelector('.ff-preset')"
                      " && document.querySelector('.ff-preset').innerText.includes('Checks the release notes')", "the block of the preset and its inspector")
         node = window.eval("() => document.querySelector('.react-flow__node[data-id=\"check\"]').innerText")
-        assert "Preset Check" in node and "rework" in node, f"the node shows {node!r}"
+        assert "Check" in node and "rework · connect" in node, f"the node shows {node!r}"
+        # Its ports that lead nowhere are problems in the bar; the inspector connects one of them.
+        window.until("() => document.querySelector('.ff-warn')?.textContent.trim() === '2 problems'", "the bar counts the open ports")
+        window.eval("""() => { const select = document.querySelector('.ff-panel select[aria-label="Where pass leads"]');
+            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, 'end');
+            select.dispatchEvent(new Event('change', {bubbles: true})); return true; }""")
+        window.until("() => document.querySelector('.ff-warn')?.textContent.trim() === '1 problem'", "the inspector connects a port")
         click(window, ".ff-app button", "Discard")
+
+    def duplicates_and_deletes():
+        # The workflow actions are in the menu beside the workflow.
+        click(window, ".ff-bar button[aria-label=\"Workflow actions\"]", "", "the workflow menu")
+        click(window, ".ff-menu button", "Duplicate")
+        window.until("() => [...document.querySelectorAll('.ff-bar select')][0]?.value === 'release-copy'", "the copy is shown")
+        assert os.path.isfile(os.path.join(project, ".alta", "factory", "workflows", "release-copy", "workflow.json")), "the copy has no file"
+        click(window, ".ff-bar button[aria-label=\"Workflow actions\"]", "", "the workflow menu")
+        click(window, ".ff-menu button", "Delete workflow")
+        click(window, ".ff-menu-form button", "Confirm delete")
+        window.until("() => ![...document.querySelectorAll('.ff-bar select option')].some(o => o.value === 'release-copy')", "the copy is deleted")
+        assert not os.path.exists(os.path.join(project, ".alta", "factory", "workflows", "release-copy")), "the copy is still there"
 
     def keeps_trigger_fields():
         click(window, ".ff-seg button", "Editor")
-        click(window, ".ff-app button", "Triggers")
+        click(window, ".ff-app button", "Edit triggers")
         click(window, ".ff-panel .ff-run", "nightly")
         click(window, ".ff-panel .ff-actions button", "Save")
         time.sleep(1.5)
@@ -302,7 +320,8 @@ def run_steps(window, project, agent):
     check("The row of a waiting run decides, and the run finishes", decides)
     check("The report of the finished run renders", reports)
     check("The output of a command reads as text, not JSON", shows_output_to_read)
-    check("The palette offers an agent preset, and a block from it shows it", offers_presets)
+    check("The palette offers an agent preset; its open ports are problems, and the inspector connects them", offers_presets)
+    check("The workflow menu duplicates and deletes a workflow", duplicates_and_deletes)
     check("Saving a trigger rule in the panel keeps interval and task", keeps_trigger_fields)
     def answers_a_question():
         click(window, ".ff-seg button", "Runs")
