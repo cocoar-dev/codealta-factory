@@ -234,11 +234,13 @@ def run_steps(window, project, agent):
         need = window.eval("() => [...document.querySelectorAll('.ff-tile')].find(t => t.innerText.includes('Need you'))?.querySelector('b')?.textContent")
         assert need == "1", f"the Need you tile counts {need}"
         window.eval(f"() => {{ [...{row}.querySelectorAll('button')].find(b => b.textContent.trim() === 'Decide…').click(); return true; }}")
-        # The dialog says what is decided, as Markdown, and shows the output of the block before it as its basis.
-        window.until("() => { const d = document.querySelector('.ff-dialog .ff-decision'); return !!d && !!d.querySelector('.ff-ask strong')"
+        # The step opens over the whole canvas: what is decided, as Markdown, the output of the block before it as its basis,
+        # and the decision at its foot.
+        window.until("() => { const d = document.querySelector('.ff-stepview .ff-decision'); return !!d && !!d.querySelector('.ff-ask strong')"
                      " && d.querySelector('.ff-ask').innerText.includes('Approve the release') && [...d.querySelectorAll('.ff-basis')].some(b => b.innerText.includes('init')); }",
                      "the decision shows its text and its basis", 30)
-        click(window, ".ff-dialog .ff-decision .ff-actions button", "approve")
+        click(window, ".ff-stepview .ff-foot .ff-actions button", "approve")
+        window.until("() => !document.querySelector('.ff-stepview')", "the step closes after the decision")
         window.until("() => [...document.querySelectorAll('.ff-group')].some(g => g.querySelector('.ff-group-head')?.innerText.startsWith('Finished')"
                      f" && g.innerText.includes({json.dumps(TASK)}))", "the run finishes", 45)
 
@@ -251,9 +253,10 @@ def run_steps(window, project, agent):
         click(window, ".ff-tabs button", "Steps")
         window.eval("""() => { const step = [...document.querySelectorAll('.ff-step')].find(s => s.querySelector('header strong')?.textContent === 'changes');
             [...step.querySelectorAll('button')].find(b => b.textContent.trim() === 'Show output').click(); return true; }""")
-        window.until("""() => { const out = [...document.querySelectorAll('.ff-step')].find(s => s.querySelector('header strong')?.textContent === 'changes')?.querySelector('.ff-output');
+        window.until("""() => { const out = document.querySelector('.ff-stepview .ff-output');
             return !!out && out.innerText.includes('init') && out.innerText.includes('exit code 0') && !out.innerText.includes('"exitCode"'); }""",
                      "the output of the command shows as text with its exit code, not as JSON")
+        click(window, ".ff-stepview-head button[aria-label=\"Close\"]", "", "the close button of the step")
 
     def keeps_trigger_fields():
         click(window, ".ff-seg button", "Editor")
@@ -293,14 +296,20 @@ def run_steps(window, project, agent):
         window.until(f"() => ({SELECT})('ask')", "the workflow ask is chosen")
         window.eval(f"() => ({TYPE})('.ff-dialog textarea', 'Pick the color of the buy button.')")
         click(window, ".ff-dialog-foot button", "Start run")
-        # The run opens: its Steps tab shows the question with the answer field.
-        window.until("() => !!document.querySelector('.ff-answer textarea') && !!document.querySelector('.ff-q')", "the agent asks in the Steps tab", 240)
-        window.eval(f"() => ({TYPE})('.ff-answer textarea', 'Green, please.')")
-        click(window, ".ff-answer button", "Send answer")
-        window.until("() => [...document.querySelectorAll('.ff-a')].some(a => /answer in the canvas/i.test(a.innerText) && a.innerText.includes('Green'))",
-                     "the answer stands under the question, as given in the canvas", 240)
-        window.until("() => [...document.querySelectorAll('.ff-output .ff-md')].some(m => /green/i.test(m.innerText) && !!m.querySelector('strong'))",
-                     "the result of the agent reads as Markdown", 240)
+        # The run opens: the card of the asking step opens it, with the question and the answer field at its foot.
+        window.until("() => [...document.querySelectorAll('.ff-step button')].some(b => b.textContent.trim() === 'Answer…')", "the agent asks", 240)
+        click(window, ".ff-step button", "Answer…")
+        window.until("() => !!document.querySelector('.ff-stepview .ff-answer textarea') && !!document.querySelector('.ff-stepview .ff-q')", "the question opens to answer")
+        window.eval(f"() => ({TYPE})('.ff-stepview .ff-answer textarea', 'Green, please.')")
+        click(window, ".ff-stepview .ff-answer button", "Send answer")
+        # When the agent is done, its step opens to read: the answer under the question, and the result as Markdown.
+        window.until("() => [...document.querySelectorAll('.ff-step button')].some(b => b.textContent.trim() === 'Read')", "the agent finishes", 240)
+        click(window, ".ff-step button", "Read")
+        window.until("() => [...document.querySelectorAll('.ff-stepview .ff-a')].some(a => /answer in the canvas/i.test(a.innerText) && a.innerText.includes('Green'))",
+                     "the answer stands under the question, as given in the canvas", 60)
+        window.until("() => [...document.querySelectorAll('.ff-stepview .ff-output .ff-md')].some(m => /green/i.test(m.innerText) && !!m.querySelector('strong'))",
+                     "the result of the agent reads as Markdown", 60)
+        click(window, ".ff-stepview-head button[aria-label=\"Close\"]", "", "the close button of the step")
 
     if agent:
         check("An agent asks, the Steps tab answers, and its result reads as Markdown", answers_a_question)

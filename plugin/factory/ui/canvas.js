@@ -541,7 +541,7 @@ function Dialog({run, block, source, invoke, busy, sent}) {
             ${entry.answer != null && html`<div className="ff-a"><span className="ff-label">${t(answeredIn[entry.answeredIn] ?? "Answer in the session")}</span>
                 ${entry.answer ? html`<div className="ff-md"><${Markdown} source=${entry.answer}/></div>` : html`<p className="ff-hint">${t("Marked as answered without a comment.")}</p>`}</div>`}
         </div>`)}
-        ${block.status === "asking" && html`<div className="ff-answer">
+        ${block.status === "asking" && html`<div className="ff-answer ff-foot">
             <${TextArea} fill className="ff-prose" value=${answer} placeholder=${t("Your answer")} aria-label=${t("Your answer")} onChange=${e => setAnswer(e.target.value)}/>
             ${block.questionUrl && html`<p className="ff-hint">${t("The answer also goes to {source} as a comment, and the label {tag} is removed.",
                 {source: (source?.kind === "pr" ? t("pull request") : t("issue")) + " #" + (source?.id ?? ""), tag: run.questionTag || "needs-info"})}</p>`}
@@ -579,73 +579,66 @@ function Decision({run, block, definition, invoke, busy, decided}) {
             text=${t("The outputs it is based on: {blocks}", {blocks: rows.map(row => row.block).join(", ")})}/>`}
         ${!folded && rows.map(row => html`<div key=${row.block} className="ff-basis"><span className="ff-label">${t("From {block}", {block: row.block})}</span>
             ${basis[row.block] ? html`<${Output} text=${basis[row.block].text} shortened=${basis[row.block].shortened}/>` : html`<${Spinner} size=${16}/>`}</div>`)}
-        <${Field} label=${t("Note for the blocks that follow")}><${Text} value=${note} change=${setNote}/><//>
-        <div className="ff-actions">${ports.map((port, index) => html`<${Action} key=${port} intent=${index === 0 ? "primary" : "none"} disabled=${busy}
-            onClick=${() => decide(port)} text=${port}/>`)}</div>
+        <div className="ff-foot"><${Field} label=${t("Note for the blocks that follow")}><${Text} value=${note} change=${setNote}/><//>
+            <div className="ff-actions">${ports.map((port, index) => html`<${Action} key=${port} intent=${index === 0 ? "primary" : "none"} disabled=${busy}
+                onClick=${() => decide(port)} text=${port}/>`)}</div></div>
     </div>`;
 }
 
-// The decision of a run from its row in the list, over the canvas, with its text and basis. Not aria-modal, as the
-// other dialogs of the canvas.
-function DecideDialog({run, block, definition, invoke, busy, close}) {
-    return html`<div className="ff-backdrop" onClick=${close}></div>
-        <section className="ff-dialog ff-dialog-wide" role="dialog" aria-label=${t("Decide at {block}", {block: block.block})} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
-            <header className="ff-dialog-head"><h2>${t("Decide at {block}", {block: block.block})}</h2>
-                <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></header>
-            <div className="ff-dialog-body"><p className="ff-hint">${headline(run)}</p>
-                <${Decision} run=${run} block=${block} definition=${definition} invoke=${invoke} busy=${busy} decided=${close}/></div>
-        </section>`;
+// One step of a run to read in full, over the whole canvas: what its agent asked and was answered, its result or the
+// output of its command, or what a person decides there. The answer field and the decision stand at its foot. Not
+// aria-modal, as the other dialogs of the canvas: CodeAlta holds every tab of the window while a modal dialog is open.
+function StepView({run, block, definition, invoke, busy, close, openSession, openLink}) {
+    const [output, setOutput] = useState(null);
+    useEffect(() => {
+        setOutput(null);
+        if (block.status === "done") invoke("runs.output", {runId: run.id, block: block.block, round: block.round}, false).then(result => setOutput(result));
+    }, [run.id, block.block, block.round, block.status]);
+    const source = run.source && run.source.kind !== "text" ? run.source : null;
+    return html`<section className="ff-stepview" role="dialog" aria-label=${block.block} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
+        <header className="ff-stepview-head">
+            <div className="ff-stepview-title"><h2>${block.block}</h2><${StateTag} status=${block.status}>${block.port ? " → " + block.port : ""}<//>
+                <span className="ff-hint">${headline(run)}${block.round > 0 ? " · " + t("Round {round}", {round: block.round + 1}) : ""}</span></div>
+            <div className="ff-actions">
+                ${block.questionUrl && html`<${Action} variant="minimal" symbol="external-link" iconSize=${13} title=${block.questionUrl} onClick=${() => openLink(block.questionUrl)}
+                    text=${t("Question in issue #{number}", {number: source?.id ?? ""})}/>`}
+                ${block.session && html`<${Action} variant="minimal" symbol="message-square" iconSize=${13} title=${t("The whole conversation of the agent")}
+                    onClick=${() => openSession(block.session)} text=${t("View in session")}/>`}
+                <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></div>
+        </header>
+        <div className="ff-stepview-body"><div className="ff-reading">
+            ${block.reason && html`<p className="ff-reason">${said(block.reason)}</p>`}
+            <${Dialog} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy} sent=${close}/>
+            ${block.status === "waiting" && html`<${Decision} run=${run} block=${block} definition=${definition} invoke=${invoke} busy=${busy} decided=${close}/>`}
+            ${block.status === "done" && (output ? html`<${Output} text=${output.text} shortened=${output.shortened}/>` : html`<${Spinner} size=${20}/>`)}
+            ${block.status === "failed" && html`<div className="ff-foot"><div className="ff-actions"><${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
+                onClick=${async () => { if (await invoke("runs.retry", {runId: run.id, block: block.block})) close(); }} text=${t("Retry")}/></div></div>`}
+        </div></div>
+    </section>`;
 }
 
-// The question of a run from its row in the list, over the canvas: answered without leaving the list. Not aria-modal:
-// it covers only this canvas, and CodeAlta holds every tab of the window while a modal dialog is open.
-function AnswerDialog({run, block, invoke, busy, close}) {
-    const source = run.source && run.source.kind !== "text" ? run.source : null;
-    return html`<div className="ff-backdrop" onClick=${close}></div>
-        <section className="ff-dialog" role="dialog" aria-label=${t("Answer the question of {block}", {block: block.block})} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
-            <header className="ff-dialog-head"><h2>${t("Answer the question of {block}", {block: block.block})}</h2>
-                <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></header>
-            <div className="ff-dialog-body"><p className="ff-hint">${headline(run)}</p>
-                <${Dialog} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy} sent=${close}/></div>
-        </section>`;
+// What the card of a step says in one or two lines, and the button that opens it to read.
+function stepLine(block, type) {
+    const open = block.dialog?.findLast?.(entry => entry.answer == null)?.question ?? block.question;
+    if (block.status === "asking") return {line: open ?? t("asks you something"), action: t("Answer…"), symbol: "message-square", primary: true};
+    if (block.status === "waiting") return {line: t("waits for your decision"), action: t("Decide…"), symbol: "hand", primary: true};
+    if (block.status === "done") return {line: null, action: type === "agent" || type === "wait" ? t("Read") : t("Show output"), symbol: type === "agent" ? "book-open" : "file-output"};
+    if (block.status === "failed") return {line: null, action: t("Details"), symbol: "file-output"};
+    return {line: null, action: null};
 }
 
 // The run beside its board: its steps as a timeline, its details, and the completion report.
-function RunPanel({run, definition, workflows, invoke, busy, back, openSession, openLink, now, highlight}) {
+function RunPanel({run, definition, workflows, invoke, busy, back, view, now, highlight}) {
     const [tab, setTab] = useState("steps");
-    // The outputs read so far by step, and the steps whose output is shown. Agents and decisions show theirs at once.
-    const [outputs, setOutputs] = useState({});
-    const [opened, setOpened] = useState([]);
     const [report, setReport] = useState(null);
     const list = useRef(null);
-    useEffect(() => { setReport(null); setOutputs({}); setOpened([]); setTab("steps"); }, [run.id]);
+    useEffect(() => { setReport(null); setTab("steps"); }, [run.id]);
     useEffect(() => { if (highlight) setTab("steps"); }, [highlight]);
     useEffect(() => {
         if (tab === "report" && run.status === "finished" && !report) invoke("runs.report", {runId: run.id}, false).then(result => setReport(result));
     }, [tab, run.id, run.status]);
     useEffect(() => { list.current?.querySelector(".ff-hl")?.scrollIntoView({block: "nearest"}); }, [highlight, tab]);
-    const keyOf = block => block.block + "#" + block.round;
-    const read = async block => {
-        const result = await invoke("runs.output", {runId: run.id, block: block.block, round: block.round}, false);
-        if (result) setOutputs(current => ({...current, [keyOf(block)]: result}));
-    };
-    const show = block => {
-        const key = keyOf(block);
-        if (opened.includes(key)) { setOpened(opened.filter(k => k !== key)); return; }
-        setOpened([...opened, key]);
-        if (!outputs[key]) read(block);
-    };
     const typeOf = id => definition?.blocks.find(b => b.id === id)?.type;
-    // The blocks a waiting decision shows as its basis: their steps stay folded, so nothing stands twice.
-    const waiting = run.blocks.filter(b => b.status === "waiting").map(b => b.block);
-    const basisOf = new Set((definition?.connections ?? []).filter(c => waiting.includes(c.to)).map(c => c.from));
-    const opens = b => b.status === "done" && ["agent", "wait"].includes(typeOf(b.block)) && !basisOf.has(b.block);
-    const reads = run.blocks.filter(opens).map(keyOf).join(",");
-    useEffect(() => {
-        const due = run.blocks.filter(b => opens(b) && !outputs[keyOf(b)]);
-        setOpened(current => [...new Set([...current, ...due.map(keyOf)])]);
-        due.forEach(read);
-    }, [run.id, reads]);
     const source = run.source && run.source.kind !== "text" ? run.source : null;
     const state = runState(run);
     // The step a click on the board points at: the newest of the block, or of the blocks of a subflow.
@@ -666,24 +659,20 @@ function RunPanel({run, definition, workflows, invoke, busy, back, openSession, 
         <h3>${t("Steps, the newest first")}</h3>
         <div className="ff-timeline" ref=${list}>${[...run.blocks].reverse().map(block => {
             const key = block.block + "#" + block.round;
+            const {line, action, symbol, primary} = stepLine(block, typeOf(block.block));
             const time = block.status === "cancelled" ? "" : block.endedAt ? t("took {time}", {time: span(at(block.startedAt), at(block.endedAt))}) : block.status === "failed" ? "" : t("for {time}", {time: span(at(block.startedAt), now)});
             return html`<div key=${key} className=${"ff-tl ff-" + block.status + (block === pointed ? " ff-hl" : "")}>
                 <section className="alta-card bp6-card ff-step">
                 <header><strong title=${block.block}>${block.block}</strong><${StateTag} status=${block.status}>${block.port ? " → " + block.port : ""}<//></header>
                 <p className="ff-hint">${[block.round > 0 ? t("Round {round}", {round: block.round + 1}) : "", time].filter(Boolean).join(" · ")}</p>
-                <${Dialog} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy}/>
-                ${block.reason && html`<p className="ff-reason">${said(block.reason)}</p>`}
-                ${block.status === "waiting" && html`<${Decision} run=${run} block=${block} definition=${definition} invoke=${invoke} busy=${busy}/>`}
-                <div className="ff-actions" style=${{marginTop: 8}}>
-                    ${block.questionUrl && html`<${Action} variant="minimal" symbol="external-link" iconSize=${13} title=${block.questionUrl} onClick=${() => openLink(block.questionUrl)}
-                        text=${t("Question in issue #{number}", {number: source?.id ?? ""})}/>`}
-                    ${block.session && html`<${Action} variant="minimal" symbol="message-square" iconSize=${13} title=${t("The whole conversation of the agent")}
-                        onClick=${() => openSession(block.session)} text=${t("View in session")}/>`}
+                ${line && html`<p className="ff-step-line">${line}</p>`}
+                ${block.reason && html`<p className="ff-reason ff-step-line">${said(block.reason)}</p>`}
+                ${(action || block.status === "failed") && html`<div className="ff-actions" style=${{marginTop: 8}}>
+                    ${action && html`<${Action} intent=${primary ? "primary" : "none"} variant=${primary ? undefined : "minimal"} symbol=${symbol} iconSize=${13}
+                        onClick=${() => view(block)} text=${action}/>`}
                     ${block.status === "failed" && html`<${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
                         onClick=${() => invoke("runs.retry", {runId: run.id, block: block.block})} text=${t("Retry")}/>`}
-                    ${block.status === "done" && html`<${Action} variant="minimal" symbol="file-output" iconSize=${13} active=${opened.includes(key)} onClick=${() => show(block)} text=${t("Show output")}/>`}
-                </div>
-                ${opened.includes(key) && (outputs[key] ? html`<${Output} text=${outputs[key].text} shortened=${outputs[key].shortened}/>` : html`<${Spinner} size=${16}/>`)}
+                </div>`}
                 </section></div>`;
         })}</div>`;
 
@@ -817,10 +806,8 @@ export default function FactoryFlow() {
     const [view, setView] = useState("editor");
     const [listing, setListing] = useState({filter: "all", query: "", workflow: "", group: "status"});
     const [starting, setStarting] = useState(false);
-    // The question answered from the list of runs: {id, block}. The dialog shows the run as the list has it now.
-    const [answering, setAnswering] = useState(null);
-    // The decision taken from the list of runs: {id, block}.
-    const [deciding, setDeciding] = useState(null);
+    // The step read over the whole canvas: {id, block, round}; round null for the newest of the block.
+    const [viewing, setViewing] = useState(null);
     // The definitions of the runs the overview shows that are not over, read once each: a run keeps its definition.
     const [plans, setPlans] = useState({});
     const [now, setNow] = useState(Date.now());
@@ -1158,10 +1145,9 @@ export default function FactoryFlow() {
     const files = read && read.name === name ? parse(read.definition).blocks.map(b => b.file) : [];
     const connected = state.data?.connected === true;
     const needing = countsOf(runs.data ?? [], "", []).needs;
-    const answered = answering && (runs.data ?? []).find(run => run.id === answering.id);
-    const asked = answered && {run: answered, block: [...answered.blocks].reverse().find(b => b.block === answering.block)};
-    const waits = deciding && (runs.data ?? []).find(run => run.id === deciding.id);
-    const decision = waits && {run: waits, block: [...waits.blocks].reverse().find(b => b.block === deciding.block && b.status === "waiting")};
+    // The run of the step read: the one shown on the board when it is that one (it is read with its outputs), else as the list has it.
+    const viewed = viewing && (shown?.id === viewing.id ? shown : (runs.data ?? []).find(run => run.id === viewing.id));
+    const step = viewed && [...viewed.blocks].reverse().find(b => b.block === viewing.block && (viewing.round == null || b.round === viewing.round));
     // The detail of a run steps through the runs in the order of the overview.
     const ordered = groupRuns(runs.data ?? [], listing, workflows).flatMap(group => group.runs);
     const position = ordered.findIndex(r => r.id === runId);
@@ -1227,7 +1213,7 @@ export default function FactoryFlow() {
         </header>
         ${notices.length > 0 && html`<div className="ff-notices">${notices}</div>`}
         ${view === "runs" && !runId ? html`<main className="ff-work ff-runs-main"><${RunsOverview} runs=${runs.data ?? []} workflows=${workflows} plans=${plans} listing=${listing} change=${setListing}
-            open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${(id, block) => setAnswering({id, block})} decide=${(id, block) => setDeciding({id, block})}/></main>`
+            open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${(id, block) => setViewing({id, block, round: null})} decide=${(id, block) => setViewing({id, block, round: null})}/></main>`
         : html`${shown && html`<${RunHead} run=${shown} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
             back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now}/>`}
         <div className="ff-work">
@@ -1265,7 +1251,7 @@ export default function FactoryFlow() {
                                 <${Background}/><${Controls} showInteractive=${false}/><//></div>
                     </section>`}
             </main>
-            ${shown ? html`<${RunPanel} run=${shown} definition=${definition} workflows=${workflows} highlight=${selected} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} openSession=${session => alta.host.openSession(session)} openLink=${url => alta.host.openLink(url)} now=${now}/>`
+            ${shown ? html`<${RunPanel} run=${shown} definition=${definition} workflows=${workflows} highlight=${selected} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} view=${block => setViewing({id: shown.id, block: block.block, round: block.round})} now=${now}/>`
                 : !editing ? null
                 : managing === "models" ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
                     changed=${() => { models.reload(); state.reload(); document.reload(); }}/>`
@@ -1297,8 +1283,7 @@ export default function FactoryFlow() {
         ${starting && (editing || view === "runs") && html`<${StartDialog} workflows=${workflows} name=${view === "editor" ? name : shown ? flowOf(shown, workflows) : listing.workflow || name}
             fixed=${view === "editor"} readyOf=${readyOf} keyOf=${keyOf} invoke=${invoke} busy=${busy}
             failure=${failure} started=${started => { setStarting(false); runs.reload(); openRun(started.id); }} close=${() => setStarting(false)}/>`}
-        ${asked && html`<${AnswerDialog} run=${asked.run} block=${asked.block} invoke=${invoke} busy=${busy} close=${() => setAnswering(null)}/>`}
-        ${decision?.block && html`<${DecideDialog} run=${decision.run} block=${decision.block} definition=${plans[decision.run.id]} invoke=${invoke} busy=${busy}
-            close=${() => setDeciding(null)}/>`}
+        ${step && html`<${StepView} run=${viewed} block=${step} definition=${viewed === shown ? definition : plans[viewed.id]} invoke=${invoke} busy=${busy}
+            close=${() => setViewing(null)} openSession=${session => alta.host.openSession(session)} openLink=${url => alta.host.openLink(url)}/>`}
     </div>`;
 }
