@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {addBlock, arrange, connect, copyOf, paste, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, sidesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
+import {addBlock, arrange, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, portsOf, removeBlock, renameBlock, sidesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
 
 // An agent block has one port until it is given others; what the workflow says for all agents is left out when it is empty.
 const withAgent = addBlock(emptyWorkflow(), "agent");
@@ -148,4 +148,20 @@ assert.deepEqual(subflowState(gates, {"gates.b": {block: "gates.b", status: "fai
 
 assert.deepEqual(latestBlocks({blocks: [{block: "a", round: 0, status: "done"}, {block: "a", round: 1, status: "running"}, {block: "b", round: 0, status: "done"}]}),
     {a: {block: "a", round: 1, status: "running"}, b: {block: "b", round: 0, status: "done"}});
+// A preset becomes an agent block named after it, which keeps only "use" in the file.
+const triage = {name: "triage", origin: "project", prompt: "Reproduce it.", ports: ["next", "unclear"], outputs: ["criteria"], tier: "standard", report: true};
+let presetDefinition;
+({definition: presetDefinition} = addBlock(emptyWorkflow(), "agent", triage));
+({definition: presetDefinition} = addBlock(presetDefinition, "agent", triage));
+assert.deepEqual(presetDefinition.blocks.map(b => [b.id, b.type, b.use, b.prompt]), [["triage", "agent", "triage", undefined], ["triage-2", "agent", "triage", undefined]]);
+// The editor shows the ports of the preset; a missing preset is null; the file is left as it is.
+const withTriage = withPresets({...presetDefinition, blocks: [...presetDefinition.blocks, {id: "gone", type: "agent", use: "nothing"}]}, [triage]);
+assert.deepEqual(portsOf("triage", withTriage), ["next", "unclear"]);
+assert.equal(withTriage.blocks.find(b => b.id === "gone").preset, null);
+assert.equal(presetDefinition.blocks[0].preset, undefined);
+// The task as the service puts it together, and a block detached from its preset.
+assert.equal(presetPrompt(triage, " iOS too "), "Reproduce it.\n\nBesides the summary, your result block has the fields: criteria.\n\nAdditionally for this workflow:\niOS too");
+const detached = detach(updateBlock(presetDefinition, "triage", {prompt: "iOS too"}), "triage", triage).blocks[0];
+assert.deepEqual(detached, {id: "triage", type: "agent", prompt: presetPrompt(triage, "iOS too"), ports: ["next", "unclear"], tier: "standard", report: true});
+
 console.log("PASS editing a workflow definition");

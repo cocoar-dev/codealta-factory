@@ -97,11 +97,20 @@ export function layoutOf(definition) {
     return placed;
 }
 
-export function addBlock(definition, type) {
-    let number = 1;
-    while (definition.blocks.some(b => b.id === type + "-" + number)) number++;
-    const id = type + "-" + number;
-    const block = type === "script" ? {id, type, file: id + ".ts", ports: ["next"]}
+// A new block of a type, or an agent block that uses a preset (named after it: triage, triage-2, …).
+export function addBlock(definition, type, preset = null) {
+    let id;
+    if (preset) {
+        let number = 1;
+        id = preset.name;
+        while (definition.blocks.some(b => b.id === id) || !validId(id)) id = preset.name + "-" + ++number;
+    } else {
+        let number = 1;
+        while (definition.blocks.some(b => b.id === type + "-" + number)) number++;
+        id = type + "-" + number;
+    }
+    const block = preset ? {id, type: "agent", use: preset.name}
+        : type === "script" ? {id, type, file: id + ".ts", ports: ["next"]}
         : type === "wait" ? {id, type, ports: ["approve", "revise"], summarize: true}
         : type === "agent" ? {id, type, prompt: "", ports: ["next"]}
         : type === "flow" ? {id, type, flow: "", ports: []}
@@ -267,6 +276,37 @@ export function updateWorkflow(definition, patch) {
     const next = {...definition, ...patch};
     for (const key of Object.keys(patch)) if (next[key] == null || next[key] === "" || next[key] === false) delete next[key];
     return next;
+}
+
+// The editor's view of a workflow: a block that uses a preset shows its ports when it names none, and carries the preset
+// itself (null when there is none) for the inspector. The file keeps only "use" and what the block sets itself.
+export function withPresets(definition, presets) {
+    if (!definition.blocks.some(b => b.use)) return definition;
+    const find = use => use.startsWith("shared/") ? presets.find(p => p.origin === "shared" && "shared/" + p.name === use) : presets.find(p => p.name === use);
+    return {...definition, blocks: definition.blocks.map(block => {
+        if (!block.use) return block;
+        const preset = find(block.use) ?? null;
+        return {...block, type: block.type ?? "agent", ports: block.ports ?? preset?.ports ?? undefined, preset};
+    })};
+}
+
+// The task an agent of a preset gets, as the service puts it together.
+export function presetPrompt(preset, added) {
+    let text = preset.prompt;
+    if (preset.outputs?.length) text += "\n\nBesides the summary, your result block has the fields: " + preset.outputs.join(", ") + ".";
+    if (added?.trim()) text += "\n\nAdditionally for this workflow:\n" + added.trim();
+    return text;
+}
+
+// A block that uses a preset made an agent block of its own: the task and settings of the preset are copied in, and
+// what the block set itself stays.
+export function detach(definition, id, preset) {
+    const block = definition.blocks.find(b => b.id === id);
+    const chooses = block.modelProfile || block.model || block.tier;
+    return updateBlock(definition, id, {use: null, prompt: presetPrompt(preset, block.prompt), ports: block.ports ?? preset.ports ?? null,
+        profile: block.profile ?? preset.profile ?? null, modelProfile: chooses ? block.modelProfile : preset.modelProfile ?? null,
+        model: chooses ? block.model : preset.model ?? null, tier: chooses ? block.tier : preset.tier ?? null,
+        reasoning: block.reasoning ?? preset.reasoning ?? null, report: block.report ?? preset.report ?? null});
 }
 
 export const validId = id => /^[A-Za-z][A-Za-z0-9_-]*$/.test(id) && id !== START && id !== END;

@@ -1,5 +1,5 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
-import {END, START, addBlock, connect, copyOf, depthsOf, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, paste, portsOf, removeBlock, renameBlock, sidesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf, arrange} from "./graph.js";
+import {END, START, addBlock, connect, copyOf, depthsOf, detach, disconnect, withPresets, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, paste, portsOf, removeBlock, renameBlock, sidesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf, arrange} from "./graph.js";
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {Button, Callout, HTMLSelect, InputGroup, NonIdealState, Spinner, Switch, Tag, TextArea} from "@blueprintjs/core";
 import {Background, Controls, Handle, MarkerType, ReactFlow, useUpdateNodeInternals} from "@xyflow/react";
@@ -92,6 +92,7 @@ function detailOf(id, definition) {
     const block = definition.blocks.find(b => b.id === id);
     if (block.type === "flow") return block.flow ? "↳ " + block.flow : t("Choose a workflow");
     if (block.type === "exit") return t("Exit of the subflow");
+    if (block.use) return block.preset === null ? t("No preset {name}", {name: block.use}) : t("Preset {name}", {name: block.preset?.displayName ?? block.use});
     if (block.type === "agent") return [block.profile || "default", block.modelProfile || block.tier || block.model].filter(Boolean).join(" · ");
     return block.type === "script" ? block.file : block.type === "command" ? (block.command || t("Choose a command")) : t("A person decides");
 }
@@ -300,7 +301,7 @@ function SubflowMaker({count, workflows, make}) {
         <p className="ff-hint" style=${{marginTop: 10}}>${t("Select several blocks with Shift and a frame, or with Cmd and a click.")}</p></aside>`;
 }
 
-function Inspector({definition, id, edit, select, openScript, canOpen, models, profiles, workflows, current, openFlow}) {
+function Inspector({definition, id, edit, select, openScript, canOpen, models, profiles, workflows, current, openFlow, openPreset}) {
     const block = definition.blocks.find(b => b.id === id);
     const [draftId, setDraftId] = useState(id);
     useEffect(() => { setDraftId(id); }, [id]);
@@ -326,12 +327,23 @@ function Inspector({definition, id, edit, select, openScript, canOpen, models, p
             <${Switch} className="ff-check" checked=${block.summarize === true} label=${t("An agent sums up what the decision is about")}
                 onChange=${e => change({summarize: e.target.checked || null})}/>
             <p className="ff-hint">${t("From the task, the source and the results so far. The outputs of the blocks that lead here stay at hand.")}</p>`}
-        ${block.type === "agent" && html`<${Field} label=${t("Task for the agent")}>
-            <${TextArea} fill className="ff-prose tall" value=${block.prompt ?? ""} placeholder=${t("What the agent is to do, and when it chooses which port")} onChange=${e => change({prompt: e.target.value})}/><//>
-            <${Choice} label=${t("Agent profile")} value=${block.profile} none="default" change=${value => change({profile: value})}
+        ${block.use && (block.preset ? html`<div className="ff-preset">
+                <p><b>${block.preset.displayName ?? block.use}</b> <${Tag} minimal round>${block.preset.origin === "shared" ? t("shared") : t("project")}<//>
+                    <span className="ff-mono ff-hint"> ${block.preset.version}</span></p>
+                ${block.preset.description && html`<p className="ff-hint">${block.preset.description}</p>`}
+                <details><summary>${t("Task of the preset")}</summary><div className="ff-md"><${Markdown} source=${block.preset.prompt}/></div></details>
+                <div className="ff-actions"><${Action} symbol="file-text" onClick=${() => openPreset(block.preset.path)} text=${t("Open preset")}/>
+                    <${Action} variant="minimal" symbol="unlink" title=${t("Make it an agent block of its own, with the task of the preset copied in")}
+                        onClick=${() => edit(d => detach(d, id, block.preset))} text=${t("Detach")}/></div></div>`
+            : html`<${Callout} compact intent="danger">${t("There is no preset {name} in the project or shared.", {name: block.use})}<//>`)}
+        ${block.type === "agent" && html`<${Field} label=${block.use ? t("Additional instructions") : t("Task for the agent")}>
+            <${TextArea} fill className=${"ff-prose" + (block.use ? "" : " tall")} value=${block.prompt ?? ""} onChange=${e => change({prompt: e.target.value || (block.use ? null : "")})}
+                placeholder=${block.use ? t("Added under the task of the preset, for this workflow") : t("What the agent is to do, and when it chooses which port")}/><//>
+            <${Choice} label=${t("Agent profile")} value=${block.profile} none=${block.preset?.profile ? t("Preset: {value}", {value: block.preset.profile}) : "default"} change=${value => change({profile: value})}
                 options=${profiles.filter(profile => profile.id !== "default").map(profile => ({value: profile.id, label: profile.name && profile.name !== profile.id ? profile.name + " (" + profile.id + ")" : profile.id}))}/>
             <${Choice} label=${t("Model profile")} value=${block.modelProfile} options=${modelChoices(models)}
-                none=${definition.defaultModelProfile ? t("Default of the workflow ({name})", {name: definition.defaultModelProfile}) : t("The model of CodeAlta")}
+                none=${block.preset && (block.preset.modelProfile || block.preset.model || block.preset.tier) ? t("Preset: {value}", {value: block.preset.modelProfile ?? block.preset.model ?? block.preset.tier})
+                    : definition.defaultModelProfile ? t("Default of the workflow ({name})", {name: definition.defaultModelProfile}) : t("The model of CodeAlta")}
                 change=${value => change(value ? {modelProfile: value, model: null, tier: null, reasoning: null} : {modelProfile: null})}/>
             ${(block.model || block.tier) && html`<p className="ff-hint">${t("workflow.json names the model directly: {model}", {model: [block.model ?? block.tier, block.reasoning].filter(Boolean).join(" · ")})}</p>`}`}
         ${block.type === "flow" && html`<${Field} label=${t("Workflow")}>
@@ -342,7 +354,8 @@ function Inspector({definition, id, edit, select, openScript, canOpen, models, p
             <div className="ff-actions"><${Action} symbol="workflow" disabled=${!block.flow} onClick=${() => openFlow(block.flow)} text=${t("Open subflow")}/></div>`}
         ${!["command", "flow", "exit"].includes(block.type) && html`<${PortList} ports=${portsOf(id, definition)} change=${ports => change({ports})}/>`}
         ${block.type === "agent" && html`
-            <${Switch} className="ff-check" checked=${block.report === true} label=${t("Reports for the completion report")} onChange=${e => change({report: e.target.checked || null})}/>
+            <${Switch} className="ff-check" checked=${(block.report ?? block.preset?.report) === true} label=${t("Reports for the completion report")}
+                onChange=${e => change({report: block.preset ? e.target.checked : e.target.checked || null})}/>
             <${Switch} className="ff-check" checked=${block.subSessions === true} label=${t("May start further sessions")} onChange=${e => change({subSessions: e.target.checked || null})}/>`}
         ${(incoming(definition, id) > 1 || block.join) && html`<${Switch} className="ff-check" checked=${block.join === "all"} label=${t("Wait for all incoming branches")}
             onChange=${e => change({join: e.target.checked ? "all" : null})}/>`}
@@ -596,6 +609,7 @@ function StepView({run, block, definition, invoke, busy, close, go, openSession,
         if (block.status === "done") invoke("runs.output", {runId: run.id, block: block.block, round: block.round}, false).then(result => setOutput(result));
     }, [run.id, block.block, block.round, block.status]);
     const source = run.source && run.source.kind !== "text" ? run.source : null;
+    const spec = definition?.blocks.find(b => b.id === block.block);
     // The steps as the Steps tab lists them, the newest first.
     const order = [...run.blocks].reverse();
     const place = order.findIndex(b => b.block === block.block && b.round === block.round);
@@ -604,6 +618,7 @@ function StepView({run, block, definition, invoke, busy, close, go, openSession,
         <section className="ff-dialog ff-stepview" role="dialog" aria-label=${block.block} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
         <header className="ff-stepview-head">
             <div className="ff-stepview-title"><h2>${block.block}</h2><${StateTag} status=${block.status}>${block.port ? " → " + block.port : ""}<//>
+                ${spec?.use && html`<${Chip} symbol="bot" title=${t("The version of the preset this run started with")}>${t("Preset {name}", {name: spec.use})}${spec.useVersion ? " · " + spec.useVersion : ""}<//>`}
                 <span className="ff-hint">${headline(run)}${block.round > 0 ? " · " + t("Round {round}", {round: block.round + 1}) : ""}</span></div>
             <div className="ff-actions">
                 ${block.questionUrl && html`<${Action} variant="minimal" symbol="external-link" iconSize=${13} title=${block.questionUrl} onClick=${() => openLink(block.questionUrl)}
@@ -793,6 +808,7 @@ export default function FactoryFlow() {
     const runInput = useMemo(() => ({runId}), [runId]);
     const run = useRpc("runs.get", runInput);
     const catalog = useRpc("catalog", {});
+    const presets = useRpc("presets.list", {});
     const models = useRpc("models.list", {});
     const triggers = useRpc("triggers.read", {});
 
@@ -949,7 +965,8 @@ export default function FactoryFlow() {
 
     const shown = view === "runs" && runId && run.data?.id === runId ? run.data : null;
     const ran = useMemo(() => shown ? parse(shown.definition) : null, [shown?.definition]);
-    const definition = ran ?? (view === "editor" && draft?.name === name ? draft.definition : null);
+    // In the editor, blocks that use a preset show its ports and carry it for the inspector; edits go to the draft itself.
+    const definition = ran ?? (view === "editor" && draft?.name === name ? withPresets(draft.definition, presets.data ?? []) : null);
     const editing = !shown && definition != null;
     const errors = editing ? draft.errors ?? [] : [];
     const latest = shown ? latestBlocks(shown) : {};
@@ -1065,7 +1082,7 @@ export default function FactoryFlow() {
     };
     const markedBlocks = definition ? marked.filter(id => definition.blocks.some(b => b.id === id)) : [];
     const copy = () => {
-        const copied = editing ? copyOf(definition, markedBlocks) : null;
+        const copied = editing ? copyOf(draft.definition, markedBlocks) : null;
         if (copied) setClipboard({...copied, from: name});
         return copied != null;
     };
@@ -1111,7 +1128,7 @@ export default function FactoryFlow() {
     // Moves the marked blocks into a new workflow, which is saved at once; the workflow shown gets the Subflow block
     // in their place and is saved by the person.
     const moveOut = async (flow, label) => {
-        const result = extract(definition, markedBlocks, flow, label || null);
+        const result = extract(draft.definition, markedBlocks, flow, label || null);
         if (result.error) { setFailure(t(result.error, result.params)); return; }
         const saved = await invoke("workflow.save", {name: flow, definition: JSON.stringify(result.inner), expectedVersion: "", force: false}, false);
         if (!saved) return;
@@ -1232,6 +1249,10 @@ export default function FactoryFlow() {
                 ${["agent", "script", "command", "wait", "flow", "exit"].map(type => html`<button type="button" key=${type} className=${"ff-palette ff-" + tones[type]} title=${t(hints[type])}
                     onClick=${() => { let id; edit(d => { const added = addBlock(d, type); id = added.id; return added.definition; }); select(id ?? null); setManaging(false); fit(); }}>
                     <span className="ff-symbol">${icon(symbols[type], 15)}</span>${t(names[type])}</button>`)}
+                ${(presets.data ?? []).length > 0 && html`<h3>${t("Agents")}</h3>
+                    ${presets.data.map(preset => html`<button type="button" key=${preset.origin + "/" + preset.name} className="ff-palette ff-rose" title=${preset.description ?? preset.name}
+                        onClick=${() => { let id; edit(d => { const added = addBlock(d, "agent", preset); id = added.id; return added.definition; }); select(id ?? null); setManaging(false); fit(); }}>
+                        <span className="ff-symbol">${icon("bot", 15)}</span>${preset.displayName ?? preset.name}</button>`)}`}
                 <h3>${t("Outline")}</h3>
                 ${[{id: START, type: START}, ...definition.blocks, {id: END, type: END}].map(b => html`<button type="button" key=${b.id} className=${"ff-outline-row ff-" + tones[b.type]}
                     aria-pressed=${b.id === selected} onClick=${() => { select(b.id); setManaging(false); board.current?.fitView({nodes: [{id: b.id}], maxZoom: 1, padding: .4, duration: 200}); }}>
@@ -1275,7 +1296,7 @@ export default function FactoryFlow() {
                         if (draft?.dirty) { setFailure(t("Save the workflow first.")); return; }
                         setTrail(current => [...current, name]); setName(flow); setDraft(null); select(null);
                     }}
-                    models=${models.data ?? []} profiles=${catalog.data?.profiles ?? []}
+                    models=${models.data ?? []} profiles=${catalog.data?.profiles ?? []} openPreset=${path => alta.host.openFile(path)}
                     canOpen=${files.includes(definition.blocks.find(b => b.id === selected)?.file)}
                     openScript=${file => alta.host.openFile(name.startsWith("shared/") ? read.folder + "/" + file : ".alta/factory/workflows/" + name + "/" + file)}/>`
                 : html`<${WorkflowSettings} name=${name} definition=${definition} edit=${edit} models=${models.data ?? []} busy=${busy} dirty=${draft?.dirty}
