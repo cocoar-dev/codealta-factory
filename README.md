@@ -198,7 +198,7 @@ Review the diff in the worktree: is the behavior correct, do the tests prove it 
 - **Where presets live:** `<project>/.alta/factory/agents/<name>.md`, or shared on this machine in `$FACTORY_HOME/agents/<name>.md` (`~/.alta/factory/agents/`). `"use": "review"` looks in the project first, then shared; `"use": "shared/review"` only shared.
 - **What the block adds:** Its `prompt` is added under the task of the preset ("Additionally for this workflow"); the fields of `outputs` are named as fields of the result block. What the block sets itself (`ports`, model, profile, `report`, …) goes before the preset.
 - **Versions:** A run keeps every preset at the version it started with (shown with the step as `useVersion`); a change of a preset reaches only new runs, in every workflow that uses it.
-- **In the canvas:** The palette lists the presets under **Agents**. The inspector of a block from a preset shows it, opens its file, takes additional instructions, and can **Detach** the block into an agent block of its own. A missing or broken preset is a fault of the workflow.
+- **In the canvas:** The palette lists the presets under the general **Agent** block, which stays for agents with a task of their own. The inspector of a block from a preset shows it, opens its file, takes additional instructions, and can **Detach** the block into an agent block of its own. A missing or broken preset is a fault of the workflow.
 - **Bundled:** [examples/agents](examples/agents) has `triage`, `plan`, `implement`, `review`, and `publish`, used by the example workflows.
 
 ### Questions and Clarifications
