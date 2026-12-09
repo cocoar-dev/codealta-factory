@@ -295,12 +295,11 @@ def run_steps(window, project, agent):
         click(window, ".ff-pal-tpl", "Status")
         window.until("() => (document.querySelector('.react-flow__node[data-id=\"git-1\"]')?.innerText ?? '').includes('status --short')", "the git block from the template")
         window.until("() => document.querySelector('.ff-prefix')?.textContent.trim() === 'git'", "the inspector of the git block")
-        # Quality gates has a group of its own; a check of one's own is a gate on the board, and the inspector lists it.
-        window.eval("() => { const b = [...document.querySelectorAll('.ff-acc')].find(b => b.textContent.trim().startsWith('Quality gates') && b.getAttribute('aria-expanded') === 'false'); b?.click(); return true; }")
+        # Quality gates is one block among the steps; on the board it is a gate, and the inspector lists its checks.
         # A group of a single block lists its templates only, not the block a second time under its own name.
         doubled = window.eval("() => [...document.querySelectorAll('.ff-acc-sec')].filter(s => s.querySelector('.ff-tpls-own') && s.querySelector('.ff-pal')).length")
         assert doubled == 0, f"{doubled} groups of a single block show the block again"
-        click(window, ".ff-pal-tpl", "Own command")
+        click(window, ".ff-pal", "Quality gates")
         window.until("() => (document.querySelector('.react-flow__node[data-id=\"checks-1\"]')?.innerText ?? '').toLowerCase().includes('gate')", "the Quality gates block")
         window.until("() => !!document.querySelector('.ff-check-row')", "the checks in its inspector")
         click(window, ".ff-app button", "Discard")
@@ -351,9 +350,19 @@ def run_steps(window, project, agent):
     check("The report of the finished run renders", reports)
     check("The output of a command reads as text, not JSON", shows_output_to_read)
     check("The palette offers an agent preset; its open ports are problems, and the inspector connects them", offers_presets)
-    check("The palette adds labels, git and Quality gates blocks from their templates", adds_git_and_github_blocks)
+    check("The palette adds labels and git blocks from their templates, and a Quality gates block", adds_git_and_github_blocks)
     check("The workflow menu duplicates and deletes a workflow", duplicates_and_deletes)
     check("Saving a trigger rule in the panel keeps interval and task", keeps_trigger_fields)
+    def cleans_up_runs():
+        click(window, ".ff-seg button", "Runs")
+        window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")
+        click(window, ".ff-app button", "Clean up…")
+        window.eval("""() => { const i = document.querySelector('.ff-dialog input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '0');
+            i.dispatchEvent(new Event('input', {bubbles: true})); return true; }""")
+        window.until("() => /Remove \\d+ runs?/.test(document.querySelector('.ff-dialog-foot').innerText)", "the dialog counts the finished runs")
+        click(window, ".ff-dialog-foot button", "Remove")
+        window.until("() => !document.querySelector('.ff-dialog') && document.querySelector('.ff-app').innerText.includes('No runs yet')", "the finished runs are gone")
+
     def answers_a_question():
         click(window, ".ff-seg button", "Runs")
         window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")  # back from the run the Runs view still shows, if any
@@ -363,6 +372,7 @@ def run_steps(window, project, agent):
         click(window, ".ff-dialog-foot button", "Start run")
         # The run opens: the card of the asking step opens it, with the question and the answer field at its foot.
         window.until("() => [...document.querySelectorAll('.ff-step button')].some(b => b.textContent.trim() === 'Answer…')", "the agent asks", 240)
+        window.until("() => [...document.querySelectorAll('.ff-step button')].some(b => b.textContent.trim() === 'Open session')", "the step opens the agent's session")
         click(window, ".ff-step button", "Answer…")
         window.until("() => !!document.querySelector('.ff-stepview .ff-answer textarea') && !!document.querySelector('.ff-stepview .ff-q')", "the question opens to answer")
         window.eval(f"() => ({TYPE})('.ff-stepview .ff-answer textarea', 'Green, please.')")
@@ -376,6 +386,7 @@ def run_steps(window, project, agent):
                      "the result of the agent reads as Markdown", 60)
         click(window, ".ff-stepview-head button[aria-label=\"Close\"]", "", "the close button of the step")
 
+    check("Clean up removes the finished runs", cleans_up_runs)
     if agent:
         check("An agent asks, the Steps tab answers, and its result reads as Markdown", answers_a_question)
     check("The canvas works in a window of its own, in the view it was in", moves_to_its_own_window)

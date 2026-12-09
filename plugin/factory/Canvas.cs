@@ -29,7 +29,7 @@ public sealed partial class FactoryPlugin
     private sealed record FlowRequest(string? Name = null, string? NewName = null, string? Definition = null, string? ExpectedVersion = null, bool Force = false,
         string? RunId = null, string? Block = null, int Round = 0, string? Port = null, string? Note = null, string? Task = null, string? RequestId = null,
         string? SourceKind = null, string? SourceId = null, string? TargetBranch = null, string? Language = null,
-        ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null);
+        ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null, int Days = 0);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
@@ -179,6 +179,7 @@ public sealed partial class FactoryPlugin
                 Handle("runs.cancel", (factory, _, request, _) => factory.Cancel(request.RunId ?? ""));
                 Handle("runs.cleanup", (factory, _, request, _) => factory.CleanupWorktree(request.RunId ?? ""));
                 Handle("runs.delete", async (factory, _, request, _) => { await factory.DeleteRun(request.RunId ?? ""); return true; });
+                Handle("runs.clean", (factory, _, request, _) => factory.CleanupRuns(project, request.Days));
 
                 return ValueTask.FromResult(PluginCanvasView.Html("<p>Factory …</p>") with { Script = PluginScript.File("ui/canvas.js") });
             }

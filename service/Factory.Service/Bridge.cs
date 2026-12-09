@@ -319,6 +319,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<RunInfo> Cancel(string runId) => Answer(() => core.Engine.Cancel(runId));
     public Task<RunInfo> CleanupWorktree(string runId) => Answer(() => core.Engine.CleanupWorktree(runId));
     public Task DeleteRun(string runId) => Answer(async () => { await core.Engine.DeleteRun(runId); return true; });
+    public Task<RunCleanup> CleanupRuns(string project, int days) => Answer(() => core.Retention.Sweep(project, Math.Max(0, days)));
 
     // SignalARRR withholds the message of an exception it does not know. What a caller can act on is
     // sent as an error of the application, which reaches them word for word.

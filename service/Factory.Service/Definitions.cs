@@ -98,6 +98,8 @@ public sealed partial record WorkflowDefinition
     public bool? Worktree { get; init; }
     // How often a block starts in one run before the run stops there. 0 is no limit.
     public int? MaxRounds { get; init; }
+    // How many days a finished or cancelled run is kept before it is removed with its worktree. 0 keeps it.
+    public int? KeepRuns { get; init; }
     // The workflow runs the checks of the work itself, in its Quality gates blocks: every agent is told not to run them.
     public bool? RunsChecks { get; init; }
     public BlockDefinition[] Blocks { get; init; } = [];
@@ -111,6 +113,7 @@ public sealed partial record WorkflowDefinition
     public bool Connects(string block, string port) => Connections.Any(c => c.From == block && c.Port == port);
 
     public const int DefaultMaxRounds = 3;
+    public const int DefaultKeepRuns = 30;
     public static readonly string[] Tiers = ["quick", "standard", "complex"];
     public static readonly string[] Efforts = ["minimal", "none", "low", "medium", "high", "xhigh", "max"];
 
@@ -161,6 +164,7 @@ public sealed partial record WorkflowDefinition
         if (Version != 2) errors.Add(M("Formatversion 2 verwenden.", "Use format version 2."));
         if (ConcurrencyKeyError(ConcurrencyKey) is { } keyError) errors.Add(keyError);
         if (MaxRounds < 0) errors.Add(M("Das Rundenlimit ist 0 (kein Limit) oder größer.", "The round limit is 0 (no limit) or more."));
+        if (KeepRuns < 0) errors.Add(M("Die Tage, die ein Lauf bleibt, sind 0 (für immer) oder mehr.", "The days a run is kept are 0 (for good) or more."));
         if (DefaultModelProfile is { } standard && modelProfiles?.Contains(standard) == false)
             errors.Add(M($"Das Standard-Modellprofil '{standard}' gibt es auf diesem Rechner nicht.", $"This computer has no model profile '{standard}', the default of the workflow."));
         foreach (var block in Blocks)

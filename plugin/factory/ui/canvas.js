@@ -282,6 +282,9 @@ function WorkflowSettings({name, definition, edit, models, manageModels, manageT
             <${Field} label=${t("Round limit of a block")}><${InputGroup} type="number" min="0" className="ff-narrow" value=${definition.maxRounds ?? ""} placeholder="3"
                 onChange=${e => change({maxRounds: e.target.value === "" ? null : Math.max(0, Math.floor(Number(e.target.value)) || 0)})}/>
                 <span className="ff-hint">${t("How often one block may run before the run pauses. 0: no limit.")}</span><//>
+            <${Field} label=${t("Keep finished runs (days)")}><${InputGroup} type="number" min="0" className="ff-narrow" value=${definition.keepRuns ?? ""} placeholder="30"
+                onChange=${e => change({keepRuns: e.target.value === "" ? null : Math.max(0, Math.floor(Number(e.target.value)) || 0)})}/>
+                <span className="ff-hint">${t("Then a finished or cancelled run goes, with its worktree; one whose worktree has changes not committed stays. 0: for good.")}</span><//>
             <${Field} label=${t("Concurrency key (optional)")}><${Text} value=${definition.concurrencyKey} spellCheck=${false}
                 maxLength=${128} change=${value => change({concurrencyKey: value})}/>
                 <span className="ff-hint">${t("Runs of one source with the same key never run at the same time; different keys run in parallel.")}</span><//></section>
@@ -671,17 +674,11 @@ function Inspector({definition, id, edit, select, openScript, canOpen, models, p
 // The groups of the palette and the templates under their blocks: a template adds its block with fields filled in.
 const paletteGroups = [
     {id: "agents", name: "Agents", symbol: "bot", tone: "rose"},
-    {id: "steps", name: "Steps", symbol: "terminal", tone: "blue", types: ["script", "command", "wait", "flow", "exit"]},
-    {id: "gates", name: "Quality gates", symbol: "shield-check", tone: "gates", note: "Checks of the work. When the workflow runs the checks, its agents are told what is checked.", types: ["checks"]},
+    {id: "steps", name: "Steps", symbol: "terminal", tone: "blue", types: ["script", "command", "checks", "wait", "flow", "exit"]},
     {id: "git", name: "Git", symbol: "git-compare", tone: "git", note: "The repository in the worktree of the run, whatever hosts it.", types: ["git"]},
     {id: "github", name: "GitHub", symbol: "github", tone: "hub", note: "The issue or pull request the run comes from.", types: ["labels", "comment", "github"]},
 ];
-// fromAgents: the checks are read from the AGENTS.md of the project when the block is added.
-const fromAgents = "agents.md";
 const templates = {
-    checks: [["Own command", "any command line", {checks: [{name: "check", command: ""}]}], ["From AGENTS.md", "the gates the project lists", fromAgents],
-        [".NET", "format · build · test", {checks: [{name: "format", command: "dotnet format"}, {name: "build", command: "dotnet build"}, {name: "tests", command: "dotnet test"}]}],
-        ["pnpm", "lint · type-check · test", {checks: [{name: "lint", command: "pnpm lint"}, {name: "types", command: "pnpm type-check"}, {name: "tests", command: "pnpm test"}]}]],
     labels: [["Set a label", "+ label", {add: ["label"]}], ["Remove a label", "− label", {remove: ["label"]}], ["Replace a label", "− old + new", {add: ["new"], remove: ["old"]}]],
     comment: [["Post the plan", "factory:plan", {body: "## Plan\n\n{plan.summary}", marker: "plan"}], ["Post the pull request", "Ready for review: {publish.pullRequest}", {body: "Ready for review: {publish.pullRequest}", marker: "review-ready"}]],
     git: [["Own arguments", "git …", {}], ["Diff against the base", "diff {base}", {args: "diff {base}"}], ["Log since the base", "log --oneline {base}..HEAD", {args: "log --oneline {base}..HEAD"}],
@@ -1277,6 +1274,31 @@ function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, busy, fail
         </section>`;
 }
 
+// Removes the finished and cancelled runs of the project that ended more than so many days ago, with their worktrees.
+function CleanupDialog({runs, invoke, busy, failure, done, close}) {
+    const [days, setDays] = useState("30");
+    const count = Number.isFinite(Number(days)) && days !== "" ? Math.max(0, Math.floor(Number(days))) : null;
+    const over = count == null ? [] : runs.filter(run => (run.status === "finished" || run.status === "cancelled")
+        && Date.now() - at(run.endedAt ?? run.createdAt) > count * 86400000);
+    const clean = async () => { const outcome = await invoke("runs.clean", {days: count}); if (outcome) done(outcome); };
+    return html`<div className="ff-backdrop" onClick=${close}></div>
+        <section className="ff-dialog" role="dialog" aria-label=${t("Clean up runs")} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
+            <header className="ff-dialog-head"><h2>${t("Clean up runs")}</h2>
+                <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></header>
+            <div className="ff-dialog-body">
+                <${Field} label=${t("Finished and cancelled runs that ended more than so many days ago")}>
+                    <${InputGroup} type="number" min="0" className="ff-narrow" autoFocus value=${days} onChange=${e => setDays(e.target.value)}/><//>
+                <p className="ff-hint">${t("Their worktrees go with them; a run whose worktree has changes not committed stays. Runs that are on their way stay too. 0: all finished and cancelled runs.")}</p>
+                <p className="ff-hint">${t("Without this, a run goes after the days its workflow keeps runs (30 when it says nothing).")}</p>
+                ${failure && html`<${Callout} compact intent="danger" style=${{marginTop: 10}} role="alert">${failure}<//>`}
+            </div>
+            <footer className="ff-dialog-foot">
+                <${Action} variant="minimal" onClick=${close} text=${t("Cancel")}/>
+                <${Action} intent="danger" symbol="trash-2" disabled=${count == null || over.length === 0 || busy} onClick=${clean}
+                    text=${over.length === 1 ? t("Remove 1 run") : t("Remove {count} runs", {count: over.length})}/></footer>
+        </section>`;
+}
+
 function pretty(text) {
     try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
 }
@@ -1339,6 +1361,7 @@ export default function FactoryFlow() {
     const [view, setView] = useState(saved.view === "runs" ? "runs" : "editor");
     const [listing, setListing] = useState({filter: "all", query: "", workflow: "", group: "status", ...saved.listing});
     const [starting, setStarting] = useState(false);
+    const [cleaning, setCleaning] = useState(false);
     // The step read over the board of its run: {id, block, round}; round null for the newest of the block.
     const [viewing, setViewing] = useState(null);
     // The definitions of the runs the overview shows that are not over, read once each: a run keeps its definition.
@@ -1655,18 +1678,15 @@ export default function FactoryFlow() {
                 flow.setCenter(node.position.x + 100, node.position.y + 30, {zoom, duration: 200});
         }, 60);
     };
-    // A template that reads the gates of AGENTS.md reads them first; without any, nothing is added.
-    const fieldsOf = async fields => {
-        if (fields !== fromAgents) return fields;
+    // The gates the AGENTS.md of the project lists, as checks; without any, nothing.
+    const gatesOfAgents = async () => {
         const checks = await invoke("agents.gates", {}, false);
         if (!checks?.length) { setFailure(t("The AGENTS.md of the project lists no gates: a table with a gate and its command.")); return null; }
-        return {checks: checks.map(c => ({name: c.name, command: c.command}))};
+        return checks.map(c => ({name: c.name, command: c.command}));
     };
-    const addAfterSelected = async (type, preset, fields) => {
+    const addAfterSelected = (type, preset, fields) => {
         const after = selected && selected !== END && definition.blocks.concat([{id: START}]).some(b => b.id === selected) ? selected : null;
-        const filled = await fieldsOf(fields);
-        if (fields && !filled) return;
-        addTo(type, preset, after ? placeAfter(draft.definition, after) : null, after, filled);
+        addTo(type, preset, after ? placeAfter(draft.definition, after) : null, after, fields);
     };
     const showBlock = id => {
         setPopup(null); setManaging(false); select(id);
@@ -1824,6 +1844,8 @@ export default function FactoryFlow() {
     const runBar = html`${runId ? html`<span className="ff-hint">${t("Runs")} ›</span><span className="ff-mono">${runId}</span>`
             : html`<span className="ff-hint">${t("All runs of the project")}</span>`}
         <span className="ff-grow"></span>
+        ${!runId && html`<${Action} variant="minimal" symbol="trash-2" disabled=${!connected || !(runs.data ?? []).some(r => r.status === "finished" || r.status === "cancelled")}
+            onClick=${() => setCleaning(true)} text=${t("Clean up…")}/>`}
         <${Action} intent="primary" symbol="play" disabled=${!connected || workflows.length === 0} onClick=${startRun} text=${t("New run…")}/>`;
 
     const empty = view === "runs"
@@ -1852,16 +1874,14 @@ export default function FactoryFlow() {
                 choose=${id => { select(id); setManaging(false); board.current?.fitView({nodes: [{id}], maxZoom: 1, padding: .4, duration: 200}); }}/>`}
             <main className="ff-board" ref=${boardElement}
                 onDragOver=${e => { if (editing && e.dataTransfer.types.includes("application/x-factory-block")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
-                onDrop=${async e => {
+                onDrop=${e => {
                     const raw = e.dataTransfer.getData("application/x-factory-block");
                     if (!raw || !editing || !board.current) return;
                     e.preventDefault();
                     const {type, preset, fields} = JSON.parse(raw);
                     const found = preset ? (presets.data ?? []).find(p => p.origin === preset.origin && p.name === preset.name) : null;
                     const at = board.current.screenToFlowPosition({x: e.clientX, y: e.clientY});
-                    const filled = await fieldsOf(fields);
-                    if (fields && !filled) return;
-                    addTo(type, found, [Math.round(at.x - 100), Math.round(at.y - 30)], null, filled);
+                    addTo(type, found, [Math.round(at.x - 100), Math.round(at.y - 30)], null, fields);
                 }}>
                 ${below ? html`<${ReactFlow} nodes=${below.nodes} edges=${below.edges} nodeTypes=${types} edgeTypes=${lines} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
                     nodesDraggable=${editing && !overlay} nodesConnectable=${editing && !overlay} edgesReconnectable=${editing && !overlay} elementsSelectable=${true}
@@ -1902,7 +1922,7 @@ export default function FactoryFlow() {
                 : markedBlocks.length > 1 ? html`<${SubflowMaker} count=${markedBlocks.length} workflows=${workflows} make=${moveOut}/>`
                 : selected === START || selected === END ? html`<${EndsPanel} definition=${definition} id=${selected} edit=${edit} problems=${problems.filter(problem => problem.block === selected)}/>`
                 : definition.blocks.some(b => b.id === selected) ? html`<${Inspector} definition=${definition} id=${selected} edit=${edit} select=${select} latest=${flowRuns.find(r => r.source?.kind === "issue" || r.source?.kind === "pr") ?? flowRuns[0]}
-                    gatesOfAgents=${async () => (await fieldsOf(fromAgents))?.checks ?? null}
+                    gatesOfAgents=${gatesOfAgents}
                     problems=${problems.filter(problem => problem.block === selected)}
                     workflows=${workflows} current=${name} openFlow=${flow => {
                         if (draft?.dirty) { setFailure(t("Save the workflow first.")); return; }
@@ -1923,5 +1943,9 @@ export default function FactoryFlow() {
         ${starting && (editing || view === "runs") && html`<${StartDialog} workflows=${workflows} name=${view === "editor" ? name : shown ? flowOf(shown, workflows) : listing.workflow || name}
             fixed=${view === "editor"} readyOf=${readyOf} keyOf=${keyOf} invoke=${invoke} busy=${busy}
             failure=${failure} started=${started => { setStarting(false); runs.reload(); openRun(started.id); }} close=${() => setStarting(false)}/>`}
+        ${cleaning && view === "runs" && html`<${CleanupDialog} runs=${runs.data ?? []} invoke=${invoke} busy=${busy} failure=${failure} close=${() => setCleaning(false)}
+            done=${outcome => { setCleaning(false); runs.reload();
+                alta.host.notify(outcome.kept.length > 0 ? t("Removed {count} runs; kept {kept}: their worktree has changes not committed.", {count: outcome.removed.length, kept: outcome.kept.length})
+                    : t("Removed {count} runs.", {count: outcome.removed.length}), {tone: "success"}); }}/>`}
     </div>`;
 }

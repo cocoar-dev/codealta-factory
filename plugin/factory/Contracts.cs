@@ -89,6 +89,9 @@ public sealed record RunInfo(string Id, string Workflow, string Project, string 
     string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null, string? QuestionTag = null,
     RunOrigin? Origin = null);
 
+// The runs a clean-up removed, and those it kept because git would not remove their worktree, as one with changes not committed.
+public sealed record RunCleanup(string[] Removed, string[] Kept);
+
 // A name for a model (provider:model) or a tier, with a reasoning effort. Workflows name the profile.
 public sealed record ModelProfile(string Name, string? Model, string? Tier, string? Reasoning);
 
@@ -182,6 +185,8 @@ public interface IFactoryService
     Task<RunInfo> Cancel(string runId);
     Task<RunInfo> CleanupWorktree(string runId);
     Task DeleteRun(string runId);
+    // Removes the finished and cancelled runs of a project that ended more than days ago (0: all of them), with their worktrees.
+    Task<RunCleanup> CleanupRuns(string project, int days);
     Task<WorkflowSummary[]> ListWorkflows(string projectDirectory);
     Task<PresetSummary[]> ListAgentPresets(string projectDirectory);
     Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name);

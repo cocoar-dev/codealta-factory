@@ -486,12 +486,20 @@ export const german = {
     "Checks the work in order; the first that fails stops": "Prüft die Arbeit der Reihe nach; der erste Fehler stoppt",
     "Runs the checks of the workflow in order, in the worktree of the run. The first that fails stops the others and takes fail.": "Führt die Prüfungen des Workflows der Reihe nach im Worktree des Laufs aus. Die erste, die scheitert, stoppt die übrigen und nimmt fail.",
     "A run whose checks pass would stop here.": "Ein Lauf, dessen Prüfungen bestehen, bliebe hier stehen.",
-    "Own command": "Eigener Befehl",
     "Own arguments": "Eigene Argumente",
-    "From AGENTS.md": "Aus AGENTS.md",
+    "Keep finished runs (days)": "Fertige Läufe behalten (Tage)",
+    "Then a finished or cancelled run goes, with its worktree; one whose worktree has changes not committed stays. 0: for good.": "Danach wird ein fertiger oder abgebrochener Lauf mit seinem Worktree entfernt; einer, dessen Worktree nicht committete Änderungen hat, bleibt. 0: für immer.",
+    "Clean up runs": "Läufe aufräumen",
+    "Clean up…": "Aufräumen…",
+    "Finished and cancelled runs that ended more than so many days ago": "Fertige und abgebrochene Läufe, die vor mehr als so vielen Tagen endeten",
+    "Their worktrees go with them; a run whose worktree has changes not committed stays. Runs that are on their way stay too. 0: all finished and cancelled runs.": "Ihre Worktrees werden mit entfernt; ein Lauf, dessen Worktree nicht committete Änderungen hat, bleibt. Laufende Läufe bleiben auch. 0: alle fertigen und abgebrochenen Läufe.",
+    "Without this, a run goes after the days its workflow keeps runs (30 when it says nothing).": "Auch ohne das wird ein Lauf nach den Tagen entfernt, die sein Workflow Läufe behält (30, wenn er nichts sagt).",
+    "Remove 1 run": "1 Lauf entfernen",
+    "Remove {count} runs": "{count} Läufe entfernen",
+    "Removed {count} runs; kept {kept}: their worktree has changes not committed.": "{count} Läufe entfernt; {kept} behalten: Ihr Worktree hat nicht committete Änderungen.",
+    "Removed {count} runs.": "{count} Läufe entfernt.",
     ".NET": ".NET",
     "pnpm": "pnpm",
-    "Checks of the work. When the workflow runs the checks, its agents are told what is checked.": "Prüfungen der Arbeit. Führt der Workflow die Prüfungen aus, erfahren seine Agenten, was geprüft wird.",
 };
 
 export function language() {

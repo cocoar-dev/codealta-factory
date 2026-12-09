@@ -164,6 +164,7 @@ Workflow-level properties in `workflow.json`:
 | `defaultModelProfile` | Default global model profile for agent blocks that do not specify their own. |
 | `worktree` | `true`: each run executes in its own git worktree. |
 | `maxRounds` | Maximum number of times a block may run before pausing (default `3`, `0` for unlimited). Clicking **Retry** grants one additional round. |
+| `keepRuns` | Days a finished or cancelled run is kept before the service removes it with its worktree (default `30`, `0` keeps runs for good). A run whose worktree has changes not committed stays. The service checks once when it starts and then every hour, with what the workflow file says now. |
 | `runsChecks` | `true`: the workflow runs the checks of the work itself, and every agent is told not to run them (see [Agents](#agents)). |
 | `layout` | Canvas block coordinates as `id: [x, y]`. Ignored by the service; if omitted, the canvas uses an automatic serpentine layout. |
 
@@ -197,7 +198,7 @@ The test reproduces the issue and the fix is minimal.
 - **Questions:** An answer without a valid result block is treated as a question for the user. The block enters `asking` until a later turn returns the JSON block (see [Questions and Clarifications](#questions-and-clarifications)).
 - **One session per block:** If a loop sends execution back to the same agent block, the follow-up prompt goes to its existing session.
 - **Model profiles:** A model profile is a global alias stored on this machine (configured under **Model profiles** in the canvas) mapping a name to a `provider:model` or CodeAlta tier with optional reasoning effort. See [Model Profiles](docs/workflows-and-examples.md#model-profiles-global-model-aliases).
-- **Worktree:** With `"worktree": true`, the first agent session creates the git worktree at the pinned target commit (or current project state). Subsequent sessions and commands reuse that worktree. Running a command before the first agent fails with an explicit error. The service does not auto-delete worktrees; clean them up with `alta factory cleanup <run-id>` or in the canvas.
+- **Worktree:** With `"worktree": true`, the first agent session creates the git worktree at the pinned target commit (or current project state). Subsequent sessions and commands reuse that worktree. Running a command before the first agent fails with an explicit error. A run that is past the days its workflow keeps runs (`keepRuns`, 30 by default) is removed with its worktree, unless the worktree has changes not committed; before that, remove a worktree with `alta factory cleanup <run-id>` or in the canvas. **Clean up…** in the list of runs removes the finished and cancelled runs that ended more than a number of days ago at once, with the same rule for worktrees.
 - **Completion report (`report: true`):** Prompts the agent to include `rootCause`, `fixLocation`, `changedFiles`, `checks`, `missingPrerequisites`, `upstreamFollowUp`, `committed`, and `pushed`. The report also lists every `summary`, command exit code, and human decision.
 
 ### Agent Presets

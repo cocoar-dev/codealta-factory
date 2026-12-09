@@ -21,6 +21,7 @@ public sealed class FactoryCore : IAsyncDisposable
     public BlockRunner Runner { get; }
     public TriggerEngine Triggers { get; }
     public FactoryOptions Options { get; }
+    public Retention Retention { get; }
 
     public FactoryCore(string databasePath, IClientTransport transport, FactoryOptions? options = null, TimeProvider? clock = null)
     {
@@ -34,6 +35,7 @@ public sealed class FactoryCore : IAsyncDisposable
         Engine.Runner = Runner;
         Triggers = new TriggerEngine(Store, Engine, Models, transport, SharedWorkflowsRoot, clock);
         Engine.OnFinished = Triggers.OnRunFinished;
+        Retention = new Retention(Store, Engine, SharedWorkflowsRoot, clock ?? TimeProvider.System);
     }
 
     public async ValueTask DisposeAsync()
