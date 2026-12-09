@@ -68,6 +68,26 @@ Neben Freitext, CodeAlta-Workitems und GitHub-Issues unterstützt Factory GitHub
 
 Beim Start liest das Plugin den PR über `gh api repos/<owner>/<repo>/pulls/<nr>` und seine Kommentare ein, ergänzt `Branch: <head> -> <base>` im Beschreibungstext und setzt ohne explizites `--target-branch` automatisch den Base-Branch des PRs. Rückfragen und Antworten funktionieren wie bei Issues — direkt in den PR-Kommentaren über `questionTag` oder `/factory continue`.
 
+## Modellprofile (globale Modell-Aliase)
+
+Statt konkrete Modellnamen fest in jeden Baustein zu schreiben, nutzt Factory **Modellprofile** — frei benannte Aliase, die zentral auf dem Rechner in `~/.alta/factory/factory.db` liegen und im Canvas **Factory** unter **Modellprofile** gepflegt werden.
+
+- **Aufbau eines Profils:** Ein Name (z. B. `planer`, `implementer`, `reviewer`, `schnell`) verweist auf **entweder** ein konkretes Modell (`provider:modell`) **oder** einen CodeAlta-**Tier** (`quick`, `standard`, `complex`), jeweils optional mit `reasoning` (`minimal`, `none`, `low`, `medium`, `high`, `xhigh`, `max`).
+- **Zentraler Modellwechsel:** Fällt ein Modell weg oder erscheint ein besseres, änderst du einmal das Modellprofil im Canvas — alle Workflows und Bausteine, die diesen Namen referenzieren, laufen sofort mit dem neuen Modell, ohne eine `workflow.json` anzufassen.
+- **Tier-Fallback:** Zeigt ein Profil (oder ein Baustein) auf einen CodeAlta-Tier, schaltet CodeAlta bei Quota-Limit oder Provider-Ausfall automatisch auf das nächste Modell im Tier um.
+- **Portabilität & Validierung:** Da `workflow.json` nur den Alias-Namen enthält, bleibt der Workflow zwischen Rechnern und Teammitgliedern portabel. Existiert ein referenziertes Profil auf einem Rechner nicht, meldet die Validierung das sofort als Fehler und der Lauf startet nicht.
+
+### Vorrang-Reihenfolge pro Agenten-Baustein
+
+Pro `agent`-Baustein darf immer nur **eine** Auswahl gesetzt sein (`modelProfile`, `tier` oder `model`). Beim Start löst der Service das Modell in dieser Reihenfolge auf:
+
+1. **Direkt am Baustein:** `model` (`provider:modell`) oder `tier` (`quick` / `standard` / `complex`), optional mit `reasoning`.
+2. **Alias am Baustein:** `modelProfile` (z. B. `"modelProfile": "reviewer"`).
+3. **Workflow-Standard:** `defaultModelProfile` am Workflow (bei Subflows gilt das `defaultModelProfile` des Subflows für dessen eigene Agenten).
+4. **Standard von CodeAlta:** Ist nichts gesetzt, startet die Session mit dem Standardmodell von CodeAlta.
+
+Dieselben Optionen gelten in Skripten bei `agent.Work(prompt, { modelProfile, model, tier, reasoning, … })`.
+
 ## Skript-Module im Detail
 
 Skript-Bausteine laufen als TypeScript oder JavaScript im Factory-Service und exportieren `result`:

@@ -11,7 +11,7 @@ Zwei Teile arbeiten zusammen:
 
 | Leitfaden | Inhalt |
 | --- | --- |
-| [Workflows, Beispiele & Skript-Module](docs/workflows-and-examples.md) | Fertige Vorlagen unter `examples/`, `shared/`-Workflows mit lokalem Subflow-Override, Pull Requests als Startquelle, Skript-Module (`cli`, `agent`, `run`, `source`). |
+| [Workflows, Beispiele & Skript-Module](docs/workflows-and-examples.md) | Fertige Vorlagen unter `examples/`, `shared/`-Workflows mit lokalem Subflow-Override, Pull Requests als Startquelle, Modellprofile (globale Aliase), Skript-Module (`cli`, `agent`, `run`, `source`). |
 | [Trigger & Zeitpläne](docs/triggers-and-schedules.md) | Aufbau von `.alta/factory/triggers.json`, quellen-agnostisches Routing, Cron/Intervall-Zeitpläne, Rückfrage- & Konfliktschutz, Plan-Iteration. |
 | [Betrieb, Verwaltung & Fehlerbehebung](docs/operations.md) | Installation, Auto-Start, Umgebungsvariablen, Worktree- & Laufverwaltung, Tests/CI und typische Fehlerbilder. |
 
