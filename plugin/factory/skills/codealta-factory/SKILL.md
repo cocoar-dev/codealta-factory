@@ -1,6 +1,6 @@
 ---
 name: codealta-factory
-description: Use this skill to build, change, check and run workflows of the CodeAlta Factory - workflow.json with agent, script, command, Quality gates, wait, git, GitHub, labels, comment and subflow blocks; agent presets; triggers and automations that start a workflow when an issue or pull request gets a label; samples to start from - and to start, follow, answer, decide and retry runs with `alta factory`.
+description: Use this skill to build, change, check and run workflows of the CodeAlta Factory - workflow.json with agent, script, command, Quality gates, wait, git, GitHub, labels, comment and subflow blocks; agent presets; automations that start a workflow when an issue or pull request gets a label, or on a schedule; samples to start from - and to start, follow, answer, decide and retry runs with `alta factory`.
 ---
 
 # CodeAlta Factory
@@ -13,7 +13,6 @@ The Factory runs **workflows** of a project: blocks joined by ports, from `start
 | --- | --- | --- |
 | Workflow | `.alta/factory/workflows/<name>/workflow.json`, with its scripts beside it | `~/.alta/factory/workflows/<name>/` (`shared/<name>`) |
 | Agent preset | `.alta/factory/agents/<name>.md` | `~/.alta/factory/agents/<name>.md` |
-| Triggers of the Factory | `.alta/factory/triggers.json` | — |
 
 `"use": "review"` and `--workflow feature` look in the project first, then shared; `shared/<name>` takes only the shared one.
 
@@ -125,8 +124,13 @@ Front matter: `displayName`, `description`, `ports`, `outputs`, `profile`, `mode
 
 ## Starting a workflow by itself
 
-- **An automation of CodeAlta** (preferred for labels on GitHub): `alta automation create --name "Factory: issue-triage on the label factory" --project <project> --trigger issue@labeled:factory --script factory/start --script-args '{"workflow":"issue-triage"}' --script-mode direct --disabled`. The script `factory/start` comes with the plugin. An automation an agent creates is off: tell the person to switch it on in the Automations tab. A shared workflow is `shared/<name>` in `--script-args`.
-- **Triggers of the Factory**: `.alta/factory/triggers.json` with rules of `kind` `github.issue`, `github.pr` or `schedule`, a `tag` or a schedule, the `workflow`, and `onStart` / `onFinish` label changes. `alta factory triggers` shows them and what keeps one from firing.
+An **automation of CodeAlta** starts a workflow by itself, with the script `factory/start` that comes with the plugin, run without a model. The person also creates one under **Automations** in the workflow settings of the canvas.
+
+- **On a label:** `alta automation create --name "Factory: issue-triage on the label factory" --project <project> --trigger issue@labeled:factory --script factory/start --script-args '{"workflow":"issue-triage"}' --script-mode direct --disabled`; `pull_request@labeled:<label>` for pull requests.
+- **On a schedule:** `--trigger ' type = "cron", expression = "0 9 * * 1-5" '` and `--script-args '{"workflow":"<name>","task":"What the run is to do"}'`.
+- Name it `Factory: <workflow> …`: the canvas finds the automations of a workflow by that name. `--store project` writes it to the `.alta/config.toml` of the project, for everyone of its repository. A shared workflow is `shared/<name>` in `--script-args`.
+- An automation an agent creates is off: tell the person to switch it on in the Automations tab.
+- What happens when the run starts or ends (a label, a comment) are blocks of the workflow (`labels`, `comment`), not part of the automation. The label for questions is the workflow's `questionTag` (default `needs-info`).
 
 ## Runs
 

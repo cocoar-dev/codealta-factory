@@ -1,10 +1,9 @@
 namespace Factory.Service;
 
-// How the service works, from its configuration (Factory:QuestionPoll, Factory:TriggerPoll).
-public sealed record FactoryOptions(TimeSpan QuestionPoll, TimeSpan? TriggerPoll = null)
+// How the service works, from its configuration (Factory:QuestionPoll).
+public sealed record FactoryOptions(TimeSpan QuestionPoll)
 {
-    public static readonly FactoryOptions Default = new(TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(2));
-    public TimeSpan EffectiveTriggerPoll => TriggerPoll ?? TimeSpan.FromMinutes(2);
+    public static readonly FactoryOptions Default = new(TimeSpan.FromMinutes(3));
 }
 
 // The service without its web host: what runs workflows. Tests build it with a transport of their own.
@@ -20,7 +19,6 @@ public sealed class FactoryCore : IAsyncDisposable
     public ModelProfiles Models { get; }
     public RunEngine Engine { get; }
     public BlockRunner Runner { get; }
-    public TriggerEngine Triggers { get; }
     public FactoryOptions Options { get; }
     public Retention Retention { get; }
 
@@ -34,13 +32,8 @@ public sealed class FactoryCore : IAsyncDisposable
         Engine = new RunEngine(Store, Flow, transport.RunChanged);
         Runner = new BlockRunner(Store, Scripts, Agents, Models, Engine, Options);
         Engine.Runner = Runner;
-        Triggers = new TriggerEngine(Store, Engine, Models, transport, SharedWorkflowsRoot, clock);
         Retention = new Retention(Store, Engine, transport, SharedWorkflowsRoot, clock ?? TimeProvider.System);
-        Engine.OnFinished = async run =>
-        {
-            await Triggers.OnRunFinished(run);
-            await Retention.Finished(run);
-        };
+        Engine.OnFinished = Retention.Finished;
     }
 
     public async ValueTask DisposeAsync()

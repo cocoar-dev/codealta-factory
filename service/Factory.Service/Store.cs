@@ -28,21 +28,10 @@ public sealed class RunRow
     // The worktree the run works in, and the agent request that creates it.
     public string? Worktree { get; set; }
     public string? WorktreeOwner { get; set; }
-    // The trigger rule that started this run (if any), and the question tag active for its project.
-    public string? TriggerId { get; set; }
+    // The label a question of the run puts on its issue or pull request.
     // How the run was started: the RunOrigin as JSON.
     public string? Origin { get; set; }
     public string? QuestionTag { get; set; }
-}
-
-public sealed class TriggerEventRow
-{
-    public long Id { get; set; }
-    public string Project { get; set; } = "";
-    public string TriggerId { get; set; } = "";
-    public string SourceKey { get; set; } = "";
-    public string RunId { get; set; } = "";
-    public DateTime TriggeredAt { get; set; }
 }
 
 public sealed class RunStateRow
@@ -108,7 +97,6 @@ public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(o
     public DbSet<BlockRow> Blocks => Set<BlockRow>();
     public DbSet<CallRow> Calls => Set<CallRow>();
     public DbSet<ModelProfileRow> ModelProfiles => Set<ModelProfileRow>();
-    public DbSet<TriggerEventRow> TriggerEvents => Set<TriggerEventRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -129,12 +117,6 @@ public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(o
             call.HasIndex(c => c.RunId);
         });
         model.Entity<ModelProfileRow>().ToTable("model_profiles").HasKey(p => p.Name);
-        model.Entity<TriggerEventRow>(ev =>
-        {
-            ev.ToTable("trigger_events").HasKey(e => e.Id);
-            ev.HasIndex(e => new { e.Project, e.TriggerId });
-            ev.HasIndex(e => e.RunId);
-        });
     }
 }
 
@@ -171,7 +153,9 @@ public sealed class FactoryStore
         [
             "ALTER TABLE runs ADD COLUMN Origin TEXT NULL",
             "UPDATE runs SET Origin = json_object('kind', 'trigger', 'id', TriggerId) WHERE TriggerId IS NOT NULL"
-        ]
+        ],
+        // The triggers of triggers.json gave way to the automations of CodeAlta.
+        ["DROP TABLE IF EXISTS trigger_events"]
     ];
 
     private readonly DbContextOptions<FactoryDb> options;

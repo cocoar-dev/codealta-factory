@@ -3,7 +3,7 @@
 
 Installs the plugin and the service of this checkout into a throwaway CodeAlta profile, starts CodeAlta Desktop on
 it beside the normal instance, and drives the canvas through the MCP server of that window: it opens the canvas,
-starts a run in the dialog, decides at its wait block, reads its report, saves a trigger rule in the Triggers panel,
+starts a run in the dialog, decides at its wait block, reads its report, creates an automation in the workflow settings,
 and moves the canvas to a window of its own and back. Nothing of ~/.alta is used: the profile, the service folder and
 the ports are its own, and all of it is removed at the end (keep it with --keep).
 
@@ -125,14 +125,10 @@ def prepare(base, agent):
                         {"from": "approval", "port": "approve", "to": "end"}, {"from": "approval", "port": "reject", "to": "end"}]}
     with open(os.path.join(flows, "workflow.json"), "w") as f:
         json.dump(workflow, f, indent=2)
-    triggers = {"version": 1, "triggers": [{"id": "nightly", "kind": "schedule", "workflow": "release", "interval": "1.00:00:00",
-                                           "task": "Nightly release check", "enabled": False}]}
     # An agent preset the palette offers.
     os.makedirs(os.path.join(project, ".alta", "factory", "agents"))
     with open(os.path.join(project, ".alta", "factory", "agents", "check.md"), "w") as f:
         f.write("---\ndisplayName: Check\ndescription: Checks the release notes.\nports: pass, rework\n---\nCheck the release notes against the commits.\n")
-    with open(os.path.join(project, ".alta", "factory", "triggers.json"), "w") as f:
-        json.dump(triggers, f, indent=2)
     if agent:
         os.makedirs(os.path.join(project, ".alta", "factory", "workflows", "ask"))
         with open(os.path.join(project, ".alta", "factory", "workflows", "ask", "workflow.json"), "w") as f:
@@ -318,16 +314,16 @@ def run_steps(window, project, agent):
         window.until(f"() => ![...document.querySelectorAll('.ff-bar select option')].some(o => o.value === '{shown}-copy')", "the copy is deleted")
         assert not os.path.exists(os.path.join(project, ".alta", "factory", "workflows", shown + "-copy")), "the copy is still there"
 
-    def keeps_trigger_fields():
+    def creates_an_automation():
+        # The workflow settings make an automation that starts the workflow on a label; CodeAlta makes it off.
         click(window, ".ff-seg button", "Editor")
-        click(window, ".ff-app button", "Edit triggers")
-        click(window, ".ff-panel .ff-run", "nightly")
-        click(window, ".ff-panel .ff-actions button", "Save")
-        time.sleep(1.5)
-        with open(os.path.join(project, ".alta", "factory", "triggers.json")) as f:
-            rule = json.load(f)["triggers"][0]
-        assert rule.get("interval") == "1.00:00:00" and rule.get("task") == "Nightly release check", f"the saved rule lost fields: {rule}"
-        assert window.eval("() => !document.querySelector('.ff-panel .bp6-callout.bp6-intent-danger')"), "the panel shows errors"
+        window.eval("() => { document.querySelector('.react-flow__pane')?.dispatchEvent(new MouseEvent('click', {bubbles: true})); return true; }")
+        click(window, ".ff-app button", "New automation…")
+        window.eval(f"() => ({TYPE.replace('HTMLTextAreaElement', 'HTMLInputElement')})('.ff-auto-form input', 'release-me')")
+        click(window, ".ff-auto-form button", "Create")
+        window.until("() => [...document.querySelectorAll('.ff-auto')].some(a => /on the label release-me/.test(a.innerText) && /off/.test(a.innerText))", "the automation, made off")
+        made = [r for r in window.alta("automation", "list") if r.get("type") == "alta.automation" and r.get("name") == "Factory: release on the label release-me"]
+        assert made and made[0].get("script") == "factory/start" and not made[0].get("enabled"), f"the automation is not as made: {made}"
 
     def moves_to_its_own_window():
         # The canvas comes back where it was: in the runs, which it shows when it opens in the other window.
@@ -354,7 +350,7 @@ def run_steps(window, project, agent):
     check("The palette offers an agent preset; its open ports are problems, and the inspector connects them", offers_presets)
     check("The palette adds labels and git blocks from their templates, and a Quality gates block", adds_git_and_github_blocks)
     check("The workflow menu duplicates and deletes a workflow", duplicates_and_deletes)
-    check("Saving a trigger rule in the panel keeps interval and task", keeps_trigger_fields)
+    check("The workflow settings create an automation that starts the workflow", creates_an_automation)
     def cleans_up_runs():
         click(window, ".ff-seg button", "Runs")
         window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")

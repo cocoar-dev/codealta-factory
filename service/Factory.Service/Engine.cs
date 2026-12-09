@@ -86,7 +86,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
 
     private FactoryException NoRun(string runId) => new(M($"Den Lauf '{runId}' gibt es nicht.", $"There is no run '{runId}'."));
 
-    public async Task<RunInfo> Start(WorkflowDefinition definition, StartRunRequest request, string connection, string? triggerId = null, string? questionTag = null)
+    public async Task<RunInfo> Start(WorkflowDefinition definition, StartRunRequest request, string connection)
     {
         if (string.IsNullOrWhiteSpace(request.Task)) throw new WorkflowException([M("Auftrag eingeben.", "Enter a task.")]);
         var configuredKey = request.ConcurrencyKey ?? definition.ConcurrencyKey;
@@ -105,7 +105,6 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         var commit = branch == null ? null : await Git.FetchCommit(request.ProjectDirectory, branch);
         var id = Guid.NewGuid().ToString("N")[..12];
         var position = await flow.Start(id, definition);
-        var resolvedQuestionTag = string.IsNullOrWhiteSpace(questionTag) ? TriggerFiles.QuestionTagOf(request.ProjectDirectory) : questionTag.Trim();
         List<BlockExecution> started;
         await using (var db = store.Open())
         {
@@ -131,9 +130,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 Definition = JsonSerializer.Serialize(definition, WorkflowDefinition.Json),
                 Space = request.Space, Language = language, ConcurrencyKey = concurrencyKey,
                 Source = request.Source == null ? null : JsonSerializer.Serialize(request.Source, WorkflowDefinition.Json), SourceKey = sourceKey,
-                TargetBranch = branch, TargetCommit = commit, TriggerId = triggerId, QuestionTag = resolvedQuestionTag,
-                Origin = (request.Origin ?? (triggerId == null ? null : new RunOrigin("trigger", triggerId))) is { } origin
-                    ? JsonSerializer.Serialize(origin, WorkflowDefinition.Json) : null
+                TargetBranch = branch, TargetCommit = commit, QuestionTag = definition.QuestionLabel,
+                Origin = request.Origin is { } origin ? JsonSerializer.Serialize(origin, WorkflowDefinition.Json) : null
             };
             db.Runs.Add(run);
             db.States.Add(new RunStateRow { RunId = id, State = position.State });
@@ -149,7 +147,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         {
             // Keep the original same-workflow behavior for callers using the implicit source key.
             // On a named key, only an equivalent manual start reuses the active run.
-            if (triggerId == null && active.Workflow == request.Workflow
+            if (active.Workflow == request.Workflow
                 && (configuredKey == null || (active.Task, active.TargetBranch, active.Space, active.Language) == (request.Task, branch, request.Space, language)))
                 return Get(active.Id, true);
             throw new FactoryException(M(
@@ -498,7 +496,6 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 throw new FactoryException(M("Ein laufender Lauf kann nicht gelöscht werden. Zuerst abbrechen.", "An active run cannot be deleted. Cancel it first."));
             var conn = run.Connection;
             var project = run.Project;
-            db.TriggerEvents.RemoveRange(await db.TriggerEvents.Where(e => e.RunId == runId).ToListAsync());
             db.Calls.RemoveRange(await db.Calls.Where(c => c.RunId == runId).ToListAsync());
             db.Blocks.RemoveRange(await db.Blocks.Where(b => b.RunId == runId).ToListAsync());
             if (await db.States.FindAsync(runId) is { } state) db.States.Remove(state);

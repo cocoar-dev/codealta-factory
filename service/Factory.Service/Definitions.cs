@@ -103,6 +103,8 @@ public sealed partial record WorkflowDefinition
     // A run that finished keeps its worktree, and its sessions stay in the lists, instead of going at once.
     public bool? KeepWorktree { get; init; }
     public bool? KeepSessions { get; init; }
+    // The label a question of an agent puts on the issue or pull request of the run, until it is answered.
+    public string? QuestionTag { get; init; }
     // The workflow runs the checks of the work itself, in its Quality gates blocks: every agent is told not to run them.
     public bool? RunsChecks { get; init; }
     public BlockDefinition[] Blocks { get; init; } = [];
@@ -117,6 +119,8 @@ public sealed partial record WorkflowDefinition
 
     public const int DefaultMaxRounds = 3;
     public const int DefaultKeepRuns = 30;
+    public const string DefaultQuestionTag = "needs-info";
+    public string QuestionLabel => string.IsNullOrWhiteSpace(QuestionTag) ? DefaultQuestionTag : QuestionTag.Trim();
     public static readonly string[] Tiers = ["quick", "standard", "complex"];
     public static readonly string[] Efforts = ["minimal", "none", "low", "medium", "high", "xhigh", "max"];
 
@@ -167,6 +171,8 @@ public sealed partial record WorkflowDefinition
         if (Version != 2) errors.Add(M("Formatversion 2 verwenden.", "Use format version 2."));
         if (ConcurrencyKeyError(ConcurrencyKey) is { } keyError) errors.Add(keyError);
         if (MaxRounds < 0) errors.Add(M("Das Rundenlimit ist 0 (kein Limit) oder größer.", "The round limit is 0 (no limit) or more."));
+        if (QuestionTag != null && (QuestionTag.Trim().Length is 0 or > 50 || QuestionTag.Contains(',')))
+            errors.Add(M("Das Label für Fragen ist 1 bis 50 Zeichen lang, ohne Komma.", "The label for questions is 1 to 50 characters, without a comma."));
         if (KeepRuns < 0) errors.Add(M("Die Tage, die ein Lauf bleibt, sind 0 (für immer) oder mehr.", "The days a run is kept are 0 (for good) or more."));
         if (DefaultModelProfile is { } standard && modelProfiles?.Contains(standard) == false)
             errors.Add(M($"Das Standard-Modellprofil '{standard}' gibt es auf diesem Rechner nicht.", $"This computer has no model profile '{standard}', the default of the workflow."));

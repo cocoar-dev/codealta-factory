@@ -63,9 +63,9 @@ public sealed record SourceQuestion(string Kind, string Url, string CommentId, s
 public sealed record SourceAnswer(RunSource Source, string[] Replies);
 
 // Language is the language of the texts the service writes for agents, de or en.
-// How a run was started. Kind: canvas (a person in the Factory canvas), trigger (a rule of triggers.json; Id names it),
-// agent (alta factory start in a session of CodeAlta; Id is the session) or alta (alta factory start with no session:
-// from a terminal, or from a script of an automation that runs without a model).
+// How a run was started. Kind: canvas (a person in the Factory canvas), agent (alta factory start in a session of
+// CodeAlta; Id is the session) or alta (alta factory start with no session: from a terminal, or from a script of an
+// automation that runs without a model). Runs of earlier versions may say trigger, for a rule of triggers.json.
 public sealed record RunOrigin(string Kind, string? Id = null);
 
 public sealed record StartRunRequest(string Workflow, string Project, string ProjectDirectory, string Task,
@@ -123,35 +123,6 @@ public sealed record WorkflowDocument(string Name, string Version, string Defini
 
 public sealed record SaveResult(string Version, Message[] Errors, bool Conflict);
 
-// Trigger configuration (.alta/factory/triggers.json) — source-agnostic: each rule maps a tag or schedule
-// to a workflow and optional tag transitions handled through the abstract source channel.
-public sealed record TriggerActions(string[]? AddTags = null, string[]? RemoveTags = null, string? CommentMarker = null);
-
-public sealed record TriggerRule(
-    string Id,
-    string Kind,
-    string Workflow,
-    string? Tag = null,
-    string? Cron = null,
-    string? Interval = null,
-    string? Task = null,
-    string? TargetBranch = null,
-    TriggerActions? OnStart = null,
-    TriggerActions? OnFinish = null,
-    bool Enabled = true);
-
-public sealed record TriggerConfig(int Version = 1, string? Poll = null, string? QuestionTag = null, TriggerRule[]? Triggers = null);
-
-public sealed record TriggerDocument(string Version, string Definition, Message[] Errors);
-
-public sealed record TriggerWatch(string Project, string ProjectDirectory, string? Space, string Language, string? DefaultBranch);
-
-// Errors names what keeps a rule from firing; the Errors of the list are faults of the file, which stop every rule.
-public sealed record TriggerStatus(string Project, string Id, string Kind, string Workflow, string? Tag, string? Schedule,
-    string? LastTriggeredAt, string? LastRunId, bool Enabled, Message[] Errors);
-
-public sealed record TriggerList(TriggerStatus[] Triggers, Message[] Errors);
-
 // What the service tells a CodeAlta. A turn can take long and a connection can drop meanwhile, so StartAgent
 // only starts the work: the session is reported with IFactoryService.AgentStarted, and every turn that ends
 // from then on with AgentTurnEnded, until StopAgent. A request that comes again moves the watching to its After.
@@ -172,8 +143,7 @@ public interface IFactoryClient
     Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question, string? questionTag = null);
     // The question was answered in the session: the source no longer waits, and keeps answeredInSession as a comment.
     Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null);
-    // Source-agnostic trigger polling & channel updates; the plugin dispatches by kind (github.issue, github.pr, ...).
-    Task<RunSource[]> PollTaggedSources(string projectDirectory, string kind, string[] tags);
+    // Changes the labels of the issue or pull request of a run; false when that failed.
     Task<bool> UpdateSourceTags(RunSource source, string[] add, string[] remove);
     Task<string?> PostSourceComment(RunSource source, string? marker, string body);
     // Archives the sessions of a run that finished: they leave the lists of the window and keep their history.
@@ -185,7 +155,6 @@ public interface IFactoryClient
 public interface IFactoryService
 {
     Task Register(string instance);
-    Task WatchProjects(TriggerWatch[] projects);
     Task AgentStarted(AgentSession session);
     Task AgentTurnEnded(AgentTurn turn);
     Task<RunInfo> StartRun(StartRunRequest request);
@@ -211,9 +180,6 @@ public interface IFactoryService
     Task RenameWorkflow(string projectDirectory, string name, string newName);
     // Copies a workflow with its scripts; the name of the copy.
     Task<string> DuplicateWorkflow(string projectDirectory, string name);
-    Task<TriggerDocument> ReadTriggers(string projectDirectory);
-    Task<SaveResult> SaveTriggers(string projectDirectory, string definition, string? expectedVersion);
-    Task<TriggerList> ListTriggers(string project);
     Task<ModelProfile[]> ListModelProfiles();
     // previous: the name the profile had, to rename it; null for a new one or one that keeps its name.
     Task<ModelProfile[]> SaveModelProfile(ModelProfile profile, string? previous);

@@ -68,6 +68,8 @@ public class EngineTests
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN Dialog");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN Brief");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Origin");
+            // A database of that version has the column of the rule of triggers.json that started a run.
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs ADD COLUMN TriggerId TEXT NULL");
             await db.Database.ExecuteSqlRawAsync("UPDATE runs SET SourceKey = 'issue:https://github.com/Acme/App/issues/42', TriggerId = 'nightly'");
             await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 3");
         }
@@ -87,8 +89,6 @@ public class EngineTests
         factory.Workflow("hold", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
         var byAgent = await factory.Core.Engine.Start(factory.Load("hold"), factory.Request("hold") with { Origin = new RunOrigin("agent", "session-1") }, "alta-1");
         Assert.Equal(new RunOrigin("agent", "session-1"), (await factory.Core.Engine.Get(byAgent.Id, false)).Origin);
-        var byRule = await factory.Core.Engine.Start(factory.Load("hold"), factory.Request("hold"), "alta-1", triggerId: "nightly");
-        Assert.Equal(new RunOrigin("trigger", "nightly"), byRule.Origin);
     }
 
     private const string AskAgent = """

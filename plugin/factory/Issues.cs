@@ -190,41 +190,6 @@ public sealed partial class FactoryPlugin
         }
     }
 
-    internal async Task<RunSource[]> PollTaggedSources(string projectDirectory, string kind, string[] tags)
-    {
-        if (tags.Length == 0 || !kind.Equals("github.issue", StringComparison.OrdinalIgnoreCase) && !kind.Equals("github.pr", StringComparison.OrdinalIgnoreCase))
-            return [];
-        try
-        {
-            var remote = GithubRemote().Match(await Origin(projectDirectory, CancellationToken.None));
-            if (!remote.Success) return [];
-            var repository = $"{remote.Groups[1].Value}/{remote.Groups[2].Value}";
-            var wantPr = kind.Equals("github.pr", StringComparison.OrdinalIgnoreCase);
-            var items = JsonSerializer.Deserialize<JsonElement>(await RunGh(["api", $"repos/{repository}/issues?state=open&per_page=100"], null, CancellationToken.None));
-            var wanted = new HashSet<string>(tags, StringComparer.OrdinalIgnoreCase);
-            var found = new List<RunSource>();
-            foreach (var item in items.EnumerateArray())
-            {
-                var isPr = item.TryGetProperty("pull_request", out _);
-                if (isPr != wantPr) continue;
-                var labels = item.TryGetProperty("labels", out var named) && named.ValueKind == JsonValueKind.Array
-                    ? named.EnumerateArray().Select(l => l.ValueKind == JsonValueKind.String ? l.GetString()! : Field(l, "name") ?? "").Where(n => n.Length > 0).ToArray()
-                    : [];
-                if (!labels.Any(wanted.Contains)) continue;
-                var number = item.GetProperty("number").GetInt32().ToString(CultureInfo.InvariantCulture);
-                var url = Field(item, "html_url") ?? $"https://github.com/{repository}/{(wantPr ? "pull" : "issues")}/{number}";
-                var stub = new RunSource(wantPr ? "pr" : "issue", number, Field(item, "title") ?? "#" + number, url, Field(item, "body"), labels, []);
-                found.Add((await ReadSource(stub)) ?? stub);
-            }
-            return found.ToArray();
-        }
-        catch (Exception error) when (error is IOException or InvalidOperationException or JsonException or KeyNotFoundException)
-        {
-            Logger.Warn($"Trigger poll ({kind}) for {projectDirectory} failed: {error.Message}");
-            return [];
-        }
-    }
-
     // A label that is gone already is fine.
     private async Task RemoveLabel(RunSource source, string tag)
     {

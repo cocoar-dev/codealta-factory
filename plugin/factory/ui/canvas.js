@@ -5,7 +5,6 @@ import {Callout, InputGroup, NonIdealState, Spinner, Switch, Tag, TextArea} from
 import {Background, BaseEdge, Controls, EdgeLabelRenderer, Handle, MarkerType, ReactFlow, useUpdateNodeInternals} from "@xyflow/react";
 import {Code, Markdown, html, useAlta, useRpc, useTheme, useVisible} from "codealta";
 import {styles, themeVars} from "./styles.js";
-import {formOf, ruleOf} from "./triggers.js";
 import {sectionsOf} from "./outputs.js";
 import {actionOf, at, countsOf, displayOf, flowOf, groupRuns, headline, kindOfSource, runState} from "./runs.js";
 import {Action, Chip, Field, ModelProfilesEditor, Segmented, Select, Text, describeModel, icon, rich} from "./controls.js";
@@ -223,23 +222,53 @@ function Choice({label, value, options, none, change}) {
 
 const modelChoices = models => models.map(profile => ({value: profile.name, label: profile.name + " (" + describeModel(profile) + ")"}));
 
-// What starts a workflow, in words: the triggers of .alta/factory/triggers.json that name it.
-function triggersOf(doc, name) {
-    let rules = [];
-    try { rules = JSON.parse(doc?.definition ?? "{}").triggers ?? []; } catch { rules = []; }
-    return rules.filter(rule => rule.workflow === name && rule.enabled !== false);
+// What starts an automation, in words: a label on an issue or a pull request, or a schedule.
+function automationTrigger(trigger) {
+    const code = value => html`<code>${value}</code>`;
+    const label = /^(issue|pull_request)@labeled:(.+)$/.exec(trigger);
+    if (label) return rich(label[1] === "issue" ? "an issue gets the label {label}" : "a pull request gets the label {label}", {label: code(label[2])});
+    const cron = /^cron[:@](.+)$/.exec(trigger);
+    return cron ? rich("the schedule {cron}", {cron: code(cron[1])}) : code(trigger);
 }
 
-function triggerLine(rule) {
-    const code = value => html`<code>${value}</code>`;
-    if (rule.kind === "schedule") return rule.cron ? rich("The schedule {cron} starts a run.", {cron: code(rule.cron)}) : rich("A run starts every {interval}.", {interval: code(rule.interval ?? "")});
-    return rich(rule.kind === "github.pr" ? "A pull request labelled {tag} starts a run." : "A GitHub issue labelled {tag} starts a run.", {tag: code(rule.tag ?? "")});
+// The automations of CodeAlta that start this workflow, and a new one: on a label of an issue or pull request, or on a
+// schedule with a task. CodeAlta makes it off; the person switches it on in its Automations tab.
+function Automations({name, list, invoke, busy, changed}) {
+    const [form, setForm] = useState(null);     // {when, label, cron, task, shared}
+    const [made, setMade] = useState(false);
+    useEffect(() => { setForm(null); setMade(false); }, [name]);
+    const mine = (list ?? []).filter(a => a.name.startsWith("Factory: " + name + " "));
+    const create = async () => {
+        if (await invoke("automations.create", {name, when: form.when, label: form.label, cron: form.cron, task: form.task, shared: form.shared}, false)) {
+            setForm(null); setMade(true); changed();
+        }
+    };
+    const ready = form && (form.when === "schedule" ? form.cron.trim() && form.task.trim() : form.label.trim());
+    return html`<section className="ff-sec"><h3 className="ff-sec-title">${t("Automations")}<span className="ff-grow"></span>
+            <span className="ff-chip"><b>${mine.filter(a => a.enabled).length}</b> ${t("on")}</span></h3>
+        ${mine.length === 0 && !form ? html`<p className="ff-hint ff-sec-text">${t("No automation starts this workflow.")}</p>`
+            : mine.map(a => html`<div key=${a.id} className="ff-auto"><b>${a.name.replace("Factory: " + name + " ", "")}</b>
+                <${Tag} minimal round intent=${a.enabled ? "success" : "none"}>${a.enabled ? t("on") : t("off")}<//>
+                <span className="ff-hint">${a.triggers.map((trigger, i) => html`<span key=${i}>${i > 0 && ", "}${t("When")} ${automationTrigger(trigger)}</span>`)}</span></div>`)}
+        ${made && html`<p className="ff-hint-line">${icon("info", 14)}<span>${t("Made off: switch it on in the Automations tab of CodeAlta.")}</span></p>`}
+        ${form ? html`<div className="ff-auto-form">
+                <${Segmented} fill label=${t("When")} value=${form.when} change=${when => setForm({...form, when})}
+                    options=${[{value: "issue", label: t("Issue label")}, {value: "pr", label: t("PR label")}, {value: "schedule", label: t("Schedule")}]}/>
+                ${form.when === "schedule" ? html`
+                    <${Field} label=${t("Cron expression")}><${Text} className="ff-mono" value=${form.cron} placeholder="0 9 * * 1-5" change=${cron => setForm({...form, cron})}/><//>
+                    <${Field} label=${t("Task of the run")}><${TextArea} fill className="ff-prose" value=${form.task} onChange=${e => setForm({...form, task: e.target.value})}/><//>`
+                : html`<${Field} label=${t("Label")}><${Text} className="ff-mono" value=${form.label} placeholder="factory" change=${label => setForm({...form, label})}/><//>`}
+                <div className="ff-switch"><${Switch} checked=${form.shared} label=${t("Keep it in the repository")} onChange=${e => setForm({...form, shared: e.target.checked})}/>
+                    <small>${t("In .alta/config.toml of the project, for everyone who works in it; otherwise only on this computer.")}</small></div>
+                <div className="ff-actions"><${Action} intent="primary" disabled=${busy || !ready} onClick=${create} text=${t("Create")}/>
+                    <${Action} variant="minimal" onClick=${() => setForm(null)} text=${t("Cancel")}/></div></div>`
+            : html`<div className="ff-actions"><${Action} symbol="zap" onClick=${() => { setMade(false); setForm({when: "issue", label: "", cron: "", task: "", shared: false}); }} text=${t("New automation…")}/></div>`}
+    </section>`;
 }
 
 // What the workflow says besides its blocks, shown while no block is selected.
-function WorkflowSettings({name, definition, edit, models, manageModels, manageTriggers, triggers, recent, openRun, allRuns, modules}) {
+function WorkflowSettings({name, definition, edit, models, manageModels, automations, invoke, busy, recent, openRun, allRuns, modules}) {
     const change = patch => edit(d => updateWorkflow(d, patch));
-    const active = triggersOf(triggers, name);
     return html`<aside className="ff-panel">
         <${InspectorHead} type="flow" eyebrow=${t("Workflow")} title=${definition.displayName || name}>
             <code>${name}</code> · ${t("{count} blocks", {count: definition.blocks.length + 2})}. ${t("Select a block to edit it.")}<//>
@@ -251,7 +280,10 @@ function WorkflowSettings({name, definition, edit, models, manageModels, manageT
             <${Choice} label=${t("Default model profile")} value=${definition.defaultModelProfile} options=${modelChoices(models)} none=${t("The model of CodeAlta")}
                 change=${value => change({defaultModelProfile: value})}/>
             <div className="ff-actions"><${Action} symbol="sliders-horizontal" onClick=${manageModels} text=${t("Model profiles…")}/></div>
-            <${RunsChecks} definition=${definition} change=${change}/></section>
+            <${RunsChecks} definition=${definition} change=${change}/>
+            <${Field} label=${t("Label for questions")}><${Text} className="ff-mono ff-narrow-wide" value=${definition.questionTag} placeholder="needs-info" spellCheck=${false}
+                maxLength=${50} change=${value => change({questionTag: value.trim() ? value : null})}/>
+                <span className="ff-hint">${t("A question of an agent goes to the issue or pull request of the run with this label, until it is answered.")}</span><//></section>
         <section className="ff-sec"><h3 className="ff-sec-title">${t("Runs")}</h3>
             <div className="ff-switch"><${Switch} checked=${definition.worktree === true} label=${t("Each run works in a git worktree of its own")} onChange=${e => change({worktree: e.target.checked})}/>
                 <small>${t("Agents, scripts and commands of a run share it.")}</small></div>
@@ -270,11 +302,7 @@ function WorkflowSettings({name, definition, edit, models, manageModels, manageT
             <${Field} label=${t("Concurrency key (optional)")}><${Text} value=${definition.concurrencyKey} spellCheck=${false}
                 maxLength=${128} change=${value => change({concurrencyKey: value})}/>
                 <span className="ff-hint">${t("Runs of one source with the same key never run at the same time; different keys run in parallel.")}</span><//></section>
-        <section className="ff-sec"><h3 className="ff-sec-title">${t("Triggers")}<span className="ff-grow"></span>
-                <span className="ff-chip"><b>${active.length}</b> ${t("active")}</span></h3>
-            ${active.length === 0 ? html`<p className="ff-hint ff-sec-text">${t("No trigger starts this workflow.")}</p>`
-                : active.map((rule, index) => html`<p key=${index} className="ff-hint ff-sec-text">${triggerLine(rule)}</p>`)}
-            <div className="ff-actions"><${Action} symbol="zap" onClick=${manageTriggers} text=${t("Edit triggers…")}/></div></section>
+        <${Automations} name=${name} list=${automations.data} invoke=${invoke} busy=${busy} changed=${() => automations.reload()}/>
         <section className="ff-sec"><h3 className="ff-sec-title">${t("Latest runs")}<span className="ff-grow"></span>
                 <${Action} variant="minimal" onClick=${allRuns} text=${t("All →")}/></h3>
             ${recent.length === 0 ? html`<p className="ff-hint ff-sec-text">${t("No runs yet")}</p>`
@@ -283,80 +311,6 @@ function WorkflowSettings({name, definition, edit, models, manageModels, manageT
         ${modules && html`<details className="ff-more"><summary>${t("Script API")} <span className="ff-hint">· ${t("what a script can import")}</span></summary>
             <${Code} code=${modules} language="typescript"/></details>`}
         <p className="ff-hint ff-foot-note">${t("Rename, duplicate and delete are in the ⋯ menu beside the workflow, in the bar.")}</p></aside>`;
-}
-
-// Source-agnostic triggers (.alta/factory/triggers.json): tag -> workflow rules and schedules.
-function TriggersPanel({doc, workflows, invoke, busy, close, changed}) {
-    const parsed = useMemo(() => {
-        try { return {version: 1, questionTag: "needs-info", triggers: [], ...JSON.parse(doc?.definition ?? "{}")}; }
-        catch { return {version: 1, questionTag: "needs-info", triggers: []}; }
-    }, [doc?.definition]);
-    const [questionTag, setQuestionTag] = useState(parsed.questionTag ?? "needs-info");
-    const [rules, setRules] = useState(parsed.triggers ?? []);
-    const [errors, setErrors] = useState(doc?.errors ?? []);
-    const [form, setForm] = useState(null);
-    useEffect(() => {
-        setQuestionTag(parsed.questionTag ?? "needs-info");
-        setRules(parsed.triggers ?? []);
-        setErrors(doc?.errors ?? []);
-    }, [doc?.version]);
-
-    const persist = async (nextTag, nextRules) => {
-        const body = JSON.stringify({version: 1, poll: parsed.poll ?? null, questionTag: nextTag.trim() || "needs-info", triggers: nextRules}, null, 2);
-        const saved = await invoke("triggers.save", {definition: body, expectedVersion: doc?.version ?? ""}, false);
-        if (saved) { setErrors(saved.errors ?? []); changed(); return (saved.errors ?? []).length === 0; }
-        return false;
-    };
-
-    const open = (rule, index) => setForm(formOf(rule, index, workflows[0]?.name ?? ""));
-
-    const saveRule = async () => {
-        const next = ruleOf(form, form.index >= 0 ? rules[form.index] : undefined);
-        const updated = form.index >= 0 ? rules.map((r, i) => i === form.index ? next : r) : [...rules, next];
-        setRules(updated);
-        if (await persist(questionTag, updated)) setForm(null);
-    };
-
-    const removeRule = async index => {
-        const updated = rules.filter((_, i) => i !== index);
-        setRules(updated);
-        await persist(questionTag, updated);
-        setForm(null);
-    };
-
-    const field = (key, label, placeholder) => html`<${Field} label=${label}><${Text} value=${form[key]} placeholder=${placeholder}
-        change=${value => setForm({...form, [key]: value})}/><//>`;
-    return html`<aside className="ff-panel"><${PanelHead} back=${close} backText=${t("Back to the workflow")} title=${t("Triggers")}/>
-        <p className="ff-hint">${t("Map tags or schedules to workflows in .alta/factory/triggers.json.")}</p>
-        ${errors.length > 0 && html`<${Callout} compact intent="danger" style=${{marginTop: 10}}><ul style=${{margin: 0, paddingLeft: 18}}>${errors.map((e, i) => html`<li key=${i}>${said(e)}</li>`)}</ul><//>`}
-        ${form == null ? html`
-            <${Field} label=${t("Question tag")}>
-                <div className="ff-list-row"><${Text} value=${questionTag} change=${setQuestionTag}/>
-                    <${Action} disabled=${busy} onClick=${() => persist(questionTag, rules)} text=${t("Save")}/></div><//>
-            <h3>${t("Rules")}</h3>
-            ${rules.length === 0 && html`<p className="ff-hint">${t("No triggers yet")}</p>`}
-            ${rules.map((r, i) => html`<button type="button" key=${r.id + i} className="ff-run" onClick=${() => open(r, i)}>
-                <b>${r.id} · ${r.workflow}</b><small>${r.kind} · ${r.tag || r.cron || r.interval || ""}${r.enabled === false ? " · off" : ""}</small></button>`)}
-            <div className="ff-actions"><${Action} symbol="plus" onClick=${() => open(null, -1)} text=${t("New trigger")}/></div>`
-        : html`
-            <${Field} label=${t("Id")}><${Text} autoFocus value=${form.id} change=${value => setForm({...form, id: value})}/><//>
-            <${Field} label=${t("Trigger kind")}><${Select} value=${form.kind} change=${value => setForm({...form, kind: value})}
-                options=${["github.issue", "github.pr", "schedule"].map(kind => ({value: kind, label: kind}))}/><//>
-            <${Field} label=${t("Workflow")}><${Select} value=${form.workflow} change=${value => setForm({...form, workflow: value})}
-                options=${workflows.map(w => ({value: w.name, label: w.name}))}/><//>
-            ${form.kind === "schedule" ? field("cron", t("Cron (UTC)"), rules[form.index]?.interval ? t("every {interval}", {interval: rules[form.index].interval}) : "0 8 * * 1")
-                : html`${field("tag", t("Trigger tag"), "create Plan")}
-                    ${field("startRemove", t("On start: remove tags"), "create Plan")}
-                    ${field("startAdd", t("On start: add tags"), "planning")}
-                    ${field("finishRemove", t("On finish: remove tags"), "planning")}
-                    ${field("finishAdd", t("On finish: add tags"), "plan-ready")}`}
-            <${Switch} className="ff-check" checked=${form.enabled} label=${t("Enabled")} onChange=${e => setForm({...form, enabled: e.target.checked})}/>
-            <div className="ff-actions">
-                <${Action} intent="primary" disabled=${busy || !form.id.trim() || !form.workflow.trim()} onClick=${saveRule} text=${t("Save")}/>
-                <${Action} variant="minimal" onClick=${() => setForm(null)} text=${t("Cancel")}/>
-                ${form.index >= 0 && html`<${Action} symbol="trash-2" variant="minimal" intent="danger" disabled=${busy} onClick=${() => removeRule(form.index)} text=${t("Delete")}/>`}
-            </div>`}
-    </aside>`;
 }
 
 // The model profiles of this computer: a name for a tier or a model, with a reasoning effort.
@@ -769,14 +723,14 @@ function SourceChip({run}) {
         : html`${kind === "issue" ? t("Issue") : kind === "pr" ? t("PR") : t("Work item")} <b>${kind === "workItem" ? "" : "#"}${run.source.id}</b>`}<//>`;
 }
 
-// How a run was started: in the canvas, by a rule of triggers.json, by an agent in its session, or with alta factory
+// How a run was started: in the canvas, by an agent in its session, or with alta factory
 // start without a session (a terminal, or a script of an automation).
 const originSymbols = {canvas: "mouse-pointer-click", trigger: "zap", agent: "bot", alta: "terminal"};
 function originOf(run) {
     const origin = run.origin;
     if (!origin) return null;
     if (origin.kind === "canvas") return {symbol: originSymbols.canvas, text: t("Canvas"), title: t("Started in the Factory canvas")};
-    if (origin.kind === "trigger") return {symbol: originSymbols.trigger, text: t("Trigger {id}", {id: origin.id ?? ""}), title: t("Started by a rule of triggers.json")};
+    if (origin.kind === "trigger") return {symbol: originSymbols.trigger, text: t("Trigger {id}", {id: origin.id ?? ""}), title: t("Started by a rule of triggers.json, in an earlier version")};
     if (origin.kind === "agent") return {symbol: originSymbols.agent, text: t("Agent"), title: t("Started by an agent in its session")};
     return {symbol: originSymbols.alta, text: t("alta command"), title: t("Started with alta factory start, from a terminal or a script of an automation")};
 }
@@ -1267,7 +1221,7 @@ export default function FactoryFlow() {
     const catalog = useRpc("catalog", {});
     const presets = useRpc("presets.list", {});
     const models = useRpc("models.list", {});
-    const triggers = useRpc("triggers.read", {});
+    const automations = useRpc("automations.list", {});
 
     const [selected, select] = useState(null);
     // A connection started by a click on a port: {from, port}; a click on a block ends it there.
@@ -1730,7 +1684,7 @@ export default function FactoryFlow() {
     const files = read && read.name === name ? parse(read.definition).blocks.map(b => b.file) : [];
     const connected = state.data?.connected === true;
     // What was read while the service was away is read again once it is there.
-    useEffect(() => { if (connected) { presets.reload(); models.reload(); triggers.reload(); } }, [connected]);
+    useEffect(() => { if (connected) { presets.reload(); models.reload(); } }, [connected]);
     const needing = countsOf(runs.data ?? [], "", []).needs;
     // The run of the step read: the one on the board when it is that one, else as the list has it.
     const viewed = viewing && (shown?.id === viewing.id ? shown : (runs.data ?? []).find(run => run.id === viewing.id));
@@ -1863,8 +1817,6 @@ export default function FactoryFlow() {
                 : !editing ? null
                 : managing === "models" ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
                     changed=${() => { models.reload(); state.reload(); document.reload(); }}/>`
-                : managing === "triggers" ? html`<${TriggersPanel} doc=${triggers.data} workflows=${workflows} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
-                    changed=${() => { triggers.reload(); }}/>`
                 : markedBlocks.length > 1 ? html`<${SubflowMaker} count=${markedBlocks.length} workflows=${workflows} make=${moveOut}/>`
                 : selected === START || selected === END ? html`<${EndsPanel} definition=${definition} id=${selected} edit=${edit} problems=${problems.filter(problem => problem.block === selected)}/>`
                 : definition.blocks.some(b => b.id === selected) ? html`<${Inspector} definition=${definition} id=${selected} edit=${edit} select=${select} latest=${flowRuns.find(r => r.source?.kind === "issue" || r.source?.kind === "pr") ?? flowRuns[0]}
@@ -1877,8 +1829,8 @@ export default function FactoryFlow() {
                     models=${models.data ?? []} profiles=${catalog.data?.profiles ?? []} openPreset=${path => alta.host.openFile(path)}
                     canOpen=${files.includes(definition.blocks.find(b => b.id === selected)?.file)}
                     openScript=${file => alta.host.openFile(name.startsWith("shared/") ? read.folder + "/" + file : ".alta/factory/workflows/" + name + "/" + file)}/>`
-                : html`<${WorkflowSettings} name=${name} definition=${definition} edit=${edit} models=${models.data ?? []} triggers=${triggers.data}
-                    manageModels=${() => setManaging("models")} manageTriggers=${() => setManaging("triggers")}
+                : html`<${WorkflowSettings} name=${name} definition=${definition} edit=${edit} models=${models.data ?? []} automations=${automations} invoke=${invoke} busy=${busy}
+                    manageModels=${() => setManaging("models")}
                     recent=${flowRuns.slice(0, 3)} openRun=${openRun}
                     allRuns=${() => { setListing({...listing, filter: "all", query: "", workflow: name}); setRunId(null); setView("runs"); select(null); }}
                     modules=${read?.modules}/>`}

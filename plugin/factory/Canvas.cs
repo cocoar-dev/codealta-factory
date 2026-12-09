@@ -29,7 +29,8 @@ public sealed partial class FactoryPlugin
     private sealed record FlowRequest(string? Name = null, string? NewName = null, string? Definition = null, string? ExpectedVersion = null, bool Force = false,
         string? RunId = null, string? Block = null, int Round = 0, string? Port = null, string? Note = null, string? Task = null, string? RequestId = null,
         string? SourceKind = null, string? SourceId = null, string? TargetBranch = null, string? Language = null,
-        ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null, int Days = 0, string? Session = null);
+        ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null, int Days = 0, string? Session = null,
+        string? When = null, string? Label = null, string? Cron = null, bool Shared = false);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
@@ -98,6 +99,51 @@ public sealed partial class FactoryPlugin
                 m.TryGetProperty("supportedReasoningEfforts", out var efforts) && efforts.ValueKind == JsonValueKind.Array ? efforts.EnumerateArray().Select(e => e.GetString()!).ToArray() : []))
             .DistinctBy(m => m.Model).OrderBy(m => m.Model, StringComparer.OrdinalIgnoreCase).ToArray();
 
+    // An automation that starts a workflow: its name says which ("Factory: <workflow> …"), since CodeAlta does not
+    // show the arguments of its script.
+    private sealed record FactoryAutomation(string Id, string Name, bool Enabled, string[] Triggers, string? File);
+
+    private static readonly string[] StartScripts = ["factory/start", "factory-start"];
+
+    private async Task<FactoryAutomation[]> AutomationsOf(string project, CancellationToken token) =>
+        (await Alta(project, "alta.automation", ["automation", "list"], null, token))
+            .Where(row => Field(row, "projectId") == project && StartScripts.Contains(Field(row, "script")))
+            .Select(row => new FactoryAutomation(Field(row, "id") ?? "", Field(row, "name") ?? "",
+                row.TryGetProperty("enabled", out var on) && on.ValueKind == JsonValueKind.True,
+                row.TryGetProperty("triggers", out var triggers) && triggers.ValueKind == JsonValueKind.Array
+                    ? triggers.EnumerateArray().Select(t => t.GetString() ?? "").ToArray() : [], Field(row, "file")))
+            .OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+
+    // when: issue or pr (a label starts it) or schedule (a cron expression, with a task). shared: written to the
+    // .alta/config.toml of the project, for everyone of its repository. It is made off: only a person switches it on.
+    private async Task<FactoryAutomation[]> CreateAutomation(string project, string workflow, string when, string? label, string? cron, string? task,
+        bool shared, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(workflow)) throw Refused("Den Workflow nennen.", "Name the workflow.");
+        string trigger, name;
+        object arguments;
+        if (when == "schedule")
+        {
+            if (string.IsNullOrWhiteSpace(cron)) throw Refused("Einen Cron-Ausdruck eingeben, etwa 0 9 * * 1-5.", "Enter a cron expression, such as 0 9 * * 1-5.");
+            if (string.IsNullOrWhiteSpace(task)) throw Refused("Den Auftrag des Laufs eingeben.", "Enter the task of the run.");
+            trigger = $"type = \"cron\", expression = \"{cron.Trim().Replace("\"", "", StringComparison.Ordinal)}\"";
+            name = $"Factory: {workflow} on a schedule";
+            arguments = new { workflow, task = task.Trim() };
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(label)) throw Refused("Das Label eingeben.", "Enter the label.");
+            trigger = (when == "pr" ? "pull_request" : "issue") + "@labeled:" + label.Trim();
+            name = $"Factory: {workflow} on the label {label.Trim()}" + (when == "pr" ? " (pull requests)" : "");
+            arguments = new { workflow };
+        }
+        List<string> create = ["automation", "create", "--name", name, "--project", project, "--trigger", trigger, "--script", "factory/start",
+            "--script-args", JsonSerializer.Serialize(arguments), "--script-mode", "direct", "--disabled"];
+        if (shared) create.AddRange(["--store", "project"]);
+        await Alta(project, "alta.automation", create.ToArray(), null, token);
+        return await AutomationsOf(project, token);
+    }
+
     public override IEnumerable<PluginCanvasContribution> GetCanvases()
     {
         yield return new PluginCanvasContribution
@@ -150,6 +196,10 @@ public sealed partial class FactoryPlugin
                     return true;
                 });
                 // The gates the AGENTS.md of the project lists in a table of gates and commands, as checks to start from.
+                // The automations of CodeAlta that start a workflow of this project: they run the script factory/start.
+                Local("automations.list", (_, token) => AutomationsOf(project, token));
+                Local("automations.create", (request, token) => CreateAutomation(project, request.Name ?? "", request.When ?? "issue",
+                    request.Label, request.Cron, request.Task, request.Shared, token));
                 Local("agents.gates", async (_, token) => GatesOf(Path.Combine(await ProjectDirectory(project, token), "AGENTS.md")));
                 Local("workitems", async (_, token) => (await Alta(project, "alta.task", ["task", "list", "--project", project], null, token))
                     .Where(row => Field(row, "status") is not ("done" or "completed" or "declined" or "dismissed"))
@@ -162,14 +212,6 @@ public sealed partial class FactoryPlugin
                 Handle("workflow.delete", async (factory, directory, request, _) => { await factory.DeleteWorkflow(directory, request.Name ?? ""); return true; });
                 Handle("workflow.rename", async (factory, directory, request, _) => { await factory.RenameWorkflow(directory, request.Name ?? "", request.NewName ?? ""); return true; });
                 Handle("workflow.duplicate", (factory, directory, request, _) => factory.DuplicateWorkflow(directory, request.Name ?? ""));
-                Handle("triggers.read", (factory, directory, _, _) => factory.ReadTriggers(directory));
-                Handle("triggers.save", async (factory, directory, request, token) =>
-                {
-                    var saved = await factory.SaveTriggers(directory, request.Definition ?? "", request.Force ? null : request.ExpectedVersion ?? "");
-                    await RegisterWatchedProjects(factory, token);
-                    return saved;
-                });
-                Handle("triggers.list", (factory, _, _, _) => factory.ListTriggers(project));
                 Handle("models.list", (factory, _, _, _) => factory.ListModelProfiles());
                 Handle("models.save", (factory, _, request, _) => factory.SaveModelProfile(request.Profile ?? new ModelProfile("", null, null, null), request.Previous));
                 Handle("models.delete", (factory, _, request, _) => factory.DeleteModelProfile(request.Name ?? ""));

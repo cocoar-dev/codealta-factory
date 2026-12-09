@@ -476,4 +476,8 @@ export const styles = `
 .ff-skill {display:grid;grid-template-columns:1fr auto;gap:8px 16px;align-items:start}
 .ff-prompt {margin-top:8px;padding:8px 10px;border:1px dashed var(--line-strong);border-radius:6px;background:var(--sheet);font-size:12.5px}
 .ff-menu-sep {height:1px;margin:4px 2px;background:var(--line)}
+.ff-auto {display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:5px 0;border-bottom:1px solid var(--line)}
+.ff-auto .ff-hint {flex-basis:100%}
+.ff-auto-form {margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:7px;background:var(--panel2)}
+.ff-app .ff-narrow-wide {max-width:180px}
 `;
