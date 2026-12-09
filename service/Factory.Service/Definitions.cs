@@ -165,7 +165,7 @@ public sealed partial record WorkflowDefinition
                         errors.Add(M($"{block.Id}: Das Modellprofil '{profile}' gibt es auf diesem Rechner nicht.", $"{block.Id}: this computer has no model profile '{profile}'."));
                     break;
                 case "flow":
-                    if (string.IsNullOrWhiteSpace(block.Flow) || !WorkflowFiles.Name().IsMatch(block.Flow))
+                    if (string.IsNullOrWhiteSpace(block.Flow) || !WorkflowFiles.IsFlowReference(block.Flow))
                         errors.Add(M($"{block.Id}: Den Workflow wählen, der als Subflow läuft.", $"{block.Id}: choose the workflow that runs as the subflow."));
                     if (block.Ports is not { Length: > 0 } exits || exits.Any(string.IsNullOrWhiteSpace) || exits.Distinct().Count() != exits.Length)
                         errors.Add(M($"{block.Id}: Die Ports sind die Ausgänge des Subflows, jeder einmal.", $"{block.Id}: the ports are the exits of the subflow, each once."));
@@ -222,19 +222,40 @@ public static partial class WorkflowFiles
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_-]*$")]
     internal static partial Regex Name();
 
+    public static bool IsFlowReference(string value) =>
+        value.StartsWith("shared/", StringComparison.Ordinal) ? Name().IsMatch(value["shared/".Length..]) : Name().IsMatch(value);
+
+    public static string DefaultSharedRoot()
+    {
+        var home = Environment.GetEnvironmentVariable("FACTORY_HOME") is { Length: > 0 } custom
+            ? custom
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".alta", "factory");
+        return Path.Combine(home, "workflows");
+    }
+
     public static string Root(string projectDirectory) => Path.Combine(projectDirectory, ".alta", "factory", "workflows");
 
-    public static string FolderOf(string projectDirectory, string name) => Name().IsMatch(name)
-        ? Path.Combine(Root(projectDirectory), name)
-        : throw new WorkflowException([M($"'{name}': Ein Workflow-Name besteht aus Buchstaben, Ziffern, '-' und '_'.", $"'{name}': a workflow name has letters, digits, '-' and '_'.")]);
+    public static string FolderOf(string projectDirectory, string name, string? sharedRoot = null)
+    {
+        if (name.StartsWith("shared/", StringComparison.Ordinal))
+        {
+            var shortName = name["shared/".Length..];
+            return Name().IsMatch(shortName)
+                ? Path.Combine(sharedRoot ?? DefaultSharedRoot(), shortName)
+                : throw new WorkflowException([M($"'{name}': Ein Workflow-Name besteht aus Buchstaben, Ziffern, '-' und '_'.", $"'{name}': a workflow name has letters, digits, '-' and '_'.")]);
+        }
+        return Name().IsMatch(name)
+            ? Path.Combine(Root(projectDirectory), name)
+            : throw new WorkflowException([M($"'{name}': Ein Workflow-Name besteht aus Buchstaben, Ziffern, '-' und '_'.", $"'{name}': a workflow name has letters, digits, '-' and '_'.")]);
+    }
 
-    // The address of a workflow is a tree path. Project workflows are folders of the repository.
-    public static string Folder(string path, string projectDirectory)
+    // The address of a workflow is a tree path: projects/<project>/<name> (in the repo) or shared/<name> (shared on this machine).
+    public static string Folder(string path, string projectDirectory, string? sharedRoot = null)
     {
         var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts is not ["projects", _, var name])
-            throw new WorkflowException([M($"'{path}': Einen Projekt-Workflow als projects/<projekt>/<name> angeben.", $"'{path}': name a project workflow as projects/<project>/<name>.")]);
-        return FolderOf(projectDirectory, name);
+        if (parts is ["projects", _, var name]) return FolderOf(projectDirectory, name, sharedRoot);
+        if (parts is ["shared", var shared]) return FolderOf(projectDirectory, "shared/" + shared, sharedRoot);
+        throw new WorkflowException([M($"'{path}': Einen Workflow als projects/<projekt>/<name> oder shared/<name> angeben.", $"'{path}': name a workflow as projects/<project>/<name> or shared/<name>.")]);
     }
 
     public static string[] Names(string projectDirectory)
@@ -244,14 +265,24 @@ public static partial class WorkflowFiles
             .Select(d => Path.GetFileName(d)!).Where(n => Name().IsMatch(n)).Order(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
+    public static string[] SharedNames(string? sharedRoot = null)
+    {
+        var root = sharedRoot ?? DefaultSharedRoot();
+        return !Directory.Exists(root) ? [] : Directory.GetDirectories(root).Where(d => File.Exists(Path.Combine(d, "workflow.json")))
+            .Select(d => Path.GetFileName(d)!).Where(n => Name().IsMatch(n)).Order(StringComparer.OrdinalIgnoreCase).Select(n => "shared/" + n).ToArray();
+    }
+
+    public static string[] AllNames(string projectDirectory, string? sharedRoot = null) =>
+        [.. Names(projectDirectory), .. SharedNames(sharedRoot)];
+
     private static string VersionOf(byte[] content) => Convert.ToHexString(SHA256.HashData(content))[..16].ToLowerInvariant();
 
     // The workflow with its scripts, what is wrong with it and with the subflows it uses, and the version of its file.
     // A fault does not stop the reading.
-    public static (WorkflowDefinition Definition, Message[] Errors, string Version, string Text) Read(string folder, IReadOnlySet<string>? modelProfiles = null)
+    public static (WorkflowDefinition Definition, Message[] Errors, string Version, string Text) Read(string folder, IReadOnlySet<string>? modelProfiles = null, string? sharedRoot = null, string? localRoot = null)
     {
         var (definition, errors, version, text) = ReadFolder(folder, modelProfiles);
-        return (definition, [.. errors, .. Subflows.Errors(folder, definition, modelProfiles)], version, text);
+        return (definition, [.. errors, .. Subflows.Errors(folder, definition, modelProfiles, sharedRoot, localRoot)], version, text);
     }
 
     // The workflow of one folder and its own faults, without looking at its subflows.
@@ -279,17 +310,17 @@ public static partial class WorkflowFiles
     }
 
     // The workflow as a run starts it: without faults, and with its subflows put in.
-    public static WorkflowDefinition Load(string folder, IReadOnlySet<string>? modelProfiles = null)
+    public static WorkflowDefinition Load(string folder, IReadOnlySet<string>? modelProfiles = null, string? sharedRoot = null, string? localRoot = null)
     {
-        var (definition, errors, _, _) = Read(folder, modelProfiles);
-        return errors.Length == 0 ? Subflows.Expand(folder, definition) : throw new WorkflowException(errors);
+        var (definition, errors, _, _) = Read(folder, modelProfiles, sharedRoot, localRoot);
+        return errors.Length == 0 ? Subflows.Expand(folder, definition, sharedRoot, localRoot) : throw new WorkflowException(errors);
     }
 
     // Writes workflow.json, also when the workflow still has faults, and gives a new script block its file.
     // Scripts that exist are never touched.
-    public static SaveResult Save(string projectDirectory, string name, string definitionJson, string? expectedVersion, IReadOnlySet<string>? modelProfiles = null)
+    public static SaveResult Save(string projectDirectory, string name, string definitionJson, string? expectedVersion, IReadOnlySet<string>? modelProfiles = null, string? sharedRoot = null)
     {
-        var folder = FolderOf(projectDirectory, name);
+        var folder = FolderOf(projectDirectory, name, sharedRoot);
         var file = Path.Combine(folder, "workflow.json");
         WorkflowDefinition definition;
         try { definition = JsonSerializer.Deserialize<WorkflowDefinition>(definitionJson, WorkflowDefinition.Json) ?? new(); }
@@ -311,8 +342,8 @@ public static partial class WorkflowFiles
             var script = Path.Combine(folder, block.File!);
             if (!File.Exists(script)) File.WriteAllText(script, ScriptTemplate(block, definition));
         }
-        ModuleTypes.Write(Root(projectDirectory));
-        var (_, errors, version, _) = Read(folder, modelProfiles);
+        ModuleTypes.Write(Path.GetDirectoryName(Path.GetFullPath(folder))!);
+        var (_, errors, version, _) = Read(folder, modelProfiles, sharedRoot);
         return new SaveResult(version, errors, false);
     }
 

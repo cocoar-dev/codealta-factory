@@ -558,7 +558,7 @@ public sealed partial class FactoryPlugin : PluginBase
 
         string? workflow = null, issue = null, workItem = null, target = null, projectRef = null; var stdin = false;
         var start = new AltaCommand("start", "Start a workflow of the project. The task comes from stdin, a work item or a GitHub issue.") { new CommandUsage(), new HelpOption() };
-        start.Add("workflow=", "The address of the workflow: projects/<project>/<name>, or only <name>.", value => workflow = value);
+        start.Add("workflow=", "The address of the workflow: projects/<project>/<name>, shared/<name>, or only <name>.", value => workflow = value);
         start.Add("project=", "The project to start in: its id, slug or path. Defaults to the project of the calling session.", value => projectRef = value);
         start.Add("work-item=", "A task of CodeAlta in this project: its id or short id.", value => workItem = value);
         start.Add("issue=", "The number of an issue in the GitHub repository of the project.", value => issue = value);

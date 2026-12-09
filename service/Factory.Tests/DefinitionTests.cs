@@ -36,10 +36,12 @@ public class DefinitionTests
     }
 
     [Fact]
-    public void Only_project_workflows_have_an_address_yet()
+    public void Project_and_shared_workflows_have_valid_addresses()
     {
         Assert.EndsWith(Path.Combine(".alta", "factory", "workflows", "review"), WorkflowFiles.Folder("projects/shop/review", "/repo"));
-        Assert.Throws<WorkflowException>(() => WorkflowFiles.Folder("shared/review", "/repo"));
+        Assert.EndsWith(Path.Combine("shared-root", "review"), WorkflowFiles.Folder("shared/review", "/repo", "/shared-root"));
+        Assert.Throws<WorkflowException>(() => WorkflowFiles.Folder("other/review", "/repo"));
+        Assert.Throws<WorkflowException>(() => WorkflowFiles.Folder("shared/..", "/repo", "/shared-root"));
         Assert.Throws<WorkflowException>(() => WorkflowFiles.Folder("projects/shop/..", "/repo"));
     }
 }

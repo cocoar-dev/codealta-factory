@@ -15,28 +15,57 @@ public static class Subflows
 
     private static string Root(string folder) => Path.GetDirectoryName(Path.GetFullPath(folder))!;
 
+    private static bool IsInShared(string folder, string? sharedRoot)
+    {
+        if (sharedRoot == null) return false;
+        var root = Path.TrimEndingDirectorySeparator(Root(folder));
+        var shared = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sharedRoot));
+        return string.Equals(root, shared, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Resolves a subflow reference: "shared/<name>" looks in sharedRoot; a plain "<name>" checks localRoot first and
+    // falls back to sharedRoot so a project can override a shared subflow locally.
+    private static (string Folder, string Key) Resolve(string localRoot, string? sharedRoot, string flowRef)
+    {
+        if (flowRef.StartsWith("shared/", StringComparison.Ordinal))
+        {
+            var shortName = flowRef["shared/".Length..];
+            var shared = sharedRoot ?? WorkflowFiles.DefaultSharedRoot();
+            return (Path.Combine(shared, shortName), "shared/" + shortName);
+        }
+        var local = Path.Combine(localRoot, flowRef);
+        if (File.Exists(Path.Combine(local, "workflow.json"))) return (local, flowRef);
+        var fallbackRoot = sharedRoot ?? WorkflowFiles.DefaultSharedRoot();
+        var fallback = Path.Combine(fallbackRoot, flowRef);
+        if (File.Exists(Path.Combine(fallback, "workflow.json"))) return (fallback, "shared/" + flowRef);
+        return (local, flowRef);
+    }
+
     private static IEnumerable<BlockDefinition> FlowBlocks(WorkflowDefinition definition) =>
-        definition.Blocks.Where(b => b.Type == "flow" && b.Flow is { Length: > 0 } name && WorkflowFiles.Name().IsMatch(name));
+        definition.Blocks.Where(b => b.Type == "flow" && b.Flow is { Length: > 0 } name && WorkflowFiles.IsFlowReference(name));
 
     public static string[] ExitsOf(WorkflowDefinition definition) => definition.Blocks.Where(b => b.Type == "exit").Select(b => b.Id).ToArray();
 
     // What is wrong with the subflows a workflow uses, through all levels: one that is missing or has faults, ports
     // that are not its exits, a workflow that comes back to itself, and more than five levels.
-    public static Message[] Errors(string folder, WorkflowDefinition definition, IReadOnlySet<string>? modelProfiles = null)
+    public static Message[] Errors(string folder, WorkflowDefinition definition, IReadOnlySet<string>? modelProfiles = null, string? sharedRoot = null, string? localRoot = null)
     {
         var errors = new List<Message>();
-        Check(Root(folder), definition, [Path.GetFileName(Path.GetFullPath(folder))], errors, modelProfiles);
+        var ownName = Path.GetFileName(Path.GetFullPath(folder));
+        var ownKey = IsInShared(folder, sharedRoot) ? "shared/" + ownName : ownName;
+        Check(localRoot ?? Root(folder), sharedRoot, definition, [ownKey], errors, modelProfiles);
         return errors.Distinct().ToArray();
     }
 
-    private static void Check(string root, WorkflowDefinition definition, List<string> chain, List<Message> errors, IReadOnlySet<string>? modelProfiles)
+    private static void Check(string root, string? sharedRoot, WorkflowDefinition definition, List<string> chain, List<Message> errors, IReadOnlySet<string>? modelProfiles)
     {
         foreach (var block in FlowBlocks(definition))
         {
             var name = block.Flow!;
-            if (chain.Contains(name))
+            var (folder, key) = Resolve(root, sharedRoot, name);
+            if (chain.Contains(key))
             {
-                var loop = string.Join(" → ", [.. chain, name]);
+                var loop = string.Join(" → ", [.. chain, key]);
                 errors.Add(M($"{block.Id}: Die Subflows kommen auf sich selbst zurück: {loop}.", $"{block.Id}: the subflows come back to themselves: {loop}."));
                 continue;
             }
@@ -45,7 +74,6 @@ public static class Subflows
                 errors.Add(M($"{block.Id}: Subflows sind höchstens {Depth} Ebenen tief.", $"{block.Id}: subflows are at most {Depth} levels deep."));
                 continue;
             }
-            var folder = Path.Combine(root, name);
             if (!File.Exists(Path.Combine(folder, "workflow.json")))
             {
                 errors.Add(M($"{block.Id}: Den Workflow '{name}' gibt es nicht.", $"{block.Id}: there is no workflow '{name}'."));
@@ -60,23 +88,26 @@ public static class Subflows
             else if (!exits.Order().SequenceEqual((block.Ports ?? []).Order()))
                 errors.Add(M($"{block.Id}: Die Ports sind die Ausgänge von '{name}': {string.Join(", ", exits)}.",
                     $"{block.Id}: the ports are the exits of '{name}': {string.Join(", ", exits)}."));
-            Check(root, inner, [.. chain, name], errors, modelProfiles);
+            Check(root, sharedRoot, inner, [.. chain, key], errors, modelProfiles);
         }
     }
 
     // The workflow with every subflow put in. A workflow that is run on its own ends at an exit as at the end.
-    public static WorkflowDefinition Expand(string folder, WorkflowDefinition definition)
+    public static WorkflowDefinition Expand(string folder, WorkflowDefinition definition, string? sharedRoot = null, string? localRoot = null)
     {
-        var expanded = Insert(Root(folder), definition);
+        var expanded = Insert(localRoot ?? Root(folder), sharedRoot, definition);
         var exits = ExitsOf(expanded);
         return exits.Length == 0 ? expanded
             : expanded with { Connections = [.. expanded.Connections, .. exits.Select(exit => new ConnectionDefinition(exit, "next", WorkflowDefinition.End))] };
     }
 
-    private static WorkflowDefinition Insert(string root, WorkflowDefinition definition)
+    private static WorkflowDefinition Insert(string root, string? sharedRoot, WorkflowDefinition definition)
     {
         foreach (var flow in FlowBlocks(definition).ToList())
-            definition = Insert(definition, flow, Insert(root, WorkflowFiles.ReadFolder(Path.Combine(root, flow.Flow!)).Definition), flow.Flow!);
+        {
+            var (folder, _) = Resolve(root, sharedRoot, flow.Flow!);
+            definition = Insert(definition, flow, Insert(root, sharedRoot, WorkflowFiles.ReadFolder(folder).Definition), flow.Flow!);
+        }
         return definition;
     }
 

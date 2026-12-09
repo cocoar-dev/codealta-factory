@@ -14,7 +14,7 @@ const symbols = {start:"play",end:"flag",agent:"bot",script:"file-code",command:
 const tiers = ["quick", "standard", "complex"];
 const efforts = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const icon = (name, size = 16) => html`<${Icon} name=${name} size=${size}/>`;
-const workflowName = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const workflowName = /^(?:shared\/)?[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const fitOptions = {maxZoom: 1, padding: .15};
 const attempts = 4;
 // The statuses in which a block is where its run stands now.

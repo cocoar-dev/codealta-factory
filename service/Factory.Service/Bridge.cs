@@ -220,7 +220,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     }
 
     public Task<RunInfo> StartRun(StartRunRequest request) => Answer(async () =>
-        await core.Engine.Start(WorkflowFiles.Load(WorkflowFiles.Folder(request.Workflow, request.ProjectDirectory), await core.Models.Names()), request, Instance));
+        await core.Engine.Start(WorkflowFiles.Load(WorkflowFiles.Folder(request.Workflow, request.ProjectDirectory, core.SharedWorkflowsRoot), await core.Models.Names(), core.SharedWorkflowsRoot, WorkflowFiles.Root(request.ProjectDirectory)), request, Instance));
 
     public Task<RunInfo[]> ListRuns(string project) => Answer(() => core.Engine.List(project));
     public Task<RunInfo> GetRun(string runId, bool includeOutputs) => Answer(() => core.Engine.Get(runId, includeOutputs));
@@ -229,21 +229,21 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<WorkflowSummary[]> ListWorkflows(string projectDirectory) => Answer(async () =>
     {
         var profiles = await core.Models.Names();
-        return WorkflowFiles.Names(projectDirectory).Select(name =>
+        return WorkflowFiles.AllNames(projectDirectory, core.SharedWorkflowsRoot).Select(name =>
         {
-            var (definition, errors, _, _) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name), profiles);
+            var (definition, errors, _, _) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name, core.SharedWorkflowsRoot), profiles, core.SharedWorkflowsRoot);
             return new WorkflowSummary(name, definition.DisplayName, errors.Length, Subflows.ExitsOf(definition));
         }).ToArray();
     });
 
     public Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name) => Answer(async () =>
     {
-        var (_, errors, version, text) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name), await core.Models.Names());
+        var (_, errors, version, text) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name, core.SharedWorkflowsRoot), await core.Models.Names(), core.SharedWorkflowsRoot);
         return new WorkflowDocument(name, version, text, errors, ModuleTypes.Declarations);
     });
 
     public Task<SaveResult> SaveWorkflow(string projectDirectory, string name, string definition, string? expectedVersion) =>
-        Answer(async () => WorkflowFiles.Save(projectDirectory, name, definition, expectedVersion, await core.Models.Names()));
+        Answer(async () => WorkflowFiles.Save(projectDirectory, name, definition, expectedVersion, await core.Models.Names(), core.SharedWorkflowsRoot));
 
     public Task<ModelProfile[]> ListModelProfiles() => Answer(() => core.Models.List());
     public Task<ModelProfile[]> SaveModelProfile(ModelProfile profile, string? previous) => Answer(() => core.Models.Save(profile, previous));

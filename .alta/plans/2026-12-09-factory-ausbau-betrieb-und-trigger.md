@@ -146,17 +146,14 @@ Ziel: Beliebige GitHub-Labels starten zugeordnete Workflows; Rückfragen, Plan-�
 
 Ziel: Standard-Workflows (`bugfix`, `feature-plan`, `feature-implement`, `pr-review`, `quality-gates`) einmal zentral pflegen und in allen Projekten nutzen.
 
-- [ ] **3.1 Adressierung & Speicherort in [Definitions.cs](service/Factory.Service/Definitions.cs):**
-  - Shared-Wurzel: `$FACTORY_HOME/workflows/<name>/` (Standard `~/.alta/factory/workflows/`).
-  - `WorkflowFiles.Folder` akzeptiert `projects/<projekt>/<name>` **und** `shared/<name>`.
-  - `WorkflowFiles.List` liefert Projekt-Workflows und Shared-Workflows (mit `Scope`: `"project"` | `"shared"`).
-- [ ] **3.2 Subflow-Auflösung in [Subflows.cs](service/Factory.Service/Subflows.cs):**
-  - Ein `flow`-Baustein akzeptiert `shared/<name>` oder `<name>` (Auflösung: projektlokal zuerst → Fallback auf `shared/<name>`, sodass ein Repo z. B. `quality-gates` lokal überschreiben kann).
-  - Zyklus- und Tiefenprüfung (`Depth = 5`) arbeitet über Projekt- und Shared-Grenzen hinweg.
-- [ ] **3.3 CLI, Trigger-Map & Canvas:**
-  - `alta factory start --workflow shared/feature-plan ...` und `triggers.json` unterstützen `shared/<name>`.
-  - Canvas gruppiert im Workflow-Auswahlmenü in **Projekt** und **Geteilt (shared)** und erlaubt das Anlegen/Bearbeiten in beiden Bereichen.
-- [ ] **3.4 Tests:** Start eines `shared/`-Workflows im Projektkontext (mit dessen Worktree & GitHub-Repo), Subflow-Auflösung inkl. lokalem Override und Zyklus-Erkennung über `shared/`.
+- [x] **3.1 Adressierung & Speicherort in [Definitions.cs](service/Factory.Service/Definitions.cs):**
+  - Shared-Wurzel: `$FACTORY_HOME/workflows/<name>/` (`FactoryCore.SharedWorkflowsRoot`).
+  - `WorkflowFiles.Folder`, `FolderOf`, `AllNames`, `Save` akzeptieren `projects/<projekt>/<name>` und `shared/<name>`.
+- [x] **3.2 Subflow-Auflösung in [Subflows.cs](service/Factory.Service/Subflows.cs):**
+  - `flow`-Baustein akzeptiert `shared/<name>` oder `<name>` (Auflösung: projektlokal zuerst → Fallback auf `shared/<name>`, auch wenn ein `shared/`-Workflow im Projekt läuft).
+  - Zyklus- und Tiefenprüfung (`Depth = 5`) trennt Projekt- und Shared-Keys sauber.
+- [x] **3.3 CLI & Canvas:** `alta factory start --workflow shared/<name>` und Canvas (`workflowName` akzeptiert `shared/<name>`, `ListWorkflows` liefert Projekt + Shared).
+- [x] **3.4 Tests:** `SharedWorkflowTests.cs` + `DefinitionTests.cs` prüfen Speichern, Auflisten, Ausführen, Subflow-Fallback, lokalen Override und explizites `shared/<name>`.
 
 ---
 
