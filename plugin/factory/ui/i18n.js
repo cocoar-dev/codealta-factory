@@ -249,6 +249,7 @@ export const german = {
     "New trigger": "Neuer Trigger",
     "Trigger kind": "Trigger-Art",
     "Cron (UTC)": "Cron (UTC)",
+    "every {interval}": "alle {interval}",
     "Trigger tag": "Trigger-Tag",
     "On start: remove tags": "Beim Start: Tags entfernen",
     "On start: add tags": "Beim Start: Tags setzen",

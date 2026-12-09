@@ -112,8 +112,11 @@ public sealed record TriggerDocument(string Version, string Definition, Message[
 
 public sealed record TriggerWatch(string Project, string ProjectDirectory, string? Space, string Language, string? DefaultBranch);
 
+// Errors names what keeps a rule from firing; the Errors of the list are faults of the file, which stop every rule.
 public sealed record TriggerStatus(string Project, string Id, string Kind, string Workflow, string? Tag, string? Schedule,
-    string? LastTriggeredAt, string? LastRunId, bool Enabled);
+    string? LastTriggeredAt, string? LastRunId, bool Enabled, Message[] Errors);
+
+public sealed record TriggerList(TriggerStatus[] Triggers, Message[] Errors);
 
 // What the service tells a CodeAlta. A turn can take long and a connection can drop meanwhile, so StartAgent
 // only starts the work: the session is reported with IFactoryService.AgentStarted, and every turn that ends
@@ -166,7 +169,7 @@ public interface IFactoryService
     Task RenameWorkflow(string projectDirectory, string name, string newName);
     Task<TriggerDocument> ReadTriggers(string projectDirectory);
     Task<SaveResult> SaveTriggers(string projectDirectory, string definition, string? expectedVersion);
-    Task<TriggerStatus[]> ListTriggers(string project);
+    Task<TriggerList> ListTriggers(string project);
     Task<ModelProfile[]> ListModelProfiles();
     // previous: the name the profile had, to rename it; null for a new one or one that keeps its name.
     Task<ModelProfile[]> SaveModelProfile(ModelProfile profile, string? previous);

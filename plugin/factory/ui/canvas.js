@@ -5,6 +5,7 @@ import {Button, Callout, HTMLSelect, InputGroup, NonIdealState, Spinner, Switch,
 import {Background, Controls, Handle, MarkerType, ReactFlow, useUpdateNodeInternals} from "@xyflow/react";
 import {Code, Icon, html, useAlta, useRpc, useTheme, useVisible} from "codealta";
 import {styles, themeVars} from "./styles.js";
+import {formOf, ruleOf} from "./triggers.js";
 
 const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End",flow:"Subflow",exit:"Exit"};
 const hints = {agent:"Gives work to an agent of CodeAlta. The agent chooses the port.",script:"Runs TypeScript or JavaScript: the foundation block.",command:"Runs a command line. Exit code 0 passes.",wait:"Waits until a person chooses a port.",
@@ -162,8 +163,6 @@ function WorkflowSettings({name, definition, edit, models, manageModels, manageT
         ${modules && html`<h3>${t("Modules")}</h3><p className="ff-hint" style=${{marginBottom: 6}}>${t("What a script can import")}</p><${Code} code=${modules} language="typescript"/>`}</aside>`;
 }
 
-const splitTags = text => text.split(",").map(s => s.trim()).filter(Boolean);
-const joinTags = list => (list ?? []).join(", ");
 
 // Source-agnostic triggers (.alta/factory/triggers.json): tag -> workflow rules and schedules.
 function TriggersPanel({doc, workflows, invoke, busy, close, changed}) {
@@ -188,24 +187,10 @@ function TriggersPanel({doc, workflows, invoke, busy, close, changed}) {
         return false;
     };
 
-    const open = (rule, index) => setForm(rule
-        ? {index, id: rule.id, kind: rule.kind ?? "github.issue", workflow: rule.workflow ?? "", tag: rule.tag ?? "", cron: rule.cron ?? "",
-            startRemove: joinTags(rule.onStart?.removeTags), startAdd: joinTags(rule.onStart?.addTags),
-            finishRemove: joinTags(rule.onFinish?.removeTags), finishAdd: joinTags(rule.onFinish?.addTags), enabled: rule.enabled !== false}
-        : {index: -1, id: "", kind: "github.issue", workflow: workflows[0]?.name ?? "", tag: "", cron: "",
-            startRemove: "", startAdd: "", finishRemove: "", finishAdd: "", enabled: true});
+    const open = (rule, index) => setForm(formOf(rule, index, workflows[0]?.name ?? ""));
 
     const saveRule = async () => {
-        const onStart = splitTags(form.startAdd).length || splitTags(form.startRemove).length
-            ? {addTags: splitTags(form.startAdd), removeTags: splitTags(form.startRemove)} : null;
-        const onFinish = splitTags(form.finishAdd).length || splitTags(form.finishRemove).length
-            ? {addTags: splitTags(form.finishAdd), removeTags: splitTags(form.finishRemove)} : null;
-        const next = {
-            id: form.id.trim(), kind: form.kind, workflow: form.workflow.trim(),
-            tag: form.kind === "schedule" ? null : form.tag.trim(),
-            cron: form.kind === "schedule" ? form.cron.trim() : null,
-            onStart, onFinish, enabled: form.enabled
-        };
+        const next = ruleOf(form, form.index >= 0 ? rules[form.index] : undefined);
         const updated = form.index >= 0 ? rules.map((r, i) => i === form.index ? next : r) : [...rules, next];
         setRules(updated);
         if (await persist(questionTag, updated)) setForm(null);
@@ -238,7 +223,7 @@ function TriggersPanel({doc, workflows, invoke, busy, close, changed}) {
                 options=${["github.issue", "github.pr", "schedule"].map(kind => ({value: kind, label: kind}))}/><//>
             <${Field} label=${t("Workflow")}><${Select} value=${form.workflow} change=${value => setForm({...form, workflow: value})}
                 options=${workflows.map(w => ({value: w.name, label: w.name}))}/><//>
-            ${form.kind === "schedule" ? field("cron", t("Cron (UTC)"), "0 8 * * 1")
+            ${form.kind === "schedule" ? field("cron", t("Cron (UTC)"), rules[form.index]?.interval ? t("every {interval}", {interval: rules[form.index].interval}) : "0 8 * * 1")
                 : html`${field("tag", t("Trigger tag"), "create Plan")}
                     ${field("startRemove", t("On start: remove tags"), "create Plan")}
                     ${field("startAdd", t("On start: add tags"), "planning")}

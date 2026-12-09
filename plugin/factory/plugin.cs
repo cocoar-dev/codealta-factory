@@ -684,9 +684,9 @@ public sealed partial class FactoryPlugin : PluginBase
         root.Add(retry);
 
         string? triggerProject = null;
-        var triggers = new AltaCommand("triggers", "List the configured triggers and schedules of the project.") { new CommandUsage(), new HelpOption() };
+        var triggers = new AltaCommand("triggers", "List the configured triggers and schedules of the project, with what keeps a rule from firing.") { new CommandUsage(), new HelpOption() };
         triggers.Add("project=", "The project whose triggers to list: its id, slug or path.", value => triggerProject = value);
-        triggers.Add((_, _) => Run(context, "triggers", async (factory, project, _) => await factory.ListTriggers(project), triggerProject));
+        triggers.Add((_, _) => Run(context, "triggers", async (factory, project, _) => Shown(await factory.ListTriggers(project)), triggerProject));
         root.Add(triggers);
 
         string? cleaned = null;
@@ -704,6 +704,12 @@ public sealed partial class FactoryPlugin : PluginBase
     private static string HostLanguage => System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de" ? "de" : "en";
 
     private static object Summary(RunInfo run) => new { run.Id, run.Workflow, run.Status, run.Waiting, Error = run.Error?.In(HostLanguage), run.CreatedAt };
+
+    private static object Shown(TriggerList list) => new
+    {
+        Triggers = list.Triggers.Select(t => new { t.Id, t.Kind, t.Workflow, t.Tag, t.Schedule, t.Enabled, t.LastTriggeredAt, t.LastRunId, Errors = t.Errors.Select(e => e.In(HostLanguage)) }),
+        Errors = list.Errors.Select(e => e.In(HostLanguage))
+    };
 
     private static object Shown(RunInfo run) => new
     {

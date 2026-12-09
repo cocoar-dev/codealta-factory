@@ -292,14 +292,14 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
 
     public Task<TriggerDocument> ReadTriggers(string projectDirectory) => Answer(async () =>
     {
-        var (_, errors, version, text) = TriggerFiles.Read(projectDirectory, core.SharedWorkflowsRoot, await core.Models.Names());
-        return new TriggerDocument(version, text, errors);
+        var (_, faults, version, text) = TriggerFiles.Read(projectDirectory, core.SharedWorkflowsRoot, await core.Models.Names());
+        return new TriggerDocument(version, text, faults.All);
     });
 
     public Task<SaveResult> SaveTriggers(string projectDirectory, string definition, string? expectedVersion) =>
         Answer(async () => TriggerFiles.Save(projectDirectory, definition, expectedVersion, core.SharedWorkflowsRoot, await core.Models.Names()));
 
-    public Task<TriggerStatus[]> ListTriggers(string project) => Answer(() => core.Triggers.List(project));
+    public Task<TriggerList> ListTriggers(string project) => Answer(() => core.Triggers.List(project));
 
     public Task<ModelProfile[]> ListModelProfiles() => Answer(() => core.Models.List());
     public Task<ModelProfile[]> SaveModelProfile(ModelProfile profile, string? previous) => Answer(() => core.Models.Save(profile, previous));
