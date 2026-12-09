@@ -243,4 +243,42 @@ public class TriggerTests
         Assert.Equal(1, await factory.Core.Triggers.PollOnceAsync());
         Assert.Equal(2, (await factory.Core.Engine.List("project-1")).Length);
     }
+
+    [Fact]
+    public async Task An_interval_schedule_fires_at_the_first_poll_then_once_the_interval_passed_and_never_beside_its_running_run()
+    {
+        var clock = new FakeClock(new DateTime(2026, 12, 9, 8, 0, 0, DateTimeKind.Utc));
+        await using var factory = new TestFactory(clock);
+        factory.Workflow("audit", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        var triggers = new TriggerConfig(Triggers: [new TriggerRule("audit", "schedule", "audit", Interval: "06:00:00")]);
+        Assert.Empty(TriggerFiles.Save(factory.Project, JsonSerializer.Serialize(triggers, WorkflowDefinition.Json), "", factory.Core.SharedWorkflowsRoot).Errors);
+        factory.Core.Triggers.Watch("alta-1", [new TriggerWatch("project-1", factory.Project, null, "en", "main")]);
+
+        Assert.Equal(1, await factory.Core.Triggers.PollOnceAsync());
+        var first = Assert.Single(await factory.Core.Engine.List("project-1"));
+        clock.Now = clock.Now.AddHours(5);
+        Assert.Equal(0, await factory.Core.Triggers.PollOnceAsync());
+
+        // Due, but its run still waits: nothing starts beside it.
+        clock.Now = clock.Now.AddHours(2);
+        Assert.Equal(0, await factory.Core.Triggers.PollOnceAsync());
+        await factory.Core.Engine.Decide(first.Id, "hold", "go", null);
+        await factory.Until(first.Id, r => r.Status == RunStatus.Finished, "the first run finishes");
+        Assert.Equal(1, await factory.Core.Triggers.PollOnceAsync());
+        Assert.Equal(2, (await factory.Core.Engine.List("project-1")).Length);
+    }
+
+    [Fact]
+    public async Task A_disabled_rule_does_not_fire()
+    {
+        var clock = new FakeClock(new DateTime(2026, 12, 9, 8, 0, 0, DateTimeKind.Utc));
+        await using var factory = new TestFactory(clock);
+        factory.Workflow("audit", [Command("check", "echo ok")], ["start.next -> check", "check.pass -> end"]);
+        var triggers = new TriggerConfig(Triggers: [new TriggerRule("audit", "schedule", "audit", Interval: "00:01:00", Enabled: false)]);
+        Assert.Empty(TriggerFiles.Save(factory.Project, JsonSerializer.Serialize(triggers, WorkflowDefinition.Json), "", factory.Core.SharedWorkflowsRoot).Errors);
+        factory.Core.Triggers.Watch("alta-1", [new TriggerWatch("project-1", factory.Project, null, "en", "main")]);
+
+        Assert.Equal(0, await factory.Core.Triggers.PollOnceAsync());
+        Assert.Empty(await factory.Core.Engine.List("project-1"));
+    }
 }
