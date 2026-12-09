@@ -101,11 +101,13 @@ alta factory report <run-id>                                                  Co
 
 `start`, `list`, and `triggers` default to the calling session's project. Pass `--project` (project ID, slug, or path) to target another project with its workflows, `origin`, and issues/PRs.
 
-A work item, issue, or pull request is read at start time and stored with the run; `--stdin` appends extra instructions. Starting the same workflow again for an already-active source returns the existing run (starting a *different* workflow on the same active source is rejected). Issues and pull requests resolve against the GitHub repository in `origin`; without `--target-branch`, issues default to the project's default branch and PRs default to the PR's base branch. The target branch is fetched from `origin` and its commit SHA is pinned for the run.
+A work item, issue, or pull request is read at start time and stored with the run. Use `--stdin` to append instructions. Issues and pull requests resolve against the GitHub repository in `origin`. The branch defaults to the project's default branch for an issue and to the base branch for a PR. Factory fetches the branch from `origin` and pins its commit for the run.
+
+A source has one active run by default. To run independent analyses on the same source, set `concurrencyKey` in the workflow or override it with `--concurrency-key`. [Concurrency and trigger behavior](docs/triggers-and-schedules.md#concurrency-keys)
 
 ## Triggers & Schedules (`.alta/factory/triggers.json`)
 
-A project can define in `.alta/factory/triggers.json` (or in the canvas **Triggers** panel) which tags or schedules trigger which workflow — independently of the underlying tracker (`github.issue`, `github.pr`, `schedule`). `questionTag` configures the clarification label (default `needs-info`). At most one active workflow runs per source at a time, and polling skips any source currently carrying `questionTag`. See [docs/triggers-and-schedules.md](docs/triggers-and-schedules.md) for the full reference and [examples/triggers.json](examples/triggers.json) for a starter file.
+A project can define in `.alta/factory/triggers.json` (or in the canvas **Triggers** panel) which tags or schedules trigger which workflow. `questionTag` configures the clarification label (default `needs-info`). See [docs/triggers-and-schedules.md](docs/triggers-and-schedules.md) for the full reference and [examples/triggers.json](examples/triggers.json) for a starter file.
 
 ## Building Blocks
 

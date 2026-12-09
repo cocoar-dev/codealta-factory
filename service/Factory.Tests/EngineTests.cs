@@ -1,12 +1,80 @@
 using System.Text.Json;
 using Factory.Contracts;
 using Factory.Service;
+using Microsoft.EntityFrameworkCore;
 using static Factory.Tests.TestFactory;
 
 namespace Factory.Tests;
 
 public class EngineTests
 {
+    private static readonly RunSource Issue = new("issue", "42", "Dark mode", "https://github.com/acme/app/issues/42", null, [], []);
+
+    [Fact]
+    public async Task Concurrent_starts_share_one_key_and_other_keys_can_run()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("analysis", new { concurrencyKey = "analysis:opus" }, [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        factory.Workflow("plan", new { concurrencyKey = "analysis:opus" }, [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        var engine = factory.Core.Engine;
+        var request = factory.Request("analysis") with { Source = Issue };
+        var otherEngine = new RunEngine(factory.Core.Store, factory.Core.Flow) { Runner = engine.Runner };
+        var go = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var starts = Enumerable.Range(0, 6).Select(index => Task.Run(async () =>
+        {
+            await go.Task;
+            return await (index % 2 == 0 ? engine : otherEngine).Start(factory.Load("analysis"), request, "alta-1");
+        })).ToArray();
+        go.SetResult();
+
+        var first = (await Task.WhenAll(starts))[0];
+        Assert.All(starts, start => Assert.Equal(first.Id, start.Result.Id));
+        Assert.Single(await engine.List(request.Project));
+        Assert.Equal("analysis:opus", first.ConcurrencyKey);
+        var differentlyCased = Issue with { Url = "https://github.com/Acme/App/issues/42" };
+        var occupied = await Assert.ThrowsAsync<FactoryException>(() =>
+            engine.Start(factory.Load("plan"), factory.Request("plan") with { Source = differentlyCased }, "alta-1"));
+        Assert.Contains(first.Id, occupied.Text.En);
+        await Assert.ThrowsAsync<FactoryException>(() => engine.Start(factory.Load("analysis"), request with { Task = "Another analysis" }, "alta-1"));
+
+        var fable = await engine.Start(factory.Load("analysis"), request with { ConcurrencyKey = " analysis:fable " }, "alta-1");
+        Assert.NotEqual(first.Id, fable.Id);
+        Assert.Equal("analysis:fable", fable.ConcurrencyKey);
+        var otherIssue = await engine.Start(factory.Load("analysis"), request with { Source = Issue with { Id = "43", Url = Issue.Url!.Replace("/42", "/43") } }, "alta-1");
+        Assert.NotEqual(first.Id, otherIssue.Id);
+        var otherProject = await engine.Start(factory.Load("analysis"), request with { Project = "project-2" }, "alta-1");
+        Assert.NotEqual(first.Id, otherProject.Id);
+
+        await factory.Restart();
+        engine = factory.Core.Engine;
+        Assert.Equal(first.Id, (await engine.Start(factory.Load("analysis"), request, "alta-1")).Id);
+        await engine.Decide(first.Id, "hold", "go", null);
+        var again = await engine.Start(factory.Load("analysis"), request, "alta-1");
+        Assert.NotEqual(first.Id, again.Id);
+    }
+
+    [Fact]
+    public async Task Upgrading_preserves_the_default_key_of_preexisting_active_source_runs()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("hold", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        var request = factory.Request("hold") with { Source = Issue };
+        var active = await factory.Core.Engine.Start(factory.Load("hold"), request, "alta-1");
+
+        await using (var db = factory.Core.Store.Open())
+        {
+            await db.Database.ExecuteSqlRawAsync("DROP INDEX IX_runs_Project_SourceKey_ConcurrencyKey_Status");
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN ConcurrencyKey");
+            await db.Database.ExecuteSqlRawAsync("UPDATE runs SET SourceKey = 'issue:https://github.com/Acme/App/issues/42'");
+            await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 3");
+        }
+
+        await factory.Restart();
+        var same = await factory.Core.Engine.Start(factory.Load("hold"), request, "alta-1");
+        Assert.Equal(active.Id, same.Id);
+        Assert.Equal("default", same.ConcurrencyKey);
+    }
+
     private const string AskAgent = """
         import * as agent from 'agent';
         const answer = await agent.Ask("Review: NAME", { tier: "quick" });

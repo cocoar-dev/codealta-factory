@@ -22,6 +22,7 @@ public sealed class RunRow
     // The RunSource as JSON, and what tells two starts for the same issue or work item apart from others.
     public string? Source { get; set; }
     public string? SourceKey { get; set; }
+    public string? ConcurrencyKey { get; set; }
     public string? TargetBranch { get; set; }
     public string? TargetCommit { get; set; }
     // The worktree the run works in, and the agent request that creates it.
@@ -105,7 +106,11 @@ public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(o
 
     protected override void OnModelCreating(ModelBuilder model)
     {
-        model.Entity<RunRow>().ToTable("runs").HasKey(r => r.Id);
+        model.Entity<RunRow>(run =>
+        {
+            run.ToTable("runs").HasKey(r => r.Id);
+            run.HasIndex(r => new { r.Project, r.SourceKey, r.ConcurrencyKey, r.Status });
+        });
         model.Entity<RunStateRow>().ToTable("run_state").HasKey(s => s.RunId);
         model.Entity<BlockRow>(block =>
         {
@@ -148,6 +153,12 @@ public sealed class FactoryStore
             "CREATE TABLE trigger_events (Id INTEGER NOT NULL CONSTRAINT PK_trigger_events PRIMARY KEY AUTOINCREMENT, Project TEXT NOT NULL, TriggerId TEXT NOT NULL, SourceKey TEXT NOT NULL, RunId TEXT NOT NULL, TriggeredAt TEXT NOT NULL)",
             "CREATE INDEX IX_trigger_events_Project_TriggerId ON trigger_events (Project, TriggerId)",
             "CREATE INDEX IX_trigger_events_RunId ON trigger_events (RunId)"
+        ],
+        [
+            "ALTER TABLE runs ADD COLUMN ConcurrencyKey TEXT NULL",
+            "UPDATE runs SET ConcurrencyKey = 'default' WHERE SourceKey IS NOT NULL",
+            "UPDATE runs SET SourceKey = lower(SourceKey) WHERE SourceKey LIKE 'issue:https://github.com/%' OR SourceKey LIKE 'pr:https://github.com/%'",
+            "CREATE INDEX IX_runs_Project_SourceKey_ConcurrencyKey_Status ON runs (Project, SourceKey, ConcurrencyKey, Status)"
         ]
     ];
 
@@ -160,12 +171,14 @@ public sealed class FactoryStore
         using var db = Open();
         var created = db.Database.EnsureCreated();
         // A new database has the current tables. One that was there is brought up from the version it says it has.
+        using var upgrade = db.Database.BeginTransaction();
         var version = created ? Upgrades.Length : db.Database.SqlQueryRaw<int>("SELECT user_version AS Value FROM pragma_user_version").AsEnumerable().Single();
         for (; version < Upgrades.Length; version++)
             foreach (var statement in Upgrades[version]) db.Database.ExecuteSqlRaw(statement);
 #pragma warning disable EF1003 // A number of our own; a PRAGMA takes no parameter.
         db.Database.ExecuteSqlRaw("PRAGMA user_version = " + Upgrades.Length);
 #pragma warning restore EF1003
+        upgrade.Commit();
         // Scripts of parallel blocks write their calls at the same time.
         db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
     }

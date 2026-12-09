@@ -135,6 +135,8 @@ function WorkflowSettings({name, definition, edit, models, manageModels, manageT
             placeholder=${t("What every agent of this workflow is told first")} onChange=${e => change({context: e.target.value})}/><//>
         <${Choice} label=${t("Default model profile")} value=${definition.defaultModelProfile} options=${modelChoices(models)} none=${t("The model of CodeAlta")}
             change=${value => change({defaultModelProfile: value})}/>
+        <${Field} label=${t("Concurrency key (optional)")}><${Text} value=${definition.concurrencyKey} spellCheck=${false}
+            maxLength=${128} change=${value => change({concurrencyKey: value})}/><//>
         <div className="ff-actions">
             <${Action} symbol="sliders-horizontal" onClick=${manageModels} text=${t("Model profiles")}/>
             <${Action} symbol="zap" onClick=${manageTriggers} text=${t("Triggers")}/>
@@ -381,6 +383,7 @@ function RunPanel({run, definition, invoke, busy, back, openSession, openLink, n
         <div className="ff-meta">
             ${source && html`<span>${source.kind === "issue" ? t("GitHub issue") : source.kind === "pr" ? t("Pull request") : t("Work item")}: ${source.kind === "workItem" ? "" : "#"}${source.id} · ${source.title}</span>`}
             ${run.targetCommit && html`<span>${t("Base")}: ${run.targetBranch} · <code>${run.targetCommit.slice(0, 10)}</code></span>`}
+            ${run.concurrencyKey && html`<span>${t("Concurrency key")}: <code>${run.concurrencyKey}</code></span>`}
             ${run.worktree && html`<span>${t("Worktree")}: <code>${run.worktree}</code></span>`}
         </div>
         ${run.error && html`<p className="ff-reason">${said(run.error)}</p>`}
@@ -494,6 +497,7 @@ export default function FactoryFlow() {
     const [source, setSource] = useState("text");
     const [sourceId, setSourceId] = useState("");
     const [branch, setBranch] = useState("");
+    const [concurrencyKey, setConcurrencyKey] = useState("");
     const [items, setItems] = useState(null);
     const [now, setNow] = useState(Date.now());
 
@@ -618,12 +622,13 @@ export default function FactoryFlow() {
 
     const start = async () => {
         const started = await invoke("runs.start", {name, task: task.trim(), sourceKind: source, sourceId: source === "text" ? null : sourceId.trim(),
-            targetBranch: branch.trim() || null, language: language()});
+            targetBranch: branch.trim() || null, concurrencyKey: concurrencyKey.trim() || null, language: language()});
         if (!started) return;
         setRunId(started.id);
         select(null);
         setTask("");
         setSourceId("");
+        setConcurrencyKey("");
     };
 
     const shown = runId && run.data?.id === runId ? run.data : null;
@@ -880,6 +885,9 @@ export default function FactoryFlow() {
                         <${TextArea} fill className="ff-prose" value=${task} placeholder=${source === "text" ? t("What should this run do?") : ""} onChange=${e => setTask(e.target.value)}/><//>
                     <${Field} label=${t("Target branch (optional)")}>
                         <${Text} value=${branch} placeholder=${source === "issue" ? t("default branch") : ""} spellCheck=${false} change=${setBranch}/><//>
+                    <${Field} label=${t("Concurrency key (optional)")}>
+                        <${Text} value=${concurrencyKey} placeholder=${draft?.name === name ? draft.definition?.concurrencyKey : undefined}
+                            spellCheck=${false} maxLength=${128} change=${setConcurrencyKey}/><//>
                     <${Button} className="ff-start" fill intent="primary" icon=${icon("play", 14)} disabled=${!startable || busy} title=${startable ? "" : t("Save the workflow without faults to start a run.")}
                         onClick=${start} text=${t("Start run")}/></div>
                     <h3>${t("Recent runs")}</h3>`}

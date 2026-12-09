@@ -69,6 +69,8 @@ public sealed partial record WorkflowDefinition
     // What every agent of the workflow is told before its own prompt.
     public string? Context { get; init; }
     public string? DefaultModelProfile { get; init; }
+    // Runs with the same key on the same project and source exclude one another.
+    public string? ConcurrencyKey { get; init; }
     // A run works in a git worktree of its own instead of the folder of the project.
     public bool? Worktree { get; init; }
     // How often a block starts in one run before the run stops there. 0 is no limit.
@@ -108,6 +110,12 @@ public sealed partial record WorkflowDefinition
 
     private static Message M(string de, string en) => new(de, en);
 
+    internal static Message? ConcurrencyKeyError(string? value) =>
+        value != null && (value.Trim().Length is 0 or > 128 || value.Any(char.IsControl))
+            ? M("Der Schlüssel für parallele Läufe muss 1 bis 128 Zeichen ohne Steuerzeichen enthalten.",
+                "The concurrency key must contain 1 to 128 characters without control characters.")
+            : null;
+
     // A model as provider:model; the reasoning effort is named on its own.
     public static bool IsModel(string model)
     {
@@ -120,6 +128,7 @@ public sealed partial record WorkflowDefinition
     {
         var errors = new List<Message>();
         if (Version != 2) errors.Add(M("Formatversion 2 verwenden.", "Use format version 2."));
+        if (ConcurrencyKeyError(ConcurrencyKey) is { } keyError) errors.Add(keyError);
         if (MaxRounds < 0) errors.Add(M("Das Rundenlimit ist 0 (kein Limit) oder größer.", "The round limit is 0 (no limit) or more."));
         if (DefaultModelProfile is { } standard && modelProfiles?.Contains(standard) == false)
             errors.Add(M($"Das Standard-Modellprofil '{standard}' gibt es auf diesem Rechner nicht.", $"This computer has no model profile '{standard}', the default of the workflow."));

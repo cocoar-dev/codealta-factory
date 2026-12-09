@@ -296,12 +296,12 @@ public sealed class TriggerEngine(FactoryStore store, RunEngine engine, ModelPro
                     foreach (var source in sources)
                     {
                         if (source.Labels.Contains(questionTag, StringComparer.OrdinalIgnoreCase)) continue;
-                        var sourceKey = RunEngine.SourceKeyOf(source);
-                        if (sourceKey != null && await engine.HasActiveSource(project.Project, sourceKey)) continue;
-                        var rule = group.FirstOrDefault(r => source.Labels.Contains(r.Tag!, StringComparer.OrdinalIgnoreCase));
-                        if (rule == null) continue;
-                        if (await Fire(connection, project, rule, source, sourceKey ?? "", questionTag, now, profileNames))
-                            started++;
+                        var tried = new HashSet<string?>(StringComparer.Ordinal);
+                        foreach (var rule in group.Where(r => source.Labels.Contains(r.Tag!, StringComparer.OrdinalIgnoreCase)))
+                        {
+                            if (await Fire(connection, project, rule, source, questionTag, now, profileNames, tried))
+                                started++;
+                        }
                     }
                 }
 
@@ -323,7 +323,7 @@ public sealed class TriggerEngine(FactoryStore store, RunEngine engine, ModelPro
                     else if (TimeSpan.TryParse(rule.Interval, CultureInfo.InvariantCulture, out var interval))
                         due = last == null || now - last.TriggeredAt >= interval;
                     if (!due) continue;
-                    if (await Fire(connection, project, rule, null, "schedule:" + rule.Id, questionTag, now, profileNames))
+                    if (await Fire(connection, project, rule, null, questionTag, now, profileNames))
                         started++;
                 }
             }
@@ -332,14 +332,17 @@ public sealed class TriggerEngine(FactoryStore store, RunEngine engine, ModelPro
         return started;
     }
 
-    private async Task<bool> Fire(string connection, TriggerWatch project, TriggerRule rule, RunSource? source, string sourceKey,
-        string questionTag, DateTime now, IReadOnlySet<string> profileNames)
+    private async Task<bool> Fire(string connection, TriggerWatch project, TriggerRule rule, RunSource? source,
+        string questionTag, DateTime now, IReadOnlySet<string> profileNames, HashSet<string?>? tried = null)
     {
         try
         {
             var address = TriggerFiles.ResolveAddress(project.ProjectDirectory, rule.Workflow);
             var folder = WorkflowFiles.Folder(address, project.ProjectDirectory, sharedRoot);
             var definition = WorkflowFiles.Load(folder, profileNames, sharedRoot, WorkflowFiles.Root(project.ProjectDirectory));
+            var sourceKey = RunEngine.SourceKeyOf(source);
+            // In one poll the first matching rule for each source and key takes precedence.
+            if (tried != null && !tried.Add(RunEngine.ConcurrencyKeyOf(definition.ConcurrencyKey, sourceKey))) return false;
             var german = project.Language == "de";
             var task = !string.IsNullOrWhiteSpace(rule.Task) ? rule.Task.Trim()
                 : source != null ? (german ? $"Bearbeite {source.Kind} #{source.Id}: {source.Title} ({source.Url})." : $"Work on {source.Kind} #{source.Id}: {source.Title} ({source.Url}).")
@@ -352,7 +355,8 @@ public sealed class TriggerEngine(FactoryStore store, RunEngine engine, ModelPro
             {
                 db.TriggerEvents.Add(new TriggerEventRow
                 {
-                    Project = project.Project, TriggerId = rule.Id, SourceKey = sourceKey, RunId = run.Id, TriggeredAt = now
+                    Project = project.Project, TriggerId = rule.Id, SourceKey = sourceKey ?? (source == null ? "schedule:" + rule.Id : ""),
+                    RunId = run.Id, TriggeredAt = now
                 });
                 await db.SaveChangesAsync();
             }

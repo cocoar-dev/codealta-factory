@@ -29,7 +29,7 @@ public sealed partial class FactoryPlugin
     private sealed record FlowRequest(string? Name = null, string? NewName = null, string? Definition = null, string? ExpectedVersion = null, bool Force = false,
         string? RunId = null, string? Block = null, int Round = 0, string? Port = null, string? Note = null, string? Task = null, string? RequestId = null,
         string? SourceKind = null, string? SourceId = null, string? TargetBranch = null, string? Language = null,
-        ModelProfile? Profile = null, string? Previous = null);
+        ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
@@ -140,7 +140,7 @@ public sealed partial class FactoryPlugin
                 Handle("runs.report", (factory, _, request, _) => factory.GetReport(request.RunId ?? ""));
                 // The sessions of the run belong to the space of this tab, and its agents are written to in the language of the window.
                 Handle("runs.start", (factory, _, request, token) => StartRun(factory, project, canvas.SpaceId, request.Language == "de" ? "de" : "en",
-                    request.Name ?? "", request.SourceKind, request.SourceId, request.Task, request.TargetBranch, token));
+                    request.Name ?? "", request.SourceKind, request.SourceId, request.Task, request.TargetBranch, request.ConcurrencyKey, token));
                 Handle("runs.decide", (factory, _, request, _) => factory.Decide(request.RunId ?? "", request.Block ?? "", request.Port ?? "", request.Note));
                 Handle("runs.retry", (factory, _, request, _) => factory.Retry(request.RunId ?? "", request.Block ?? ""));
                 Handle("runs.cancel", (factory, _, request, _) => factory.Cancel(request.RunId ?? ""));
