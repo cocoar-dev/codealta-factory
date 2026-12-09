@@ -59,6 +59,7 @@ alta factory list --project factory-sandbox
 alta factory show <run-id>
 alta factory decide <run-id> --block approval --port approve --note "passt"
 alta factory retry <run-id> --block lint
+alta factory cancel <run-id>                                                  Lauf abbrechen
 alta factory report <run-id>                                                  Abschlussbericht als Markdown
 ```
 
