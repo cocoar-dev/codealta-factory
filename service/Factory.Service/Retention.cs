@@ -10,8 +10,9 @@ namespace Factory.Service;
 public sealed class Retention(FactoryStore store, RunEngine engine, IClientTransport transport, string sharedRoot, TimeProvider clock)
 {
     // A run that finished has its work on its branch and its results in its rows: its worktree goes at once, when
-    // git removes it, and its sessions are archived, unless its workflow keeps them. A run that failed or was
-    // cancelled keeps both, for a retry and to see what happened, until its days are over.
+    // git removes it (its branch too once origin has its work, see Git.RemoveWorktree), and its sessions are
+    // archived, unless its workflow keeps them. A run that failed or was cancelled keeps both, for a retry and to see
+    // what happened, until its days are over.
     public async Task Finished(RunRow run)
     {
         var definition = System.Text.Json.JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json);

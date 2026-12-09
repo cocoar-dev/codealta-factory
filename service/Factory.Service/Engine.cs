@@ -474,7 +474,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 throw new FactoryException(M("Der Worktree kann erst nach Abschluss oder Abbruch entfernt werden.", "The worktree can only be removed once the run has finished or been cancelled."));
             if (string.IsNullOrEmpty(run.Worktree))
                 throw new FactoryException(M("Dieser Lauf hat keinen Worktree.", "This run has no worktree."));
-            await Git.RemoveWorktree(run.ProjectDirectory, run.Worktree);
+            await Git.RemoveWorktree(run.ProjectDirectory, run.Worktree, run.TargetBranch);
             run.Worktree = null;
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);

@@ -846,7 +846,7 @@ public sealed partial class FactoryPlugin : PluginBase
         root.Add(check);
 
         string? cleaned = null;
-        var cleanup = new AltaCommand("cleanup", "Remove the git worktree of a finished or cancelled run (only when clean).") { new CommandUsage(), new HelpOption() };
+        var cleanup = new AltaCommand("cleanup", "Remove the git worktree of a finished or cancelled run (only when clean), and its branch when the target branch of origin has its work.") { new CommandUsage(), new HelpOption() };
         cleanup.Add("<run-id>", "The id of the run.", value => cleaned = value);
         cleanup.Add((_, _) => Run(context, "cleanup", async (factory, _, _) => Shown(await factory.CleanupWorktree(Required(cleaned, "the id of the run")))));
         root.Add(cleanup);

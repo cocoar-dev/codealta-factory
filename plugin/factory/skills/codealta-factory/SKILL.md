@@ -69,7 +69,7 @@ Ask the person before you: install samples, create an automation, change a share
 | `runsChecks` | `true`: the workflow runs the checks itself (its Quality gates blocks); every agent is told their commands and not to run them. Set it when the workflow has Quality gates. |
 | `maxRounds` | How often one block may run in a run (default 3, 0 no limit). |
 | `keepRuns` | Days a finished run is kept (default 30, 0 for good). |
-| `keepWorktree`, `keepSessions` | `true` keeps the worktree, or the agents' sessions in the lists, when a run finishes. |
+| `keepWorktree`, `keepSessions` | `true` keeps the worktree, or the agents' sessions in the lists, when a run finishes. A removed worktree takes its branch along once the target branch of origin has its work, squashed too. |
 | `defaultModelProfile`, `concurrencyKey` | The model profile of agents that name none; runs of one source with one key never run at once. |
 
 ### Blocks
@@ -140,7 +140,7 @@ An **automation of CodeAlta** starts a workflow by itself, with the script `fact
 | `alta factory answer <run-id> --block <id> --stdin` | answers the question of an agent |
 | `alta factory decide <run-id> --block <id> --port <port> [--note]` | decides at a `wait` block |
 | `alta factory retry <run-id> --block <id>` | runs a failed block again, or one at its round limit once more |
-| `alta factory cancel <run-id>` / `cleanup <run-id>` | ends a run / removes the worktree of a finished one |
+| `alta factory cancel <run-id>` / `cleanup <run-id>` | ends a run / removes the worktree of a finished one, and its branch once landed |
 | `alta factory report <run-id>` | the completion report as Markdown |
 
 Decide, answer and retry only as the person says: they are the person's decisions.

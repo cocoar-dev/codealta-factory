@@ -114,14 +114,64 @@ public class RetentionTests
         Assert.True(Directory.Exists(kept));
     }
 
-    private static string Worktree(TestFactory factory, string runId, string name)
+    [Fact]
+    public async Task A_removed_worktree_takes_its_branch_along_when_origin_has_its_work_squashed_too()
+    {
+        await using var factory = new TestFactory();
+        var origin = Path.Combine(Path.GetDirectoryName(factory.Project)!, "origin.git");
+        Git(Path.GetDirectoryName(factory.Project)!, "init", "--quiet", "--bare", "-b", "main", origin);
+        Git(factory.Project, "init", "--quiet", "-b", "main");
+        Commit(factory.Project, "init");
+        Git(factory.Project, "remote", "add", "origin", origin);
+        Git(factory.Project, "push", "--quiet", "origin", "main");
+        factory.Workflow("plain", [Command("work", "true")], ["start.next -> work", "work.pass -> end"]);
+        var landed = await Finished(factory, "plain", 0);
+        var open = await Finished(factory, "plain", 0);
+        var landedTree = Worktree(factory, landed, "landed", "alta/landed");
+        var openTree = Worktree(factory, open, "open", "alta/open");
+        File.WriteAllText(Path.Combine(landedTree, "a.txt"), "a");
+        Commit(landedTree, "a");
+        File.WriteAllText(Path.Combine(openTree, "b.txt"), "b");
+        Commit(openTree, "b");
+        // The pull request of alta/landed is merged as one squashed commit; alta/open waits for review.
+        Git(factory.Project, "merge", "--quiet", "--squash", "alta/landed");
+        Commit(factory.Project, "a (#1)");
+        Git(factory.Project, "push", "--quiet", "origin", "main");
+
+        await factory.Core.Engine.CleanupWorktree(landed);
+        await factory.Core.Engine.CleanupWorktree(open);
+
+        Assert.False(Directory.Exists(landedTree));
+        Assert.False(Directory.Exists(openTree));
+        Assert.Equal(["alta/open", "main"], Branches(factory.Project));
+    }
+
+    private static string Worktree(TestFactory factory, string runId, string name, string? branch = null)
     {
         var path = Path.Combine(Path.GetDirectoryName(factory.Project)!, "tree-" + name);
-        Git(factory.Project, "worktree", "add", "--quiet", "--detach", path);
+        if (branch == null) Git(factory.Project, "worktree", "add", "--quiet", "--detach", path);
+        else Git(factory.Project, "worktree", "add", "--quiet", "-b", branch, path);
         using var db = factory.Core.Store.Open();
-        db.Runs.Find(runId)!.Worktree = path;
+        var run = db.Runs.Find(runId)!;
+        run.Worktree = path;
+        run.TargetBranch = "main";
         db.SaveChanges();
         return path;
+    }
+
+    private static void Commit(string directory, string message)
+    {
+        Git(directory, "add", "--all");
+        Git(directory, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--allow-empty", "-m", message);
+    }
+
+    private static string[] Branches(string directory)
+    {
+        var start = new ProcessStartInfo("git", ["branch", "--format=%(refname:short)"]) { WorkingDirectory = directory, RedirectStandardOutput = true };
+        using var git = Process.Start(start)!;
+        var output = git.StandardOutput.ReadToEnd();
+        git.WaitForExit();
+        return output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Order().ToArray();
     }
 
     private static void Git(string directory, params string[] args)
