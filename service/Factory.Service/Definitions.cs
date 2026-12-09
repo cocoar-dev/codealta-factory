@@ -44,6 +44,16 @@ public sealed record BlockDefinition
     public string? Marker { get; init; }
     // A git or github block: the arguments of git or gh, with placeholders.
     public string? Args { get; init; }
+    // A checks block (Quality gates): its checks in order, and whether all run after one has failed.
+    public CheckDefinition[]? Checks { get; init; }
+    public bool? RunAll { get; init; }
+}
+
+// A check of a Quality gates block: a name and a command line, as a command block has one.
+public sealed record CheckDefinition
+{
+    public string Name { get; init; } = "";
+    public string Command { get; init; } = "";
 }
 
 public sealed record ConnectionDefinition(string From, string Port, string To);
@@ -112,7 +122,7 @@ public sealed partial record WorkflowDefinition
 
     public string[] PortsOf(BlockDefinition block) => block.Type switch
     {
-        "command" or "git" or "github" => ["pass", "fail"],
+        "command" or "git" or "github" or "checks" => ["pass", "fail"],
         "labels" or "comment" => ["next"],
         "wait" => block.Ports ?? [],
         "agent" => block.Ports ?? ["next"],
@@ -218,6 +228,21 @@ public sealed partial record WorkflowDefinition
                         errors.Add(M($"{block.Id}: Nur die Argumente eingeben, ohne '{tool}' davor.", $"{block.Id}: enter only the arguments, without '{tool}' in front."));
                     errors.AddRange(Unknown(block, block.Args, comment: false));
                     break;
+                case "checks":
+                    if (block.Checks is not { Length: > 0 } list) errors.Add(M($"{block.Id}: Mindestens eine Prüfung angeben.", $"{block.Id}: name at least one check."));
+                    else
+                    {
+                        foreach (var check in list)
+                        {
+                            if (!Identifier().IsMatch(check.Name))
+                                errors.Add(M($"{block.Id}: Die Prüfung '{check.Name}' braucht einen Namen aus Buchstaben, Ziffern, '-' und '_', der mit einem Buchstaben beginnt.",
+                                    $"{block.Id}: the check '{check.Name}' needs a name of letters, digits, '-' and '_', starting with a letter."));
+                            if (string.IsNullOrWhiteSpace(check.Command)) errors.Add(M($"{block.Id}.{check.Name}: Befehl eingeben.", $"{block.Id}.{check.Name}: enter a command."));
+                        }
+                        if (list.Select(c => c.Name).Distinct().Count() != list.Length)
+                            errors.Add(M($"{block.Id}: Jede Prüfung einmal benennen.", $"{block.Id}: name every check once."));
+                    }
+                    break;
                 case "exit":
                     break;
                 default:
@@ -244,8 +269,8 @@ public sealed partial record WorkflowDefinition
         if (!Connects(Start, "next")) errors.Add(M("'start' mit einem Baustein verbinden.", "Connect 'start' to a block."));
         foreach (var block in Blocks)
         {
-            // A command, git or gh that fails without a connection stops the run with the reason.
-            var required = block.Type is "command" or "git" or "github" ? ["pass"] : PortsOf(block);
+            // A command, git, gh or Quality gates block that fails without a connection stops the run with the reason.
+            var required = block.Type is "command" or "git" or "github" or "checks" ? ["pass"] : PortsOf(block);
             foreach (var port in required.Where(p => !Connects(block.Id, p)))
                 errors.Add(M($"{block.Id}.{port}: Den Port verbinden.", $"{block.Id}.{port}: connect the port."));
             if (block.Type == "script" && required.Length == 0)

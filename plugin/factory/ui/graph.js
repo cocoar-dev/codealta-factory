@@ -11,7 +11,7 @@ export function portsOf(id, definition) {
     if (id === END) return [];
     const block = definition.blocks.find(b => b.id === id);
     if (!block) return [];
-    if (block.type === "command" || block.type === "git" || block.type === "github") return ["pass", "fail"];
+    if (fixedPorts(block.type)) return ["pass", "fail"];
     if (block.type === "labels" || block.type === "comment") return ["next"];
     if (block.ports) return block.ports;
     if (block.type === "wait") return [];
@@ -286,6 +286,7 @@ export function addBlock(definition, type, preset = null, place = null, fields =
         : type === "labels" ? {id, type, add: [], remove: [], ...fields}
         : type === "comment" ? {id, type, body: "", ...fields}
         : type === "git" || type === "github" ? {id, type, args: "", ...fields}
+        : type === "checks" ? {id, type, checks: [{name: "check", command: ""}], ...fields}
         : {id, type, command: ""};
     const layout = layoutOf(definition);
     const others = Object.entries(layout).filter(([key]) => key !== END).map(([, at]) => at);
@@ -305,7 +306,7 @@ export function placeAfter(definition, id) {
 }
 
 // The ports of a block that lead nowhere. A command, git or gh only needs pass: a fail that leads nowhere stops the run.
-export const fixedPorts = type => type === "command" || type === "git" || type === "github";
+export const fixedPorts = type => type === "command" || type === "git" || type === "github" || type === "checks";
 export const openPorts = (definition, id) => (id === END ? [] : fixedPorts(definition.blocks.find(b => b.id === id)?.type) ? ["pass"] : portsOf(id, definition))
     .filter(port => !definition.connections.some(c => c.from === id && c.port === port));
 
@@ -554,4 +555,41 @@ export function commandOf(block, run) {
         return quoted(String(value));
     });
     return missing ? null : (block.type === "git" ? "git " : "gh ") + args;
+}
+
+// The Quality gates blocks that check the work of a block, as the service finds them: those a way forward from it
+// reaches, not by a loop back and not past another Quality gates block.
+export function gatesAfter(definition, id) {
+    const loops = loopsOf(definition);
+    const found = [], seen = new Set([id]), queue = [id];
+    while (queue.length) {
+        const from = queue.shift();
+        for (const c of definition.connections.filter(c => c.from === from && !loops(c))) {
+            if (seen.has(c.to) || c.to === END) continue;
+            seen.add(c.to);
+            const target = definition.blocks.find(b => b.id === c.to);
+            if (!target) continue;
+            if (target.type === "checks") found.push(target); else queue.push(c.to);
+        }
+    }
+    return found;
+}
+
+// The agent blocks that are told about a Quality gates block.
+export const agentsBefore = (definition, gatesId) =>
+    definition.blocks.filter(b => b.type === "agent" && gatesAfter(definition, b.id).some(g => g.id === gatesId)).map(b => b.id);
+
+// What the Factory tells an agent before its task, as the service writes it in English; run: its id, when known.
+export function briefingOf(definition, name, id, run = "…", round = 0) {
+    const title = definition.displayName ?? name;
+    let text = `You work in a workflow of the CodeAlta Factory: “${title}” (${name}), run ${run}, block ${id}, round ${round + 1}. `
+        + "The workflow decides what happens before and after you: do your part, no more.";
+    const gates = gatesAfter(definition, id);
+    if (gates.length === 0) return {text, gates};
+    const where = definition.worktree === true ? "in the worktree" : "in the project";
+    const checks = gates.flatMap(g => g.checks ?? []).map(c => c.name).join(", ");
+    text += `\n\nAfter you, the block${gates.length === 1 ? "" : "s"} ${gates.map(g => g.id).join(" and ")} check${gates.length === 1 ? "s" : ""} the work ${where}: ${checks}. `
+        + "Do not run these checks yourself; run only the tests you need while you work.";
+    if (gates.some(g => definition.connections.some(c => c.from === g.id && c.port === "fail" && c.to === id))) text += " If a check fails, you come back with its output.";
+    return {text, gates};
 }

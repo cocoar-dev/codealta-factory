@@ -19,9 +19,12 @@
     },
     {
       "id": "gates",
-      "type": "flow",
-      "flow": "quality-gates",
-      "ports": ["pass", "fail"]
+      "type": "checks",
+      "checks": [
+        { "name": "build", "command": "dotnet build --no-restore -v q" },
+        { "name": "lint", "command": "dotnet format --verify-no-changes" },
+        { "name": "test", "command": "dotnet test --no-build -v q" }
+      ]
     },
     {
       "id": "publish",

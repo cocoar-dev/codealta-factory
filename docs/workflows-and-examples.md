@@ -9,9 +9,9 @@ Every folder under `examples/` is a valid format-2 workflow continuously verifie
 | Example | Purpose | Worktree | Highlights |
 | --- | --- | --- | --- |
 | [feature-plan](../examples/feature-plan/workflow.json) | Analyze a feature request and write or revise an implementation plan | `false` | Two agents (`analyze` → `plan`) + script [post-plan.ts](../examples/feature-plan/post-plan.ts) posting the plan with marker `factory:plan`. |
-| [feature-implement](../examples/feature-implement/workflow.json) | Implement an approved plan through review, quality gates, and merge | `true` | `implement` ↔ `review` ↔ `quality-gates` subflow → `publish` → `wait` (`approval`) → `merge` → `summarize` → `comment` on the issue. |
-| [quality-gates](../examples/quality-gates/workflow.json) | Reusable subflow for build, formatting, and test checks | inherited | Three `command` blocks (`build` → `lint` → `test`) with `exit` ports `pass` and `fail`. |
-| [issue-to-merge](../examples/issue-to-merge/README.md) | End-to-end bugfix workflow (issue → PR → merge) | `true` | `triage` → `implement` ↔ `review` → `lint` → `tests` → `publish` → `merge`. |
+| [feature-implement](../examples/feature-implement/workflow.json) | Implement an approved plan through review, quality gates, and merge | `true` | `implement` ↔ `review` ↔ Quality gates (`checks`: `build`, `lint`, `test`) → `publish` → `wait` (`approval`) → `merge` → `summarize` → `comment` on the issue. |
+| [quality-gates](../examples/quality-gates/workflow.json) | Reusable subflow for build, formatting, and test checks, as an example of a subflow with exits | inherited | Three `command` blocks (`build` → `lint` → `test`) with `exit` ports `pass` and `fail`. The other examples check with a Quality gates block, which also tells the agents before it what is checked. |
+| [issue-to-merge](../examples/issue-to-merge/README.md) | End-to-end bugfix workflow (issue → PR → merge) | `true` | `triage` → `implement` ↔ `review` → Quality gates (`checks`: `lint`, `tests`) → `publish` → `merge`. |
 | [pr-review](../examples/pr-review/workflow.json) | Parallel pull request review from three perspectives, without a script | `false` | `github` (`fetch-diff`: `gh pr diff {number}`) → fan-out (`architecture`, `security`, `tests-docs`) → fan-in (`synthesize`, `join: "all"`) → `wait` (`approval`) → `comment` (`post-review`: `{synthesize.review}` with the marker `review`). |
 | [review-lint](../examples/review-lint/workflow.json) | Minimal script example with fan-out/fan-in and approval | `false` | Two parallel script blocks (`security.ts`, `usability.ts`) → `lint` (`join: "all"`) → `approval`. |
 | [agents](../examples/agents) | Agent presets used by the workflows above | — | `triage`, `plan`, `implement`, `review` (`pass` / `rework`), `publish` (returns `pullRequest`), and `summarize` (returns `text` for people); see [Agent Presets](../README.md#agent-presets). |
@@ -28,9 +28,9 @@ cp examples/agents/*.md .alta/factory/agents/
 cp examples/triggers.json .alta/factory/triggers.json
 ```
 
-Open the **Factory** canvas, adapt the commands in `quality-gates` to your stack (e.g. `pnpm build` / `pnpm test` instead of `dotnet`), and assign model profiles if desired. The agent blocks of the examples use the [agent presets](../README.md#agent-presets) of `examples/agents`: adapt a preset once, and every workflow that uses it follows from its next run on.
+Open the **Factory** canvas, adapt the checks of the Quality gates blocks to your stack (e.g. `pnpm build` / `pnpm test` instead of `dotnet`, or **Take the gates of AGENTS.md** in its inspector), and assign model profiles if desired. The agent blocks of the examples use the [agent presets](../README.md#agent-presets) of `examples/agents`: adapt a preset once, and every workflow that uses it follows from its next run on.
 
-![The feature-implement workflow in the Editor of the canvas, with the quality-gates subflow as one block and the inspector of the selected review block from a preset](img/factory-editor-dark.webp)
+![The feature-implement workflow in the Editor of the canvas, with its quality gates as one block and the inspector of the selected review block from a preset](img/factory-editor-dark.webp)
 
 ## Cross-Project Workflows (`shared/`)
 

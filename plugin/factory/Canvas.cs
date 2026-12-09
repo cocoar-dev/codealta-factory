@@ -33,6 +33,34 @@ public sealed partial class FactoryPlugin
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
+    private sealed record GateCheck(string Name, string Command);
+
+    // Reads the first Markdown table of an AGENTS.md whose header names a gate and a command: each row is a check, named
+    // by the first word of its gate, with the commands of its second cell (in backticks) joined by &&.
+    private static GateCheck[] GatesOf(string file)
+    {
+        if (!File.Exists(file)) return [];
+        var lines = File.ReadAllLines(file);
+        for (var i = 0; i + 2 < lines.Length; i++)
+        {
+            var header = Cells(lines[i]);
+            if (header.Length < 2 || !header[0].Contains("gate", StringComparison.OrdinalIgnoreCase) || !header[1].Contains("command", StringComparison.OrdinalIgnoreCase)) continue;
+            var checks = new List<GateCheck>();
+            for (var j = i + 2; j < lines.Length && lines[j].TrimStart().StartsWith('|'); j++)
+            {
+                var cells = Cells(lines[j]);
+                if (cells.Length < 2) continue;
+                var name = new string(cells[0].TakeWhile(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+                var commands = System.Text.RegularExpressions.Regex.Matches(cells[1], "`([^`]+)`").Select(m => m.Groups[1].Value.Trim()).ToArray();
+                if (name.Length > 0 && char.IsLetter(name[0]) && commands.Length > 0 && checks.All(c => c.Name != name))
+                    checks.Add(new GateCheck(name, string.Join(" && ", commands)));
+            }
+            return checks.ToArray();
+        }
+        return [];
+        static string[] Cells(string line) => line.Trim().Trim('|').Split('|').Select(c => c.Trim()).ToArray();
+    }
+
     private sealed record OutputText(string? Text, bool Shortened);
 
     private sealed record AgentProfile(string Id, string? Name, string? Description);
@@ -109,6 +137,8 @@ public sealed partial class FactoryPlugin
                     catch (Exception error) when (error is not OperationCanceledException) { return new FlowState(false, error.Message, []); }
                 });
                 Local("catalog", (_, token) => ReadCatalog(project, token));
+                // The gates the AGENTS.md of the project lists in a table of gates and commands, as checks to start from.
+                Local("agents.gates", async (_, token) => GatesOf(Path.Combine(await ProjectDirectory(project, token), "AGENTS.md")));
                 Local("workitems", async (_, token) => (await Alta(project, "alta.task", ["task", "list", "--project", project], null, token))
                     .Where(row => Field(row, "status") is not ("done" or "completed" or "declined" or "dismissed"))
                     .Select(row => new WorkItem(Field(row, "id")!, Field(row, "shortId") ?? Field(row, "id")!, Field(row, "title") ?? "")).ToArray());

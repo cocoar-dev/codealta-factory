@@ -58,6 +58,15 @@ public static class CompletionReport
                 Add(M("Kommando", "Command") is var heading ? At(heading, row.BlockId) : null!, $"{line} → Exit {code}");
                 continue;
             }
+            if (block.Type == "checks" && result.ValueKind == JsonValueKind.Object && result.TryGetProperty("checks", out var ran))
+            {
+                Add(At(M("Prüfungen", "Checks"), row.BlockId), ran.EnumerateArray().Select(check =>
+                {
+                    var status = check.GetProperty("status").GetString();
+                    return check.GetProperty("name").GetString() + (status == "pass" ? " ✓" : status == "fail" ? " ✗" : " –");
+                }).ToArray());
+                continue;
+            }
             if (block.Type == "exit")
             {
                 Add(M("Ausgang", "Exit"), [row.BlockId]);

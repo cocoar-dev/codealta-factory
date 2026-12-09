@@ -23,14 +23,12 @@
       "prompt": "Check against the acceptance criteria from `triage`, and that the test reproduces the bug."
     },
     {
-      "id": "lint",
-      "type": "command",
-      "command": "python3 -m py_compile *.py"
-    },
-    {
-      "id": "tests",
-      "type": "command",
-      "command": "python3 -m unittest discover -v"
+      "id": "gates",
+      "type": "checks",
+      "checks": [
+        { "name": "lint", "command": "python3 -m py_compile *.py" },
+        { "name": "tests", "command": "python3 -m unittest discover -v" }
+      ]
     },
     {
       "id": "publish",
@@ -67,27 +65,7 @@
     {
       "from": "review",
       "port": "pass",
-      "to": "lint"
-    },
-    {
-      "from": "lint",
-      "port": "pass",
-      "to": "tests"
-    },
-    {
-      "from": "lint",
-      "port": "fail",
-      "to": "implement"
-    },
-    {
-      "from": "tests",
-      "port": "pass",
-      "to": "publish"
-    },
-    {
-      "from": "tests",
-      "port": "fail",
-      "to": "implement"
+      "to": "gates"
     },
     {
       "from": "publish",
@@ -98,6 +76,16 @@
       "from": "merge",
       "port": "next",
       "to": "end"
+    },
+    {
+      "from": "gates",
+      "port": "pass",
+      "to": "publish"
+    },
+    {
+      "from": "gates",
+      "port": "fail",
+      "to": "implement"
     }
   ]
 }

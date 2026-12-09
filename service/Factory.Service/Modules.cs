@@ -352,6 +352,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
     {
         var german = block.Language == "de";
         var text = new StringBuilder($"Factory {id}\n");
+        text.Append(Briefing.Of(block.Definition, block.WorkflowName, block.Execution.RunId, block.Execution.BlockId, block.Execution.Round, block.Language)).Append("\n\n");
         if (!string.IsNullOrWhiteSpace(block.Definition.Context)) text.Append(block.Definition.Context.Trim()).Append("\n\n");
         text.Append(settings.Prompt.Trim()).Append("\n\n");
         text.Append(german ? "Auftrag: " : "Task: ").Append(block.Task.Trim()).Append('\n');

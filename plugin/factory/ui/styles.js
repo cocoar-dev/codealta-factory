@@ -11,6 +11,8 @@ export function themeVars(theme) {
         "--orange": theme.dark ? "#ec9a3c" : "#c87619", "--indigo": theme.dark ? "#9881f3" : "#634dbf",
         // The blocks of git and GitHub: green for what changes the issue, brown for git, dark gray for the GitHub CLI.
         "--tracker": s[1], "--git": theme.dark ? "#d0a06c" : "#946638", "--hub": theme.dark ? "#c5cbd3" : "#404854",
+        // Quality gates: a lime apart from the other blocks.
+        "--gates": theme.dark ? "#b6d94c" : "#6c8e00",
         "--font": theme.fontFamily, colorScheme: theme.dark ? "dark" : "light",
     };
 }
@@ -131,6 +133,29 @@ export const styles = `
 .ff-hint-line {display:flex;gap:6px;margin-top:8px;color:var(--sub);font-size:11.5px}
 .ff-hint-line svg,.ff-info svg {flex:none;margin-top:1px}
 .ff-info {display:flex;gap:8px;margin-top:12px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--accent) 25%,transparent);border-radius:6px;background:color-mix(in srgb,var(--accent) 9%,transparent);font-size:12px}
+/* Quality gates: the checks in the inspector, what agents are told, and a run. */
+.ff-app .ff-actions-small .bp6-button {font-size:12px;min-height:22px}
+.ff-check-row {display:grid;grid-template-columns:16px 16px minmax(0,1fr) 26px;gap:4px 6px;align-items:center;margin-top:8px;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--panel2)}
+.ff-check-row.ff-dragging {opacity:.5}
+.ff-drag-h {display:grid;place-items:center;color:var(--sub);cursor:grab}
+.ff-check-n {color:var(--sub);font-size:11px;text-align:center}
+.ff-app .ff-check-name .bp6-input {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;font-size:12.5px}
+.ff-app .ff-check-cmd {grid-column:2/5}
+.ff-app .ff-check-cmd .bp6-input {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--sub)}
+.ff-told {margin-top:14px;padding:10px 12px;border:1px dashed color-mix(in srgb,var(--accent) 45%,transparent);border-radius:8px;background:color-mix(in srgb,var(--accent) 6%,transparent);font-size:12.5px}
+.ff-told-head {display:flex;align-items:center;gap:6px;margin-bottom:6px;color:var(--accent);font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.ff-told-head .ff-chip {text-transform:none;letter-spacing:0;font-weight:400}
+.ff-told-text {white-space:pre-line}
+.ff-app .ff-told-note {margin-top:6px;font-size:11.5px}
+.ff-gate-run.ff-detail {gap:6px}
+.ff-gr {display:inline-flex;align-items:center;gap:2px;font-weight:600}
+.ff-gr-ok {color:var(--green)}.ff-gr-bad {color:var(--red)}.ff-gr-skip {color:var(--sub)}
+.ff-checks-run {display:flex;flex-direction:column}
+.ff-crun {display:grid;grid-template-columns:20px 1fr auto;gap:4px 8px;align-items:center;padding:6px 4px;border-bottom:1px solid var(--line)}
+.ff-crun:last-of-type {border-bottom:0}
+.ff-crun-pass .ff-crun-ico {color:var(--green)}.ff-crun-fail .ff-crun-ico {color:var(--red)}.ff-crun-skip {color:var(--sub)}
+.ff-crun-ico {display:grid;place-items:center}
+.ff-crun-out {grid-column:1/4;min-width:0}
 .ff-outline-row .ff-bad {margin-left:auto;display:inline-flex;align-items:center;gap:3px;color:var(--red);font-size:11px;flex:none}
 .ff-panel {width:352px;flex:none;padding:12px 14px;border-left:1px solid var(--line);background:var(--sheet);overflow:auto}
 .ff-panel-head {display:flex;align-items:center;gap:8px;margin:10px 0 4px}
@@ -303,7 +328,7 @@ export const styles = `
 .ff-dialog-foot {display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--line);background:var(--panel2)}
 
 /* Blocks have a hue each, from the window's series colors. */
-.ff-indigo {--tone:var(--indigo)}.ff-tracker {--tone:var(--tracker)}.ff-git {--tone:var(--git)}.ff-hub {--tone:var(--hub)}.ff-mint {--tone:var(--mint)}.ff-violet {--tone:var(--violet)}.ff-amber {--tone:var(--amber)}.ff-blue {--tone:var(--blue)}.ff-rose {--tone:var(--rose)}
+.ff-indigo {--tone:var(--indigo)}.ff-tracker {--tone:var(--tracker)}.ff-git {--tone:var(--git)}.ff-hub {--tone:var(--hub)}.ff-gates {--tone:var(--gates)}.ff-mint {--tone:var(--mint)}.ff-violet {--tone:var(--violet)}.ff-amber {--tone:var(--amber)}.ff-blue {--tone:var(--blue)}.ff-rose {--tone:var(--rose)}
 .ff-symbol {display:grid;place-items:center;flex:none;border-radius:7px;height:26px;width:26px;background:color-mix(in srgb,var(--tone) 16%,transparent);color:var(--tone)}
 .ff-node {position:relative;width:200px;border:1px solid var(--line);border-left:4px solid var(--tone);border-radius:10px;background:var(--sheet);color:var(--ink);padding:9px 11px;text-align:left;box-shadow:0 6px 18px -12px #000}
 .ff-node .ff-symbol {height:32px;width:32px;border-radius:8px}

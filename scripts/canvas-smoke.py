@@ -295,6 +295,11 @@ def run_steps(window, project, agent):
         click(window, ".ff-pal-tpl", "Status")
         window.until("() => (document.querySelector('.react-flow__node[data-id=\"git-1\"]')?.innerText ?? '').includes('status --short')", "the git block from the template")
         window.until("() => document.querySelector('.ff-prefix')?.textContent.trim() === 'git'", "the inspector of the git block")
+        # Quality gates has a group of its own; a check of one's own is a gate on the board, and the inspector lists it.
+        window.eval("() => { const b = [...document.querySelectorAll('.ff-acc')].find(b => b.textContent.trim().startsWith('Quality gates') && b.getAttribute('aria-expanded') === 'false'); b?.click(); return true; }")
+        click(window, ".ff-pal-tpl", "Own command")
+        window.until("() => (document.querySelector('.react-flow__node[data-id=\"checks-1\"]')?.innerText ?? '').toLowerCase().includes('gate')", "the Quality gates block")
+        window.until("() => !!document.querySelector('.ff-check-row')", "the checks in its inspector")
         click(window, ".ff-app button", "Discard")
 
     def duplicates_and_deletes():
@@ -340,7 +345,7 @@ def run_steps(window, project, agent):
     check("The report of the finished run renders", reports)
     check("The output of a command reads as text, not JSON", shows_output_to_read)
     check("The palette offers an agent preset; its open ports are problems, and the inspector connects them", offers_presets)
-    check("The palette adds labels and git blocks from their templates", adds_git_and_github_blocks)
+    check("The palette adds labels, git and Quality gates blocks from their templates", adds_git_and_github_blocks)
     check("The workflow menu duplicates and deletes a workflow", duplicates_and_deletes)
     check("Saving a trigger rule in the panel keeps interval and task", keeps_trigger_fields)
     def answers_a_question():

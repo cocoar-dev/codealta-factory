@@ -131,12 +131,13 @@ A project can define in `.alta/factory/triggers.json` (or in the canvas **Trigge
 | `wait` | `ports`: choices presented to a person; `prompt`: what the person decides (Markdown, shown with the decision); `summarize`: an agent sums up for the person what the decision is about (on for new wait blocks) | As listed in `ports` |
 | `flow` | `flow`: name of another workflow run as a subflow (`<name>` or `shared/<name>`); `ports`: its exits | The `exit` blocks of the subflow |
 | `exit` | none; the block `id` is the exit port name | none. Ends a subflow and continues from the matching port of the parent `flow` block |
+| `checks` | **Quality gates.** `checks`: a list of `{ "name", "command" }`, each any command line, run in order in the run's worktree (or project directory); `runAll`: `true` runs all of them after one failed | `pass` when every check passes, else `fail`; the block `fail` leads to reads the output of the check that failed |
 | `git` | `args`: the arguments of `git`, run in the run's worktree (or project directory), with [placeholders](#placeholders) | `pass` on exit code 0, else `fail` |
 | `github` | `args`: the arguments of the GitHub CLI `gh`, run like `git`, with [placeholders](#placeholders) | `pass` on exit code 0, else `fail` |
 | `labels` | `add`, `remove`: labels to add to and remove from the issue or pull request of the run, on GitHub; both at once replace a label | `next`. A run without an issue or pull request goes on unchanged; when GitHub cannot be reached, the block fails and can be retried |
 | `comment` | `body`: Markdown posted on the issue or pull request of the run, with [placeholders](#placeholders); `marker`: optional, writes `<!-- factory:<marker> run=<id> -->` at its top so a later run finds it | `next`, as for `labels` |
 
-Two connections from the same output port run both targets in parallel. `"join": "all"` makes a block wait for all incoming branches. `start` and `end` are reserved names. Every declared port must be connected, except `fail` of a `command`, `git` or `github` block: one that fails with no `fail` connection stops the run with a reason.
+Two connections from the same output port run both targets in parallel. `"join": "all"` makes a block wait for all incoming branches. `start` and `end` are reserved names. Every declared port must be connected, except `fail` of a `command`, `git`, `github` or `checks` block: one that fails with no `fail` connection stops the run with a reason, and keeps what it found.
 
 ### Placeholders
 
@@ -179,7 +180,9 @@ When started standalone, a subflow finishes at its `exit` block as if it were `e
 
 ### Agents
 
-An agent block dispatches its prompt to a CodeAlta session. The service prepends the workflow's `context` and appends the run context: task, source metadata/comments, base commit, and the latest outputs of completed blocks.
+An agent block dispatches its prompt to a CodeAlta session. The service starts it with a short paragraph of the Factory, then the workflow's `context`, the task of the block, and the run context: task, source metadata/comments, base commit, and the latest outputs of completed blocks.
+
+The paragraph of the Factory tells the agent that it works in a workflow of the CodeAlta Factory, which workflow, run, block and round, and that the workflow decides what happens before and after it. When a way forward from the block (not a loop back) leads to a Quality gates block, it also names the checks of that block and tells the agent not to run them itself, but only the tests it needs while it works; when `fail` of those gates leads back to the block, that it comes back with the output of the check that failed. The inspector of an agent block shows the paragraph, and that of a Quality gates block which agents are told. So a project's `AGENTS.md` can list its gates for everyone, and a workflow still runs them once, in its own step.
 
 The agent ends its turn with a fenced JSON block whose `port` chooses the outgoing edge; the remaining fields become the block's output:
 
