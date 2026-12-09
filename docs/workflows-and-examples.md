@@ -22,7 +22,7 @@ For a single project:
 
 ```sh
 mkdir -p .alta/factory/workflows
-cp -r examples/feature-plan examples/feature-implement examples/quality-gates examples/pr-review .alta/factory/workflows/
+cp -r examples/feature-plan examples/feature-implement examples/quality-gates examples/issue-to-merge examples/pr-review .alta/factory/workflows/
 cp examples/triggers.json .alta/factory/triggers.json
 ```
 
@@ -68,7 +68,7 @@ In addition to free text, CodeAlta work items, and GitHub issues, Factory suppor
 - **Canvas:** Choose **Pull request** in the start panel and enter the PR number.
 - **Triggers:** Configure `"kind": "github.pr"` with a tag (e.g. `"tag": "review"`) in `.alta/factory/triggers.json`.
 
-On start, the plugin reads the PR via `gh api repos/<owner>/<repo>/pulls/<number>` along with its comments, prepends `Branch: <head> -> <base>` to the body, and defaults the target branch to the PR's base branch unless `--target-branch` is specified. Questions and answers work just like issues — directly in PR comments via `questionTag` or `/factory continue`.
+On a manual start, the plugin reads the PR via `gh api repos/<owner>/<repo>/pulls/<number>` along with its comments, stores it with the run with `Branch: <head> -> <base>` before its body, and defaults the target branch to the PR's base branch unless `--target-branch` is specified. Agent blocks read the PR again before each turn and get its current body and comments, without the `Branch:` line. A PR started by a trigger uses the rule's `targetBranch`, else the project's default branch (see [Triggers & Schedules](triggers-and-schedules.md)). Questions and answers work just like issues — directly in PR comments via `questionTag` or `/factory continue`.
 
 ## Model Profiles (Global Model Aliases)
 
@@ -98,12 +98,12 @@ Script blocks run TypeScript or JavaScript inside the Factory service and export
 export const result = { port: 'next', output: { summary: 'Done' } };
 ```
 
-Saving a workflow writes up-to-date declarations to `.alta/factory/workflows/modules.d.ts` (also visible under **Modules** in the canvas).
+Saving a workflow writes up-to-date declarations to `modules.d.ts` beside the workflow folders: `.alta/factory/workflows/modules.d.ts` for a project workflow, `~/.alta/factory/workflows/modules.d.ts` for a shared one (also visible under **Modules** in the canvas).
 
 ### `cli`
 
 - `cli.Run(command: string): Promise<{ exitCode, stdout, stderr }>`
-- Runs the command via the system shell (`/bin/sh -c` or `cmd.exe /c`) inside the run's worktree, or the project directory if no worktree exists.
+- Runs the command via the system shell (`/bin/sh -c` or `cmd.exe /c`) inside the run's worktree when the workflow has `"worktree": true`, and fails before the first agent block has created it; in a workflow without a worktree it runs in the project directory.
 - `stdout` and `stderr` retain the last 256 KiB (tail) so verbose logs do not bloat SQLite.
 - Recorded: completed calls replay their stored result on service restart; an interrupted call pauses and awaits `retry`.
 
