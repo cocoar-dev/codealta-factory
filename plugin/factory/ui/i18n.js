@@ -62,6 +62,7 @@ export const german = {
     "A person decides": "Eine Person entscheidet",
     "Input": "Eingang",
     "Runs": "Läufe",
+    "Recent runs": "Letzte Läufe",
     "No runs yet": "Noch keine Läufe",
     "Task": "Auftrag",
     "What should this run do?": "Was soll dieser Lauf tun?",

@@ -1,9 +1,10 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
 import {END, START, addBlock, connect, copyOf, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, paste, portsOf, removeBlock, renameBlock, sidesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf, arrange} from "./graph.js";
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
+import {Button, Callout, HTMLSelect, InputGroup, NonIdealState, Spinner, Switch, Tag, TextArea} from "@blueprintjs/core";
 import {Background, Controls, Handle, MarkerType, ReactFlow, useUpdateNodeInternals} from "@xyflow/react";
 import {Code, Icon, html, useAlta, useRpc, useTheme, useVisible} from "codealta";
-import {styles} from "./styles.js";
+import {styles, themeVars} from "./styles.js";
 
 const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End",flow:"Subflow",exit:"Exit"};
 const hints = {agent:"Gives work to an agent of CodeAlta. The agent chooses the port.",script:"Runs TypeScript or JavaScript: the foundation block.",command:"Runs a command line. Exit code 0 passes.",wait:"Waits until a person chooses a port.",
@@ -13,7 +14,25 @@ const tones = {start:"mint",end:"mint",agent:"rose",script:"violet",command:"blu
 const symbols = {start:"play",end:"flag",agent:"bot",script:"file-code",command:"terminal",wait:"hand",flow:"workflow",exit:"log-out"};
 const tiers = ["quick", "standard", "complex"];
 const efforts = ["minimal", "low", "medium", "high", "xhigh", "max"];
+const intents = {running:"primary",asking:"warning",waiting:"warning",failed:"danger",blocked:"danger",done:"success",finished:"success",cancelled:"none"};
 const icon = (name, size = 16) => html`<${Icon} name=${name} size=${size}/>`;
+
+// The state of a run or a block, as a tag of the window; what follows the state goes after it.
+const StateTag = ({status, children}) => html`<${Tag} minimal round intent=${intents[status] ?? "none"}
+    icon=${status === "running" ? html`<${Spinner} size=${10}/>` : undefined}>${t(states[status])}${children}<//>`;
+
+// A label above its control.
+const Field = ({label, children}) => html`<label className="ff-field"><span>${label}</span>${children}</label>`;
+
+// A text field of the window; change gets the text.
+const Text = ({value, change, ...rest}) => html`<${InputGroup} value=${value ?? ""} onChange=${e => change(e.target.value)} ...${rest}/>`;
+
+// A choice of the window among options [{value, label, disabled}]; change gets the value.
+const Select = ({value, change, options, ...rest}) => html`<${HTMLSelect} fill value=${value ?? ""} onChange=${e => change(e.target.value)} ...${rest}>
+    ${options.map(option => html`<option key=${option.value} value=${option.value} disabled=${option.disabled}>${option.label}</option>`)}<//>`;
+
+// A Blueprint button with a Lucide icon of CodeAlta.
+const Action = ({symbol, iconSize = 14, ...rest}) => html`<${Button} size="small" icon=${symbol ? icon(symbol, iconSize) : undefined} ...${rest}/>`;
 const workflowName = /^(?:shared\/)?[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const fitOptions = {maxZoom: 1, padding: .15};
 const attempts = 4;
@@ -49,16 +68,17 @@ function Block({id, data, selected}) {
     useEffect(() => { updateNode(id); }, [id, geometry, updateNode]);
     return html`<div className=${"ff-node ff-" + tones[type] + (type === "flow" ? " ff-stack" : "") + (selected ? " selected" : "") + (faulty ? " faulty" : "") + (status ? " ff-" + status : "") + (run && !run.reached ? " ff-idle" : "")}
         title=${run && !run.reached ? t("Not reached yet") : undefined}>
-        ${join && html`<span className="ff-join" title=${t("Waits for all incoming branches")}>${icon("merge", 12)}</span>`}
+        ${join && html`<span className="ff-badge ff-join" title=${t("Waits for all incoming branches")}>${icon("merge", 12)}</span>`}
         ${peek && html`<button type="button" className="ff-peek nodrag nopan" title=${t("Show the subflow")} aria-label=${t("Show the subflow")}
             onClick=${e => { e.stopPropagation(); peek(); }}>${icon("search", 13)}</button>`}
-        ${status === "asking" && html`<span className="ff-ask" title=${t("The agent asks something in its session")}>?</span>`}
-        <div className="ff-node-row"><span className="ff-symbol">${icon(symbols[type], 18)}</span>
+        ${status === "asking" && html`<span className="ff-badge ff-ask" title=${t("The agent asks something in its session")}>?</span>`}
+        <div className="ff-node-row"><span className="ff-symbol">${icon(symbols[type], 17)}</span>
             <div><strong title=${id}>${type === START || type === END ? t(names[type]) : label || id}</strong><small title=${detail}>${detail}</small></div></div>
         ${many && html`<div className="ff-ports">${ports.map(port => html`<span key=${port}
             title=${counts[port] > 1 ? t("{count} connections", {count: counts[port]}) : port}>${icon(back[port] ? "corner-down-left" : "arrow-right", 12)}${port}${counts[port] > 1 ? " ×" + counts[port] : ""}</span>`)}</div>`}
-        ${status && html`<span className=${"ff-state ff-" + status}>${status === "running" && html`<i className="ff-pulse"/>`}${t(states[status])}${run?.port ? " → " + run.port : ""}${run?.block ? " · " + run.block : ""}${run?.since ? " · " + run.since : ""}</span>`}
-        ${run?.round > 0 && html`<span className="ff-round">${t("Round {round}", {round: run.round + 1})}</span>`}
+        ${(status || run?.round > 0) && html`<div className="ff-node-state">
+            ${status && html`<${StateTag} status=${status}>${run?.port ? " → " + run.port : ""}${run?.block ? " · " + run.block : ""}${run?.since ? " · " + run.since : ""}<//>`}
+            ${run?.round > 0 && html`<span className="ff-round">${t("Round {round}", {round: run.round + 1})}</span>`}</div>`}
         ${handles.map(handle => html`<${Handle} key=${handle.id} id=${handle.id} type=${handle.target ? "target" : "source"} position=${handle.side}
             title=${handle.target ? t("Input") : handle.id} style=${spread(handles, handle)}/>`)}
     </div>`;
@@ -84,23 +104,19 @@ function PortList({ports, change}) {
         setName("");
     };
     return html`<div className="ff-field"><span>${t("Ports")}</span>
-        <div className="ff-list">${ports.map(port => html`<div className="ff-list-row" key=${port}><code style=${{flex: 1}}>${port}</code>
-            <button type="button" className="ff-button small" aria-label=${t("Remove {name}", {name: port})} onClick=${() => change(ports.filter(p => p !== port))}>${icon("x", 13)}</button></div>`)}
-            <div className="ff-list-row"><input type="text" value=${name} placeholder=${t("New port")} aria-label=${t("New port")}
-                onChange=${e => setName(e.target.value)} onKeyDown=${e => { if (e.key === "Enter") add(); }}/>
-                <button type="button" className="ff-button small" disabled=${!name.trim()} onClick=${add}>${t("Add")}</button></div>
+        <div className="ff-list">${ports.map(port => html`<div className="ff-list-row" key=${port}><code>${port}</code>
+            <${Action} variant="minimal" symbol="x" aria-label=${t("Remove {name}", {name: port})} title=${t("Remove {name}", {name: port})} onClick=${() => change(ports.filter(p => p !== port))}/></div>`)}
+            <div className="ff-list-row"><${Text} value=${name} change=${setName} placeholder=${t("New port")} aria-label=${t("New port")}
+                onKeyDown=${e => { if (e.key === "Enter") add(); }}/>
+                <${Action} disabled=${!name.trim()} onClick=${add} text=${t("Add")}/></div>
         </div></div>`;
 }
 
 // A choice among names. One that the list does not have, such as a profile of another computer, stays selectable.
 function Choice({label, value, options, none, change}) {
     const listed = options.some(option => option.value === value);
-    return html`<label className="ff-field"><span>${label}</span>
-        <select value=${value ?? ""} onChange=${e => change(e.target.value || null)}>
-            <option value="">${none}</option>
-            ${value && !listed && html`<option value=${value}>${value}</option>`}
-            ${options.map(option => html`<option key=${option.value} value=${option.value}>${option.label}</option>`)}
-        </select></label>`;
+    return html`<${Field} label=${label}><${Select} value=${value} change=${next => change(next || null)}
+        options=${[{value: "", label: none}, ...(value && !listed ? [{value, label: value}] : []), ...options]}/><//>`;
 }
 
 const describeModel = profile => [profile.tier ?? profile.model, profile.reasoning].filter(Boolean).join(" · ");
@@ -113,32 +129,30 @@ function WorkflowSettings({name, definition, edit, models, manageModels, manageT
     useEffect(() => { setRenaming(null); setConfirmDelete(false); }, [name]);
     const change = patch => edit(d => updateWorkflow(d, patch));
     return html`<aside className="ff-panel"><h2>${t("Workflow")}</h2>
-        <p className="ff-hint">${t("Select a block to edit it.")} ${t("Connect the output of a block to the next block. Two connections at one output start both at once.")}</p>
-        <label className="ff-field"><span>${t("Display name")}</span>
-            <input type="text" value=${definition.displayName ?? ""} onChange=${e => change({displayName: e.target.value})}/></label>
-        <label className="ff-field"><span>${t("Context for every agent")}</span>
-            <textarea className="ff-prose" value=${definition.context ?? ""} placeholder=${t("What every agent of this workflow is told first")} onChange=${e => change({context: e.target.value})}/></label>
+        <p className="ff-hint" style=${{marginTop: 4}}>${t("Select a block to edit it.")} ${t("Connect the output of a block to the next block. Two connections at one output start both at once.")}</p>
+        <${Field} label=${t("Display name")}><${Text} value=${definition.displayName} change=${value => change({displayName: value})}/><//>
+        <${Field} label=${t("Context for every agent")}><${TextArea} fill className="ff-prose" value=${definition.context ?? ""}
+            placeholder=${t("What every agent of this workflow is told first")} onChange=${e => change({context: e.target.value})}/><//>
         <${Choice} label=${t("Default model profile")} value=${definition.defaultModelProfile} options=${modelChoices(models)} none=${t("The model of CodeAlta")}
             change=${value => change({defaultModelProfile: value})}/>
-        <div className="ff-panel-actions">
-            <button type="button" className="ff-button" onClick=${manageModels}>${icon("sliders-horizontal")}${t("Model profiles")}</button>
-            <button type="button" className="ff-button" onClick=${manageTriggers}>${icon("zap")}${t("Triggers")}</button>
+        <div className="ff-actions">
+            <${Action} symbol="sliders-horizontal" onClick=${manageModels} text=${t("Model profiles")}/>
+            <${Action} symbol="zap" onClick=${manageTriggers} text=${t("Triggers")}/>
         </div>
-        <label className="ff-check"><input type="checkbox" checked=${definition.worktree === true} onChange=${e => change({worktree: e.target.checked})}/>${t("A run works in a git worktree of its own")}</label>
-        <label className="ff-field"><span>${t("Round limit of a block (0: none)")}</span>
-            <input type="number" min="0" value=${definition.maxRounds ?? ""} placeholder="3"
-                onChange=${e => change({maxRounds: e.target.value === "" ? null : Math.max(0, Math.floor(Number(e.target.value)) || 0)})}/></label>
-        ${name && !dirty && html`<div className="ff-panel-actions">
-            ${renaming == null ? html`<button type="button" className="ff-button small" disabled=${busy} onClick=${() => setRenaming(name)}>${t("Rename workflow")}</button>`
-                : html`<input type="text" style=${{flex: 1}} value=${renaming} onChange=${e => setRenaming(e.target.value)} spellCheck=${false}/>
-                    <button type="button" className="ff-button small primary" disabled=${busy || !workflowName.test(renaming.trim()) || renaming.trim() === name}
-                        onClick=${async () => { if (await onRename(renaming.trim())) setRenaming(null); }}>${t("Rename")}</button>
-                    <button type="button" className="ff-button small" onClick=${() => setRenaming(null)}>${t("Cancel")}</button>`}
-            ${confirmDelete ? html`<button type="button" className="ff-button small" disabled=${busy} onClick=${() => onDelete()}>${t("Confirm delete")}</button>
-                <button type="button" className="ff-button small" onClick=${() => setConfirmDelete(false)}>${t("Cancel")}</button>`
-                : html`<button type="button" className="ff-button small" disabled=${busy} onClick=${() => setConfirmDelete(true)}>${icon("trash-2", 13)}${t("Delete workflow")}</button>`}
+        <${Switch} className="ff-check" checked=${definition.worktree === true} label=${t("A run works in a git worktree of its own")} onChange=${e => change({worktree: e.target.checked})}/>
+        <${Field} label=${t("Round limit of a block (0: none)")}><${InputGroup} type="number" min="0" value=${definition.maxRounds ?? ""} placeholder="3"
+            onChange=${e => change({maxRounds: e.target.value === "" ? null : Math.max(0, Math.floor(Number(e.target.value)) || 0)})}/><//>
+        ${name && !dirty && html`<div className="ff-actions">
+            ${renaming == null ? html`<${Action} symbol="pencil" disabled=${busy} onClick=${() => setRenaming(name)} text=${t("Rename workflow")}/>`
+                : html`<div className="ff-list-row" style=${{width: "100%"}}><${Text} value=${renaming} change=${setRenaming} spellCheck=${false} autoFocus/>
+                    <${Action} intent="primary" disabled=${busy || !workflowName.test(renaming.trim()) || renaming.trim() === name}
+                        onClick=${async () => { if (await onRename(renaming.trim())) setRenaming(null); }} text=${t("Rename")}/>
+                    <${Action} variant="minimal" onClick=${() => setRenaming(null)} text=${t("Cancel")}/></div>`}
+            ${confirmDelete ? html`<${Action} intent="danger" disabled=${busy} onClick=${() => onDelete()} text=${t("Confirm delete")}/>
+                <${Action} variant="minimal" onClick=${() => setConfirmDelete(false)} text=${t("Cancel")}/>`
+                : html`<${Action} symbol="trash-2" variant="minimal" intent="danger" disabled=${busy} onClick=${() => setConfirmDelete(true)} text=${t("Delete workflow")}/>`}
         </div>`}
-        ${modules && html`<h3>${t("Modules")}</h3><p className="ff-hint">${t("What a script can import")}</p><${Code} code=${modules} language="typescript"/>`}</aside>`;
+        ${modules && html`<h3>${t("Modules")}</h3><p className="ff-hint" style=${{marginBottom: 6}}>${t("What a script can import")}</p><${Code} code=${modules} language="typescript"/>`}</aside>`;
 }
 
 const splitTags = text => text.split(",").map(s => s.trim()).filter(Boolean);
@@ -197,41 +211,37 @@ function TriggersPanel({doc, workflows, invoke, busy, close, changed}) {
         setForm(null);
     };
 
-    return html`<aside className="ff-panel"><button type="button" className="ff-button small" onClick=${close}>${icon("arrow-left", 13)}${t("Back to the workflow")}</button>
-        <h2 style=${{marginTop: 12}}>${t("Triggers")}</h2>
+    const field = (key, label, placeholder) => html`<${Field} label=${label}><${Text} value=${form[key]} placeholder=${placeholder}
+        change=${value => setForm({...form, [key]: value})}/><//>`;
+    return html`<aside className="ff-panel"><${PanelHead} back=${close} backText=${t("Back to the workflow")} title=${t("Triggers")}/>
         <p className="ff-hint">${t("Map tags or schedules to workflows in .alta/factory/triggers.json.")}</p>
-        ${errors.length > 0 && html`<ul className="ff-errors" style=${{paddingLeft: 18, marginTop: 8}}>${errors.map((e, i) => html`<li key=${i}>${said(e)}</li>`)}</ul>`}
+        ${errors.length > 0 && html`<${Callout} compact intent="danger" style=${{marginTop: 10}}><ul style=${{margin: 0, paddingLeft: 18}}>${errors.map((e, i) => html`<li key=${i}>${said(e)}</li>`)}</ul><//>`}
         ${form == null ? html`
-            <label className="ff-field"><span>${t("Question tag")}</span>
-                <div className="ff-list-row"><input type="text" value=${questionTag} onChange=${e => setQuestionTag(e.target.value)}/>
-                    <button type="button" className="ff-button small" disabled=${busy} onClick=${() => persist(questionTag, rules)}>${t("Save")}</button></div></label>
+            <${Field} label=${t("Question tag")}>
+                <div className="ff-list-row"><${Text} value=${questionTag} change=${setQuestionTag}/>
+                    <${Action} disabled=${busy} onClick=${() => persist(questionTag, rules)} text=${t("Save")}/></div><//>
             <h3>${t("Rules")}</h3>
             ${rules.length === 0 && html`<p className="ff-hint">${t("No triggers yet")}</p>`}
             ${rules.map((r, i) => html`<button type="button" key=${r.id + i} className="ff-run" onClick=${() => open(r, i)}>
                 <b>${r.id} · ${r.workflow}</b><small>${r.kind} · ${r.tag || r.cron || r.interval || ""}${r.enabled === false ? " · off" : ""}</small></button>`)}
-            <div className="ff-field"><button type="button" className="ff-button" onClick=${() => open(null, -1)}>${icon("plus")}${t("New trigger")}</button></div>`
+            <div className="ff-actions"><${Action} symbol="plus" onClick=${() => open(null, -1)} text=${t("New trigger")}/></div>`
         : html`
-            <label className="ff-field"><span>${t("Id")}</span><input type="text" autoFocus value=${form.id} onChange=${e => setForm({...form, id: e.target.value})}/></label>
-            <label className="ff-field"><span>${t("Trigger kind")}</span>
-                <select value=${form.kind} onChange=${e => setForm({...form, kind: e.target.value})}>
-                    <option value="github.issue">github.issue</option>
-                    <option value="github.pr">github.pr</option>
-                    <option value="schedule">schedule</option></select></label>
-            <label className="ff-field"><span>${t("Workflow")}</span>
-                <select value=${form.workflow} onChange=${e => setForm({...form, workflow: e.target.value})}>
-                    ${workflows.map(w => html`<option key=${w.name} value=${w.name}>${w.name}</option>`)}</select></label>
-            ${form.kind === "schedule"
-                ? html`<label className="ff-field"><span>${t("Cron (UTC)")}</span><input type="text" value=${form.cron} placeholder="0 8 * * 1" onChange=${e => setForm({...form, cron: e.target.value})}/></label>`
-                : html`<label className="ff-field"><span>${t("Trigger tag")}</span><input type="text" value=${form.tag} placeholder="create Plan" onChange=${e => setForm({...form, tag: e.target.value})}/></label>
-                    <label className="ff-field"><span>${t("On start: remove tags")}</span><input type="text" value=${form.startRemove} placeholder="create Plan" onChange=${e => setForm({...form, startRemove: e.target.value})}/></label>
-                    <label className="ff-field"><span>${t("On start: add tags")}</span><input type="text" value=${form.startAdd} placeholder="planning" onChange=${e => setForm({...form, startAdd: e.target.value})}/></label>
-                    <label className="ff-field"><span>${t("On finish: remove tags")}</span><input type="text" value=${form.finishRemove} placeholder="planning" onChange=${e => setForm({...form, finishRemove: e.target.value})}/></label>
-                    <label className="ff-field"><span>${t("On finish: add tags")}</span><input type="text" value=${form.finishAdd} placeholder="plan-ready" onChange=${e => setForm({...form, finishAdd: e.target.value})}/></label>`}
-            <label className="ff-check"><input type="checkbox" checked=${form.enabled} onChange=${e => setForm({...form, enabled: e.target.checked})}/>${t("Enabled")}</label>
-            <div className="ff-panel-actions">
-                <button type="button" className="ff-button primary" disabled=${busy || !form.id.trim() || !form.workflow.trim()} onClick=${saveRule}>${t("Save")}</button>
-                <button type="button" className="ff-button" onClick=${() => setForm(null)}>${t("Cancel")}</button>
-                ${form.index >= 0 && html`<button type="button" className="ff-button" disabled=${busy} onClick=${() => removeRule(form.index)}>${icon("trash-2")}${t("Delete")}</button>`}
+            <${Field} label=${t("Id")}><${Text} autoFocus value=${form.id} change=${value => setForm({...form, id: value})}/><//>
+            <${Field} label=${t("Trigger kind")}><${Select} value=${form.kind} change=${value => setForm({...form, kind: value})}
+                options=${["github.issue", "github.pr", "schedule"].map(kind => ({value: kind, label: kind}))}/><//>
+            <${Field} label=${t("Workflow")}><${Select} value=${form.workflow} change=${value => setForm({...form, workflow: value})}
+                options=${workflows.map(w => ({value: w.name, label: w.name}))}/><//>
+            ${form.kind === "schedule" ? field("cron", t("Cron (UTC)"), "0 8 * * 1")
+                : html`${field("tag", t("Trigger tag"), "create Plan")}
+                    ${field("startRemove", t("On start: remove tags"), "create Plan")}
+                    ${field("startAdd", t("On start: add tags"), "planning")}
+                    ${field("finishRemove", t("On finish: remove tags"), "planning")}
+                    ${field("finishAdd", t("On finish: add tags"), "plan-ready")}`}
+            <${Switch} className="ff-check" checked=${form.enabled} label=${t("Enabled")} onChange=${e => setForm({...form, enabled: e.target.checked})}/>
+            <div className="ff-actions">
+                <${Action} intent="primary" disabled=${busy || !form.id.trim() || !form.workflow.trim()} onClick=${saveRule} text=${t("Save")}/>
+                <${Action} variant="minimal" onClick=${() => setForm(null)} text=${t("Cancel")}/>
+                ${form.index >= 0 && html`<${Action} symbol="trash-2" variant="minimal" intent="danger" disabled=${busy} onClick=${() => removeRule(form.index)} text=${t("Delete")}/>`}
             </div>`}
     </aside>`;
 }
@@ -251,37 +261,38 @@ function ModelProfiles({models, catalog, invoke, busy, changed, close}) {
     const remove = async () => {
         if (await invoke("models.delete", {name: form.previous}, false)) { setForm(null); changed(); }
     };
-    return html`<aside className="ff-panel"><button type="button" className="ff-button small" onClick=${close}>${icon("arrow-left", 13)}${t("Back to the workflow")}</button>
-        <h2 style=${{marginTop: 12}}>${t("Model profiles")}</h2>
+    return html`<aside className="ff-panel"><${PanelHead} back=${close} backText=${t("Back to the workflow")} title=${t("Model profiles")}/>
         <p className="ff-hint">${t("A workflow names a profile. This computer says which model that is.")}</p>
         ${form == null ? html`
-            ${models.length === 0 && html`<p className="ff-hint" style=${{marginTop: 10}}>${t("No model profile yet")}</p>`}
+            <div style=${{marginTop: 10}}>
+            ${models.length === 0 && html`<p className="ff-hint">${t("No model profile yet")}</p>`}
             ${models.map(profile => html`<button type="button" key=${profile.name} className="ff-run" onClick=${() => open(profile)}>
-                <b>${profile.name}</b><small>${describeModel(profile)}</small></button>`)}
-            <div className="ff-field"><button type="button" className="ff-button" onClick=${() => open(null)}>${icon("plus")}${t("New model profile")}</button></div>`
+                <b>${profile.name}</b><small>${describeModel(profile)}</small></button>`)}</div>
+            <div className="ff-actions"><${Action} symbol="plus" onClick=${() => open(null)} text=${t("New model profile")}/></div>`
         : html`
-            <label className="ff-field"><span>${t("Name")}</span><input type="text" autoFocus value=${form.name} onChange=${e => setForm({...form, name: e.target.value})}/></label>
-            <label className="ff-field"><span>${t("Uses")}</span>
-                <select value=${form.kind} onChange=${e => setForm({...form, kind: e.target.value})}>
-                    <option value="tier">${t("A tier of CodeAlta")}</option><option value="model">${t("One model")}</option></select></label>
-            ${form.kind === "tier" ? html`<label className="ff-field"><span>${t("Tier")}</span>
-                <select value=${form.tier} onChange=${e => setForm({...form, tier: e.target.value})}>${tiers.map(tier => html`<option key=${tier} value=${tier}>${tier}</option>`)}</select></label>`
-            : html`<label className="ff-field"><span>${t("Model")}</span>
-                ${catalog.length > 0 ? html`<select value=${form.model} onChange=${e => setForm({...form, model: e.target.value, reasoning: ""})}>
-                    <option value="">${t("Choose a model")}</option>
-                    ${form.model && !known && html`<option value=${form.model}>${form.model}</option>`}
-                    ${catalog.map(entry => html`<option key=${entry.model} value=${entry.model}>${entry.name ? entry.name + " (" + entry.model + ")" : entry.model}</option>`)}</select>`
-                : html`<input type="text" value=${form.model} placeholder="provider:model" onChange=${e => setForm({...form, model: e.target.value})}/>`}</label>`}
-            <label className="ff-field"><span>${t("Reasoning effort")}</span>
-                <select value=${form.reasoning} onChange=${e => setForm({...form, reasoning: e.target.value})}>
-                    <option value="">${t("As the model has it")}</option>${levels.map(level => html`<option key=${level} value=${level}>${level}</option>`)}</select></label>
-            <div className="ff-actions" style=${{marginTop: 12}}>
-                <button type="button" className="ff-button primary" disabled=${busy || !form.name.trim() || form.kind === "model" && !form.model.trim()} onClick=${save}>${t("Save")}</button>
-                <button type="button" className="ff-button" onClick=${() => setForm(null)}>${t("Cancel")}</button>
-                ${form.previous && html`<button type="button" className="ff-button" disabled=${busy} onClick=${remove}>${icon("trash-2")}${t("Delete")}</button>`}
+            <${Field} label=${t("Name")}><${Text} autoFocus value=${form.name} change=${value => setForm({...form, name: value})}/><//>
+            <${Field} label=${t("Uses")}><${Select} value=${form.kind} change=${value => setForm({...form, kind: value})}
+                options=${[{value: "tier", label: t("A tier of CodeAlta")}, {value: "model", label: t("One model")}]}/><//>
+            ${form.kind === "tier" ? html`<${Field} label=${t("Tier")}><${Select} value=${form.tier} change=${value => setForm({...form, tier: value})}
+                options=${tiers.map(tier => ({value: tier, label: tier}))}/><//>`
+            : html`<${Field} label=${t("Model")}>
+                ${catalog.length > 0 ? html`<${Select} value=${form.model} change=${value => setForm({...form, model: value, reasoning: ""})}
+                    options=${[{value: "", label: t("Choose a model")}, ...(form.model && !known ? [{value: form.model, label: form.model}] : []),
+                        ...catalog.map(entry => ({value: entry.model, label: entry.name ? entry.name + " (" + entry.model + ")" : entry.model}))]}/>`
+                : html`<${Text} value=${form.model} placeholder="provider:model" change=${value => setForm({...form, model: value})}/>`}<//>`}
+            <${Field} label=${t("Reasoning effort")}><${Select} value=${form.reasoning} change=${value => setForm({...form, reasoning: value})}
+                options=${[{value: "", label: t("As the model has it")}, ...levels.map(level => ({value: level, label: level}))]}/><//>
+            <div className="ff-actions">
+                <${Action} intent="primary" disabled=${busy || !form.name.trim() || form.kind === "model" && !form.model.trim()} onClick=${save} text=${t("Save")}/>
+                <${Action} variant="minimal" onClick=${() => setForm(null)} text=${t("Cancel")}/>
+                ${form.previous && html`<${Action} symbol="trash-2" variant="minimal" intent="danger" disabled=${busy} onClick=${remove} text=${t("Delete")}/>`}
             </div>`}
     </aside>`;
 }
+
+// The head of a panel that another one opened: back to it, and the title.
+const PanelHead = ({back, backText, title, children}) => html`<${Action} variant="minimal" symbol="arrow-left" onClick=${back} text=${backText} style=${{marginLeft: -6}}/>
+    <div className="ff-panel-head"><h2>${title}</h2>${children}</div>`;
 
 function SubflowMaker({count, workflows, make}) {
     const [flow, setFlow] = useState("");
@@ -289,12 +300,12 @@ function SubflowMaker({count, workflows, make}) {
     const taken = workflows.some(w => w.name === flow.trim());
     const ready = workflowName.test(flow.trim()) && !taken;
     return html`<aside className="ff-panel"><h2>${t("{count} blocks selected", {count})}</h2>
-        <p className="ff-hint">${t("They move into a new workflow, and a Subflow block takes their place. Its exits are the ports they lead out by.")}</p>
-        <label className="ff-field"><span>${t("Name of the new workflow")}</span><input type="text" value=${flow} placeholder=${t("Letters, digits, - and _")} spellCheck=${false}
-            onChange=${e => setFlow(e.target.value)}/></label>
-        ${taken && html`<p className="ff-reason" style=${{color: "var(--rose)", marginTop: 6}}>${t("There is a workflow {name} already.", {name: flow.trim()})}</p>`}
-        <label className="ff-field"><span>${t("Display name (optional)")}</span><input type="text" value=${label} onChange=${e => setLabel(e.target.value)}/></label>
-        <div className="ff-panel-actions"><button type="button" className="ff-button primary" disabled=${!ready} onClick=${() => make(flow.trim(), label.trim())}>${icon("workflow")}${t("Move into a subflow")}</button></div>
+        <p className="ff-hint" style=${{marginTop: 4}}>${t("They move into a new workflow, and a Subflow block takes their place. Its exits are the ports they lead out by.")}</p>
+        <${Field} label=${t("Name of the new workflow")}><${Text} value=${flow} change=${setFlow} placeholder=${t("Letters, digits, - and _")} spellCheck=${false}
+            intent=${taken ? "danger" : "none"}/><//>
+        ${taken && html`<p className="ff-reason">${t("There is a workflow {name} already.", {name: flow.trim()})}</p>`}
+        <${Field} label=${t("Display name (optional)")}><${Text} value=${label} change=${setLabel}/><//>
+        <div className="ff-actions"><${Action} intent="primary" symbol="workflow" disabled=${!ready} onClick=${() => make(flow.trim(), label.trim())} text=${t("Move into a subflow")}/></div>
         <p className="ff-hint" style=${{marginTop: 10}}>${t("Select several blocks with Shift and a frame, or with Cmd and a click.")}</p></aside>`;
 }
 
@@ -307,36 +318,38 @@ function Inspector({definition, id, edit, select, openScript, canOpen, models, p
         else setDraftId(id);
     };
     const change = patch => edit(d => updateBlock(d, id, patch));
-    return html`<aside className="ff-panel"><h2>${t(names[block.type])}</h2><p className="ff-hint">${t(hints[block.type])}</p>
-        <label className="ff-field"><span>${t("Id")}</span><input type="text" value=${draftId} onChange=${e => setDraftId(e.target.value)}
-            onBlur=${rename} onKeyDown=${e => { if (e.key === "Enter") e.target.blur(); }}/></label>
-        ${block.type === "command" && html`<label className="ff-field"><span>${t("Command")}</span>
-            <textarea value=${block.command ?? ""} onChange=${e => change({command: e.target.value})} spellCheck=${false}/></label>`}
-        ${block.type === "script" && html`<label className="ff-field"><span>${t("Script file")}</span>
-            <input type="text" value=${block.file ?? ""} onChange=${e => change({file: e.target.value})} spellCheck=${false}/></label>
-            <div className="ff-field"><button type="button" className="ff-button" disabled=${!canOpen} onClick=${() => openScript(block.file)}>${icon("file-code")}${t("Open script")}</button>
-            ${!canOpen && html`<span>${t("Save the workflow first: the service creates the file.")}</span>`}</div>`}
-        ${block.type === "agent" && html`<label className="ff-field"><span>${t("Task for the agent")}</span>
-            <textarea className="ff-prose tall" value=${block.prompt ?? ""} placeholder=${t("What the agent is to do, and when it chooses which port")} onChange=${e => change({prompt: e.target.value})}/></label>
+    return html`<aside className="ff-panel"><div className=${"ff-panel-head ff-" + tones[block.type]} style=${{marginTop: 0}}>
+            <span className="ff-symbol">${icon(symbols[block.type])}</span><h2>${t(names[block.type])}</h2></div>
+        <p className="ff-hint">${t(hints[block.type])}</p>
+        <${Field} label=${t("Id")}><${Text} value=${draftId} change=${setDraftId} spellCheck=${false}
+            onBlur=${rename} onKeyDown=${e => { if (e.key === "Enter") e.target.blur(); }}/><//>
+        ${block.type === "command" && html`<${Field} label=${t("Command")}>
+            <${TextArea} fill value=${block.command ?? ""} onChange=${e => change({command: e.target.value})} spellCheck=${false}/><//>`}
+        ${block.type === "script" && html`<${Field} label=${t("Script file")}>
+            <${Text} value=${block.file} change=${value => change({file: value})} spellCheck=${false}/><//>
+            <div className="ff-actions"><${Action} symbol="file-code" disabled=${!canOpen} onClick=${() => openScript(block.file)} text=${t("Open script")}/></div>
+            ${!canOpen && html`<p className="ff-hint" style=${{marginTop: 4}}>${t("Save the workflow first: the service creates the file.")}</p>`}`}
+        ${block.type === "agent" && html`<${Field} label=${t("Task for the agent")}>
+            <${TextArea} fill className="ff-prose tall" value=${block.prompt ?? ""} placeholder=${t("What the agent is to do, and when it chooses which port")} onChange=${e => change({prompt: e.target.value})}/><//>
             <${Choice} label=${t("Agent profile")} value=${block.profile} none="default" change=${value => change({profile: value})}
                 options=${profiles.filter(profile => profile.id !== "default").map(profile => ({value: profile.id, label: profile.name && profile.name !== profile.id ? profile.name + " (" + profile.id + ")" : profile.id}))}/>
             <${Choice} label=${t("Model profile")} value=${block.modelProfile} options=${modelChoices(models)}
                 none=${definition.defaultModelProfile ? t("Default of the workflow ({name})", {name: definition.defaultModelProfile}) : t("The model of CodeAlta")}
                 change=${value => change(value ? {modelProfile: value, model: null, tier: null, reasoning: null} : {modelProfile: null})}/>
             ${(block.model || block.tier) && html`<p className="ff-hint">${t("workflow.json names the model directly: {model}", {model: [block.model ?? block.tier, block.reasoning].filter(Boolean).join(" · ")})}</p>`}`}
-        ${block.type === "flow" && html`<label className="ff-field"><span>${t("Workflow")}</span>
-            <select value=${block.flow ?? ""} onChange=${e => change({flow: e.target.value || null, ports: workflows.find(w => w.name === e.target.value)?.exits ?? []})}>
-                <option value="">${t("Choose a workflow")}</option>
-                ${workflows.filter(w => w.name !== current).map(w => html`<option key=${w.name} value=${w.name} disabled=${!(w.exits?.length)}>${(w.displayName ? w.displayName + " (" + w.name + ")" : w.name) + (w.exits?.length ? "" : " · " + t("no exit"))}</option>`)}</select></label>
+        ${block.type === "flow" && html`<${Field} label=${t("Workflow")}>
+            <${Select} value=${block.flow} change=${value => change({flow: value || null, ports: workflows.find(w => w.name === value)?.exits ?? []})}
+                options=${[{value: "", label: t("Choose a workflow")}, ...workflows.filter(w => w.name !== current).map(w => ({value: w.name, disabled: !(w.exits?.length),
+                    label: (w.displayName ? w.displayName + " (" + w.name + ")" : w.name) + (w.exits?.length ? "" : " · " + t("no exit"))}))]}/><//>
             <p className="ff-hint" style=${{marginTop: 6}}>${t("Ports")}: ${portsOf(id, definition).join(", ") || "—"}</p>
-            <div className="ff-field"><button type="button" className="ff-button" disabled=${!block.flow} onClick=${() => openFlow(block.flow)}>${icon("workflow")}${t("Open subflow")}</button></div>`}
+            <div className="ff-actions"><${Action} symbol="workflow" disabled=${!block.flow} onClick=${() => openFlow(block.flow)} text=${t("Open subflow")}/></div>`}
         ${!["command", "flow", "exit"].includes(block.type) && html`<${PortList} ports=${portsOf(id, definition)} change=${ports => change({ports})}/>`}
         ${block.type === "agent" && html`
-            <label className="ff-check"><input type="checkbox" checked=${block.report === true} onChange=${e => change({report: e.target.checked || null})}/>${t("Reports for the completion report")}</label>
-            <label className="ff-check"><input type="checkbox" checked=${block.subSessions === true} onChange=${e => change({subSessions: e.target.checked || null})}/>${t("May start further sessions")}</label>`}
-        ${(incoming(definition, id) > 1 || block.join) && html`<label className="ff-check"><input type="checkbox" checked=${block.join === "all"}
-            onChange=${e => change({join: e.target.checked ? "all" : null})}/>${t("Wait for all incoming branches")}</label>`}
-        <div className="ff-field"><button type="button" className="ff-button" onClick=${() => { edit(d => removeBlock(d, id)); select(null); }}>${icon("trash-2")}${t("Delete block")}</button></div>
+            <${Switch} className="ff-check" checked=${block.report === true} label=${t("Reports for the completion report")} onChange=${e => change({report: e.target.checked || null})}/>
+            <${Switch} className="ff-check" checked=${block.subSessions === true} label=${t("May start further sessions")} onChange=${e => change({subSessions: e.target.checked || null})}/>`}
+        ${(incoming(definition, id) > 1 || block.join) && html`<${Switch} className="ff-check" checked=${block.join === "all"} label=${t("Wait for all incoming branches")}
+            onChange=${e => change({join: e.target.checked ? "all" : null})}/>`}
+        <div className="ff-actions" style=${{marginTop: 18}}><${Action} symbol="trash-2" variant="minimal" intent="danger" onClick=${() => { edit(d => removeBlock(d, id)); select(null); }} text=${t("Delete block")}/></div>
     </aside>`;
 }
 
@@ -362,32 +375,35 @@ function RunPanel({run, definition, invoke, busy, back, openSession, openLink, n
         setReport(await invoke("runs.report", {runId: run.id}, false));
     };
     const source = run.source && run.source.kind !== "text" ? run.source : null;
-    return html`<aside className="ff-panel"><button type="button" className="ff-button small" onClick=${back}>${icon("arrow-left", 13)}${t("Back to the editor")}</button>
-        <h2 style=${{marginTop: 12}}>${t("Run {id}", {id: run.id})} <span className=${"ff-state ff-" + runState(run)}>${t(states[runState(run)])}</span></h2>
-        <p className="ff-hint" style=${{marginTop: 6}}>${run.task}</p>
-        ${source && html`<p className="ff-hint">${source.kind === "issue" ? t("GitHub issue") : source.kind === "pr" ? t("Pull request") : t("Work item")}: ${source.kind === "workItem" ? "" : "#"}${source.id} · ${source.title}</p>`}
-        ${run.targetCommit && html`<p className="ff-hint">${t("Base")}: ${run.targetBranch} · <code>${run.targetCommit.slice(0, 10)}</code></p>`}
-        ${run.worktree && html`<p className="ff-hint" style=${{overflowWrap: "anywhere"}}>${t("Worktree")}: <code>${run.worktree}</code></p>`}
-        ${run.error && html`<p className="ff-reason" style=${{color: "var(--rose)", marginTop: 6}}>${said(run.error)}</p>`}
-        <section className=${"ff-now ff-" + runState(run)}><h3>${t("Now")}</h3>
+    const state = runState(run);
+    return html`<aside className="ff-panel"><${PanelHead} back=${back} backText=${t("Back to the editor")} title=${t("Run {id}", {id: run.id})}><${StateTag} status=${state}/><//>
+        <p style=${{marginTop: 4, overflowWrap: "anywhere"}}>${run.task}</p>
+        <div className="ff-meta">
+            ${source && html`<span>${source.kind === "issue" ? t("GitHub issue") : source.kind === "pr" ? t("Pull request") : t("Work item")}: ${source.kind === "workItem" ? "" : "#"}${source.id} · ${source.title}</span>`}
+            ${run.targetCommit && html`<span>${t("Base")}: ${run.targetBranch} · <code>${run.targetCommit.slice(0, 10)}</code></span>`}
+            ${run.worktree && html`<span>${t("Worktree")}: <code>${run.worktree}</code></span>`}
+        </div>
+        ${run.error && html`<p className="ff-reason">${said(run.error)}</p>`}
+        <${Callout} compact className="ff-now" intent=${intents[state] ?? "none"} icon=${null} title=${t("Now")}>
             ${run.status === "finished" ? html`<p>${icon("circle-check", 14)}${t("Finished after {time}", {time: span(at(run.createdAt), at(run.endedAt ?? run.createdAt))})}</p>`
             : run.status === "cancelled" ? html`<p>${icon("circle-slash", 14)}${t("Cancelled after {time}", {time: span(at(run.createdAt), at(run.endedAt ?? run.createdAt))})}</p>`
             : run.blocks.filter(block => live.includes(block.status) || block.status === "failed").map(block => html`<p key=${block.block + "#" + block.round}>
-                ${block.status === "running" ? html`<i className="ff-pulse"/>` : icon(block.status === "failed" ? "circle-x" : "circle-help", 14)}
+                ${block.status === "running" ? html`<${Spinner} size=${12}/>` : icon(block.status === "failed" ? "circle-x" : "circle-help", 14)}
                 <b>${block.block}</b> ${block.status === "running" ? t("works for {time}", {time: span(at(block.startedAt), now)})
                     : block.status === "asking" ? t("asks you something") : block.status === "waiting" ? t("waits for your decision") : t("has failed")}</p>`)}
-        </section>
+        <//>
         ${(run.status === "running" || run.status === "blocked") && (stopping
-            ? html`<div className="ff-banner" role="alert" style=${{marginTop: 10, borderRadius: 9, border: "1px solid var(--line)"}}>${t("Cancel this run? Its commands are stopped. The sessions of its agents and its worktree stay.")}
-                <button type="button" className="ff-button small" disabled=${busy} onClick=${async () => { await invoke("runs.cancel", {runId: run.id}); setStopping(false); }}>${t("Cancel the run")}</button>
-                <button type="button" className="ff-button small" onClick=${() => setStopping(false)}>${t("Let it run")}</button></div>`
-            : html`<div className="ff-field"><button type="button" className="ff-button small" onClick=${() => setStopping(true)}>${icon("square", 13)}${t("Cancel the run")}</button></div>`)}
-        ${run.status === "finished" && html`<div className="ff-field"><button type="button" className="ff-button" disabled=${busy} onClick=${toggleReport}>${icon("clipboard-list")}${report ? t("Hide the completion report") : t("Completion report")}</button></div>`}
-        ${(run.status === "finished" || run.status === "cancelled") && html`<div className="ff-panel-actions">
-            ${run.worktree && html`<button type="button" className="ff-button small" disabled=${busy} onClick=${() => invoke("runs.cleanup", {runId: run.id})}>${icon("folder-minus", 13)}${t("Remove worktree")}</button>`}
-            <button type="button" className="ff-button small" disabled=${busy} onClick=${async () => { if (await invoke("runs.delete", {runId: run.id})) back(); }}>${icon("trash-2", 13)}${t("Delete run")}</button>
+            ? html`<${Callout} compact intent="warning" icon=${null} style=${{marginTop: 10}} role="alert">${t("Cancel this run? Its commands are stopped. The sessions of its agents and its worktree stay.")}
+                <div className="ff-actions" style=${{marginTop: 8}}>
+                    <${Action} intent="danger" disabled=${busy} onClick=${async () => { await invoke("runs.cancel", {runId: run.id}); setStopping(false); }} text=${t("Cancel the run")}/>
+                    <${Action} variant="minimal" onClick=${() => setStopping(false)} text=${t("Let it run")}/></div><//>`
+            : html`<div className="ff-actions"><${Action} symbol="square" iconSize=${13} onClick=${() => setStopping(true)} text=${t("Cancel the run")}/></div>`)}
+        ${(run.status === "finished" || run.status === "cancelled") && html`<div className="ff-actions">
+            ${run.status === "finished" && html`<${Action} symbol="clipboard-list" active=${report != null} disabled=${busy} onClick=${toggleReport} text=${report ? t("Hide the completion report") : t("Completion report")}/>`}
+            ${run.worktree && html`<${Action} symbol="folder-minus" disabled=${busy} onClick=${() => invoke("runs.cleanup", {runId: run.id})} text=${t("Remove worktree")}/>`}
+            <${Action} symbol="trash-2" variant="minimal" intent="danger" disabled=${busy} onClick=${async () => { if (await invoke("runs.delete", {runId: run.id})) back(); }} text=${t("Delete run")}/>
         </div>`}
-        ${report && html`<section className="ff-step ff-report"><strong>${report.title}</strong>
+        ${report && html`<section className="alta-card bp6-card ff-step ff-report"><strong>${report.title}</strong>
             ${report.sections.map((section, index) => html`<div key=${index}><h3>${said(section.heading)}</h3>
                 ${section.lines.length === 1 ? html`<p>${section.lines[0]}</p>` : html`<ul>${section.lines.map((line, at) => html`<li key=${at}>${line}</li>`)}</ul>`}</div>`)}
             <h3>${t("As Markdown, to copy")}</h3><${Code} code=${reportMarkdown(report)} language="markdown"/></section>`}
@@ -396,24 +412,26 @@ function RunPanel({run, definition, invoke, busy, back, openSession, openLink, n
             const key = block.block + "#" + block.round;
             const ports = block.status === "waiting" ? portsOf(block.block, definition) : [];
             const time = block.status === "cancelled" ? "" : block.endedAt ? t("took {time}", {time: span(at(block.startedAt), at(block.endedAt))}) : block.status === "failed" ? "" : t("for {time}", {time: span(at(block.startedAt), now)});
-            return html`<section className=${"ff-step" + (live.includes(block.status) ? " ff-live ff-" + block.status : "")} key=${key}>
-                <header><strong>${block.block}</strong><span className=${"ff-state ff-" + block.status}>${t(states[block.status])}${block.port ? " → " + block.port : ""}</span></header>
+            return html`<section className=${"alta-card bp6-card ff-step" + (live.includes(block.status) ? " ff-live ff-" + block.status : "")} key=${key}>
+                <header><strong title=${block.block}>${block.block}</strong><${StateTag} status=${block.status}>${block.port ? " → " + block.port : ""}<//></header>
                 <p className="ff-hint">${[block.round > 0 ? t("Round {round}", {round: block.round + 1}) : "", time].filter(Boolean).join(" · ")}</p>
                 ${block.question && html`<p className="ff-question">${block.question}</p>`}
                 ${block.reason && html`<p className="ff-reason">${said(block.reason)}</p>`}
                 ${block.status === "asking" && html`<p className="ff-hint" style=${{marginTop: 6}}>${block.questionUrl
                     ? t("Answer in the issue, then remove the label needs-info, or answer in the session.")
                     : t("Answer in the session. The run goes on when the agent has its result.")}</p>`}
-                ${ports.length > 0 && html`<label className="ff-field"><span>${t("Note for the blocks that follow")}</span>
-                    <input type="text" value=${notes[key] ?? ""} onChange=${e => setNotes({...notes, [key]: e.target.value})}/></label>`}
-                <div className="ff-actions">
-                    ${ports.map(port => html`<button type="button" key=${port} className="ff-button small primary" disabled=${busy}
-                        onClick=${() => invoke("runs.decide", {runId: run.id, block: block.block, port, note: notes[key] || null})}>${port}</button>`)}
-                    ${block.questionUrl && html`<button type="button" className="ff-button small primary" title=${block.questionUrl} onClick=${() => openLink(block.questionUrl)}>${icon("external-link", 13)}${t("Question in issue #{number}", {number: source?.id ?? ""})}</button>`}
-                    ${block.session && html`<button type="button" className=${"ff-button small" + (block.status === "asking" && !block.questionUrl ? " primary" : "")} onClick=${() => openSession(block.session)}>${icon("message-square", 13)}${t("Open session")}</button>`}
-                    ${block.status === "failed" && html`<button type="button" className="ff-button small" disabled=${busy}
-                        onClick=${() => invoke("runs.retry", {runId: run.id, block: block.block})}>${icon("rotate-cw", 13)}${t("Retry")}</button>`}
-                    ${block.status === "done" && html`<button type="button" className="ff-button small" onClick=${() => show(block)}>${t("Show output")}</button>`}
+                ${ports.length > 0 && html`<${Field} label=${t("Note for the blocks that follow")}>
+                    <${Text} value=${notes[key]} change=${value => setNotes({...notes, [key]: value})}/><//>`}
+                <div className="ff-actions" style=${{marginTop: 8}}>
+                    ${ports.map(port => html`<${Action} key=${port} intent="primary" disabled=${busy}
+                        onClick=${() => invoke("runs.decide", {runId: run.id, block: block.block, port, note: notes[key] || null})} text=${port}/>`)}
+                    ${block.questionUrl && html`<${Action} intent="primary" symbol="external-link" iconSize=${13} title=${block.questionUrl} onClick=${() => openLink(block.questionUrl)}
+                        text=${t("Question in issue #{number}", {number: source?.id ?? ""})}/>`}
+                    ${block.session && html`<${Action} symbol="message-square" iconSize=${13} intent=${block.status === "asking" && !block.questionUrl ? "primary" : "none"}
+                        onClick=${() => openSession(block.session)} text=${t("Open session")}/>`}
+                    ${block.status === "failed" && html`<${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
+                        onClick=${() => invoke("runs.retry", {runId: run.id, block: block.block})} text=${t("Retry")}/>`}
+                    ${block.status === "done" && html`<${Action} variant="minimal" symbol="file-output" iconSize=${13} active=${output?.key === key} onClick=${() => show(block)} text=${t("Show output")}/>`}
                 </div>
                 ${output?.key === key && html`<div style=${{marginTop: 8}}>
                     ${output.text == null ? html`<p className="ff-hint">${t("No output")}</p>` : html`<${Code} code=${pretty(output.text)} language="json"/>`}
@@ -806,64 +824,68 @@ export default function FactoryFlow() {
     const startable = connected && draft && draft.name === name && !draft.dirty && (draft.errors ?? []).length === 0 &&
         (source === "text" ? task.trim().length > 0 : sourceId.trim().length > 0);
 
-    return html`<div ref=${app} className=${"ff-app " + (theme.dark ? "ff-dark" : "ff-light")}><style>${styles}</style>
-        <header className="ff-header"><strong>${t("Factory")}</strong>
-            <select aria-label=${t("Workflow")} value=${name ?? ""} disabled=${draft?.dirty || workflows.length === 0 && !draft?.fresh}
-                onChange=${e => { setName(e.target.value); setRunId(null); select(null); setDraft(null); setTrail([]); }}>
-                ${workflows.length === 0 && !draft?.fresh && html`<option value="">${t("No workflow yet")}</option>`}
-                ${draft?.fresh && html`<option value=${draft.name}>${draft.name}</option>`}
-                ${workflows.map(w => html`<option key=${w.name} value=${w.name}>${w.displayName ? w.displayName + " (" + w.name + ")" : w.name}</option>`)}
-            </select>
-            ${creating == null ? html`<button type="button" className="ff-button" disabled=${!connected || draft?.dirty} onClick=${() => setCreating("")}>${icon("plus")}${t("New workflow")}</button>`
-                : html`<input type="text" style=${{width: 200}} autoFocus value=${creating} placeholder=${t("Letters, digits, - and _")} aria-label=${t("Name of the new workflow")}
-                    onChange=${e => setCreating(e.target.value)} onKeyDown=${e => { if (e.key === "Enter") create(); if (e.key === "Escape") setCreating(null); }}/>
-                    <button type="button" className="ff-button primary" disabled=${!workflowName.test(creating.trim()) || workflows.some(w => w.name === creating.trim())} onClick=${create}>${t("Create")}</button>
-                    <button type="button" className="ff-button" onClick=${() => setCreating(null)}>${t("Cancel")}</button>`}
-            ${trail.length > 0 && !draft?.dirty && html`<button type="button" className="ff-button" onClick=${() => {
+    const notices = [
+        !connected && state.data && html`<${Callout} key="service" compact intent="warning">${t("Start the Factory service: dotnet run --project service/Factory.Service")}<//>`,
+        conflict && html`<${Callout} key="conflict" compact intent="warning" role="alert"><div className="ff-notice-row">${t("The file changed since it was read.")}
+            <${Action} onClick=${discard} text=${t("Reload")}/><${Action} intent="warning" onClick=${() => save(true)} text=${t("Overwrite")}/></div><//>`,
+        failure && html`<${Callout} key="failure" compact intent="danger" role="alert">${failure}<//>`,
+        errors.length > 0 && html`<${Callout} key="errors" compact intent="danger"><ul>${errors.map((error, index) => html`<li key=${index}>${said(error)}</li>`)}</ul><//>`,
+    ].filter(Boolean);
+
+    return html`<div ref=${app} className="ff-app" style=${themeVars(theme)}><style>${styles}</style>
+        <header className="ff-bar"><span className="ff-emblem">${icon("workflow", 16)}</span><strong className="ff-title">${t("Factory")}</strong>
+            <${Select} fill=${false} aria-label=${t("Workflow")} value=${name} disabled=${draft?.dirty || workflows.length === 0 && !draft?.fresh}
+                change=${value => { setName(value); setRunId(null); select(null); setDraft(null); setTrail([]); }}
+                options=${[...(workflows.length === 0 && !draft?.fresh ? [{value: "", label: t("No workflow yet")}] : []),
+                    ...(draft?.fresh ? [{value: draft.name, label: draft.name}] : []),
+                    ...workflows.map(w => ({value: w.name, label: w.displayName ? w.displayName + " (" + w.name + ")" : w.name}))]}/>
+            ${creating == null ? html`<${Action} symbol="plus" variant="minimal" disabled=${!connected || draft?.dirty} onClick=${() => setCreating("")} text=${t("New workflow")}/>`
+                : html`<${Text} size="small" autoFocus value=${creating} change=${setCreating} placeholder=${t("Letters, digits, - and _")} aria-label=${t("Name of the new workflow")}
+                    onKeyDown=${e => { if (e.key === "Enter") create(); if (e.key === "Escape") setCreating(null); }}/>
+                    <${Action} intent="primary" disabled=${!workflowName.test(creating.trim()) || workflows.some(w => w.name === creating.trim())} onClick=${create} text=${t("Create")}/>
+                    <${Action} variant="minimal" onClick=${() => setCreating(null)} text=${t("Cancel")}/>`}
+            ${trail.length > 0 && !draft?.dirty && html`<${Action} symbol="arrow-left" variant="minimal" onClick=${() => {
                 setName(trail[trail.length - 1]); setTrail(trail.slice(0, -1)); setDraft(null); select(null); setRunId(null);
-            }}>${icon("arrow-left")}${t("Back to {name}", {name: trail[trail.length - 1]})}</button>`}
+            }} text=${t("Back to {name}", {name: trail[trail.length - 1]})}/>`}
             <span className="ff-grow"></span>
             ${editing && html`<span className="ff-hint">${draft.dirty ? t("Unsaved changes") : t("Saved")}</span>
-                ${draft.dirty && html`<button type="button" className="ff-button" disabled=${busy} onClick=${discard}>${icon("undo-2")}${t("Discard")}</button>`}
-                <button type="button" className="ff-button" title=${t("Copy (Cmd+C)")} aria-label=${t("Copy (Cmd+C)")} disabled=${markedBlocks.length === 0} onClick=${copy}>${icon("copy")}</button>
-                <button type="button" className="ff-button" title=${t("Cut (Cmd+X)")} aria-label=${t("Cut (Cmd+X)")} disabled=${markedBlocks.length === 0} onClick=${cutOut}>${icon("scissors")}</button>
-                <button type="button" className="ff-button" title=${clipboard ? t("Paste {count} blocks (Cmd+V)", {count: clipboard.blocks.length}) : t("Paste (Cmd+V)")} aria-label=${t("Paste (Cmd+V)")}
-                    disabled=${!clipboard} onClick=${pasteIn}>${icon("clipboard-paste")}</button>
-                <button type="button" className="ff-button" title=${t("Arrange blocks")} aria-label=${t("Arrange blocks")} onClick=${() => { edit(d => ({...d, layout: arrange(d)})); fit(); }}>${icon("layout-grid")}</button>
-                <button type="button" className="ff-button primary" disabled=${!draft.dirty || busy || !connected} onClick=${() => save(false)}>${icon("save")}${t("Save")}</button>`}
-            <span className=${"ff-pill " + (connected ? "ok" : "bad")} title=${state.data?.state ?? ""}>${icon(connected ? "plug-zap" : "unplug", 13)}${connected ? t("connected") : t("not connected")}</span>
+                ${draft.dirty && html`<${Action} symbol="undo-2" variant="minimal" disabled=${busy} onClick=${discard} text=${t("Discard")}/>`}
+                <span className="ff-divider"></span>
+                <${Action} symbol="copy" variant="minimal" title=${t("Copy (Cmd+C)")} aria-label=${t("Copy (Cmd+C)")} disabled=${markedBlocks.length === 0} onClick=${copy}/>
+                <${Action} symbol="scissors" variant="minimal" title=${t("Cut (Cmd+X)")} aria-label=${t("Cut (Cmd+X)")} disabled=${markedBlocks.length === 0} onClick=${cutOut}/>
+                <${Action} symbol="clipboard-paste" variant="minimal" title=${clipboard ? t("Paste {count} blocks (Cmd+V)", {count: clipboard.blocks.length}) : t("Paste (Cmd+V)")} aria-label=${t("Paste (Cmd+V)")}
+                    disabled=${!clipboard} onClick=${pasteIn}/>
+                <${Action} symbol="layout-grid" variant="minimal" title=${t("Arrange blocks")} aria-label=${t("Arrange blocks")} onClick=${() => { edit(d => ({...d, layout: arrange(d)})); fit(); }}/>
+                <span className="ff-divider"></span>
+                <${Action} symbol="save" intent="primary" disabled=${!draft.dirty || busy || !connected} onClick=${() => save(false)} text=${t("Save")}/>`}
+            <${Tag} minimal round intent=${connected ? "success" : "danger"} title=${state.data?.state ?? ""} icon=${icon(connected ? "plug-zap" : "unplug", 12)}>${connected ? t("connected") : t("not connected")}<//>
         </header>
-        ${!connected && state.data && html`<div className="ff-banner">${t("Start the Factory service: dotnet run --project service/Factory.Service")}</div>`}
-        ${conflict && html`<div className="ff-banner" role="alert">${t("The file changed since it was read.")}
-            <button type="button" className="ff-button small" onClick=${discard}>${t("Reload")}</button>
-            <button type="button" className="ff-button small" onClick=${() => save(true)}>${t("Overwrite")}</button></div>`}
-        ${failure && html`<div className="ff-banner" role="alert">${failure}</div>`}
-        ${errors.length > 0 && html`<ul className="ff-errors">${errors.map((error, index) => html`<li key=${index}>${said(error)}</li>`)}</ul>`}
+        ${notices.length > 0 && html`<div className="ff-notices">${notices}</div>`}
         <div className="ff-work">
             <aside className="ff-side">
-                ${editing && html`<h2>${t("Blocks")}</h2>
+                ${editing && html`<h3>${t("Blocks")}</h3>
                     ${["agent", "script", "command", "wait", "flow", "exit"].map(type => html`<button type="button" key=${type} className=${"ff-palette ff-" + tones[type]} title=${t(hints[type])}
                         onClick=${() => { let id; edit(d => { const added = addBlock(d, type); id = added.id; return added.definition; }); select(id ?? null); setManaging(false); fit(); }}>
-                        <span className="ff-symbol">${icon(symbols[type])}</span>${t(names[type])}</button>`)}`}
+                        <span className="ff-symbol">${icon(symbols[type], 15)}</span>${t(names[type])}</button>`)}`}
                 <h3>${t("Runs")}</h3>
-                ${name && html`<label className="ff-field" style=${{marginTop: 0}}><span>${t("Task source")}</span>
-                        <select value=${source} onChange=${e => chooseSource(e.target.value)}>
-                            <option value="text">${t("Free text")}</option><option value="workItem">${t("Work item")}</option><option value="issue">${t("GitHub issue")}</option><option value="pr">${t("Pull request")}</option></select></label>
-                    ${source === "workItem" && html`<label className="ff-field"><span>${t("Work item")}</span>
-                        <select value=${sourceId} onChange=${e => setSourceId(e.target.value)}>
-                            <option value="">${items == null ? t("Loading…") : items.length === 0 ? t("No open work item") : t("Choose a work item")}</option>
-                            ${(items ?? []).map(item => html`<option key=${item.id} value=${item.shortId}>${item.shortId} · ${item.title}</option>`)}</select></label>`}
-                    ${(source === "issue" || source === "pr") && html`<label className="ff-field"><span>${source === "pr" ? t("Pull request number") : t("Issue number")}</span>
-                        <input type="text" inputMode="numeric" value=${sourceId} placeholder="12" onChange=${e => setSourceId(e.target.value)}/></label>`}
-                    <label className="ff-field"><span>${source === "text" ? t("Task") : t("Additional instructions (optional)")}</span>
-                        <textarea className="ff-prose" value=${task} placeholder=${source === "text" ? t("What should this run do?") : ""} onChange=${e => setTask(e.target.value)}/></label>
-                    <label className="ff-field"><span>${t("Target branch (optional)")}</span>
-                        <input type="text" value=${branch} placeholder=${source === "issue" ? t("default branch") : ""} spellCheck=${false} onChange=${e => setBranch(e.target.value)}/></label>
-                    <button type="button" className="ff-button primary" disabled=${!startable || busy} title=${startable ? "" : t("Save the workflow without faults to start a run.")}
-                        onClick=${start}>${icon("play")}${t("Start run")}</button>`}
-                ${projectRuns.length === 0 && html`<p className="ff-hint">${t("No runs yet")}</p>`}
+                ${name && html`<div style=${{padding: "0 4px"}}>
+                    <${Field} label=${t("Task source")}><${Select} value=${source} change=${chooseSource}
+                        options=${[{value: "text", label: t("Free text")}, {value: "workItem", label: t("Work item")}, {value: "issue", label: t("GitHub issue")}, {value: "pr", label: t("Pull request")}]}/><//>
+                    ${source === "workItem" && html`<${Field} label=${t("Work item")}><${Select} value=${sourceId} change=${setSourceId}
+                        options=${[{value: "", label: items == null ? t("Loading…") : items.length === 0 ? t("No open work item") : t("Choose a work item")},
+                            ...(items ?? []).map(item => ({value: item.shortId, label: item.shortId + " · " + item.title}))]}/><//>`}
+                    ${(source === "issue" || source === "pr") && html`<${Field} label=${source === "pr" ? t("Pull request number") : t("Issue number")}>
+                        <${Text} inputMode="numeric" value=${sourceId} placeholder="12" change=${setSourceId}/><//>`}
+                    <${Field} label=${source === "text" ? t("Task") : t("Additional instructions (optional)")}>
+                        <${TextArea} fill className="ff-prose" value=${task} placeholder=${source === "text" ? t("What should this run do?") : ""} onChange=${e => setTask(e.target.value)}/><//>
+                    <${Field} label=${t("Target branch (optional)")}>
+                        <${Text} value=${branch} placeholder=${source === "issue" ? t("default branch") : ""} spellCheck=${false} change=${setBranch}/><//>
+                    <${Button} className="ff-start" fill intent="primary" icon=${icon("play", 14)} disabled=${!startable || busy} title=${startable ? "" : t("Save the workflow without faults to start a run.")}
+                        onClick=${start} text=${t("Start run")}/></div>
+                    <h3>${t("Recent runs")}</h3>`}
+                ${projectRuns.length === 0 && html`<p className="ff-hint" style=${{padding: "0 4px"}}>${t("No runs yet")}</p>`}
                 ${projectRuns.map(r => html`<button type="button" key=${r.id} className="ff-run" aria-pressed=${r.id === runId} onClick=${() => { setRunId(r.id === runId ? null : r.id); select(null); }}>
-                    <b>${r.task}</b><small><span className=${"ff-state ff-" + runState(r)} style=${{marginTop: 0}}>${t(states[runState(r)])}</span> ${standsAt(r) || new Date(at(r.createdAt)).toLocaleString()}</small></button>`)}
+                    <b>${r.task}</b><small><${StateTag} status=${runState(r)}/>${standsAt(r) || new Date(at(r.createdAt)).toLocaleString()}</small></button>`)}
             </aside>
             <main className="ff-board">
                 ${below ? html`<${ReactFlow} nodes=${below.nodes} edges=${below.edges} nodeTypes=${types} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
@@ -875,14 +897,17 @@ export default function FactoryFlow() {
                     onEdgesDelete=${gone => { if (editing) edit(d => gone.reduce((next, edge) => disconnect(next, edge.id), d)); }}
                     onNodesDelete=${gone => { if (editing) { edit(d => gone.reduce((next, node) => removeBlock(next, node.id), d)); select(null); } }}>
                     <${Background}/><${Controls} showInteractive=${false}/><//>`
-                    : html`<div className="ff-empty">${!state.data || name && !document.error && !read ? t("Loading…") : t("Create the first workflow of this project.")}</div>`}
+                    : html`<div className="ff-empty">${!state.data || name && !document.error && !read
+                        ? html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
+                        : html`<${NonIdealState} icon=${icon("workflow", 40)} description=${t("Create the first workflow of this project.")}
+                            action=${connected && creating == null ? html`<${Action} symbol="plus" intent="primary" onClick=${() => setCreating("")} text=${t("New workflow")}/>` : undefined}/>`}</div>`}
                 ${above && html`<div className="ff-backdrop"></div>
                     <section className="ff-overlay" aria-label=${overlay.label}>
-                        <header className="ff-overlay-head">${contexts.map((ctx, index) => html`<span key=${index} className="ff-crumb">
+                        <header className="ff-overlay-head"><span className="ff-emblem">${icon("workflow", 15)}</span>${contexts.map((ctx, index) => html`<span key=${index} className="ff-crumb">
                             ${index > 0 && html`<span className="ff-hint">›</span>`}
-                            <button type="button" className="ff-button small" disabled=${index === contexts.length - 1} onClick=${() => setLayers(layers.slice(0, index))}>${ctx.label}</button></span>`)}
+                            <${Action} variant="minimal" disabled=${index === contexts.length - 1} onClick=${() => setLayers(layers.slice(0, index))} text=${ctx.label}/></span>`)}
                             <span className="ff-grow"></span>
-                            <button type="button" className="ff-button small" title=${t("Close")} aria-label=${t("Close")} onClick=${() => setLayers([])}>${icon("x", 14)}</button></header>
+                            <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${() => setLayers([])}/></header>
                         <div className="ff-overlay-board">
                             <${ReactFlow} key=${layers.join("/")} nodes=${above.nodes} edges=${above.edges} nodeTypes=${types} fitView fitViewOptions=${fitOptions}
                                 nodesDraggable=${false} nodesConnectable=${false} elementsSelectable=${true}
