@@ -200,9 +200,9 @@ export const styles = `
 .ff-basis,.ff-brief {padding:7px 9px;border:1px solid var(--line);border-radius:6px}
 .ff-decision > .bp6-button {align-self:flex-start}
 .ff-step-line {margin-top:6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.ff-stepview {position:absolute;inset:0;z-index:12;display:flex;flex-direction:column;background:var(--sheet);border-right:1px solid var(--line)}
+.ff-app .ff-dialog.ff-stepview {top:28px;bottom:28px;width:min(1040px,calc(100% - 48px));max-height:none}
 .ff-tl.ff-reading-now .ff-step {border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
-.ff-stepview-head {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 16px;border-bottom:1px solid var(--line)}
+.ff-stepview-head {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 8px 8px 16px;border-bottom:1px solid var(--line)}
 .ff-stepview-title {display:flex;align-items:center;gap:10px;min-width:0}
 .ff-stepview-title h2 {font-size:15px;white-space:nowrap}
 .ff-stepview-title .ff-hint {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

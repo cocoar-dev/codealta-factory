@@ -585,18 +585,23 @@ function Decision({run, block, definition, invoke, busy, decided}) {
     </div>`;
 }
 
-// One step of a run to read in full, over the board of the run, with the head of the run and its steps beside it: what
-// its agent asked and was answered, its result or the output of its command, or what a person decides there. The
-// answer field and the decision stand at its foot. Not aria-modal: CodeAlta holds every tab of the window while a
-// modal dialog is open.
-function StepView({run, block, definition, invoke, busy, close, openSession, openLink}) {
+// One step of a run to read in full, in a large dialog over the canvas like the one that starts a run: what its agent
+// asked and was answered, its result or the output of its command, or what a person decides there, with the answer
+// field or the decision at its foot. The arrows go to the step before or after it. Not aria-modal: CodeAlta holds every
+// tab of the window while a modal dialog is open.
+function StepView({run, block, definition, invoke, busy, close, go, openSession, openLink}) {
     const [output, setOutput] = useState(null);
     useEffect(() => {
         setOutput(null);
         if (block.status === "done") invoke("runs.output", {runId: run.id, block: block.block, round: block.round}, false).then(result => setOutput(result));
     }, [run.id, block.block, block.round, block.status]);
     const source = run.source && run.source.kind !== "text" ? run.source : null;
-    return html`<section className="ff-stepview" role="region" aria-label=${block.block} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
+    // The steps as the Steps tab lists them, the newest first.
+    const order = [...run.blocks].reverse();
+    const place = order.findIndex(b => b.block === block.block && b.round === block.round);
+    const neighbour = delta => order[place + delta] && go(order[place + delta]);
+    return html`<div className="ff-backdrop" onClick=${close}></div>
+        <section className="ff-dialog ff-stepview" role="dialog" aria-label=${block.block} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
         <header className="ff-stepview-head">
             <div className="ff-stepview-title"><h2>${block.block}</h2><${StateTag} status=${block.status}>${block.port ? " → " + block.port : ""}<//>
                 <span className="ff-hint">${headline(run)}${block.round > 0 ? " · " + t("Round {round}", {round: block.round + 1}) : ""}</span></div>
@@ -605,6 +610,8 @@ function StepView({run, block, definition, invoke, busy, close, openSession, ope
                     text=${t("Question in issue #{number}", {number: source?.id ?? ""})}/>`}
                 ${block.session && html`<${Action} variant="minimal" symbol="message-square" iconSize=${13} title=${t("The whole conversation of the agent")}
                     onClick=${() => openSession(block.session)} text=${t("View in session")}/>`}
+                <${Action} variant="minimal" symbol="chevron-up" disabled=${place <= 0} title=${t("Newer step")} aria-label=${t("Newer step")} onClick=${() => neighbour(-1)}/>
+                <${Action} variant="minimal" symbol="chevron-down" disabled=${place < 0 || place >= order.length - 1} title=${t("Older step")} aria-label=${t("Older step")} onClick=${() => neighbour(1)}/>
                 <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></div>
         </header>
         <div className="ff-stepview-body"><div className="ff-reading">
@@ -927,9 +934,9 @@ export default function FactoryFlow() {
 
     // A run is shown on the board in place of the editor.
     const openRun = id => { setRunId(id); setView("runs"); select(null); setMarked([]); setManaging(false); };
-    // A step is read on the board of its run: it closes when another run, or none, is shown.
-    useEffect(() => { if (viewing && viewing.id !== runId) setViewing(null); }, [runId]);
-    const readStep = (id, block) => { openRun(id); setViewing({id, block, round: null}); };
+    // The step of a run closes when another run is shown.
+    useEffect(() => { if (viewing && runId && viewing.id !== runId) setViewing(null); }, [runId]);
+    const readStep = (id, block) => setViewing({id, block, round: null});
     const showRuns = () => { if (view === "runs") setRunId(null); setView("runs"); select(null); setMarked([]); };
     // Back to the editor, with the workflow of a run when one is given.
     const toEditor = flow => {
@@ -1149,8 +1156,9 @@ export default function FactoryFlow() {
     const files = read && read.name === name ? parse(read.definition).blocks.map(b => b.file) : [];
     const connected = state.data?.connected === true;
     const needing = countsOf(runs.data ?? [], "", []).needs;
-    // The step read on the board, of the run shown there.
-    const step = viewing && shown?.id === viewing.id && [...shown.blocks].reverse().find(b => b.block === viewing.block && (viewing.round == null || b.round === viewing.round));
+    // The run of the step read: the one on the board when it is that one, else as the list has it.
+    const viewed = viewing && (shown?.id === viewing.id ? shown : (runs.data ?? []).find(run => run.id === viewing.id));
+    const step = viewed && [...viewed.blocks].reverse().find(b => b.block === viewing.block && (viewing.round == null || b.round === viewing.round));
     // The detail of a run steps through the runs in the order of the overview.
     const ordered = groupRuns(runs.data ?? [], listing, workflows).flatMap(group => group.runs);
     const position = ordered.findIndex(r => r.id === runId);
@@ -1230,8 +1238,6 @@ export default function FactoryFlow() {
                     <span className="ff-symbol">${icon(symbols[b.type], 12)}</span><span>${b.label || b.id}</span></button>`)}
             </aside>`}
             <main className="ff-board">
-                ${step && html`<${StepView} run=${shown} block=${step} definition=${definition} invoke=${invoke} busy=${busy}
-                    close=${() => setViewing(null)} openSession=${session => alta.host.openSession(session)} openLink=${url => alta.host.openLink(url)}/>`}
                 ${below ? html`<${ReactFlow} nodes=${below.nodes} edges=${below.edges} nodeTypes=${types} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
                     nodesDraggable=${editing && !overlay} nodesConnectable=${editing && !overlay} edgesReconnectable=${editing && !overlay} elementsSelectable=${true}
                     onNodesChange=${moved} onPaneClick=${() => select(null)}
@@ -1286,6 +1292,9 @@ export default function FactoryFlow() {
                     allRuns=${() => { setListing({...listing, filter: "all", query: "", workflow: name}); setRunId(null); setView("runs"); select(null); }}
                     modules=${read?.modules}/>`}
         </div>`}
+        ${step && html`<${StepView} run=${viewed} block=${step} definition=${viewed === shown ? definition : plans[viewed.id]} invoke=${invoke} busy=${busy}
+            close=${() => setViewing(null)} go=${b => setViewing({id: viewed.id, block: b.block, round: b.round})}
+            openSession=${session => alta.host.openSession(session)} openLink=${url => alta.host.openLink(url)}/>`}
         ${starting && (editing || view === "runs") && html`<${StartDialog} workflows=${workflows} name=${view === "editor" ? name : shown ? flowOf(shown, workflows) : listing.workflow || name}
             fixed=${view === "editor"} readyOf=${readyOf} keyOf=${keyOf} invoke=${invoke} busy=${busy}
             failure=${failure} started=${started => { setStarting(false); runs.reload(); openRun(started.id); }} close=${() => setStarting(false)}/>`}

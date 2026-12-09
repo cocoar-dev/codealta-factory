@@ -234,15 +234,13 @@ def run_steps(window, project, agent):
         need = window.eval("() => [...document.querySelectorAll('.ff-tile')].find(t => t.innerText.includes('Need you'))?.querySelector('b')?.textContent")
         assert need == "1", f"the Need you tile counts {need}"
         window.eval(f"() => {{ [...{row}.querySelectorAll('button')].find(b => b.textContent.trim() === 'Decide…').click(); return true; }}")
-        # The step opens on the board of its run, beside its steps: what is decided, as Markdown, the output of the block before it as its basis,
+        # The step opens in a large dialog over the list: what is decided, as Markdown, the output of the block before it as its basis,
         # and the decision at its foot.
         window.until("() => { const d = document.querySelector('.ff-stepview .ff-decision'); return !!d && !!d.querySelector('.ff-ask strong')"
                      " && d.querySelector('.ff-ask').innerText.includes('Approve the release') && [...d.querySelectorAll('.ff-basis')].some(b => b.innerText.includes('init')); }",
                      "the decision shows its text and its basis", 30)
         click(window, ".ff-stepview .ff-foot .ff-actions button", "approve")
         window.until("() => !document.querySelector('.ff-stepview')", "the step closes after the decision")
-        # Decide... opened the run with the step on its board, beside its steps: back to the list.
-        click(window, ".ff-app button", "All runs")
         window.until("() => [...document.querySelectorAll('.ff-group')].some(g => g.querySelector('.ff-group-head')?.innerText.startsWith('Finished')"
                      f" && g.innerText.includes({json.dumps(TASK)}))", "the run finishes", 45)
 

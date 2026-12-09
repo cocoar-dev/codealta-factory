@@ -250,6 +250,8 @@ export const german = {
     "Send answer": "Antwort senden",
     "Answer…": "Antworten…",
     "Read": "Lesen",
+    "Newer step": "Neuerer Schritt",
+    "Older step": "Älterer Schritt",
     "As JSON": "Als JSON",
     "Question in issue #{number}": "Frage in Issue #{number}",
     "View in session": "In der Session ansehen",

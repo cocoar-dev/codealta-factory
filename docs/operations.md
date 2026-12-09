@@ -77,7 +77,7 @@ Factory runs **one** local service per machine (`127.0.0.1:5187`). Whenever the 
 
 ### Runs That Need You
 
-The **Runs** view of the canvas puts the runs that wait for a person first, under **Needs you**: an agent that asks a question, a `wait` block that waits for a decision, or a failed block. Its tile counts them, and the **Runs** tab of the header shows the count as a badge. Each row offers the action it needs: **Answer** and **Decide…** open the run with the step in place of its graph, the answer field or the decision at its foot, and a failed block offers **Retry**.
+The **Runs** view of the canvas puts the runs that wait for a person first, under **Needs you**: an agent that asks a question, a `wait` block that waits for a decision, or a failed block. Its tile counts them, and the **Runs** tab of the header shows the count as a badge. Each row offers the action it needs: **Answer** and **Decide…** open the step in a large dialog over the list, with the answer field or the decision at its foot, and a failed block offers **Retry**.
 
 ![A run of a release workflow that waits at its approval block: the block is highlighted in the graph, and the Steps tab offers a note for the blocks that follow and the buttons approve and reject](img/factory-run-waiting-dark.webp)
 
