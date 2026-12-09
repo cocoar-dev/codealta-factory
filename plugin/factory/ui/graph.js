@@ -102,7 +102,7 @@ export function addBlock(definition, type) {
     while (definition.blocks.some(b => b.id === type + "-" + number)) number++;
     const id = type + "-" + number;
     const block = type === "script" ? {id, type, file: id + ".ts", ports: ["next"]}
-        : type === "wait" ? {id, type, ports: ["approve", "revise"]}
+        : type === "wait" ? {id, type, ports: ["approve", "revise"], summarize: true}
         : type === "agent" ? {id, type, prompt: "", ports: ["next"]}
         : type === "flow" ? {id, type, flow: "", ports: []}
         : type === "exit" ? {id, type}

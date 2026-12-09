@@ -58,6 +58,47 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task A_wait_block_that_sums_up_gets_a_brief_from_an_agent_while_the_person_can_already_decide()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => "**Five commits**: sorting and a lent filter. Check the gates.";
+        factory.Workflow("release", [Command("changes", "echo 'sort books by title'"),
+            new { id = "approval", type = "wait", ports = new[] { "approve", "reject" }, prompt = "Release them?", summarize = true }],
+            ["start.next -> changes", "changes.pass -> approval", "approval.approve -> end", "approval.reject -> end"]);
+        var run = await factory.Start("release");
+
+        run = await factory.Until(run.Id, r => r.Blocks.Any(b => b.Block == "approval" && b.Brief != null), "the brief is written");
+        var approval = run.Blocks.Single(b => b.Block == "approval");
+        Assert.Equal((BlockStatus.Waiting, "**Five commits**: sorting and a lent filter. Check the gates."), (approval.Status, approval.Brief));
+        var asked = factory.Alta.Sent.Single().Request;
+        Assert.Contains("A person decides at the block 'approval' of this run, between approve, reject. What the workflow says about it: Release them?", asked.Prompt);
+        Assert.Contains("sort books by title", asked.Prompt);
+        Assert.DoesNotContain("JSON block:", asked.Prompt);
+        Assert.Contains("approval/brief", asked.Title);
+
+        await factory.Core.Engine.Decide(run.Id, "approval", "approve", null);
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+    }
+
+    [Fact]
+    public async Task A_brief_that_fails_leaves_a_note_and_the_decision()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("release", [new { id = "approval", type = "wait", ports = new[] { "approve" }, summarize = true }],
+            ["start.next -> approval", "approval.approve -> end"]);
+        var run = await factory.Start("release");
+        await factory.Until(() => factory.Alta.Sent.Count == 1, "the brief is asked");
+        factory.Alta.Say(factory.Alta.Ids.Single(), "the provider is down", ok: false);
+
+        run = await factory.Until(run.Id, r => r.Blocks.Single().Reason != null, "the failure is noted");
+        Assert.Equal(BlockStatus.Waiting, run.Blocks.Single().Status);
+        Assert.Null(run.Blocks.Single().Brief);
+        Assert.Contains("The summary for the decision failed", run.Blocks.Single().Reason!.En);
+        await factory.Core.Engine.Decide(run.Id, "approval", "approve", null);
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+    }
+
+    [Fact]
     public async Task Every_question_of_a_block_is_kept_with_its_answer_and_where_it_was_given()
     {
         await using var factory = new TestFactory();

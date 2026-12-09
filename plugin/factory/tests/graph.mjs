@@ -21,6 +21,8 @@ let lint, approval, second;
 assert.equal(second, "script-2");
 assert.deepEqual(portsOf(lint, definition), ["pass", "fail"]);
 assert.deepEqual(portsOf(approval, definition), ["approve", "revise"]);
+// A new wait block has an agent sum up for the person what the decision is about.
+assert.equal(definition.blocks.find(b => b.id === approval).summarize, true);
 assert.deepEqual(portsOf("start", definition), ["next"]);
 assert.deepEqual(portsOf("end", definition), []);
 

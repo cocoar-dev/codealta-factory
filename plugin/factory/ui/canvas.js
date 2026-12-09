@@ -323,7 +323,9 @@ function Inspector({definition, id, edit, select, openScript, canOpen, models, p
         ${block.type === "wait" && html`<${Field} label=${t("What the person decides")}>
             <${TextArea} fill className="ff-prose" value=${block.prompt ?? ""} placeholder=${t("Shown with the decision, as Markdown: what to check, and what each port means")}
                 onChange=${e => change({prompt: e.target.value || null})}/><//>
-            <p className="ff-hint">${t("The decision also shows the outputs of the blocks that lead here. An agent before this block can sum them up.")}</p>`}
+            <${Switch} className="ff-check" checked=${block.summarize === true} label=${t("An agent sums up what the decision is about")}
+                onChange=${e => change({summarize: e.target.checked || null})}/>
+            <p className="ff-hint">${t("From the task, the source and the results so far. The outputs of the blocks that lead here stay at hand.")}</p>`}
         ${block.type === "agent" && html`<${Field} label=${t("Task for the agent")}>
             <${TextArea} fill className="ff-prose tall" value=${block.prompt ?? ""} placeholder=${t("What the agent is to do, and when it chooses which port")} onChange=${e => change({prompt: e.target.value})}/><//>
             <${Choice} label=${t("Agent profile")} value=${block.profile} none="default" change=${value => change({profile: value})}
@@ -553,6 +555,7 @@ function Dialog({run, block, source, invoke, busy, sent}) {
 function Decision({run, block, definition, invoke, busy, decided}) {
     const [note, setNote] = useState("");
     const [basis, setBasis] = useState({});
+    const [showBasis, setShowBasis] = useState(false);
     const spec = definition?.blocks.find(b => b.id === block.block);
     const sources = definition ? [...new Set(definition.connections.filter(c => c.to === block.block && c.from !== START).map(c => c.from))] : [];
     const rows = sources.map(id => [...run.blocks].reverse().find(b => b.block === id && b.status === "done")).filter(Boolean);
@@ -565,9 +568,16 @@ function Decision({run, block, definition, invoke, busy, decided}) {
     }, [run.id, read]);
     const ports = definition ? portsOf(block.block, definition) : [];
     const decide = async port => { if (await invoke("runs.decide", {runId: run.id, block: block.block, port, note: note || null})) decided?.(); };
+    // With a brief, the outputs it was written from are folded; without one they are what the person decides on.
+    const summing = spec?.summarize === true;
+    const folded = summing && !showBasis;
     return html`<div className="ff-decision">
         ${spec?.prompt && html`<div className="ff-md ff-ask"><${Markdown} source=${spec.prompt}/></div>`}
-        ${rows.map(row => html`<div key=${row.block} className="ff-basis"><span className="ff-label">${t("From {block}", {block: row.block})}</span>
+        ${block.brief ? html`<div className="ff-brief"><span className="ff-label">${t("What it is about")}</span><div className="ff-md"><${Markdown} source=${block.brief}/></div></div>`
+            : summing && !block.reason && html`<p className="ff-hint ff-inline"><${Spinner} size=${12}/>${t("An agent sums up what the decision is about…")}</p>`}
+        ${summing && rows.length > 0 && html`<${Action} variant="minimal" symbol=${showBasis ? "chevron-down" : "chevron-right"} iconSize=${12} onClick=${() => setShowBasis(!showBasis)}
+            text=${t("The outputs it is based on: {blocks}", {blocks: rows.map(row => row.block).join(", ")})}/>`}
+        ${!folded && rows.map(row => html`<div key=${row.block} className="ff-basis"><span className="ff-label">${t("From {block}", {block: row.block})}</span>
             ${basis[row.block] ? html`<${Output} text=${basis[row.block].text} shortened=${basis[row.block].shortened}/>` : html`<${Spinner} size=${16}/>`}</div>`)}
         <${Field} label=${t("Note for the blocks that follow")}><${Text} value=${note} change=${setNote}/><//>
         <div className="ff-actions">${ports.map((port, index) => html`<${Action} key=${port} intent=${index === 0 ? "primary" : "none"} disabled=${busy}
@@ -626,9 +636,13 @@ function RunPanel({run, definition, workflows, invoke, busy, back, openSession, 
         if (!outputs[key]) read(block);
     };
     const typeOf = id => definition?.blocks.find(b => b.id === id)?.type;
-    const reads = run.blocks.filter(b => b.status === "done" && ["agent", "wait"].includes(typeOf(b.block))).map(keyOf).join(",");
+    // The blocks a waiting decision shows as its basis: their steps stay folded, so nothing stands twice.
+    const waiting = run.blocks.filter(b => b.status === "waiting").map(b => b.block);
+    const basisOf = new Set((definition?.connections ?? []).filter(c => waiting.includes(c.to)).map(c => c.from));
+    const opens = b => b.status === "done" && ["agent", "wait"].includes(typeOf(b.block)) && !basisOf.has(b.block);
+    const reads = run.blocks.filter(opens).map(keyOf).join(",");
     useEffect(() => {
-        const due = run.blocks.filter(b => b.status === "done" && ["agent", "wait"].includes(typeOf(b.block)) && !outputs[keyOf(b)]);
+        const due = run.blocks.filter(b => opens(b) && !outputs[keyOf(b)]);
         setOpened(current => [...new Set([...current, ...due.map(keyOf)])]);
         due.forEach(read);
     }, [run.id, reads]);

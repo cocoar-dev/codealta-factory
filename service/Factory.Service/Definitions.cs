@@ -31,6 +31,8 @@ public sealed record BlockDefinition
     public bool? SubSessions { get; init; }
     // A block of type "flow": the workflow of the project it runs as a subflow. Its ports are the exits of that workflow.
     public string? Flow { get; init; }
+    // A wait block: an agent sums up for the person what the decision is about, from the run so far.
+    public bool? Summarize { get; init; }
 }
 
 public sealed record ConnectionDefinition(string From, string Port, string To);

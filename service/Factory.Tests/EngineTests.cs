@@ -66,6 +66,7 @@ public class EngineTests
             await db.Database.ExecuteSqlRawAsync("DROP INDEX IX_runs_Project_SourceKey_ConcurrencyKey_Status");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN ConcurrencyKey");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN Dialog");
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN Brief");
             await db.Database.ExecuteSqlRawAsync("UPDATE runs SET SourceKey = 'issue:https://github.com/Acme/App/issues/42'");
             await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 3");
         }

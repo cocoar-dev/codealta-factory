@@ -197,7 +197,8 @@ export const styles = `
 .ff-answer {display:flex;flex-direction:column;gap:6px}
 .ff-decision {display:flex;flex-direction:column;gap:8px;margin-top:8px}
 .ff-ask {padding:7px 9px;border-radius:6px;background:color-mix(in srgb,var(--amber) 14%,transparent)}
-.ff-basis {padding:7px 9px;border:1px solid var(--line);border-radius:6px}
+.ff-basis,.ff-brief {padding:7px 9px;border:1px solid var(--line);border-radius:6px}
+.ff-decision > .bp6-button {align-self:flex-start}
 .ff-basis .ff-output {margin-top:4px}
 .ff-app .ff-dialog.ff-dialog-wide {width:min(760px,calc(100% - 32px))}
 .ff-output {margin-top:8px;display:flex;flex-direction:column;gap:8px;align-items:stretch}

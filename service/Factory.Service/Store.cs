@@ -69,6 +69,8 @@ public sealed class BlockRow
     public string? QuestionUrl { get; set; }
     // Every question of the block in this round with its answer: a JSON list of DialogEntry.
     public string? Dialog { get; set; }
+    // What an agent wrote for the person who decides at a wait block (Markdown).
+    public string? Brief { get; set; }
 }
 
 // A call a module made for a block, written before the call and completed with its result.
@@ -162,7 +164,8 @@ public sealed class FactoryStore
             "UPDATE runs SET SourceKey = lower(SourceKey) WHERE SourceKey LIKE 'issue:https://github.com/%' OR SourceKey LIKE 'pr:https://github.com/%'",
             "CREATE INDEX IX_runs_Project_SourceKey_ConcurrencyKey_Status ON runs (Project, SourceKey, ConcurrencyKey, Status)"
         ],
-        ["ALTER TABLE outputs ADD COLUMN Dialog TEXT NULL"]
+        ["ALTER TABLE outputs ADD COLUMN Dialog TEXT NULL"],
+        ["ALTER TABLE outputs ADD COLUMN Brief TEXT NULL"]
     ];
 
     private readonly DbContextOptions<FactoryDb> options;
