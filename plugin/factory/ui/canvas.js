@@ -320,6 +320,10 @@ function Inspector({definition, id, edit, select, openScript, canOpen, models, p
             <${Text} value=${block.file} change=${value => change({file: value})} spellCheck=${false}/><//>
             <div className="ff-actions"><${Action} symbol="file-code" disabled=${!canOpen} onClick=${() => openScript(block.file)} text=${t("Open script")}/></div>
             ${!canOpen && html`<p className="ff-hint" style=${{marginTop: 4}}>${t("Save the workflow first: the service creates the file.")}</p>`}`}
+        ${block.type === "wait" && html`<${Field} label=${t("What the person decides")}>
+            <${TextArea} fill className="ff-prose" value=${block.prompt ?? ""} placeholder=${t("Shown with the decision, as Markdown: what to check, and what each port means")}
+                onChange=${e => change({prompt: e.target.value || null})}/><//>
+            <p className="ff-hint">${t("The decision also shows the outputs of the blocks that lead here. An agent before this block can sum them up.")}</p>`}
         ${block.type === "agent" && html`<${Field} label=${t("Task for the agent")}>
             <${TextArea} fill className="ff-prose tall" value=${block.prompt ?? ""} placeholder=${t("What the agent is to do, and when it chooses which port")} onChange=${e => change({prompt: e.target.value})}/><//>
             <${Choice} label=${t("Agent profile")} value=${block.profile} none="default" change=${value => change({profile: value})}
@@ -401,13 +405,11 @@ function Standing({run, marks}) {
 }
 
 // What a person can do with a run from its row: answer, decide, retry, or stop it.
-function RowActions({run, definition, invoke, busy, answer}) {
+function RowActions({run, definition, invoke, busy, answer, decide}) {
     const [stopping, setStopping] = useState(false);
     const action = actionOf(run, definition);
     if (action?.kind === "answer") return html`<${Action} intent="primary" symbol="message-square" iconSize=${13} onClick=${() => answer(run.id, action.block)} text=${t("Answer")}/>`;
-    if (action?.kind === "decide") return action.ports.length === 0 ? html`<${Action} intent="primary" onClick=${open} text=${t("Decide")}/>`
-        : action.ports.map((port, index) => html`<${Action} key=${port} intent=${index === 0 ? "primary" : "none"} disabled=${busy}
-            onClick=${() => invoke("runs.decide", {runId: run.id, block: action.block, port, note: null})} text=${port}/>`);
+    if (action?.kind === "decide") return html`<${Action} intent="primary" symbol="hand" iconSize=${13} onClick=${() => decide(run.id, action.block)} text=${t("Decide…")}/>`;
     if (action?.kind === "retry") return html`<${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
         onClick=${() => invoke("runs.retry", {runId: run.id, block: action.block})} text=${t("Retry")}/>`;
     if (action?.kind === "cancel") return stopping
@@ -546,6 +548,45 @@ function Dialog({run, block, source, invoke, busy, sent}) {
     </div>`;
 }
 
+// What a person decides at a wait block: its text, the outputs of the blocks that lead to it as the basis, a note for
+// the blocks that follow, and its ports.
+function Decision({run, block, definition, invoke, busy, decided}) {
+    const [note, setNote] = useState("");
+    const [basis, setBasis] = useState({});
+    const spec = definition?.blocks.find(b => b.id === block.block);
+    const sources = definition ? [...new Set(definition.connections.filter(c => c.to === block.block && c.from !== START).map(c => c.from))] : [];
+    const rows = sources.map(id => [...run.blocks].reverse().find(b => b.block === id && b.status === "done")).filter(Boolean);
+    const read = rows.map(row => row.block + "#" + row.round).join(",");
+    useEffect(() => {
+        rows.forEach(async row => {
+            const output = await invoke("runs.output", {runId: run.id, block: row.block, round: row.round}, false);
+            if (output) setBasis(current => ({...current, [row.block]: output}));
+        });
+    }, [run.id, read]);
+    const ports = definition ? portsOf(block.block, definition) : [];
+    const decide = async port => { if (await invoke("runs.decide", {runId: run.id, block: block.block, port, note: note || null})) decided?.(); };
+    return html`<div className="ff-decision">
+        ${spec?.prompt && html`<div className="ff-md ff-ask"><${Markdown} source=${spec.prompt}/></div>`}
+        ${rows.map(row => html`<div key=${row.block} className="ff-basis"><span className="ff-label">${t("From {block}", {block: row.block})}</span>
+            ${basis[row.block] ? html`<${Output} text=${basis[row.block].text} shortened=${basis[row.block].shortened}/>` : html`<${Spinner} size=${16}/>`}</div>`)}
+        <${Field} label=${t("Note for the blocks that follow")}><${Text} value=${note} change=${setNote}/><//>
+        <div className="ff-actions">${ports.map((port, index) => html`<${Action} key=${port} intent=${index === 0 ? "primary" : "none"} disabled=${busy}
+            onClick=${() => decide(port)} text=${port}/>`)}</div>
+    </div>`;
+}
+
+// The decision of a run from its row in the list, over the canvas, with its text and basis. Not aria-modal, as the
+// other dialogs of the canvas.
+function DecideDialog({run, block, definition, invoke, busy, close}) {
+    return html`<div className="ff-backdrop" onClick=${close}></div>
+        <section className="ff-dialog ff-dialog-wide" role="dialog" aria-label=${t("Decide at {block}", {block: block.block})} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
+            <header className="ff-dialog-head"><h2>${t("Decide at {block}", {block: block.block})}</h2>
+                <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></header>
+            <div className="ff-dialog-body"><p className="ff-hint">${headline(run)}</p>
+                <${Decision} run=${run} block=${block} definition=${definition} invoke=${invoke} busy=${busy} decided=${close}/></div>
+        </section>`;
+}
+
 // The question of a run from its row in the list, over the canvas: answered without leaving the list. Not aria-modal:
 // it covers only this canvas, and CodeAlta holds every tab of the window while a modal dialog is open.
 function AnswerDialog({run, block, invoke, busy, close}) {
@@ -562,7 +603,6 @@ function AnswerDialog({run, block, invoke, busy, close}) {
 // The run beside its board: its steps as a timeline, its details, and the completion report.
 function RunPanel({run, definition, workflows, invoke, busy, back, openSession, openLink, now, highlight}) {
     const [tab, setTab] = useState("steps");
-    const [notes, setNotes] = useState({});
     // The outputs read so far by step, and the steps whose output is shown. Agents and decisions show theirs at once.
     const [outputs, setOutputs] = useState({});
     const [opened, setOpened] = useState([]);
@@ -612,7 +652,6 @@ function RunPanel({run, definition, workflows, invoke, busy, back, openSession, 
         <h3>${t("Steps, the newest first")}</h3>
         <div className="ff-timeline" ref=${list}>${[...run.blocks].reverse().map(block => {
             const key = block.block + "#" + block.round;
-            const ports = block.status === "waiting" ? portsOf(block.block, definition) : [];
             const time = block.status === "cancelled" ? "" : block.endedAt ? t("took {time}", {time: span(at(block.startedAt), at(block.endedAt))}) : block.status === "failed" ? "" : t("for {time}", {time: span(at(block.startedAt), now)});
             return html`<div key=${key} className=${"ff-tl ff-" + block.status + (block === pointed ? " ff-hl" : "")}>
                 <section className="alta-card bp6-card ff-step">
@@ -620,11 +659,8 @@ function RunPanel({run, definition, workflows, invoke, busy, back, openSession, 
                 <p className="ff-hint">${[block.round > 0 ? t("Round {round}", {round: block.round + 1}) : "", time].filter(Boolean).join(" · ")}</p>
                 <${Dialog} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy}/>
                 ${block.reason && html`<p className="ff-reason">${said(block.reason)}</p>`}
-                ${ports.length > 0 && html`<${Field} label=${t("Note for the blocks that follow")}>
-                    <${Text} value=${notes[key]} change=${value => setNotes({...notes, [key]: value})}/><//>`}
+                ${block.status === "waiting" && html`<${Decision} run=${run} block=${block} definition=${definition} invoke=${invoke} busy=${busy}/>`}
                 <div className="ff-actions" style=${{marginTop: 8}}>
-                    ${ports.map((port, index) => html`<${Action} key=${port} intent=${index === 0 ? "primary" : "none"} disabled=${busy}
-                        onClick=${() => invoke("runs.decide", {runId: run.id, block: block.block, port, note: notes[key] || null})} text=${port}/>`)}
                     ${block.questionUrl && html`<${Action} variant="minimal" symbol="external-link" iconSize=${13} title=${block.questionUrl} onClick=${() => openLink(block.questionUrl)}
                         text=${t("Question in issue #{number}", {number: source?.id ?? ""})}/>`}
                     ${block.session && html`<${Action} variant="minimal" symbol="message-square" iconSize=${13} title=${t("The whole conversation of the agent")}
@@ -769,6 +805,8 @@ export default function FactoryFlow() {
     const [starting, setStarting] = useState(false);
     // The question answered from the list of runs: {id, block}. The dialog shows the run as the list has it now.
     const [answering, setAnswering] = useState(null);
+    // The decision taken from the list of runs: {id, block}.
+    const [deciding, setDeciding] = useState(null);
     // The definitions of the runs the overview shows that are not over, read once each: a run keeps its definition.
     const [plans, setPlans] = useState({});
     const [now, setNow] = useState(Date.now());
@@ -1108,6 +1146,8 @@ export default function FactoryFlow() {
     const needing = countsOf(runs.data ?? [], "", []).needs;
     const answered = answering && (runs.data ?? []).find(run => run.id === answering.id);
     const asked = answered && {run: answered, block: [...answered.blocks].reverse().find(b => b.block === answering.block)};
+    const waits = deciding && (runs.data ?? []).find(run => run.id === deciding.id);
+    const decision = waits && {run: waits, block: [...waits.blocks].reverse().find(b => b.block === deciding.block && b.status === "waiting")};
     // The detail of a run steps through the runs in the order of the overview.
     const ordered = groupRuns(runs.data ?? [], listing, workflows).flatMap(group => group.runs);
     const position = ordered.findIndex(r => r.id === runId);
@@ -1173,7 +1213,7 @@ export default function FactoryFlow() {
         </header>
         ${notices.length > 0 && html`<div className="ff-notices">${notices}</div>`}
         ${view === "runs" && !runId ? html`<main className="ff-work ff-runs-main"><${RunsOverview} runs=${runs.data ?? []} workflows=${workflows} plans=${plans} listing=${listing} change=${setListing}
-            open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${(id, block) => setAnswering({id, block})}/></main>`
+            open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${(id, block) => setAnswering({id, block})} decide=${(id, block) => setDeciding({id, block})}/></main>`
         : html`${shown && html`<${RunHead} run=${shown} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
             back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now}/>`}
         <div className="ff-work">
@@ -1244,5 +1284,7 @@ export default function FactoryFlow() {
             fixed=${view === "editor"} readyOf=${readyOf} keyOf=${keyOf} invoke=${invoke} busy=${busy}
             failure=${failure} started=${started => { setStarting(false); runs.reload(); openRun(started.id); }} close=${() => setStarting(false)}/>`}
         ${asked && html`<${AnswerDialog} run=${asked.run} block=${asked.block} invoke=${invoke} busy=${busy} close=${() => setAnswering(null)}/>`}
+        ${decision?.block && html`<${DecideDialog} run=${decision.run} block=${decision.block} definition=${plans[decision.run.id]} invoke=${invoke} busy=${busy}
+            close=${() => setDeciding(null)}/>`}
     </div>`;
 }

@@ -120,7 +120,7 @@ def prepare(base, agent):
     workflow = {
         "version": 2, "displayName": "Release check", "worktree": False,
         "blocks": [{"id": "changes", "type": "command", "command": "git log --oneline -1"},
-                   {"id": "approval", "type": "wait", "ports": ["approve", "reject"]}],
+                   {"id": "approval", "type": "wait", "ports": ["approve", "reject"], "prompt": "Approve the release of **these changes**?"}],
         "connections": [{"from": "start", "port": "next", "to": "changes"}, {"from": "changes", "port": "pass", "to": "approval"},
                         {"from": "approval", "port": "approve", "to": "end"}, {"from": "approval", "port": "reject", "to": "end"}]}
     with open(os.path.join(flows, "workflow.json"), "w") as f:
@@ -229,11 +229,16 @@ def run_steps(window, project, agent):
         # A start opens the new run: back to the list of all runs.
         click(window, ".ff-app button", "All runs")
         row ="[...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes(%s))" % json.dumps(TASK)
-        window.until(f"() => {{ const row = {row}; return !!row && [...row.querySelectorAll('button')].some(b => b.textContent.trim() === 'approve'); }}",
-                     "the run waits with its ports in the row", 45)
+        window.until(f"() => {{ const row = {row}; return !!row && [...row.querySelectorAll('button')].some(b => b.textContent.trim() === 'Decide…'); }}",
+                     "the run waits for a decision in its row", 45)
         need = window.eval("() => [...document.querySelectorAll('.ff-tile')].find(t => t.innerText.includes('Need you'))?.querySelector('b')?.textContent")
         assert need == "1", f"the Need you tile counts {need}"
-        window.eval(f"() => {{ [...{row}.querySelectorAll('button')].find(b => b.textContent.trim() === 'approve').click(); return true; }}")
+        window.eval(f"() => {{ [...{row}.querySelectorAll('button')].find(b => b.textContent.trim() === 'Decide…').click(); return true; }}")
+        # The dialog says what is decided, as Markdown, and shows the output of the block before it as its basis.
+        window.until("() => { const d = document.querySelector('.ff-dialog .ff-decision'); return !!d && !!d.querySelector('.ff-ask strong')"
+                     " && d.querySelector('.ff-ask').innerText.includes('Approve the release') && [...d.querySelectorAll('.ff-basis')].some(b => b.innerText.includes('init')); }",
+                     "the decision shows its text and its basis", 30)
+        click(window, ".ff-dialog .ff-decision .ff-actions button", "approve")
         window.until("() => [...document.querySelectorAll('.ff-group')].some(g => g.querySelector('.ff-group-head')?.innerText.startsWith('Finished')"
                      f" && g.innerText.includes({json.dumps(TASK)}))", "the run finishes", 45)
 
