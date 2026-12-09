@@ -65,7 +65,7 @@ public class PresetTests
         Assert.Equal("Project triage.", definition.Block("local").Prompt);
         Assert.Equal("Shared triage.", definition.Block("shared").Prompt);
         // The editor offers each name once: the project's, which the shared one does not override.
-        var offered = Presets.List(Presets.Roots(Path.Combine(factory.Project, ".alta", "factory", "workflows", "fix"), null, factory.Core.SharedWorkflowsRoot));
+        var offered = Presets.List(Presets.ForProject(factory.Project, factory.Core.SharedWorkflowsRoot));
         Assert.Equal(("triage", "project", "Project triage."), Assert.Single(offered) is var p ? (p.Name, p.Origin, p.Prompt) : default);
     }
 

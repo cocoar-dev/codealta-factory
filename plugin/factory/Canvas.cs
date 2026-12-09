@@ -112,6 +112,7 @@ public sealed partial class FactoryPlugin
                 Local("workitems", async (_, token) => (await Alta(project, "alta.task", ["task", "list", "--project", project], null, token))
                     .Where(row => Field(row, "status") is not ("done" or "completed" or "declined" or "dismissed"))
                     .Select(row => new WorkItem(Field(row, "id")!, Field(row, "shortId") ?? Field(row, "id")!, Field(row, "title") ?? "")).ToArray());
+                Handle("presets.list", (factory, directory, _, _) => factory.ListAgentPresets(directory));
                 Handle("workflow.read", async (factory, directory, request, _) =>
                     request.Name == null ? null : await factory.ReadWorkflow(directory, request.Name));
                 Handle("workflow.save", (factory, directory, request, _) =>
