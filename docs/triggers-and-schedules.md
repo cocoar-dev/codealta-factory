@@ -131,7 +131,7 @@ alta factory start --workflow review-fable --pr 42 --concurrency-key analysis:fa
 > [!TIP]
 > Recommended two-stage feature pattern:
 > 1. Apply `create Plan` → `feature-plan` removes `create Plan`, adds `planning`, posts the plan with marker `factory:plan`, and swaps to `plan-ready` on completion.
-> 2. If requirements are ambiguous, Factory sets `needs-info`; once answered (remove label or comment `/factory continue`), the same run continues.
+> 2. If requirements are ambiguous, Factory sets `needs-info`; once answered (in the Factory canvas, or on the issue: remove the label or comment `/factory continue`), the same run continues.
 > 3. Want revisions? Comment feedback on the issue and re-apply `create Plan` — the next run reads the latest `factory:plan` comment and updates it.
 > 4. Ready to build? Apply `implement` → `feature-implement` reads the latest `factory:plan` plus all settled `factory:question` answers and implements it.
 

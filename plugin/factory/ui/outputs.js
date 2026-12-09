@@ -1,9 +1,10 @@
 // What the output of a block says, as sections to read: text as Markdown, the rest as code. The service keeps an
-// output as JSON; its shape follows the type of the block:
-// - agent: the object of its result without the port, such as {summary, plan};
-// - command: {exitCode, stdout, stderr};
-// - wait: {port, note};
-// - script and flow: whatever the script or subflow gave.
+// output as JSON, in a shape that tells the kind of block (also for the blocks of a subflow, whose type the run does
+// not list):
+// - a command: {exitCode, stdout, stderr};
+// - a decision at a wait block: {port, note};
+// - an agent: the object of its result without the port, such as {summary, plan};
+// - a script or subflow: whatever it gave.
 // A section is {kind: "markdown" | "code", title, content, language}; title null for the main text.
 import {t} from "./i18n.js";
 
@@ -24,18 +25,21 @@ function fields(object) {
     return sections;
 }
 
-export function sectionsOf(type, text) {
+const isObject = value => value != null && typeof value === "object" && !Array.isArray(value);
+const hasOnly = (object, keys) => Object.keys(object).every(key => keys.includes(key));
+
+export function sectionsOf(text) {
     if (text == null || text === "") return [];
     let value;
     try { value = JSON.parse(text); } catch { return [code(text, null, "text")]; }
-    if (type === "command" && value && typeof value === "object" && "exitCode" in value) {
+    if (isObject(value) && "exitCode" in value && hasOnly(value, ["exitCode", "stdout", "stderr"])) {
         const sections = [];
         if (isText(value.stdout)) sections.push(code(value.stdout.trimEnd(), t("Output · exit code {code}", {code: value.exitCode}), "text"));
         if (isText(value.stderr)) sections.push(code(value.stderr.trimEnd(), t("Error output"), "text"));
         return sections.length > 0 ? sections : [markdown(t("No output · exit code {code}", {code: value.exitCode}))];
     }
-    if (type === "wait" && value && typeof value === "object" && "port" in value) return isText(value.note) ? [markdown(value.note)] : [];
+    if (isObject(value) && "port" in value && hasOnly(value, ["port", "note"])) return isText(value.note) ? [markdown(value.note)] : [];
     if (isText(value)) return [markdown(value)];
-    if (value && typeof value === "object" && !Array.isArray(value)) return fields(value);
+    if (isObject(value)) return fields(value);
     return [code(JSON.stringify(value, null, 2))];
 }

@@ -84,7 +84,7 @@ export function groupRuns(runs, listing, workflows) {
 }
 
 // What a person can do from the row of a run:
-// - answer: the block that asks (where: its question on the source, else its session, else the run);
+// - answer: the block that asks (the canvas answers it in a dialog);
 // - decide: the block that waits and its ports (none when the workflow is not known: the run opens);
 // - retry: the block that failed;
 // - cancel: a run on its way;
@@ -94,8 +94,7 @@ export function actionOf(run, definition) {
     const asking = run.blocks.find(b => b.status === "asking");
     const waiting = run.blocks.find(b => b.status === "waiting");
     const failed = run.blocks.find(b => b.status === "failed");
-    if (state === "asking" && asking)
-        return {kind: "answer", block: asking.block, where: asking.questionUrl ? "source" : asking.session ? "session" : "run", link: asking.questionUrl ?? asking.session ?? null};
+    if (state === "asking" && asking) return {kind: "answer", block: asking.block};
     if (state === "waiting" && waiting) return {kind: "decide", block: waiting.block, ports: definition ? portsOf(waiting.block, definition) : []};
     if (state === "failed" && failed) return {kind: "retry", block: failed.block};
     if (run.status === "running") return {kind: "cancel"};

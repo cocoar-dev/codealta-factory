@@ -212,6 +212,14 @@ def run_steps(window, project):
         click(window, ".ff-tabs button", "Report")
         window.until("() => !!document.querySelector('.ff-report h3')", "the report of the finished run")
 
+    def shows_output_to_read():
+        click(window, ".ff-tabs button", "Steps")
+        window.eval("""() => { const step = [...document.querySelectorAll('.ff-step')].find(s => s.querySelector('header strong')?.textContent === 'changes');
+            [...step.querySelectorAll('button')].find(b => b.textContent.trim() === 'Show output').click(); return true; }""")
+        window.until("""() => { const out = [...document.querySelectorAll('.ff-step')].find(s => s.querySelector('header strong')?.textContent === 'changes')?.querySelector('.ff-output');
+            return !!out && out.innerText.includes('init') && out.innerText.includes('exit code 0') && !out.innerText.includes('"exitCode"'); }""",
+                     "the output of the command shows as text with its exit code, not as JSON")
+
     def keeps_trigger_fields():
         click(window, ".ff-seg button", "Editor")
         click(window, ".ff-app button", "Triggers")
@@ -241,6 +249,7 @@ def run_steps(window, project):
     check("A run starts from the dialog, which does not hold the window", starts_a_run)
     check("The row of a waiting run decides, and the run finishes", decides)
     check("The report of the finished run renders", reports)
+    check("The output of a command reads as text, not JSON", shows_output_to_read)
     check("Saving a trigger rule in the panel keeps interval and task", keeps_trigger_fields)
     check("The canvas works in a window of its own", moves_to_its_own_window)
     check("The canvas works again when moved back to the main window", moves_back)
