@@ -450,7 +450,7 @@ export const german = {
     "Set a label": "Label setzen",
     "Replace a label": "Label ersetzen",
     "Post the plan": "Plan posten",
-    "Post the report": "Bericht posten",
+    "Post the pull request": "Pull Request posten",
     "Diff against the base": "Diff gegen die Basis",
     "Log since the base": "Log seit der Basis",
     "Status": "Status",
