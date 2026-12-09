@@ -91,4 +91,24 @@ public class QualityGateTests
             + "Do not run them yourself, not even at the end to confirm; while you work, run only the tests you write or change.",
             Briefing.Of(factory.Load("own"), "own", "run-1", "implement", 0, "en"));
     }
+
+    [Fact]
+    public async Task The_workflow_a_run_starts_says_whether_it_runs_the_checks_for_the_agents_of_its_subflows_too()
+    {
+        await using var factory = new TestFactory();
+        // The subflow checks and has an agent of its own; it says nothing about the checks: the workflow around it does.
+        factory.Workflow("gates", [Agent("fix", "Fix."), Gates("checks", null, ("build", "make")), new { id = "pass", type = "exit" }],
+            ["start.next -> checks", "checks.fail -> fix", "fix.next -> checks", "checks.pass -> pass"]);
+        factory.Workflow("feature", new { runsChecks = true }, [Agent("implement", "Implement."), new { id = "gates", type = "flow", flow = "gates", ports = new[] { "pass" } }],
+            ["start.next -> implement", "implement.next -> gates", "gates.pass -> end"]);
+        var definition = factory.Load("feature");
+        Assert.Contains("This workflow runs the checks of the work itself: build (`make`).", Briefing.Of(definition, "feature", "run-1", "implement", 0, "en"));
+        Assert.EndsWith("If a check fails, you come back with its output.", Briefing.Of(definition, "feature", "run-1", "gates.fix", 0, "en"));
+        // Around a subflow that says it runs the checks, a workflow that does not say so tells no agent.
+        factory.Workflow("gates-said", new { runsChecks = true }, [Gates("checks", null, ("build", "make")), new { id = "pass", type = "exit" }],
+            ["start.next -> checks", "checks.pass -> pass"]);
+        factory.Workflow("quiet", [Agent("implement", "Implement."), new { id = "gates", type = "flow", flow = "gates-said", ports = new[] { "pass" } }],
+            ["start.next -> implement", "implement.next -> gates", "gates.pass -> end"]);
+        Assert.DoesNotContain("checks", Briefing.Of(factory.Load("quiet"), "quiet", "run-1", "implement", 0, "en"));
+    }
 }
