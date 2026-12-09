@@ -1,6 +1,6 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
 import {END, START, addBlock, connect, copyOf, depthsOf, detach, disconnect, withPresets, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, paste, portsOf, removeBlock, renameBlock, sidesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf, arrange} from "./graph.js";
-import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
+import {Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {Button, Callout, HTMLSelect, InputGroup, NonIdealState, Spinner, Switch, Tag, TextArea} from "@blueprintjs/core";
 import {Background, Controls, Handle, MarkerType, ReactFlow, useUpdateNodeInternals} from "@xyflow/react";
 import {Code, Icon, Markdown, html, useAlta, useRpc, useTheme, useVisible} from "codealta";
@@ -10,7 +10,7 @@ import {sectionsOf} from "./outputs.js";
 import {actionOf, at, countsOf, displayOf, flowOf, groupRuns, headline, kindOfSource, runState} from "./runs.js";
 
 const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End",flow:"Subflow",exit:"Exit"};
-const hints = {agent:"Gives work to an agent of CodeAlta. The agent chooses the port.",script:"Runs TypeScript or JavaScript: the foundation block.",command:"Runs a command line. Exit code 0 passes.",wait:"Waits until a person chooses a port.",
+const hints = {agent:"Gives work to an agent of CodeAlta, with a task of your own. The presets under it are prepared agents.",script:"Runs TypeScript or JavaScript: the foundation block.",command:"Runs a command line. Exit code 0 passes.",wait:"Waits until a person chooses a port.",
     flow:"Runs another workflow of the project. Its exits are the ports of this block.",exit:"Ends a subflow. Its id is the port of the subflow block."};
 const states = {running:"running",asking:"asks",waiting:"waiting",failed:"failed",done:"done",blocked:"blocked",finished:"finished",cancelled:"cancelled"};
 const tones = {start:"mint",end:"mint",agent:"rose",script:"violet",command:"blue",wait:"amber",flow:"violet",exit:"mint"};
@@ -1246,13 +1246,15 @@ export default function FactoryFlow() {
             back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now}/>`}
         <div className="ff-work">
             ${editing && html`<aside className="ff-side"><h3>${t("Blocks")}</h3>
-                ${["agent", "script", "command", "wait", "flow", "exit"].map(type => html`<button type="button" key=${type} className=${"ff-palette ff-" + tones[type]} title=${t(hints[type])}
-                    onClick=${() => { let id; edit(d => { const added = addBlock(d, type); id = added.id; return added.definition; }); select(id ?? null); setManaging(false); fit(); }}>
-                    <span className="ff-symbol">${icon(symbols[type], 15)}</span>${t(names[type])}</button>`)}
-                ${(presets.data ?? []).length > 0 && html`<h3>${t("Agents")}</h3>
-                    ${presets.data.map(preset => html`<button type="button" key=${preset.origin + "/" + preset.name} className="ff-palette ff-rose" title=${preset.description ?? preset.name}
+                ${["agent", "script", "command", "wait", "flow", "exit"].map(type => html`<${Fragment} key=${type}>
+                    <button type="button" className=${"ff-palette ff-" + tones[type]} title=${t(hints[type])}
+                        onClick=${() => { let id; edit(d => { const added = addBlock(d, type); id = added.id; return added.definition; }); select(id ?? null); setManaging(false); fit(); }}>
+                        <span className="ff-symbol">${icon(symbols[type], 15)}</span>${t(names[type])}</button>
+                    ${type === "agent" && (presets.data ?? []).map(preset => html`<button type="button" key=${preset.origin + "/" + preset.name} className="ff-palette ff-palette-child ff-rose"
+                        title=${(preset.description ?? preset.name) + (preset.origin === "shared" ? " · " + t("shared") : " · " + t("project"))}
                         onClick=${() => { let id; edit(d => { const added = addBlock(d, "agent", preset); id = added.id; return added.definition; }); select(id ?? null); setManaging(false); fit(); }}>
-                        <span className="ff-symbol">${icon("bot", 15)}</span>${preset.displayName ?? preset.name}</button>`)}`}
+                        <span className="ff-symbol">${icon("bot", 13)}</span>${preset.displayName ?? preset.name}</button>`)}
+                <//>`)}
                 <h3>${t("Outline")}</h3>
                 ${[{id: START, type: START}, ...definition.blocks, {id: END, type: END}].map(b => html`<button type="button" key=${b.id} className=${"ff-outline-row ff-" + tones[b.type]}
                     aria-pressed=${b.id === selected} onClick=${() => { select(b.id); setManaging(false); board.current?.fitView({nodes: [{id: b.id}], maxZoom: 1, padding: .4, duration: 200}); }}>

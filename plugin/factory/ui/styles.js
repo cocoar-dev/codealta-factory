@@ -62,6 +62,9 @@ export const styles = `
 /* Rows of a list: a block to add, a run, a trigger, a model profile. */
 .ff-palette,.ff-run {border:1px solid transparent;background:transparent;color:inherit;font:inherit;cursor:pointer;border-radius:6px;text-align:left;width:100%;padding:5px 6px;display:flex;align-items:center;gap:9px}
 .ff-palette:not(:disabled):hover,.ff-run:hover {background:color-mix(in srgb,var(--ink) 7%,transparent)}
+.ff-palette-child {padding:3px 6px 3px 26px;font-size:12px;position:relative}
+.ff-palette-child::before {content:"";position:absolute;left:15px;top:0;bottom:0;border-left:1px solid var(--line)}
+.ff-palette-child .ff-symbol {width:20px;height:20px}
 .ff-preset {display:flex;flex-direction:column;gap:6px;margin:4px 0 8px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel2)}
 .ff-preset summary {cursor:pointer;color:var(--sub);font-size:12px}
 .ff-preset .ff-md {max-height:260px;overflow:auto;margin-top:6px}
