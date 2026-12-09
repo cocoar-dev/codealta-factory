@@ -79,7 +79,7 @@ public static class Subflows
                 errors.Add(M($"{block.Id}: Den Workflow '{name}' gibt es nicht.", $"{block.Id}: there is no workflow '{name}'."));
                 continue;
             }
-            var (inner, faults, _, _) = WorkflowFiles.ReadFolder(folder, modelProfiles);
+            var (inner, faults, _, _) = WorkflowFiles.ReadFolder(folder, modelProfiles, Presets.Roots(folder, root, sharedRoot));
             if (faults.Length > 0)
                 errors.Add(M($"{block.Id}: Der Subflow '{name}' hat Fehler.", $"{block.Id}: the subflow '{name}' has faults."));
             var exits = ExitsOf(inner);
@@ -106,7 +106,7 @@ public static class Subflows
         foreach (var flow in FlowBlocks(definition).ToList())
         {
             var (folder, _) = Resolve(root, sharedRoot, flow.Flow!);
-            definition = Insert(definition, flow, Insert(root, sharedRoot, WorkflowFiles.ReadFolder(folder).Definition), flow.Flow!);
+            definition = Insert(definition, flow, Insert(root, sharedRoot, WorkflowFiles.ReadFolder(folder, presets: Presets.Roots(folder, root, sharedRoot)).Definition), flow.Flow!);
         }
         return definition;
     }
