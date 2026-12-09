@@ -8,22 +8,19 @@
     {
       "id": "triage",
       "type": "agent",
-      "prompt": "Read the task and source. Verify against the base codebase whether the issue is reproducible, and define measurable acceptance criteria. Do not modify files. Return the goal in `summary` and the criteria as a list in `criteria`. If the request is unclear or already resolved, ask a clarifying question."
+      "use": "triage"
     },
     {
       "id": "implement",
       "type": "agent",
-      "report": true,
-      "prompt": "Implement the task in the worktree according to the criteria from `triage`. Write the smallest failing test demonstrating the bug first, then apply the fix and run the relevant tests. If `review` returned findings or a command (`lint`, `tests`) failed, fix those specifically. Do not commit."
+      "use": "implement",
+      "prompt": "Follow the acceptance criteria from `triage`; the failing test reproduces the reported bug."
     },
     {
       "id": "review",
       "type": "agent",
-      "ports": [
-        "pass",
-        "rework"
-      ],
-      "prompt": "Review the diff in the worktree against the criteria from `triage`: is behavior correct, does the test reproduce the bug, and does the change stay in scope? Do not modify files. Choose `pass` if nothing essential is missing, otherwise `rework` with concrete `findings`."
+      "use": "review",
+      "prompt": "Check against the acceptance criteria from `triage`, and that the test reproduces the bug."
     },
     {
       "id": "lint",
@@ -38,8 +35,7 @@
     {
       "id": "publish",
       "type": "agent",
-      "report": true,
-      "prompt": "Commit the verified change in the worktree with a clear message describing the fix, and push the worktree branch to origin (never push directly to the target branch). If origin is a GitHub repository, open or reuse a pull request targeting the target branch. Report branch, commit, and PR in `summary`."
+      "use": "publish"
     },
     {
       "id": "merge",
