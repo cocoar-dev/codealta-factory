@@ -24,6 +24,10 @@ public sealed partial class FactoryPlugin : PluginBase
     // The relaxed encoder keeps quotes and umlauts readable in what the commands print.
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web) { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private readonly ConcurrentDictionary<string, Watch> working = new();
+
+    // The answers sent from the canvas (or alta factory answer) by the session they went to: the turn they begin is
+    // reported as coming from the canvas, and the copy in the issue says so.
+    internal readonly ConcurrentDictionary<string, string> canvasAnswers = new();
     private volatile IFactoryService? service;
     private volatile string state = "not connected";
 
@@ -407,7 +411,9 @@ public sealed partial class FactoryPlugin : PluginBase
                         var report = (await Alta(request.Project, "alta.session.report.item", ["session", "report", session, "--include", "result"], null, stop.Token)).Single();
                         text = report.TryGetProperty("finalAnswer", out var answer) ? Field(answer, "text") : null;
                     }
-                    var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status, Field(last, "prompt"));
+                    var began = Field(last, "prompt");
+                    var from = canvasAnswers.TryGetValue(session, out var sent) && began?.Trim() == sent ? "canvas" : null;
+                    var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status, began, from);
                     if (await Tell(factory => factory.AgentTurnEnded(turn))) watch.Reported = id;
                 }
                 await Task.Delay(TimeSpan.FromSeconds(2), stop.Token);
@@ -472,6 +478,30 @@ public sealed partial class FactoryPlugin : PluginBase
     private async Task<string> ProjectDirectory(string project, CancellationToken token) => (await ProjectOf(project, token)).Directory;
 
     private static Exception Refused(string de, string en) => new InvalidOperationException(new Message(de, en).ToWire());
+
+    // Answers the question a block of a run asks: the text goes to the agent's session as its next prompt, as if the
+    // person wrote it there, and the run goes on as after an answer in the session (a run from an issue or pull request
+    // gets the answer there too).
+    internal async Task<RunInfo> AnswerQuestion(string runId, string block, string text, CancellationToken token)
+    {
+        var factory = service ?? throw Refused("Der Factory-Service ist nicht verbunden.", "The Factory service is not connected.");
+        if (string.IsNullOrWhiteSpace(text)) throw Refused("Eine Antwort eingeben.", "Enter an answer.");
+        var run = await factory.GetRun(runId, false);
+        var asking = run.Blocks.LastOrDefault(b => b.Block == block);
+        if (asking is not { Status: "asking" })
+            throw Refused($"Der Baustein '{block}' wartet auf keine Antwort.", $"The block '{block}' does not wait for an answer.");
+        if (asking.Session is not { } session)
+            throw Refused($"Der Baustein '{block}' hat keine Session für die Antwort.", $"The block '{block}' has no session for the answer.");
+        canvasAnswers[session] = text.Trim();
+        try { await Alta(run.Project, "alta.session.submitted", ["session", "send", session, "--stdin", "--no-wait"], text.Trim(), token); }
+        catch (IOException error) when (error.Message.StartsWith("session.notFound:", StringComparison.Ordinal))
+        {
+            canvasAnswers.TryRemove(session, out _);
+            throw Refused($"Die Session des Bausteins '{block}' gibt es nicht mehr. Den Baustein mit Retry neu starten.",
+                $"The session of the block '{block}' is gone. Start the block again with Retry.");
+        }
+        return await factory.GetRun(runId, false);
+    }
 
     [GeneratedRegex(@"\A(?:git@github\.com:|https://github\.com/|ssh://git@github\.com/)([a-z0-9._-]+)/([a-z0-9._-]+?)(?:\.git)?/?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex GithubRemote();
@@ -657,6 +687,18 @@ public sealed partial class FactoryPlugin : PluginBase
             Shown(await factory.Decide(Required(runId, "the id of the run"), Required(block, "the block with --block"), Required(port, "the port with --port"), note))));
         root.Add(decide);
 
+        string? asked = null; var answerStdin = false;
+        var answer = new AltaCommand("answer", "Answer the question a block of a run asks, with the text from standard input. The answer goes to the agent's session; a run from an issue or pull request gets it there too.") { new CommandUsage(), new HelpOption() };
+        answer.Add("<run-id>", "The id of the run.", value => runId = value);
+        answer.Add("block=", "The block that asks.", value => asked = value);
+        answer.Add("stdin", "Read the answer from standard input.", _ => answerStdin = true);
+        answer.Add((_, token) => Run(context, "answer", async (_, _, cancellation) =>
+        {
+            if (!answerStdin) throw new InvalidOperationException("Give the answer with --stdin.");
+            return Shown(await AnswerQuestion(Required(runId, "the id of the run"), Required(asked, "the block with --block"), await context.Stdin.ReadToEndAsync(cancellation), cancellation));
+        }));
+        root.Add(answer);
+
         string? failed = null;
         var retry = new AltaCommand("retry", "Run a block again that failed or was interrupted, or let a block at its round limit run once more.") { new CommandUsage(), new HelpOption() };
         retry.Add("<run-id>", "The id of the run.", value => runId = value);
@@ -697,7 +739,7 @@ public sealed partial class FactoryPlugin : PluginBase
     {
         run.Id, run.Workflow, run.Project, run.Status, Error = run.Error?.In(HostLanguage), run.Waiting, run.Task, run.CreatedAt, run.ConcurrencyKey,
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree,
-        Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl })
+        Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog })
     };
 
     private async ValueTask<int> Run(PluginAltaCommandContext context, string name, Func<IFactoryService, string, CancellationToken, Task<object>> action,
