@@ -80,6 +80,14 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
             .Select(b => b.Question).SingleOrDefaultAsync();
     }
 
+    // The report of the steps of the run that are done, as Markdown.
+    public async Task<string> ReportMarkdown()
+    {
+        await using var db = store.Open();
+        var rows = await db.Blocks.AsNoTracking().Where(b => b.RunId == execution.RunId && b.Status == BlockStatus.Done).OrderBy(b => b.Id).ToListAsync(cancellation);
+        return CompletionReport.Markdown(CompletionReport.Of(run, definition, rows.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.Id).ToList()), run.Language);
+    }
+
     // The worktree of the run once an agent has created it, or null.
     public string? Worktree()
     {
@@ -253,6 +261,20 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                 var tool = await context.Recorded("cli.run", block.Command!, async _ => await Cli.RunAsync(await context.WorkDirectory(), block.Command!, context.Cancellation));
                 await results.Completed(execution, tool.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(tool, WorkflowDefinition.Json));
                 return;
+            case "git":
+            case "github":
+                // The values of the run are quoted for the shell: a branch name cannot run anything.
+                var line = (block.Type == "git" ? "git " : "gh ") + Placeholders.Fill(block.Args!,
+                    name => Placeholders.OfRunValue(name, context.Source, context.TargetCommit, context.TargetBranch), quote: true);
+                var ran = await context.Recorded("cli.run", line, async _ => await Cli.RunAsync(await context.WorkDirectory(), line, context.Cancellation));
+                await results.Completed(execution, ran.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(ran, WorkflowDefinition.Json));
+                return;
+            case "labels":
+                await results.Completed(execution, "next", JsonSerializer.SerializeToElement(await Labels(context, block), WorkflowDefinition.Json));
+                return;
+            case "comment":
+                await results.Completed(execution, "next", JsonSerializer.SerializeToElement(await Comment(context, block), WorkflowDefinition.Json));
+                return;
             case "agent":
                 var outcome = await AgentModule.Work(context, new AgentSettings(block.Prompt!, definition.PortsOf(block), block.Profile, block.ModelProfile, block.Model, block.Tier,
                     block.Reasoning, block.Report == true, block.SubSessions == true, ""));
@@ -270,6 +292,38 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                 }
                 return;
         }
+    }
+
+    private static readonly Message NoSource = new("Der Lauf hat kein Issue und keinen Pull Request: nichts geändert.",
+        "The run has no issue or pull request: nothing changed.");
+
+    // Changes the labels of the issue or pull request of the run. A run without one goes on unchanged; a source that
+    // cannot be reached stops the block, which can then be retried.
+    private static async Task<object> Labels(BlockContext context, BlockDefinition block)
+    {
+        if (context.Source is not { Kind: "issue" or "pr" } source) return new { summary = NoSource.In(context.Language) };
+        var add = (block.Add ?? []).Select(l => l.Trim()).ToArray();
+        var remove = (block.Remove ?? []).Select(l => l.Trim()).ToArray();
+        var applied = await context.Recorded("source.tags", JsonSerializer.Serialize(new { add, remove }),
+            async _ => await context.Agents.UpdateSourceTags(context.Connection, source, add, remove, context.Cancellation));
+        if (!applied) throw new FactoryException(new($"Die Labels von {source.Url} ließen sich nicht ändern.", $"The labels of {source.Url} could not be changed."));
+        var summary = string.Join(" ", add.Select(l => "+" + l).Concat(remove.Select(l => "−" + l)));
+        return new { summary, added = add, removed = remove };
+    }
+
+    // Posts the comment of the block on the issue or pull request of the run, with its marker.
+    private static async Task<object> Comment(BlockContext context, BlockDefinition block)
+    {
+        if (context.Source is not { Kind: "issue" or "pr" } source) return new { summary = NoSource.In(context.Language) };
+        var report = block.Body!.Contains("{" + Placeholders.Report + "}") ? await context.ReportMarkdown() : null;
+        var body = Placeholders.Fill(block.Body!, name => name == Placeholders.Report ? report
+            : name.Contains('.') ? Placeholders.OfOutput(name, context.Outputs)
+            : Placeholders.OfRunValue(name, source, context.TargetCommit, context.TargetBranch), quote: false);
+        var marker = string.IsNullOrWhiteSpace(block.Marker) ? null : $"{block.Marker.Trim()} run={context.Execution.RunId}";
+        var url = await context.Recorded("source.comment", JsonSerializer.Serialize(new { marker, body }),
+            async _ => await context.Agents.PostSourceComment(context.Connection, source, marker, body, context.Cancellation));
+        if (url == null) throw new FactoryException(new($"Der Kommentar auf {source.Url} ließ sich nicht schreiben.", $"The comment on {source.Url} could not be posted."));
+        return new { summary = url, url };
     }
 
     // Ends the work in progress and waits until its tools are stopped: a tool must not outlive the

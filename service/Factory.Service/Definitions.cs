@@ -36,6 +36,14 @@ public sealed record BlockDefinition
     // An agent block made from a preset (Presets.cs): its name, and in a run the version of the preset it started with.
     public string? Use { get; init; }
     public string? UseVersion { get; init; }
+    // A labels block: the labels it adds to and removes from the issue or pull request of the run.
+    public string[]? Add { get; init; }
+    public string[]? Remove { get; init; }
+    // A comment block: its Markdown, with placeholders, and the marker that lets a later run find it.
+    public string? Body { get; init; }
+    public string? Marker { get; init; }
+    // A git or github block: the arguments of git or gh, with placeholders.
+    public string? Args { get; init; }
 }
 
 public sealed record ConnectionDefinition(string From, string Port, string To);
@@ -97,9 +105,15 @@ public sealed partial record WorkflowDefinition
     [JsonIgnore]
     public int RoundLimit => MaxRounds ?? DefaultMaxRounds;
 
+    // What a block names in braces that it cannot have.
+    private IEnumerable<Message> Unknown(BlockDefinition block, string? text, bool comment) =>
+        Placeholders.Unknown(text, comment, Blocks.Select(b => b.Id).ToHashSet()).Select(name =>
+            M($"{block.Id}: {{{name}}} ist kein Platzhalter.", $"{block.Id}: {{{name}}} is not a placeholder."));
+
     public string[] PortsOf(BlockDefinition block) => block.Type switch
     {
-        "command" => ["pass", "fail"],
+        "command" or "git" or "github" => ["pass", "fail"],
+        "labels" or "comment" => ["next"],
         "wait" => block.Ports ?? [],
         "agent" => block.Ports ?? ["next"],
         "flow" => block.Ports ?? [],
@@ -185,6 +199,25 @@ public sealed partial record WorkflowDefinition
                     if (block.Ports is not { Length: > 0 } exits || exits.Any(string.IsNullOrWhiteSpace) || exits.Distinct().Count() != exits.Length)
                         errors.Add(M($"{block.Id}: Die Ports sind die Ausgänge des Subflows, jeder einmal.", $"{block.Id}: the ports are the exits of the subflow, each once."));
                     break;
+                case "labels":
+                    var labels = (block.Add ?? []).Concat(block.Remove ?? []).ToArray();
+                    if (labels.Length == 0) errors.Add(M($"{block.Id}: Ein Label zum Hinzufügen oder Entfernen nennen.", $"{block.Id}: name a label to add or remove."));
+                    else if (labels.Any(string.IsNullOrWhiteSpace)) errors.Add(M($"{block.Id}: Ein Label hat keinen Namen.", $"{block.Id}: a label has no name."));
+                    break;
+                case "comment":
+                    if (string.IsNullOrWhiteSpace(block.Body)) errors.Add(M($"{block.Id}: Den Text des Kommentars eingeben.", $"{block.Id}: enter the text of the comment."));
+                    if (block.Marker is { } marker && !Identifier().IsMatch(marker))
+                        errors.Add(M($"{block.Id}: Die Marke besteht aus Buchstaben, Ziffern, '-' und '_' und beginnt mit einem Buchstaben.", $"{block.Id}: the marker is letters, digits, '-' and '_', starting with a letter."));
+                    errors.AddRange(Unknown(block, block.Body, comment: true));
+                    break;
+                case "git":
+                case "github":
+                    var tool = block.Type == "git" ? "git" : "gh";
+                    if (string.IsNullOrWhiteSpace(block.Args)) errors.Add(M($"{block.Id}: Die Argumente von {tool} eingeben.", $"{block.Id}: enter the arguments of {tool}."));
+                    else if (block.Args.TrimStart().StartsWith(tool + " ", StringComparison.Ordinal))
+                        errors.Add(M($"{block.Id}: Nur die Argumente eingeben, ohne '{tool}' davor.", $"{block.Id}: enter only the arguments, without '{tool}' in front."));
+                    errors.AddRange(Unknown(block, block.Args, comment: false));
+                    break;
                 case "exit":
                     break;
                 default:
@@ -211,7 +244,8 @@ public sealed partial record WorkflowDefinition
         if (!Connects(Start, "next")) errors.Add(M("'start' mit einem Baustein verbinden.", "Connect 'start' to a block."));
         foreach (var block in Blocks)
         {
-            var required = block.Type == "command" ? ["pass"] : PortsOf(block);
+            // A command, git or gh that fails without a connection stops the run with the reason.
+            var required = block.Type is "command" or "git" or "github" ? ["pass"] : PortsOf(block);
             foreach (var port in required.Where(p => !Connects(block.Id, p)))
                 errors.Add(M($"{block.Id}.{port}: Den Port verbinden.", $"{block.Id}.{port}: connect the port."));
             if (block.Type == "script" && required.Length == 0)

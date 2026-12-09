@@ -280,6 +280,23 @@ def run_steps(window, project, agent):
         window.until("() => document.querySelector('.ff-warn')?.textContent.trim() === '1 problem'", "the inspector connects a port")
         click(window, ".ff-app button", "Discard")
 
+    def adds_git_and_github_blocks():
+        # A search opens the group with a match: the template Replace a label adds a labels block filled in.
+        window.eval("""() => { const i = document.querySelector('.ff-search input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'replace');
+            i.dispatchEvent(new Event('input', {bubbles: true})); return true; }""")
+        click(window, ".ff-pal-tpl", "Replace a label")
+        window.until("() => (document.querySelector('.react-flow__node[data-id=\"labels-1\"]')?.innerText ?? '').includes('+new')", "the labels block from the template")
+        node = window.eval("() => document.querySelector('.react-flow__node[data-id=\"labels-1\"]').innerText")
+        assert "−old" in node, f"the labels block shows {node!r}"
+        # Git has a group of its own; its block shows git and its arguments, and its inspector the fixed git in front.
+        window.eval("""() => { const i = document.querySelector('.ff-search input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '');
+            i.dispatchEvent(new Event('input', {bubbles: true})); return true; }""")
+        window.eval("() => { const b = [...document.querySelectorAll('.ff-acc')].find(b => b.textContent.trim().startsWith('Git') && b.getAttribute('aria-expanded') === 'false'); b?.click(); return true; }")
+        click(window, ".ff-pal-tpl", "Status")
+        window.until("() => (document.querySelector('.react-flow__node[data-id=\"git-1\"]')?.innerText ?? '').includes('status --short')", "the git block from the template")
+        window.until("() => document.querySelector('.ff-prefix')?.textContent.trim() === 'git'", "the inspector of the git block")
+        click(window, ".ff-app button", "Discard")
+
     def duplicates_and_deletes():
         # The workflow actions are in the menu beside the workflow.
         click(window, ".ff-bar button[aria-label=\"Workflow actions\"]", "", "the workflow menu")
@@ -323,6 +340,7 @@ def run_steps(window, project, agent):
     check("The report of the finished run renders", reports)
     check("The output of a command reads as text, not JSON", shows_output_to_read)
     check("The palette offers an agent preset; its open ports are problems, and the inspector connects them", offers_presets)
+    check("The palette adds labels and git blocks from their templates", adds_git_and_github_blocks)
     check("The workflow menu duplicates and deletes a workflow", duplicates_and_deletes)
     check("Saving a trigger rule in the panel keeps interval and task", keeps_trigger_fields)
     def answers_a_question():

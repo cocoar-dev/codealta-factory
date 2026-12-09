@@ -1,14 +1,14 @@
 {
   "version": 2,
   "displayName": "Parallel PR Review",
-  "context": "Review the pull request using the diff from `fetch-diff`. Do not modify any files. Report only concrete, verified findings with file and line references.",
+  "context": "Review the pull request using the diff that `fetch-diff` printed (its `stdout`). Do not modify any files. Report only concrete, verified findings with file and line references.",
   "worktree": false,
   "maxRounds": 2,
   "blocks": [
     {
       "id": "fetch-diff",
-      "type": "script",
-      "file": "fetch-diff.ts"
+      "type": "github",
+      "args": "pr diff {number}"
     },
     {
       "id": "architecture",
@@ -38,15 +38,16 @@
     },
     {
       "id": "post-review",
-      "type": "script",
-      "file": "post-review.ts"
+      "type": "comment",
+      "body": "{synthesize.review}",
+      "marker": "review"
     }
   ],
   "connections": [
     { "from": "start", "port": "next", "to": "fetch-diff" },
-    { "from": "fetch-diff", "port": "next", "to": "architecture" },
-    { "from": "fetch-diff", "port": "next", "to": "security" },
-    { "from": "fetch-diff", "port": "next", "to": "tests-docs" },
+    { "from": "fetch-diff", "port": "pass", "to": "architecture" },
+    { "from": "fetch-diff", "port": "pass", "to": "security" },
+    { "from": "fetch-diff", "port": "pass", "to": "tests-docs" },
     { "from": "architecture", "port": "next", "to": "synthesize" },
     { "from": "security", "port": "next", "to": "synthesize" },
     { "from": "tests-docs", "port": "next", "to": "synthesize" },

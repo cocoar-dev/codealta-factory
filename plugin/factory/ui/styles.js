@@ -9,6 +9,8 @@ export function themeVars(theme) {
         "--line-strong": `color-mix(in srgb, ${theme.text} 24%, ${theme.surface})`,
         // Loops back and subflows need hues the series do not keep apart from wait and script: Blueprint's orange and indigo.
         "--orange": theme.dark ? "#ec9a3c" : "#c87619", "--indigo": theme.dark ? "#9881f3" : "#634dbf",
+        // The blocks of git and GitHub: green for what changes the issue, brown for git, dark gray for the GitHub CLI.
+        "--tracker": s[1], "--git": theme.dark ? "#d0a06c" : "#946638", "--hub": theme.dark ? "#c5cbd3" : "#404854",
         "--font": theme.fontFamily, colorScheme: theme.dark ? "dark" : "light",
     };
 }
@@ -59,11 +61,9 @@ export const styles = `
 .ff-notice-row {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 
 .ff-work {display:flex;flex:1;min-height:0}
-.ff-side {width:248px;flex:none;display:flex;flex-direction:column;gap:2px;padding:10px;border-right:1px solid var(--line);background:var(--sheet);overflow:auto}
+.ff-side {width:248px;flex:none;display:flex;flex-direction:column;gap:2px;padding:10px;border-right:1px solid var(--line);background:var(--sheet);overflow:hidden auto}
 .ff-side h2,.ff-side h3 {padding:0 4px}
 .ff-side h3:first-child {margin-top:4px}
-.ff-side-head {display:flex;align-items:center;gap:6px}
-.ff-side-count {text-transform:none;letter-spacing:0;font-weight:400}
 .ff-search {position:relative;flex:none}
 .ff-search>svg {position:absolute;z-index:1;left:8px;top:7px;color:var(--sub);pointer-events:none}
 .ff-app .ff-search .bp6-input {padding-left:28px}
@@ -78,6 +78,59 @@ export const styles = `
 .ff-pal-preset .ff-symbol {position:relative}
 .ff-pal-preset .ff-symbol::after {content:"";position:absolute;right:-2px;bottom:-2px;width:9px;height:9px;border-radius:3px;background:var(--sheet);box-shadow:inset 0 0 0 2px var(--tone)}
 .ff-origin {font-size:10.5px;color:var(--sub);border:1px solid var(--line);border-radius:999px;padding:0 6px;line-height:16px}
+/* Groups of the palette that open and close, and the templates under their blocks. */
+.ff-acc-sec {border-top:1px solid var(--line);margin-top:6px;padding-top:4px}
+.ff-side-hint+.ff-acc-sec {border-top:0}
+.ff-acc {display:flex;align-items:center;gap:7px;width:100%;padding:5px 4px;border:0;border-radius:6px;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.ff-acc:hover {background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.ff-acc>svg:first-child {color:var(--sub);transition:transform .15s;flex:none}
+.ff-acc[aria-expanded=true]>svg:first-child {transform:rotate(90deg)}
+.ff-acc-sym {display:grid;place-items:center;width:20px;height:20px;border-radius:5px;background:color-mix(in srgb,var(--tone) 16%,transparent);color:var(--tone);flex:none}
+.ff-acc-name {font-size:11px;font-weight:650;letter-spacing:.04em;text-transform:uppercase}
+.ff-acc-count {margin-left:auto;min-width:20px;text-align:center;font-size:11px;color:var(--sub);border:1px solid var(--line);border-radius:999px;padding:0 6px}
+.ff-acc-body {padding:2px 0 6px}
+.ff-app .ff-acc-note {font-size:11.5px;color:var(--sub);margin:0 4px 4px 31px}
+.ff-tpls {display:grid;gap:1px;margin:-2px 0 4px 41px;padding-left:6px;border-left:1px solid var(--line)}
+.ff-pal-tpl {display:flex;flex-direction:column;align-items:flex-start;width:100%;padding:2px 6px;border:0;border-radius:6px;background:none;color:inherit;font:inherit;font-size:12px;text-align:left;cursor:grab}
+.ff-pal-tpl:hover {background:color-mix(in srgb,var(--ink) 7%,transparent)}
+.ff-app .ff-pal-tpl code {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;background:none;color:var(--sub);font-size:10.5px}
+/* Labels, the comment, git and gh on the board and in the inspector. */
+.ff-detail.ff-lbls {gap:3px}
+.ff-lbl {flex:none;font-size:10.5px;font-weight:600;border-radius:4px;padding:0 4px;line-height:15px}
+.ff-lbl-add {color:var(--green);background:color-mix(in srgb,var(--green) 14%,transparent)}
+.ff-lbl-rem {color:var(--red);background:color-mix(in srgb,var(--red) 11%,transparent)}
+.ff-detail .ff-tool {font-weight:650;color:var(--tone)}
+.ff-detail em.ff-mono {font-size:10.5px}
+.ff-lbl-big {display:inline-flex;align-items:center;gap:2px;font-size:12px;line-height:20px;padding:0 2px 0 7px;border-radius:999px}
+.ff-lbl-big button {display:grid;place-items:center;padding:2px;border:0;border-radius:50%;background:none;color:inherit;cursor:pointer}
+.ff-chips {display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:4px;border:1px solid var(--line-strong);border-radius:4px;background:var(--sheet)}
+/* The window styles every field of a canvas; inside the chips the field is bare. */
+.ff-app .ff-chips .ff-chip-input,.canvas-html .ff-app .ff-chips .ff-chip-input {flex:1;min-width:110px;min-height:22px;padding:0 4px;border:0;outline:0;box-shadow:none;background:none;color:var(--ink);font:inherit;font-size:13px}
+.ff-labels-preview {margin-top:12px;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+.ff-preview-head {display:flex;align-items:center;gap:6px;color:var(--sub);font-size:12px}
+.ff-preview-head svg {color:var(--ink)}
+.ff-preview-head b {color:var(--ink)}
+.ff-gh-labels {display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.ff-gh-label {padding:0 9px;border:1px solid var(--line-strong);border-radius:999px;background:var(--panel3);font-size:12px;font-weight:600;line-height:20px}
+.ff-gh-new {border-color:color-mix(in srgb,var(--green) 55%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,var(--green) 30%,transparent)}
+.ff-gh-new::before {content:"+ ";color:var(--green)}
+.ff-gh-gone {text-decoration:line-through;opacity:.55}
+.ff-app .ff-preview-note {margin-top:6px;font-size:11.5px}
+.ff-holders {display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}
+.ff-holders-title {width:100%;color:var(--sub);font-size:12px}
+.ff-holder {display:inline-flex;align-items:baseline;gap:5px;max-width:100%;padding:1px 7px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);color:inherit;font:inherit;cursor:pointer}
+.ff-holder:hover {border-color:var(--accent)}
+.ff-holder code {font-size:11.5px}
+.ff-holder small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sub);font-size:11px}
+.ff-prefixed {display:flex;align-items:stretch}
+.ff-prefix {display:grid;place-items:center;padding:0 8px;border:1px solid var(--line-strong);border-right:0;border-radius:4px 0 0 4px;background:var(--panel3);color:var(--sub)}
+.ff-app .ff-prefixed .bp6-input-group {flex:1}
+.ff-app .ff-prefixed .bp6-input {border-radius:0 4px 4px 0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.ff-app textarea.bp6-input.ff-mono {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.ff-runs-as {margin-top:6px;font-size:11.5px;overflow-wrap:anywhere}
+.ff-hint-line {display:flex;gap:6px;margin-top:8px;color:var(--sub);font-size:11.5px}
+.ff-hint-line svg,.ff-info svg {flex:none;margin-top:1px}
+.ff-info {display:flex;gap:8px;margin-top:12px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--accent) 25%,transparent);border-radius:6px;background:color-mix(in srgb,var(--accent) 9%,transparent);font-size:12px}
 .ff-outline-row .ff-bad {margin-left:auto;display:inline-flex;align-items:center;gap:3px;color:var(--red);font-size:11px;flex:none}
 .ff-panel {width:352px;flex:none;padding:12px 14px;border-left:1px solid var(--line);background:var(--sheet);overflow:auto}
 .ff-panel-head {display:flex;align-items:center;gap:8px;margin:10px 0 4px}
@@ -91,6 +144,7 @@ export const styles = `
 .ff-app textarea.bp6-input.ff-prose {font-family:inherit;font-size:13px}
 .ff-app textarea.bp6-input.tall {min-height:170px}
 .ff-app textarea.bp6-input.ff-four {min-height:92px}
+.ff-app textarea.bp6-input.ff-body {min-height:112px}
 .ff-app .ff-check {margin:12px 0 0}
 .ff-actions {display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
 .ff-list {display:grid;gap:6px}
@@ -249,7 +303,7 @@ export const styles = `
 .ff-dialog-foot {display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--line);background:var(--panel2)}
 
 /* Blocks have a hue each, from the window's series colors. */
-.ff-indigo {--tone:var(--indigo)}.ff-mint {--tone:var(--mint)}.ff-violet {--tone:var(--violet)}.ff-amber {--tone:var(--amber)}.ff-blue {--tone:var(--blue)}.ff-rose {--tone:var(--rose)}
+.ff-indigo {--tone:var(--indigo)}.ff-tracker {--tone:var(--tracker)}.ff-git {--tone:var(--git)}.ff-hub {--tone:var(--hub)}.ff-mint {--tone:var(--mint)}.ff-violet {--tone:var(--violet)}.ff-amber {--tone:var(--amber)}.ff-blue {--tone:var(--blue)}.ff-rose {--tone:var(--rose)}
 .ff-symbol {display:grid;place-items:center;flex:none;border-radius:7px;height:26px;width:26px;background:color-mix(in srgb,var(--tone) 16%,transparent);color:var(--tone)}
 .ff-node {position:relative;width:200px;border:1px solid var(--line);border-left:4px solid var(--tone);border-radius:10px;background:var(--sheet);color:var(--ink);padding:9px 11px;text-align:left;box-shadow:0 6px 18px -12px #000}
 .ff-node .ff-symbol {height:32px;width:32px;border-radius:8px}

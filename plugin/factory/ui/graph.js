@@ -11,7 +11,8 @@ export function portsOf(id, definition) {
     if (id === END) return [];
     const block = definition.blocks.find(b => b.id === id);
     if (!block) return [];
-    if (block.type === "command") return ["pass", "fail"];
+    if (block.type === "command" || block.type === "git" || block.type === "github") return ["pass", "fail"];
+    if (block.type === "labels" || block.type === "comment") return ["next"];
     if (block.ports) return block.ports;
     if (block.type === "wait") return [];
     if (block.type === "agent") return ["next"];
@@ -264,8 +265,8 @@ export function layoutOf(definition) {
 }
 
 // A new block of a type, or an agent block that uses a preset (named after it: triage, triage-2, …).
-// place: where the block goes, [x, y]; without one it goes right of all blocks.
-export function addBlock(definition, type, preset = null, place = null) {
+// place: where the block goes, [x, y]; without one it goes right of all blocks. fields: what a template fills in.
+export function addBlock(definition, type, preset = null, place = null, fields = null) {
     let id;
     if (preset) {
         let number = 1;
@@ -282,6 +283,9 @@ export function addBlock(definition, type, preset = null, place = null) {
         : type === "agent" ? {id, type, prompt: "", ports: ["next"]}
         : type === "flow" ? {id, type, flow: "", ports: []}
         : type === "exit" ? {id, type}
+        : type === "labels" ? {id, type, add: [], remove: [], ...fields}
+        : type === "comment" ? {id, type, body: "", ...fields}
+        : type === "git" || type === "github" ? {id, type, args: "", ...fields}
         : {id, type, command: ""};
     const layout = layoutOf(definition);
     const others = Object.entries(layout).filter(([key]) => key !== END).map(([, at]) => at);
@@ -300,8 +304,9 @@ export function placeAfter(definition, id) {
     return at;
 }
 
-// The ports of a block that lead nowhere. A command only needs pass: a fail that leads nowhere stops the run.
-export const openPorts = (definition, id) => (id === END ? [] : definition.blocks.find(b => b.id === id)?.type === "command" ? ["pass"] : portsOf(id, definition))
+// The ports of a block that lead nowhere. A command, git or gh only needs pass: a fail that leads nowhere stops the run.
+export const fixedPorts = type => type === "command" || type === "git" || type === "github";
+export const openPorts = (definition, id) => (id === END ? [] : fixedPorts(definition.blocks.find(b => b.id === id)?.type) ? ["pass"] : portsOf(id, definition))
     .filter(port => !definition.connections.some(c => c.from === id && c.port === port));
 
 // What is wrong with a workflow, by block: the ports that lead nowhere, seen in the draft at once, and the other faults
@@ -522,4 +527,31 @@ export function latestBlocks(run) {
     const latest = {};
     for (const block of run?.blocks ?? []) if (!latest[block.block] || latest[block.block].round <= block.round) latest[block.block] = block;
     return latest;
+}
+// What a git or gh block, or a comment, names in braces: the values of the run, and in a comment also the fields of
+// the output of a block ({review.findings}) and the report so far. The service fills them in.
+export const runPlaceholders = ["number", "repo", "url", "base", "target"];
+export const placeholdersOf = text => [...String(text ?? "").matchAll(/\{([A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*)\}/g)].map(m => m[1]);
+
+// The values of the run for its placeholders, as the service has them; none where the run has no such thing.
+export function runValues(run) {
+    const source = run?.source;
+    const item = source && (source.kind === "issue" || source.kind === "pr") ? source : null;
+    return {number: item?.id ?? null, repo: /github\.com\/([^/]+\/[^/]+)\/(?:issues|pull)\//.exec(source?.url ?? "")?.[1] ?? null,
+        url: source && source.kind !== "text" ? source.url : null, base: run?.targetCommit ?? null, target: run?.targetBranch ?? null};
+}
+
+// A value for the shell as the service quotes it: plain characters as they are, anything else in quotes.
+export const quoted = value => /^[A-Za-z0-9._/:@%+=,-]+$/.test(value) ? value : "'" + value.replace(/'/g, "'\\''") + "'";
+
+// The command line a git or gh block runs in a run, or null when the run has no value for one of its placeholders.
+export function commandOf(block, run) {
+    const values = runValues(run);
+    let missing = false;
+    const args = String(block.args ?? "").replace(/\{([A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*)\}/g, (_, name) => {
+        const value = values[name];
+        if (value == null) { missing = true; return ""; }
+        return quoted(String(value));
+    });
+    return missing ? null : (block.type === "git" ? "git " : "gh ") + args;
 }

@@ -1,5 +1,5 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
-import {END, START, addBlock, loopsOf, connect, copyOf, depthsOf, detach, disconnect, withPresets, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, openPorts, paste, pathOf, placeAfter, pointsOf, portsOf, problemsOf, removeBlock, renameBlock, routesOf, subflowState, tagOf, updateBlock, updateWorkflow, validId, viewOf, arrange} from "./graph.js";
+import {END, START, addBlock, commandOf, loopsOf, runValues, connect, copyOf, depthsOf, detach, disconnect, withPresets, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, openPorts, paste, pathOf, placeAfter, pointsOf, portsOf, problemsOf, removeBlock, renameBlock, routesOf, subflowState, tagOf, updateBlock, updateWorkflow, validId, viewOf, arrange} from "./graph.js";
 import {Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {Button, Callout, HTMLSelect, InputGroup, NonIdealState, Spinner, Switch, Tag, TextArea} from "@blueprintjs/core";
 import {Background, BaseEdge, Controls, EdgeLabelRenderer, Handle, MarkerType, ReactFlow, useUpdateNodeInternals} from "@xyflow/react";
@@ -9,18 +9,22 @@ import {formOf, ruleOf} from "./triggers.js";
 import {sectionsOf} from "./outputs.js";
 import {actionOf, at, countsOf, displayOf, flowOf, groupRuns, headline, kindOfSource, runState} from "./runs.js";
 
-const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End",flow:"Subflow",exit:"Exit"};
+const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End",flow:"Subflow",exit:"Exit",labels:"Labels",comment:"Comment",git:"Git",github:"GitHub CLI"};
 // What a block of a type is, in the palette, and what it does, under the head of the inspector.
-const hints = {agent:"With a task of your own",script:"TypeScript or JavaScript",command:"Exit code 0 passes, else fail",wait:"A person chooses the port",flow:"Runs another workflow",exit:"Ends a subflow"};
+const hints = {agent:"With a task of your own",script:"TypeScript or JavaScript",command:"Exit code 0 passes, else fail",wait:"A person chooses the port",flow:"Runs another workflow",exit:"Ends a subflow",
+    labels:"Add or remove labels",comment:"Post Markdown",git:"git with arguments of your own",github:"gh with arguments of your own"};
 const does = {agent:"Gives its own task to an agent; the agent chooses one of the ports in its result.",script:"Runs a script of this workflow, TypeScript or JavaScript; its result names the port.",
     command:"Runs a command line in the worktree of the run, or in the project without one.",wait:"Waits until a person chooses one of its ports.",flow:"Runs another workflow of the project; its exits are the ports of this block.",
-    exit:"Ends this workflow as a subflow; its id is the port of the subflow block.",start:"Where every run begins: it hands the task to the first block.",end:"A run that reaches it is finished."};
+    exit:"Ends this workflow as a subflow; its id is the port of the subflow block.",start:"Where every run begins: it hands the task to the first block.",end:"A run that reaches it is finished.",
+    labels:"Changes the labels of the issue or pull request of the run, on GitHub, with your sign-in.",comment:"Posts a comment on the issue or pull request of the run, on GitHub, with your sign-in.",
+    git:"Runs git in the worktree of the run. Exit code 0 passes, else fail.",github:"Runs the GitHub CLI with your sign-in, in the worktree of the run. Exit code 0 passes, else fail."};
 // What a run does when it takes a port that leads nowhere, by the type of the block.
 const stops = {agent:"A run whose agent chooses it would stop here.",script:"A run whose script chooses it would stop here.",command:"A run whose command passes would stop here.",
-    wait:"A run where a person chooses it would stop here.",flow:"A run whose subflow ends there would stop here.",start:"A run could not begin."};
+    wait:"A run where a person chooses it would stop here.",flow:"A run whose subflow ends there would stop here.",start:"A run could not begin.",
+    labels:"A run would stop here once the labels are changed.",comment:"A run would stop here once the comment is posted.",git:"A run whose git passes would stop here.",github:"A run whose gh passes would stop here."};
 const states = {running:"running",asking:"asks",waiting:"waiting",failed:"failed",done:"done",blocked:"blocked",finished:"finished",cancelled:"cancelled"};
-const tones = {start:"mint",end:"mint",agent:"rose",script:"violet",command:"blue",wait:"amber",flow:"indigo",exit:"mint"};
-const symbols = {start:"play",end:"flag",agent:"bot",script:"file-code",command:"terminal",wait:"hand",flow:"workflow",exit:"log-out"};
+const tones = {start:"mint",end:"mint",agent:"rose",script:"violet",command:"blue",wait:"amber",flow:"indigo",exit:"mint",labels:"tracker",comment:"tracker",git:"git",github:"hub"};
+const symbols = {start:"play",end:"flag",agent:"bot",script:"file-code",command:"terminal",wait:"hand",flow:"workflow",exit:"log-out",labels:"tags",comment:"message-square-text",git:"git-compare",github:"github"};
 const tiers = ["quick", "standard", "complex"];
 const efforts = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const intents = {running:"primary",asking:"warning",waiting:"warning",failed:"danger",blocked:"danger",done:"success",finished:"success",cancelled:"none"};
@@ -65,8 +69,13 @@ function span(from, to) {
 // Where a handle sits along its side, as the routes placed it.
 const offsetOf = handle => handle.side === "top" || handle.side === "bottom" ? {left: handle.offset} : {top: handle.offset};
 
-// What the second line of a block says: its preset, its task, its command.
+// What the second line of a block says: its preset, its task, its command, the labels it changes, its comment.
 function Detail({detail}) {
+    if (detail.labels) return html`<small className="ff-detail ff-lbls" title=${[...detail.labels.add.map(l => "+" + l), ...detail.labels.remove.map(l => "−" + l)].join(" ")}>
+        ${detail.labels.add.map(l => html`<span key=${"+" + l} className="ff-lbl ff-lbl-add">+${l}</span>`)}${detail.labels.remove.map(l => html`<span key=${"-" + l} className="ff-lbl ff-lbl-rem">−${l}</span>`)}
+        ${detail.labels.add.length + detail.labels.remove.length === 0 && t("No label yet")}</small>`;
+    if (detail.tool) return html`<small className="ff-detail ff-mono" title=${detail.tool + " " + detail.text}><b className="ff-tool">${detail.tool}</b> ${detail.text}</small>`;
+    if (detail.comment) return html`<small className="ff-detail" title=${detail.text}>${detail.marker && html`<span className="ff-pre">${detail.marker}</span>`}<em className="ff-mono">${detail.text}</em></small>`;
     if (detail.preset != null) return html`<small className="ff-detail" title=${t("Preset {name}", {name: detail.preset})}>
         <span className="ff-pre">${t("Preset")}</span><em>${detail.preset}</em>${detail.extra && html`<span className="ff-plus" title=${t("The workflow adds instructions")}>+</span>`}</small>`;
     return html`<small className=${"ff-detail" + (detail.mono ? " ff-mono" : "") + (detail.missing ? " ff-missing" : "")} title=${detail.text}>${detail.text}</small>`;
@@ -136,6 +145,9 @@ function detailOf(id, definition) {
     if (block.type === "agent") return {text: line(block.prompt) || t("No task yet")};
     if (block.type === "script") return {text: block.file, mono: true};
     if (block.type === "command") return block.command ? {text: block.command, mono: true} : {text: t("Choose a command")};
+    if (block.type === "labels") return {labels: {add: block.add ?? [], remove: block.remove ?? []}};
+    if (block.type === "comment") return {comment: true, marker: block.marker, text: line(block.body) || t("No text yet")};
+    if (block.type === "git" || block.type === "github") return {tool: block.type === "git" ? "git" : "gh", text: block.args || "…"};
     return {text: line(block.prompt) || t("A person decides")};
 }
 
@@ -417,17 +429,93 @@ function EndsPanel({definition, id, edit, problems}) {
         ${id === START && html`<${Connections} definition=${definition} id=${START} edit=${edit} fixed=${true}/>`}</aside>`;
 }
 
-function Inspector({definition, id, edit, select, openScript, canOpen, models, profiles, workflows, current, openFlow, openPreset, problems}) {
+// A list of labels to add or to remove: a chip for each, and a field that adds one with Enter.
+function LabelList({label, items, kind, change}) {
+    const [name, setName] = useState("");
+    const push = () => {
+        const value = name.trim();
+        if (value && !items.some(item => item.toLowerCase() === value.toLowerCase())) change([...items, value]);
+        setName("");
+    };
+    return html`<div className="ff-field"><span>${label}</span>
+        <div className="ff-chips">${items.map(item => html`<span key=${item} className=${"ff-lbl ff-lbl-big ff-lbl-" + kind}>${kind === "add" ? "+" : "−"}${item}
+            <button type="button" aria-label=${t("Remove {name}", {name: item})} onClick=${() => change(items.filter(i => i !== item))}>${icon("x", 11)}</button></span>`)}
+            <input className="ff-chip-input" value=${name} placeholder=${kind === "add" ? t("Add a label") : t("Remove a label")} aria-label=${label} spellCheck=${false}
+                onChange=${e => setName(e.target.value)} onBlur=${push}
+                onKeyDown=${e => { if (e.key === "Enter") push(); else if (e.key === "Backspace" && !name && items.length > 0) change(items.slice(0, -1)); }}/></div></div>`;
+}
+
+// The labels of the issue or pull request of the latest run after the block: what stays, what is added, what goes.
+function LabelsPreview({block, latest}) {
+    const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+    const add = block.add ?? [], remove = block.remove ?? [];
+    const source = latest?.source && (latest.source.kind === "issue" || latest.source.kind === "pr") ? latest.source : null;
+    const has = source?.labels ?? [];
+    const kept = has.filter(label => !remove.some(r => same(r, label)) && !add.some(a => same(a, label)));
+    const gone = source ? has.filter(label => remove.some(r => same(r, label))) : remove;
+    return html`<div className="ff-labels-preview"><div className="ff-preview-head">${icon("github", 14)}<span>${source
+            ? rich("On {item} afterwards", {item: html`<b>#${source.id}</b>`}) : t("On the issue or pull request afterwards")}</span></div>
+        <div className="ff-gh-labels">${kept.map(label => html`<span key=${"=" + label} className="ff-gh-label">${label}</span>`)}
+            ${add.map(label => html`<span key=${"+" + label} className="ff-gh-label ff-gh-new">${label}</span>`)}
+            ${gone.map(label => html`<span key=${"-" + label} className="ff-gh-label ff-gh-gone">${label}</span>`)}</div>
+        <p className="ff-hint ff-preview-note">${rich("Both lists at once replace a label. A run without an issue or pull request goes on to {next} without a change.", {next: html`<code>next</code>`})}</p></div>`;
+}
+
+// The placeholders a field can have, to click: each with its value in the latest run, or what it stands for.
+function PlaceholderChips({items, insert}) {
+    return html`<div className="ff-holders"><span className="ff-holders-title">${t("Placeholders")}</span>
+        ${items.map(([name, text]) => html`<button type="button" key=${name} className="ff-holder" title=${t("Insert {name}", {name: "{" + name + "}"})}
+            onClick=${() => insert("{" + name + "}")}><code>{${name}}</code><small>${text}</small></button>`)}</div>`;
+}
+
+// What each value of the run stands for, with its value in the latest run where it has one.
+function runHolders(latest, names) {
+    const values = runValues(latest);
+    const item = latest?.source?.kind === "pr" ? t("the pull request of the run") : t("the issue of the run");
+    const text = {
+        number: values.number ? values.number + " — " + item : t("the number of the issue or pull request"),
+        repo: values.repo ?? "owner/name",
+        url: values.url ?? t("of the issue or pull request"),
+        base: values.base ? values.base.slice(0, 7) + " — " + t("where the run started") : t("the commit the run started from"),
+        target: values.target ?? t("the target branch"),
+    };
+    return names.map(name => [name, text[name]]);
+}
+
+// A field of fixed text and what follows it: git or gh and their arguments, factory: and a marker.
+const Prefixed = ({prefix, value, change, label}) => html`<div className="ff-prefixed"><span className="ff-prefix ff-mono">${prefix}</span>
+    <${InputGroup} className="ff-mono" value=${value ?? ""} spellCheck=${false} aria-label=${label} onChange=${e => change(e.target.value)}/></div>`;
+
+function Inspector({definition, id, edit, select, openScript, canOpen, models, profiles, workflows, current, openFlow, openPreset, problems, latest}) {
     const block = definition.blocks.find(b => b.id === id);
     const [whole, setWhole] = useState(false);
     useEffect(() => { setWhole(false); }, [id]);
     const rename = next => { if (validId(next) && !definition.blocks.some(b => b.id === next)) { edit(d => renameBlock(d, id, next)); select(next); } };
     const change = patch => edit(d => updateBlock(d, id, patch));
     const preset = block.use ? block.preset : undefined;
-    const fixed = ["command", "flow"].includes(block.type);
+    const fixed = ["command", "flow", "git", "github", "labels", "comment"].includes(block.type);
+    const body = useRef(null);
+    // Puts a placeholder where the cursor is in the text of a comment, or at the end.
+    const insertInBody = token => {
+        const area = body.current, text = block.body ?? "";
+        const at = area && globalThis.document.activeElement === area ? area.selectionStart : text.length;
+        change({body: text.slice(0, at) + token + text.slice(at)});
+    };
+    const appendToArgs = token => change({args: (block.args ?? "").replace(/\s*$/, block.args?.trim() ? " " : "") + token});
+    const tool = block.type === "git" ? "git" : "gh";
+    const ran = (block.type === "git" || block.type === "github") && latest ? commandOf(block, latest) : null;
+    // What a comment can name: the fields of the outputs of the other blocks, the report so far and the address.
+    const commentHolders = () => [
+        ...definition.blocks.filter(b => b.id !== id && b.type === "agent").flatMap(b => [...(b.preset?.outputs ?? []), "summary"].map(field => [b.id + "." + field, t("from the block {block}", {block: b.id})])),
+        ...definition.blocks.filter(b => b.id !== id && b.type === "wait").map(b => [b.id + ".note", t("the note of the decision")]),
+        ...definition.blocks.filter(b => b.id !== id && ["command", "git", "github"].includes(b.type)).map(b => [b.id + ".stdout", t("what {block} printed", {block: b.id})]),
+        ["report", t("the report of the steps so far")], ...runHolders(latest, ["url"])];
     const eyebrow = block.type !== "agent" ? t(names[block.type]) : block.use ? t("Agent · from a preset") : t("Agent · task of its own");
     const modelOf = p => p && (p.modelProfile ?? p.model ?? p.tier);
     const note = block.type === "command" ? rich("Fixed ports: {pass} on exit code 0, else {fail}. An unconnected {fail} stops the run with the reason.", {pass: html`<code>pass</code>`, fail: html`<code>fail</code>`})
+        : block.type === "git" || block.type === "github" ? rich("Fixed ports: {pass} on exit code 0, else {fail}. An unconnected {fail} stops the run with the reason. Later blocks read what it printed: {stdout}.",
+            {pass: html`<code>pass</code>`, fail: html`<code>fail</code>`, stdout: html`<code>{${id}.stdout}</code>`})
+        : block.type === "labels" || block.type === "comment" ? rich("One port: {next}. When GitHub cannot be reached, the step fails with the reason and can be retried.", {next: html`<code>next</code>`})
         : block.type === "flow" ? t("The exits of the subflow are its ports.")
         : block.use ? t("The ports come from the preset. A port added or removed here applies to this block only.")
         : block.type === "agent" ? t("Name each port in the task: the agent only knows when to choose it from there.")
@@ -457,6 +545,21 @@ function Inspector({definition, id, edit, select, openScript, canOpen, models, p
         ${block.type === "agent" && html`<${Field} label=${block.use ? t("Additional instructions for this workflow") : t("Task for the agent")}>
             <${TextArea} fill className=${"ff-prose" + (block.use ? "" : " tall")} value=${block.prompt ?? ""} onChange=${e => change({prompt: e.target.value || (block.use ? null : "")})}
                 placeholder=${block.use ? t("Added under the task of the preset, for this workflow") : t("What the agent is to do, and when it chooses which port")}/><//>`}
+        ${block.type === "labels" && html`<${LabelList} label=${t("Add")} kind="add" items=${block.add ?? []} change=${add => change({add})}/>
+            <${LabelList} label=${t("Remove")} kind="rem" items=${block.remove ?? []} change=${remove => change({remove})}/>
+            <${LabelsPreview} block=${block} latest=${latest}/>`}
+        ${block.type === "comment" && html`<${Field} label=${t("Comment (Markdown)")}>
+                <${TextArea} fill className="ff-mono ff-body" inputRef=${body} value=${block.body ?? ""} onChange=${e => change({body: e.target.value})} spellCheck=${false}/><//>
+            <${PlaceholderChips} items=${commentHolders()} insert=${insertInBody}/>
+            <${Field} label=${t("Marker (optional)")}><${Prefixed} prefix="factory:" value=${block.marker} label=${t("Marker")} change=${marker => change({marker: marker.trim() || null})}/>
+                <span className="ff-hint">${rich("Writes {tag} at its top, so a later run finds this comment: a plan run reads the newest {plan}.",
+                    {tag: html`<code>${"<!-- factory:" + (block.marker || "…") + " run=… -->"}</code>`, plan: html`<code>factory:plan</code>`})}</span><//>`}
+        ${(block.type === "git" || block.type === "github") && html`<${Field} label=${t("Arguments")}><${Prefixed} prefix=${tool} value=${block.args} label=${t("Arguments of {tool}", {tool})} change=${args => change({args})}/><//>
+            ${ran && html`<p className="ff-runs-as"><span className="ff-hint">${t("With the values of the latest run:")}</span> <code>${ran}</code></p>`}
+            <${PlaceholderChips} items=${runHolders(latest, block.type === "git" ? ["base", "target", "number", "repo"] : ["number", "repo", "url", "base", "target"])} insert=${appendToArgs}/>
+            ${block.type === "github" && html`<p className="ff-hint-line">${icon("info", 14)}<span>${t("Values are quoted for the shell. A placeholder the run has no value for (a run without a pull request) fails the step with the reason.")}</span></p>`}
+            ${block.type === "git" && html`<div className="ff-info">${icon("info", 14)}<span>${rich("Commands that change the repository ({commit}, {push}) work with arguments of your own; the palette offers only ones that read. Publishing stays with the {publish} preset and its checks.",
+                {commit: html`<code>commit</code>`, push: html`<code>push</code>`, publish: html`<b>Publish</b>`})}</span></div>`}`}
         ${block.type === "command" && html`<${Field} label=${t("Command")}>
             <${TextArea} fill className="ff-mono" value=${block.command ?? ""} onChange=${e => change({command: e.target.value})} spellCheck=${false}/><//>`}
         ${block.type === "script" && html`<${Field} label=${t("Script file")}>
@@ -494,34 +597,92 @@ function Inspector({definition, id, edit, select, openScript, canOpen, models, p
     </aside>`;
 }
 
-// The blocks to add, agents first with the presets, then the other steps, and the outline of the workflow. A row is
-// dragged onto the board, or a click adds it after the selected block.
+// The groups of the palette and the templates under their blocks: a template adds its block with fields filled in.
+const paletteGroups = [
+    {id: "agents", name: "Agents", symbol: "bot", tone: "rose"},
+    {id: "steps", name: "Steps", symbol: "terminal", tone: "blue", types: ["script", "command", "wait", "flow", "exit"]},
+    {id: "git", name: "Git", symbol: "git-compare", tone: "git", note: "The repository in the worktree of the run, whatever hosts it.", types: ["git"]},
+    {id: "github", name: "GitHub", symbol: "github", tone: "hub", note: "The issue or pull request the run comes from.", types: ["labels", "comment", "github"]},
+];
+const templates = {
+    labels: [["Set a label", "+ label", {add: ["label"]}], ["Remove a label", "− label", {remove: ["label"]}], ["Replace a label", "− old + new", {add: ["new"], remove: ["old"]}]],
+    comment: [["Post the plan", "factory:plan", {body: "## Plan\n\n{plan.summary}", marker: "plan"}], ["Post the report", "{report}", {body: "{report}", marker: "report"}]],
+    git: [["Diff against the base", "diff {base}", {args: "diff {base}"}], ["Log since the base", "log --oneline {base}..HEAD", {args: "log --oneline {base}..HEAD"}],
+        ["Status", "status --short", {args: "status --short"}]],
+    github: [["Diff of the pull request", "pr diff {number}", {args: "pr diff {number}"}], ["Wait for the checks", "pr checks {number} --watch", {args: "pr checks {number} --watch"}]],
+};
+// Which groups of the palette are open, kept for the editor on this computer.
+const paletteKey = "factory.palette.open";
+const openGroups = () => {
+    try { return new Set(JSON.parse(globalThis.localStorage?.getItem(paletteKey) ?? "null") ?? ["agents", "steps", "outline"]); }
+    catch { return new Set(["agents", "steps", "outline"]); }
+};
+
+// The blocks to add in groups that open and close, and the outline of the workflow. A row is dragged onto the board,
+// or a click adds it after the selected block. A search opens the groups with a match and shows only what matches.
 function Palette({presets, add, outline, selected, choose, problems}) {
     const [query, setQuery] = useState("");
+    const [open, setOpen] = useState(openGroups);
+    const toggle = id => setOpen(current => {
+        const next = new Set(current);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        try { globalThis.localStorage?.setItem(paletteKey, JSON.stringify([...next])); } catch { /* A window without storage forgets them. */ }
+        return next;
+    });
     const q = query.trim().toLowerCase();
     const fits = (...texts) => !q || texts.some(text => text?.toLowerCase().includes(q));
-    const row = (key, type, name, hint, preset) => html`<button type="button" key=${key} draggable="true" className=${"ff-pal ff-" + tones[type] + (preset ? " ff-pal-preset" : "")}
-        title=${t("Drag onto the board, or click to add")} onClick=${() => add(type, preset)}
-        onDragStart=${e => { e.dataTransfer.setData("application/x-factory-block", JSON.stringify({type, preset: preset ? {origin: preset.origin, name: preset.name} : null})); e.dataTransfer.effectAllowed = "copy"; }}>
-        <span className="ff-symbol">${icon(symbols[type], 15)}</span><span className="ff-pal-name">${name}</span>
-        ${preset ? html`<span className="ff-origin" title=${preset.path}>${preset.origin === "shared" ? t("shared") : t("project")}</span>` : html`<span className="ff-drag">${icon("grip-vertical", 14)}</span>`}
-        <small>${hint}</small></button>`;
-    const agents = [fits(t(names.agent), t(hints.agent)) && row("agent", "agent", t(names.agent), t(hints.agent)),
-        ...presets.filter(preset => fits(preset.displayName, preset.name, preset.description))
-            .map(preset => row(preset.origin + "/" + preset.name, "agent", preset.displayName ?? preset.name, preset.description ?? "", preset))].filter(Boolean);
-    const steps = ["script", "command", "wait", "flow", "exit"].filter(type => fits(t(names[type]), t(hints[type]))).map(type => row(type, type, t(names[type]), t(hints[type])));
+    const drag = (type, preset, fields) => e => {
+        e.dataTransfer.setData("application/x-factory-block", JSON.stringify({type, preset: preset ? {origin: preset.origin, name: preset.name} : null, fields}));
+        e.dataTransfer.effectAllowed = "copy";
+    };
+    const row = (key, type, name, hint, preset, matchedBlock) => {
+        const shown = (templates[type] ?? []).filter(([label, what]) => matchedBlock || fits(t(label), what));
+        return html`<${Fragment} key=${key}>
+            <button type="button" draggable="true" className=${"ff-pal ff-" + tones[type] + (preset ? " ff-pal-preset" : "")}
+                title=${t("Drag onto the board, or click to add")} onClick=${() => add(type, preset)} onDragStart=${drag(type, preset)}>
+                <span className="ff-symbol">${icon(symbols[type], 15)}</span><span className="ff-pal-name">${name}</span>
+                ${preset ? html`<span className="ff-origin" title=${preset.path}>${preset.origin === "shared" ? t("shared") : t("project")}</span>` : html`<span className="ff-drag">${icon("grip-vertical", 14)}</span>`}
+                <small>${hint}</small></button>
+            ${shown.length > 0 && html`<div className="ff-tpls">${shown.map(([label, what, fields]) => html`<button type="button" key=${label} draggable="true"
+                className=${"ff-pal-tpl ff-" + tones[type]} title=${t("Adds a {type} block filled in like this", {type: t(names[type])})}
+                onClick=${() => add(type, null, fields)} onDragStart=${drag(type, null, fields)}><span>${t(label)}</span><code>${what}</code></button>`)}</div>`}
+        <//>`;
+    };
+    const rowsOf = group => group.id === "agents"
+        ? [fits(t(names.agent), t(hints.agent)) && row("agent", "agent", t(names.agent), t(hints.agent)),
+            ...presets.filter(preset => fits(preset.displayName, preset.name, preset.description))
+                .map(preset => row(preset.origin + "/" + preset.name, "agent", preset.displayName ?? preset.name, preset.description ?? "", preset))].filter(Boolean)
+        : group.types.map(type => {
+            const matched = fits(t(names[type]), t(hints[type]));
+            const anyTemplate = (templates[type] ?? []).some(([label, what]) => fits(t(label), what));
+            return (matched || anyTemplate) && row(type, type, t(names[type]), t(hints[type]), null, matched);
+        }).filter(Boolean);
+    const countOf = group => group.id === "agents" ? presets.length + 1 : group.types.reduce((n, type) => n + 1 + (templates[type]?.length ?? 0), 0);
     const count = id => problems.filter(problem => problem.block === id).length;
+    const sections = paletteGroups.map(group => {
+        const rows = rowsOf(group);
+        if (q && rows.length === 0) return null;
+        const expanded = q ? true : open.has(group.id);
+        return html`<section key=${group.id} className="ff-acc-sec">
+            <button type="button" className=${"ff-acc ff-" + group.tone} aria-expanded=${expanded} onClick=${() => toggle(group.id)}>
+                ${icon("chevron-right", 13)}<span className="ff-acc-sym">${icon(group.symbol, 13)}</span><span className="ff-acc-name">${t(group.name)}</span>
+                <span className="ff-acc-count">${q ? rows.length : countOf(group)}</span></button>
+            ${expanded && html`<div className="ff-acc-body">${group.note && html`<p className="ff-acc-note">${t(group.note)}</p>`}${rows}</div>`}</section>`;
+    }).filter(Boolean);
+    const outlineOpen = open.has("outline");
     return html`<aside className="ff-side">
-        <div className="ff-search">${icon("search", 14)}<${InputGroup} type="search" value=${query} placeholder=${t("Find a block or preset")} aria-label=${t("Find a block or preset")}
+        <div className="ff-search">${icon("search", 14)}<${InputGroup} type="search" value=${query} placeholder=${t("Find a block, preset or template")} aria-label=${t("Find a block, preset or template")}
             onChange=${e => setQuery(e.target.value)}/></div>
         <p className="ff-side-hint">${t("Drag onto the board, or click to add after the selected block.")}</p>
-        ${agents.length > 0 && html`<h3>${t("Agents")}</h3>${agents}`}
-        ${steps.length > 0 && html`<h3>${t("Steps")}</h3>${steps}`}
-        ${agents.length + steps.length === 0 && html`<p className="ff-hint" style=${{padding: "6px 4px"}}>${t("Nothing matches.")}</p>`}
-        <h3 className="ff-side-head">${t("Outline")}<span className="ff-grow"></span><span className="ff-side-count">${t("{count} blocks", {count: outline.length})}</span></h3>
-        ${outline.map(b => html`<button type="button" key=${b.id} className=${"ff-outline-row ff-" + tones[b.type]} aria-pressed=${b.id === selected} onClick=${() => choose(b.id)}>
-            <span className="ff-symbol">${icon(symbols[b.type], 12)}</span><span>${b.label || b.id}</span>
-            ${count(b.id) > 0 && html`<span className="ff-bad" title=${count(b.id) === 1 ? t("1 problem") : t("{count} problems", {count: count(b.id)})}>${icon("triangle-alert", 13)}${count(b.id)}</span>`}</button>`)}
+        ${sections}
+        ${sections.length === 0 && html`<p className="ff-hint" style=${{padding: "6px 4px"}}>${t("Nothing matches.")}</p>`}
+        <section className="ff-acc-sec">
+            <button type="button" className="ff-acc ff-acc-plain" aria-expanded=${outlineOpen} onClick=${() => toggle("outline")}>
+                ${icon("chevron-right", 13)}<span className="ff-acc-name">${t("Outline")}</span><span className="ff-acc-count">${outline.length}</span></button>
+            ${outlineOpen && html`<div className="ff-acc-body">${outline.map(b => html`<button type="button" key=${b.id} className=${"ff-outline-row ff-" + tones[b.type]} aria-pressed=${b.id === selected} onClick=${() => choose(b.id)}>
+                <span className="ff-symbol">${icon(symbols[b.type], 12)}</span><span>${b.label || b.id}</span>
+                ${count(b.id) > 0 && html`<span className="ff-bad" title=${count(b.id) === 1 ? t("1 problem") : t("{count} problems", {count: count(b.id)})}>${icon("triangle-alert", 13)}${count(b.id)}</span>`}</button>`)}</div>`}
+        </section>
     </aside>`;
 }
 
@@ -1333,10 +1494,10 @@ export default function FactoryFlow() {
     // A block is added where it was dropped, or after the selected block, joined to its first port that leads nowhere.
     // The board does not zoom out for it: it moves only when the new block is out of view.
     const boardElement = useRef(null);
-    const addTo = (type, preset, place, after) => {
+    const addTo = (type, preset, place, after, fields = null) => {
         let id;
         edit(d => {
-            const added = addBlock(d, type, preset, place);
+            const added = addBlock(d, type, preset, place, fields);
             id = added.id;
             const port = after ? openPorts(withPresets(d, presets.data ?? []), after)[0] : null;
             return port ? connect(added.definition, after, port, id) : added.definition;
@@ -1352,9 +1513,9 @@ export default function FactoryFlow() {
                 flow.setCenter(node.position.x + 100, node.position.y + 30, {zoom, duration: 200});
         }, 60);
     };
-    const addAfterSelected = (type, preset) => {
+    const addAfterSelected = (type, preset, fields) => {
         const after = selected && selected !== END && definition.blocks.concat([{id: START}]).some(b => b.id === selected) ? selected : null;
-        addTo(type, preset, after ? placeAfter(draft.definition, after) : null, after);
+        addTo(type, preset, after ? placeAfter(draft.definition, after) : null, after, fields);
     };
     const showBlock = id => {
         setPopup(null); setManaging(false); select(id);
@@ -1544,10 +1705,10 @@ export default function FactoryFlow() {
                     const raw = e.dataTransfer.getData("application/x-factory-block");
                     if (!raw || !editing || !board.current) return;
                     e.preventDefault();
-                    const {type, preset} = JSON.parse(raw);
+                    const {type, preset, fields} = JSON.parse(raw);
                     const found = preset ? (presets.data ?? []).find(p => p.origin === preset.origin && p.name === preset.name) : null;
                     const at = board.current.screenToFlowPosition({x: e.clientX, y: e.clientY});
-                    addTo(type, found, [Math.round(at.x - 100), Math.round(at.y - 30)], null);
+                    addTo(type, found, [Math.round(at.x - 100), Math.round(at.y - 30)], null, fields);
                 }}>
                 ${below ? html`<${ReactFlow} nodes=${below.nodes} edges=${below.edges} nodeTypes=${types} edgeTypes=${lines} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
                     nodesDraggable=${editing && !overlay} nodesConnectable=${editing && !overlay} edgesReconnectable=${editing && !overlay} elementsSelectable=${true}
@@ -1587,7 +1748,7 @@ export default function FactoryFlow() {
                     changed=${() => { triggers.reload(); }}/>`
                 : markedBlocks.length > 1 ? html`<${SubflowMaker} count=${markedBlocks.length} workflows=${workflows} make=${moveOut}/>`
                 : selected === START || selected === END ? html`<${EndsPanel} definition=${definition} id=${selected} edit=${edit} problems=${problems.filter(problem => problem.block === selected)}/>`
-                : definition.blocks.some(b => b.id === selected) ? html`<${Inspector} definition=${definition} id=${selected} edit=${edit} select=${select}
+                : definition.blocks.some(b => b.id === selected) ? html`<${Inspector} definition=${definition} id=${selected} edit=${edit} select=${select} latest=${flowRuns.find(r => r.source?.kind === "issue" || r.source?.kind === "pr") ?? flowRuns[0]}
                     problems=${problems.filter(problem => problem.block === selected)}
                     workflows=${workflows} current=${name} openFlow=${flow => {
                         if (draft?.dirty) { setFailure(t("Save the workflow first.")); return; }

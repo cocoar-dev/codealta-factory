@@ -67,7 +67,7 @@ Open the **Factory** canvas for a project via Search (`Ctrl+P` → "Open canvas:
 
 ![The Editor view: the palette of blocks and the outline on the left, the graph of the feature-implement workflow with its loops in lanes in the middle, the inspector of the selected review block from a preset on the right](docs/img/factory-editor-dark.webp)
 
-- **Build & Manage:** Click **New workflow**, then drag blocks from the palette onto the board, or click one to add it after the selected block (joined to its first port that leads nowhere). The palette has a search, the **Agents** (the general agent and the presets, each with its description and whether it comes from the project or is shared) and the other **Steps**. Connect a port to a block by dragging from its handle onto the block, by clicking the port and then the block, or in the inspector, where every port has a block to choose. The **Outline** lists `start`, the blocks in the order of `workflow.json`, and `end`, with the problems of each; a click selects one and brings it into view.
+- **Build & Manage:** Click **New workflow**, then drag blocks from the palette onto the board, or click one to add it after the selected block (joined to its first port that leads nowhere). The palette has groups that open and close, and a search that also finds templates: **Agents** (the general agent and the presets, each with its description and whether it comes from the project or is shared), **Steps**, **Git** (the repository of the run, whoever hosts it) and **GitHub** (labels, comments and the GitHub CLI on the issue or pull request of the run). Templates under a block add it filled in, such as *Replace a label* or *Diff against the base*. Connect a port to a block by dragging from its handle onto the block, by clicking the port and then the block, or in the inspector, where every port has a block to choose. The **Outline** lists `start`, the blocks in the order of `workflow.json`, and `end`, with the problems of each; a click selects one and brings it into view.
 - **Reading the graph:** Each line is named after its port next to the handle it leaves, when its block has several ports. A line that leads back runs dashed and orange in a lane over the blocks, never behind them; a port that leads nowhere shows as a red stub with **+ port · connect**. The legend on the board explains the lines and the badge of a block that waits for all incoming branches.
 - **Inspector:** The right panel edits the selected block: its id (click to rename), what it does, its preset with the start of its task, ports, outputs and version, the task or additional instructions, **Ports & connections**, its model, and rarer switches under **More**. With nothing selected it shows the workflow settings in groups (General, Agents, Runs, Triggers, Latest runs). The **⋯** menu beside the workflow in the bar renames it (including moving between project-local and `shared/`), duplicates it with its scripts, or deletes it.
 - **Save:** Writes `workflow.json` even while problems remain. The bar counts them; its list names each with its block, and a click shows the block, whose inspector says how to fix it. Runs start only once the problems are fixed. For new script blocks, the service creates a starter `.ts`/`.js` file; **Open script** opens it in CodeAlta's editor.
@@ -131,11 +131,28 @@ A project can define in `.alta/factory/triggers.json` (or in the canvas **Trigge
 | `wait` | `ports`: choices presented to a person; `prompt`: what the person decides (Markdown, shown with the decision); `summarize`: an agent sums up for the person what the decision is about (on for new wait blocks) | As listed in `ports` |
 | `flow` | `flow`: name of another workflow run as a subflow (`<name>` or `shared/<name>`); `ports`: its exits | The `exit` blocks of the subflow |
 | `exit` | none; the block `id` is the exit port name | none. Ends a subflow and continues from the matching port of the parent `flow` block |
+| `git` | `args`: the arguments of `git`, run in the run's worktree (or project directory), with [placeholders](#placeholders) | `pass` on exit code 0, else `fail` |
+| `github` | `args`: the arguments of the GitHub CLI `gh`, run like `git`, with [placeholders](#placeholders) | `pass` on exit code 0, else `fail` |
+| `labels` | `add`, `remove`: labels to add to and remove from the issue or pull request of the run, on GitHub; both at once replace a label | `next`. A run without an issue or pull request goes on unchanged; when GitHub cannot be reached, the block fails and can be retried |
+| `comment` | `body`: Markdown posted on the issue or pull request of the run, with [placeholders](#placeholders); `marker`: optional, writes `<!-- factory:<marker> run=<id> -->` at its top so a later run finds it | `next`, as for `labels` |
 
-Two connections from the same output port run both targets in parallel. `"join": "all"` makes a block wait for all incoming branches. `start` and `end` are reserved names. Every declared port must be connected, except `fail` of a `command` block: a command that fails with no `fail` connection stops the run with a reason.
+Two connections from the same output port run both targets in parallel. `"join": "all"` makes a block wait for all incoming branches. `start` and `end` are reserved names. Every declared port must be connected, except `fail` of a `command`, `git` or `github` block: one that fails with no `fail` connection stops the run with a reason.
+
+### Placeholders
+
+`git` and `github` arguments and the `body` of a comment name values in braces. The service fills them in when the block runs; a name the workflow cannot have is a fault of the workflow, and one the run has no value for (such as `{number}` in a run without an issue or pull request) fails the block with the reason.
+
+| Placeholder | Value |
+| --- | --- |
+| `{number}`, `{repo}`, `{url}` | The issue or pull request of the run: its number, `owner/name` and address |
+| `{base}`, `{target}` | The commit the run started from and its target branch |
+| `{<block>.<field>}` | In a comment only: a field of the latest output of a block, such as `{review.findings}` or `{fetch-diff.stdout}` |
+| `{report}` | In a comment only: the completion report of the steps done so far |
+
+In arguments, a value with characters other than letters, digits and `._/:@%+=,-` is quoted for the shell, so a branch name cannot run anything. `{"id": "fetch-diff", "type": "github", "args": "pr diff {number}"}` loads the diff of the pull request; `{"id": "mark", "type": "labels", "add": ["reviewing"], "remove": ["review"]}` marks it.
 
 > [!WARNING]
-> Scripts and commands execute inside the Factory service process with your OS user permissions, outside CodeAlta's sandbox and permission prompts. Only agent blocks run inside CodeAlta sessions under their permission rules. Review workflows from untrusted repositories before running them.
+> Scripts, commands, `git` and `gh` execute inside the Factory service process with your OS user permissions, outside CodeAlta's sandbox and permission prompts. Only agent blocks run inside CodeAlta sessions under their permission rules. Review workflows from untrusted repositories before running them.
 
 Workflow-level properties in `workflow.json`:
 
