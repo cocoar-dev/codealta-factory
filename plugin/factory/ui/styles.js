@@ -436,4 +436,44 @@ export const styles = `
 .ff-overlay-head {display:flex;align-items:center;gap:2px;padding:6px 10px;border-bottom:1px solid var(--line)}
 .ff-crumb {display:inline-flex;align-items:center;gap:2px}
 .ff-overlay-board {position:relative;flex:1;min-height:0}
+/* The settings page of the Factory: cards for the service, the samples, the runs, the model profiles and the skill. */
+.ff-app.ff-settings {position:relative;inset:auto;height:100%;overflow:auto;display:block;background:var(--sheet)}
+.ff-settings-page {max-width:1060px;padding:4px 0 24px}
+.ff-card {margin-bottom:14px;padding:14px 16px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+.ff-card-head {display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.ff-card-head h3 {margin:0;font-size:14px;font-weight:650}
+.ff-card-head svg {color:var(--sub)}
+.ff-live {width:9px;height:9px;border-radius:50%;flex:none;background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 22%,transparent)}
+.ff-live.ff-off {background:var(--sub);box-shadow:0 0 0 3px color-mix(in srgb,var(--sub) 22%,transparent)}
+.ff-sfacts {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 18px;margin-top:10px}
+.ff-sfact>span {display:block;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--sub)}
+.ff-sfact>b {font-weight:550;overflow-wrap:anywhere}
+.ff-banner {display:flex;align-items:center;gap:8px;margin-top:10px;padding:8px 10px;border-radius:6px;background:color-mix(in srgb,var(--orange) 11%,transparent);color:var(--orange);font-size:12.5px}
+.ff-samples {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:10px}
+.ff-sgroup {padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:var(--sheet)}
+.ff-sgroup-head {display:flex;align-items:center;gap:7px}
+.ff-sgroup-head .ff-n {margin-left:auto}
+.ff-sgroup p {margin:4px 0 6px;color:var(--sub);font-size:12px}
+.ff-app .ff-srow {display:flex;width:100%;align-items:center;gap:7px;padding:2px 0;font-size:12.5px;cursor:pointer}
+.ff-srow .ff-mono {font-size:12px}
+.ff-state {margin-left:auto;padding-left:6px;font-size:11.5px;color:var(--sub);white-space:nowrap}
+.ff-state.ff-new {color:var(--green)}
+.ff-state.ff-exists {color:var(--orange)}
+.ff-target {display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px}
+.ff-cli {display:flex;align-items:center;gap:6px;margin:10px 0 0;color:var(--sub);font-size:12px}
+.ff-cli code {padding:1px 6px;border-radius:4px;background:var(--panel3);color:var(--ink)}
+.ff-result {margin-top:12px;padding:10px 12px;border-radius:6px;border:1px solid color-mix(in srgb,var(--green) 40%,transparent);background:color-mix(in srgb,var(--green) 9%,transparent)}
+.ff-result b {color:var(--green)}
+.ff-result p {margin:6px 0 0;font-size:12.5px}
+.ff-warnline {display:flex;align-items:center;gap:8px;color:var(--orange)}
+.ff-cleanup {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--sheet)}
+.ff-table {width:100%;border-collapse:collapse;margin-top:8px;font-size:12.5px}
+.ff-table th,.ff-table td {text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+.ff-table th {font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--sub)}
+.ff-table tr:last-child td {border-bottom:0}
+.ff-table .ff-num {text-align:right;font-variant-numeric:tabular-nums}
+.ff-table .ff-end {text-align:right}
+.ff-skill {display:grid;grid-template-columns:1fr auto;gap:8px 16px;align-items:start}
+.ff-prompt {margin-top:8px;padding:8px 10px;border:1px dashed var(--line-strong);border-radius:6px;background:var(--sheet);font-size:12.5px}
+.ff-menu-sep {height:1px;margin:4px 2px;background:var(--line)}
 `;

@@ -32,6 +32,10 @@ Factory runs **one** local service per machine (`127.0.0.1:5187`). Whenever the 
 3. Native executable `~/.alta/factory/bin/Factory.Service` (or `.exe` on Windows)
 4. Development fallback `dotnet run --project service/Factory.Service/Factory.Service.csproj` when loaded directly from a checkout
 
+### Restarting the Service
+
+**Settings › Extensions › Factory** shows whether the service runs, its version against the plugin's, since when, what it is doing and where its data is, with **Restart**, **Stop** and **Start**, **Open log** and **Open folder**. A service whose version differs from the plugin's is one from before an update: **Restart** starts the one installed with the plugin. **Stop** holds until **Start**: the plugin does not start the service again by itself meanwhile. Runs go on after a restart as described under [Restart & Recovery Behavior](#restart--recovery-behavior).
+
 ### Locking & Restart Throttling
 
 - `~/.alta/factory/service.lock` prevents multiple CodeAlta instances from racing to start the service simultaneously.

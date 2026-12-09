@@ -11,6 +11,7 @@ public sealed record FactoryOptions(TimeSpan QuestionPoll, TimeSpan? TriggerPoll
 public sealed class FactoryCore : IAsyncDisposable
 {
     public string Home { get; }
+    public DateTime StartedAt { get; } = DateTime.UtcNow;
     public string SharedWorkflowsRoot => Path.Combine(Home, "workflows");
     public FactoryStore Store { get; }
     public FlowRunner Flow { get; } = new();

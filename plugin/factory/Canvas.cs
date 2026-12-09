@@ -83,16 +83,20 @@ public sealed partial class FactoryPlugin
     private async Task<Catalog> ReadCatalog(string project, CancellationToken token)
     {
         var prompts = await Alta(project, "alta.prompt", ["prompt", "list", "--project", project], null, token);
-        var models = await Alta(project, "alta.model.item", ["model", "list", "--detailed"], null, token);
         return new Catalog(
             // A prompt that is shadowed is not the one a session gets, and an abstract one is only a base for others.
             prompts.Where(p => !(p.TryGetProperty("shadowed", out var shadowed) && shadowed.ValueKind == JsonValueKind.True) &&
                     !(p.TryGetProperty("abstract", out var based) && based.ValueKind == JsonValueKind.True) && Field(p, "promptKind") is null or "agent")
                 .Select(p => new AgentProfile(Field(p, "id")!, Field(p, "name"), Field(p, "description"))).DistinctBy(p => p.Id).ToArray(),
-            models.Select(m => new CatalogModel(Field(m, "providerKey") + ":" + Field(m, "modelId"), Field(m, "displayName"),
-                    m.TryGetProperty("supportedReasoningEfforts", out var efforts) && efforts.ValueKind == JsonValueKind.Array ? efforts.EnumerateArray().Select(e => e.GetString()!).ToArray() : []))
-                .DistinctBy(m => m.Model).OrderBy(m => m.Model, StringComparer.OrdinalIgnoreCase).ToArray());
+            await ReadModels(project, token));
     }
+
+    // The models of this CodeAlta, with the reasoning efforts each takes.
+    private async Task<CatalogModel[]> ReadModels(string project, CancellationToken token) =>
+        (await Alta(project, "alta.model.item", ["model", "list", "--detailed"], null, token))
+            .Select(m => new CatalogModel(Field(m, "providerKey") + ":" + Field(m, "modelId"), Field(m, "displayName"),
+                m.TryGetProperty("supportedReasoningEfforts", out var efforts) && efforts.ValueKind == JsonValueKind.Array ? efforts.EnumerateArray().Select(e => e.GetString()!).ToArray() : []))
+            .DistinctBy(m => m.Model).OrderBy(m => m.Model, StringComparer.OrdinalIgnoreCase).ToArray();
 
     public override IEnumerable<PluginCanvasContribution> GetCanvases()
     {
@@ -137,7 +141,6 @@ public sealed partial class FactoryPlugin
                     catch (Exception error) when (error is not OperationCanceledException) { return new FlowState(false, error.Message, []); }
                 });
                 Local("catalog", (_, token) => ReadCatalog(project, token));
-                // The gates the AGENTS.md of the project lists in a table of gates and commands, as checks to start from.
                 // The window opens no archived session: one that a run archived when it finished comes back to the lists
                 // to be read. A session that is not archived stays as it is.
                 Local("session.restore", async (request, token) =>
@@ -146,6 +149,7 @@ public sealed partial class FactoryPlugin
                     catch (IOException) { }
                     return true;
                 });
+                // The gates the AGENTS.md of the project lists in a table of gates and commands, as checks to start from.
                 Local("agents.gates", async (_, token) => GatesOf(Path.Combine(await ProjectDirectory(project, token), "AGENTS.md")));
                 Local("workitems", async (_, token) => (await Alta(project, "alta.task", ["task", "list", "--project", project], null, token))
                     .Where(row => Field(row, "status") is not ("done" or "completed" or "declined" or "dismissed"))
@@ -192,5 +196,6 @@ public sealed partial class FactoryPlugin
                 return ValueTask.FromResult(PluginCanvasView.Html("<p>Factory …</p>") with { Script = PluginScript.File("ui/canvas.js") });
             }
         };
+        yield return SettingsCanvas();
     }
 }

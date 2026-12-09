@@ -23,7 +23,7 @@ flowchart LR
 
 ## Schema of `.alta/factory/triggers.json`
 
-The file lives at `.alta/factory/triggers.json` in a project and can be edited directly or through the **Triggers** panel in the **Factory** canvas. See [examples/triggers.json](../examples/triggers.json) for a full template.
+The file lives at `.alta/factory/triggers.json` in a project and can be edited directly or through the **Triggers** panel in the **Factory** canvas. See [triggers.json](../plugin/factory/samples/triggers.json) of the samples for a full template.
 
 ```json
 {

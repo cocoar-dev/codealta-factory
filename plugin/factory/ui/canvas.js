@@ -1,13 +1,14 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
 import {END, START, addBlock, briefingOf, checksParagraph, commandOf, loopsOf, runValues, connect, copyOf, depthsOf, detach, disconnect, withPresets, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, openPorts, paste, pathOf, placeAfter, pointsOf, portsOf, problemsOf, removeBlock, renameBlock, routesOf, subflowState, tagOf, updateBlock, updateWorkflow, validId, viewOf, arrange} from "./graph.js";
 import {Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
-import {Button, Callout, HTMLSelect, InputGroup, NonIdealState, Spinner, Switch, Tag, TextArea} from "@blueprintjs/core";
+import {Callout, InputGroup, NonIdealState, Spinner, Switch, Tag, TextArea} from "@blueprintjs/core";
 import {Background, BaseEdge, Controls, EdgeLabelRenderer, Handle, MarkerType, ReactFlow, useUpdateNodeInternals} from "@xyflow/react";
-import {Code, Icon, Markdown, html, useAlta, useRpc, useTheme, useVisible} from "codealta";
+import {Code, Markdown, html, useAlta, useRpc, useTheme, useVisible} from "codealta";
 import {styles, themeVars} from "./styles.js";
 import {formOf, ruleOf} from "./triggers.js";
 import {sectionsOf} from "./outputs.js";
 import {actionOf, at, countsOf, displayOf, flowOf, groupRuns, headline, kindOfSource, runState} from "./runs.js";
+import {Action, Chip, Field, ModelProfilesEditor, Segmented, Select, Text, describeModel, icon, rich} from "./controls.js";
 
 const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End",flow:"Subflow",exit:"Exit",labels:"Labels",comment:"Comment",git:"Git",github:"GitHub CLI",checks:"Quality gates"};
 // What a block of a type is, in the palette, and what it does, under the head of the inspector.
@@ -27,36 +28,12 @@ const stops = {agent:"A run whose agent chooses it would stop here.",script:"A r
 const states = {running:"running",asking:"asks",waiting:"waiting",failed:"failed",done:"done",blocked:"blocked",finished:"finished",cancelled:"cancelled"};
 const tones = {start:"mint",end:"mint",agent:"rose",script:"violet",command:"blue",wait:"amber",flow:"indigo",exit:"mint",labels:"tracker",comment:"tracker",git:"git",github:"hub",checks:"gates"};
 const symbols = {start:"play",end:"flag",agent:"bot",script:"file-code",command:"terminal",wait:"hand",flow:"workflow",exit:"log-out",labels:"tags",comment:"message-square-text",git:"git-compare",github:"github",checks:"shield-check"};
-const tiers = ["quick", "standard", "complex"];
-const efforts = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const intents = {running:"primary",asking:"warning",waiting:"warning",failed:"danger",blocked:"danger",done:"success",finished:"success",cancelled:"none"};
-const icon = (name, size = 16) => html`<${Icon} name=${name} size=${size}/>`;
-
-// A translated text with parts in its placeholders: {port} becomes the element given for it.
-function rich(message, parts) {
-    const text = t(message);
-    return text.split(/(\{\w+\})/).map((piece, index) => {
-        const key = /^\{(\w+)\}$/.exec(piece)?.[1];
-        return key && key in parts ? html`<${Fragment} key=${index}>${parts[key]}<//>` : piece;
-    });
-}
 
 // The state of a run or a block, as a tag of the window; what follows the state goes after it.
 const StateTag = ({status, children}) => html`<${Tag} minimal round intent=${intents[status] ?? "none"}
     icon=${status === "running" ? html`<${Spinner} size=${10}/>` : undefined}>${t(states[status])}${children}<//>`;
 
-// A label above its control.
-const Field = ({label, children}) => html`<label className="ff-field"><span>${label}</span>${children}</label>`;
-
-// A text field of the window; change gets the text.
-const Text = ({value, change, ...rest}) => html`<${InputGroup} value=${value ?? ""} onChange=${e => change(e.target.value)} ...${rest}/>`;
-
-// A choice of the window among options [{value, label, disabled}]; change gets the value.
-const Select = ({value, change, options, ...rest}) => html`<${HTMLSelect} fill value=${value ?? ""} onChange=${e => change(e.target.value)} ...${rest}>
-    ${options.map(option => html`<option key=${option.value} value=${option.value} disabled=${option.disabled}>${option.label}</option>`)}<//>`;
-
-// A Blueprint button with a Lucide icon of CodeAlta.
-const Action = ({symbol, iconSize = 14, ...rest}) => html`<${Button} size="small" icon=${symbol ? icon(symbol, iconSize) : undefined} ...${rest}/>`;
 const workflowName = /^(?:shared\/)?[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const fitOptions = {maxZoom: 1, padding: .15};
 const attempts = 4;
@@ -244,7 +221,6 @@ function Choice({label, value, options, none, change}) {
         options=${[{value: "", label: none}, ...(value && !listed ? [{value, label: value}] : []), ...options]}/><//>`;
 }
 
-const describeModel = profile => [profile.tier ?? profile.model, profile.reasoning].filter(Boolean).join(" · ");
 const modelChoices = models => models.map(profile => ({value: profile.name, label: profile.name + " (" + describeModel(profile) + ")"}));
 
 // What starts a workflow, in words: the triggers of .alta/factory/triggers.json that name it.
@@ -385,46 +361,8 @@ function TriggersPanel({doc, workflows, invoke, busy, close, changed}) {
 
 // The model profiles of this computer: a name for a tier or a model, with a reasoning effort.
 function ModelProfiles({models, catalog, invoke, busy, changed, close}) {
-    const [form, setForm] = useState(null);    // {previous, name, kind, tier, model, reasoning}
-    const open = profile => setForm(profile
-        ? {previous: profile.name, name: profile.name, kind: profile.model ? "model" : "tier", tier: profile.tier ?? "standard", model: profile.model ?? "", reasoning: profile.reasoning ?? ""}
-        : {previous: null, name: "", kind: "tier", tier: "standard", model: "", reasoning: ""});
-    const known = catalog.find(entry => entry.model === form?.model);
-    const levels = form?.kind === "model" && known?.efforts.length > 0 ? known.efforts : efforts;
-    const save = async () => {
-        const profile = {name: form.name.trim(), model: form.kind === "model" ? form.model.trim() : null, tier: form.kind === "tier" ? form.tier : null, reasoning: form.reasoning || null};
-        if (await invoke("models.save", {profile, previous: form.previous}, false)) { setForm(null); changed(); }
-    };
-    const remove = async () => {
-        if (await invoke("models.delete", {name: form.previous}, false)) { setForm(null); changed(); }
-    };
     return html`<aside className="ff-panel"><${PanelHead} back=${close} backText=${t("Back to the workflow")} title=${t("Model profiles")}/>
-        <p className="ff-hint">${t("A workflow names a profile. This computer says which model that is.")}</p>
-        ${form == null ? html`
-            <div style=${{marginTop: 10}}>
-            ${models.length === 0 && html`<p className="ff-hint">${t("No model profile yet")}</p>`}
-            ${models.map(profile => html`<button type="button" key=${profile.name} className="ff-run" onClick=${() => open(profile)}>
-                <b>${profile.name}</b><small>${describeModel(profile)}</small></button>`)}</div>
-            <div className="ff-actions"><${Action} symbol="plus" onClick=${() => open(null)} text=${t("New model profile")}/></div>`
-        : html`
-            <${Field} label=${t("Name")}><${Text} autoFocus value=${form.name} change=${value => setForm({...form, name: value})}/><//>
-            <${Field} label=${t("Uses")}><${Select} value=${form.kind} change=${value => setForm({...form, kind: value})}
-                options=${[{value: "tier", label: t("A tier of CodeAlta")}, {value: "model", label: t("One model")}]}/><//>
-            ${form.kind === "tier" ? html`<${Field} label=${t("Tier")}><${Select} value=${form.tier} change=${value => setForm({...form, tier: value})}
-                options=${tiers.map(tier => ({value: tier, label: tier}))}/><//>`
-            : html`<${Field} label=${t("Model")}>
-                ${catalog.length > 0 ? html`<${Select} value=${form.model} change=${value => setForm({...form, model: value, reasoning: ""})}
-                    options=${[{value: "", label: t("Choose a model")}, ...(form.model && !known ? [{value: form.model, label: form.model}] : []),
-                        ...catalog.map(entry => ({value: entry.model, label: entry.name ? entry.name + " (" + entry.model + ")" : entry.model}))]}/>`
-                : html`<${Text} value=${form.model} placeholder="provider:model" change=${value => setForm({...form, model: value})}/>`}<//>`}
-            <${Field} label=${t("Reasoning effort")}><${Select} value=${form.reasoning} change=${value => setForm({...form, reasoning: value})}
-                options=${[{value: "", label: t("As the model has it")}, ...levels.map(level => ({value: level, label: level}))]}/><//>
-            <div className="ff-actions">
-                <${Action} intent="primary" disabled=${busy || !form.name.trim() || form.kind === "model" && !form.model.trim()} onClick=${save} text=${t("Save")}/>
-                <${Action} variant="minimal" onClick=${() => setForm(null)} text=${t("Cancel")}/>
-                ${form.previous && html`<${Action} symbol="trash-2" variant="minimal" intent="danger" disabled=${busy} onClick=${remove} text=${t("Delete")}/>`}
-            </div>`}
-    </aside>`;
+        <${ModelProfilesEditor} models=${models} catalog=${catalog} invoke=${invoke} busy=${busy} changed=${changed}/></aside>`;
 }
 
 // The head of a panel that another one opened: back to it, and the title.
@@ -791,7 +729,7 @@ function ProblemList({problems, definition, show}) {
 }
 
 // What can be done with the workflow chosen in the bar: rename or move it, duplicate it, delete it.
-function WorkflowMenu({name, popup, setPopup, ready, busy, rename, duplicate, remove}) {
+function WorkflowMenu({name, popup, setPopup, ready, busy, rename, duplicate, remove, settings}) {
     const [renaming, setRenaming] = useState(name);
     useEffect(() => { setRenaming(name); }, [name, popup]);
     const why = ready ? undefined : t("Save or discard the changes first.");
@@ -801,7 +739,9 @@ function WorkflowMenu({name, popup, setPopup, ready, busy, rename, duplicate, re
         ${popup === "menu" && html`<div className="ff-popover ff-menu" role="menu">
             <${Action} variant="minimal" role="menuitem" symbol="pencil" disabled=${!ready || busy} title=${why} onClick=${() => setPopup("rename")} text=${t("Rename or move…")}/>
             <${Action} variant="minimal" role="menuitem" symbol="copy" disabled=${!ready || busy} title=${why} onClick=${() => { setPopup(null); duplicate(); }} text=${t("Duplicate")}/>
-            <${Action} variant="minimal" role="menuitem" symbol="trash-2" intent="danger" disabled=${!ready || busy} title=${why} onClick=${() => setPopup("delete")} text=${t("Delete workflow…")}/></div>`}
+            <${Action} variant="minimal" role="menuitem" symbol="trash-2" intent="danger" disabled=${!ready || busy} title=${why} onClick=${() => setPopup("delete")} text=${t("Delete workflow…")}/>
+            <div className="ff-menu-sep"></div>
+            <${Action} variant="minimal" role="menuitem" symbol="settings" onClick=${() => { setPopup(null); settings(); }} text=${t("Factory settings…")}/></div>`}
         ${popup === "rename" && html`<div className="ff-popover ff-menu-form" role="dialog" aria-label=${t("Rename or move…")}>
             <${Field} label=${t("Name of the workflow")}><${Text} autoFocus value=${renaming} change=${setRenaming} spellCheck=${false}
                 onKeyDown=${e => { if (e.key === "Enter" && workflowName.test(renaming.trim()) && renaming.trim() !== name) rename(renaming.trim()); if (e.key === "Escape") setPopup(null); }}/><//>
@@ -821,15 +761,6 @@ function reportMarkdown(report) {
 }
 
 // A choice among a few values as a row of buttons, as CodeAlta shows the views of a tab.
-function Segmented({value, change, options, fill, label}) {
-    return html`<div className=${"ff-seg" + (fill ? " ff-seg-fill" : "")} role="tablist" aria-label=${label}>
-        ${options.map(option => html`<button type="button" key=${option.value} role="tab" aria-selected=${option.value === value}
-            onClick=${() => change(option.value)}>${option.icon && icon(option.icon, 14)}${option.label}${option.end}</button>`)}</div>`;
-}
-
-// A small rounded label: where a run comes from, its workflow, base, time or key.
-const Chip = ({symbol, mono, title, children}) => html`<span className=${"ff-chip" + (mono ? " ff-mono" : "")} title=${title}>${symbol && icon(symbol, 12)}${children}</span>`;
-
 const sourceSymbols = {issue: "circle-dot", pr: "git-pull-request", workItem: "list-todo", text: "text"};
 // Where a run comes from: Issue #12, PR #15, a work item, or free text.
 function SourceChip({run}) {
@@ -1684,6 +1615,8 @@ export default function FactoryFlow() {
                 flow.setCenter(node.position.x + 100, node.position.y + 30, {zoom, duration: 200});
         }, 60);
     };
+    // The settings page of the Factory, for what is for the whole plugin: the service, the samples, the runs of every project.
+    const openSettings = () => alta.host.openCanvas("settings");
     // A session a finished run archived comes back to the lists first: the window does not open an archived one.
     const openSession = async session => {
         await invoke("session.restore", {session}, false);
@@ -1824,6 +1757,7 @@ export default function FactoryFlow() {
                 ...(draft?.fresh ? [{value: draft.name, label: draft.name}] : []),
                 ...workflows.map(w => ({value: w.name, label: w.displayName ? w.displayName + " · " + w.name : w.name}))]}/>
         ${name && !draft?.fresh && html`<${WorkflowMenu} name=${name} popup=${["menu", "rename", "delete"].includes(popup) ? popup : null} setPopup=${setPopup}
+            settings=${openSettings}
             ready=${connected && !draft?.dirty} busy=${busy}
             rename=${async newName => { if (!await invoke("workflow.rename", {name, newName}, false)) return; setPopup(null); setName(newName); setDraft(null); state.reload(); }}
             duplicate=${async () => { const copy = await invoke("workflow.duplicate", {name}, false); if (!copy) return; select(null); setName(copy); setDraft(null); state.reload(); }}
@@ -1863,7 +1797,8 @@ export default function FactoryFlow() {
         ? run.error ? html`<${NonIdealState} icon=${icon("circle-x", 40)} description=${t("The run could not be read.")}/>` : html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
         : !state.data || name && !document.error && !read ? html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
         : html`<${NonIdealState} icon=${icon("workflow", 40)} description=${t("Create the first workflow of this project.")}
-            action=${connected && creating == null ? html`<${Action} symbol="plus" intent="primary" onClick=${() => setCreating("")} text=${t("New workflow")}/>` : undefined}/>`;
+            action=${connected && creating == null ? html`<div className="ff-actions" style=${{justifyContent: "center"}}><${Action} symbol="plus" intent="primary" onClick=${() => setCreating("")} text=${t("New workflow")}/>
+                <${Action} variant="minimal" symbol="package" onClick=${openSettings} text=${t("Install samples…")}/></div>` : undefined}/>`;
 
     return html`<div ref=${app} className="ff-app" style=${themeVars(theme)}><style>${styles}</style>
         <header className="ff-bar"><span className="ff-emblem">${icon("workflow", 16)}</span><strong className="ff-title">${t("Factory")}</strong>

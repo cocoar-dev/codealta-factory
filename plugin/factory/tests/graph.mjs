@@ -124,7 +124,7 @@ assert.ok(under.lane.y > 64);
 
 // In every example workflow, no line runs behind a block it does not join.
 import {readdirSync, readFileSync, existsSync} from "node:fs";
-const examples = new URL("../../../examples/", import.meta.url);
+const examples = new URL("../samples/workflows/", import.meta.url);
 for (const name of readdirSync(examples)) {
     const file = new URL(name + "/workflow.json", examples);
     if (!existsSync(file)) continue;

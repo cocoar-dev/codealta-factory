@@ -365,6 +365,19 @@ def run_steps(window, project, agent):
         click(window, ".ff-dialog-foot button", "Remove")
         window.until("() => !document.querySelector('.ff-dialog') && document.querySelector('.ff-app').innerText.includes('No runs yet')", "the finished runs are gone")
 
+    def manages_the_plugin():
+        # The settings page of the Factory, in the Settings of CodeAlta: the service runs, the samples install into the
+        # shared folder of this test, and the skill of the plugin is there.
+        window.eval("() => { document.querySelector('button[title^=\"Settings\"]').click(); return true; }")
+        window.until("() => [...document.querySelectorAll('nav[aria-label=\"Settings pages\"] button')].some(b => b.textContent.trim() === 'Factory')", "Factory in the Settings")
+        window.eval("() => { [...document.querySelectorAll('nav[aria-label=\"Settings pages\"] button')].find(b => b.textContent.trim() === 'Factory').click(); return true; }")
+        window.until("() => /Running/.test(document.querySelector('.ff-settings .ff-card-head')?.innerText ?? '')", "the service runs", 30)
+        window.until("() => /available/.test(document.querySelector('.ff-settings')?.innerText ?? '')", "the skill of the plugin")
+        window.until("() => [...document.querySelectorAll('.ff-settings button')].some(b => /^Install \\d+ samples$/.test(b.textContent.trim()))", "samples to install")
+        window.eval("() => { [...document.querySelectorAll('.ff-settings button')].find(b => /^Install \\d+ samples$/.test(b.textContent.trim())).click(); return true; }")
+        window.until("() => /Installed \\d+ samples/.test(document.querySelector('.ff-settings .ff-result')?.innerText ?? '')", "the samples are installed", 30)
+        window.eval("() => { [...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.title) === 'Close settings')?.click(); document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); return true; }")
+
     def answers_a_question():
         click(window, ".ff-seg button", "Runs")
         window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")  # back from the run the Runs view still shows, if any
@@ -404,6 +417,7 @@ def run_steps(window, project, agent):
             time.sleep(1)
 
     check("Clean up removes the finished runs", cleans_up_runs)
+    check("The settings page shows the service, installs the samples and finds the skill", manages_the_plugin)
     if agent:
         check("An agent asks, the Steps tab answers, its result reads as Markdown, and its archived session opens", answers_a_question)
     check("The canvas works in a window of its own, in the view it was in", moves_to_its_own_window)

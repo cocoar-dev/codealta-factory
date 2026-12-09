@@ -11,8 +11,8 @@ for (const [en, de] of Object.entries(german)) {
 }
 
 // Every text the canvas shows has a German version.
-const source = readFileSync(new URL("../ui/canvas.js", import.meta.url), "utf8");
-for (const [, key] of source.matchAll(/\bt\("([^"]+)"/g))
+const source = ["canvas.js", "settings.js", "controls.js"].map(file => readFileSync(new URL("../ui/" + file, import.meta.url), "utf8")).join("\n");
+for (const [, key] of source.matchAll(/\b(?:t|rich)\("([^"]+)"/g))
     assert.ok(Object.hasOwn(german, key), "Missing German translation: " + key);
 for (const [, entries] of source.matchAll(/^const (?:names|hints|states)\s*=\s*\{([^\n]+)\};/gm))
     for (const [, key] of entries.matchAll(/:\s*"([^"]+)"/g))

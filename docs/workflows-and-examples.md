@@ -2,33 +2,34 @@
 
 This guide covers the bundled workflow templates, cross-project **shared workflows** with local overrides, pull requests as run sources, global **model profiles**, and the script module API. For core block types and `workflow.json` syntax, see [README.md](../README.md#building-blocks).
 
-## Bundled Templates in `examples/`
+## Samples
 
-Every folder under `examples/` is a valid format-2 workflow continuously verified by `ExampleWorkflowTests`.
+The plugin brings samples in `plugin/factory/samples/`: workflows, agent presets and a trigger map. Every sample workflow is a valid format-2 workflow verified by `ExampleWorkflowTests`.
 
 | Example | Purpose | Worktree | Highlights |
 | --- | --- | --- | --- |
-| [feature-plan](../examples/feature-plan/workflow.json) | Analyze a feature request and write or revise an implementation plan | `false` | Two agents (`analyze` → `plan`) + script [post-plan.ts](../examples/feature-plan/post-plan.ts) posting the plan with marker `factory:plan`. |
-| [feature-implement](../examples/feature-implement/workflow.json) | Implement an approved plan through review, quality gates, and merge | `true` | `implement` ↔ `review` ↔ Quality gates (`checks`: `build`, `lint`, `test`) → `publish` → `wait` (`approval`) → `merge` → `summarize` → `comment` on the issue. |
-| [quality-gates](../examples/quality-gates/workflow.json) | Reusable subflow for build, formatting, and test checks, as an example of a subflow with exits | inherited | Three `command` blocks (`build` → `lint` → `test`) with `exit` ports `pass` and `fail`. The other examples check with a Quality gates block and say that the workflow runs the checks (`runsChecks`), so their agents are told what is checked. |
-| [issue-to-merge](../examples/issue-to-merge/README.md) | End-to-end bugfix workflow (issue → PR → merge) | `true` | `triage` → `implement` ↔ `review` → Quality gates (`checks`: `lint`, `tests`) → `publish` → `merge`. |
-| [pr-review](../examples/pr-review/workflow.json) | Parallel pull request review from three perspectives, without a script | `false` | `github` (`fetch-diff`: `gh pr diff {number}`) → fan-out (`architecture`, `security`, `tests-docs`) → fan-in (`synthesize`, `join: "all"`) → `wait` (`approval`) → `comment` (`post-review`: `{synthesize.review}` with the marker `review`). |
-| [review-lint](../examples/review-lint/workflow.json) | Minimal script example with fan-out/fan-in and approval | `false` | Two parallel script blocks (`security.ts`, `usability.ts`) → `lint` (`join: "all"`) → `approval`. |
-| [agents](../examples/agents) | Agent presets used by the workflows above | — | `triage`, `plan`, `implement`, `review` (`pass` / `rework`), `publish` (returns `pullRequest`), and `summarize` (returns `text` for people); see [Agent Presets](../README.md#agent-presets). |
-| [triggers.json](../examples/triggers.json) | Sample trigger configuration wiring all four core flows | — | Maps `create Plan`, `implement`, `bug`, and PR tag `review` to their matching workflows. |
+| [feature-plan](../plugin/factory/samples/workflows/feature-plan/workflow.json) | Analyze a feature request and write or revise an implementation plan | `false` | Two agents (`analyze` → `plan`) + script [post-plan.ts](../plugin/factory/samples/workflows/feature-plan/post-plan.ts) posting the plan with marker `factory:plan`. |
+| [feature-implement](../plugin/factory/samples/workflows/feature-implement/workflow.json) | Implement an approved plan through review, quality gates, and merge | `true` | `implement` ↔ `review` ↔ Quality gates (`checks`: `build`, `lint`, `test`) → `publish` → `wait` (`approval`) → `merge` → `summarize` → `comment` on the issue. |
+| [quality-gates](../plugin/factory/samples/workflows/quality-gates/workflow.json) | Reusable subflow for build, formatting, and test checks, as an example of a subflow with exits | inherited | Three `command` blocks (`build` → `lint` → `test`) with `exit` ports `pass` and `fail`. The other examples check with a Quality gates block and say that the workflow runs the checks (`runsChecks`), so their agents are told what is checked. |
+| [issue-to-merge](../plugin/factory/samples/workflows/issue-to-merge/README.md) | End-to-end bugfix workflow (issue → PR → merge) | `true` | `triage` → `implement` ↔ `review` → Quality gates (`checks`: `lint`, `tests`) → `publish` → `merge`. |
+| [pr-review](../plugin/factory/samples/workflows/pr-review/workflow.json) | Parallel pull request review from three perspectives, without a script | `false` | `github` (`fetch-diff`: `gh pr diff {number}`) → fan-out (`architecture`, `security`, `tests-docs`) → fan-in (`synthesize`, `join: "all"`) → `wait` (`approval`) → `comment` (`post-review`: `{synthesize.review}` with the marker `review`). |
+| [review-lint](../plugin/factory/samples/workflows/review-lint/workflow.json) | Minimal script example with fan-out/fan-in and approval | `false` | Two parallel script blocks (`security.ts`, `usability.ts`) → `lint` (`join: "all"`) → `approval`. |
+| [agents](../plugin/factory/samples/agents) | Agent presets used by the workflows above | — | `triage`, `plan`, `implement`, `review` (`pass` / `rework`), `publish` (returns `pullRequest`), and `summarize` (returns `text` for people); see [Agent Presets](../README.md#agent-presets). |
+| [triggers.json](../plugin/factory/samples/triggers.json) | Sample trigger configuration wiring all four core flows | — | Maps `create Plan`, `implement`, `bug`, and PR tag `review` to their matching workflows. |
 
-### Using the Templates
+### Installing the Samples
 
-For a single project:
+On **Settings › Extensions › Factory**, under **Samples**: choose the presets, workflows and the automation, and where they go, **Shared · every project** (`~/.alta/factory/`) or **A project** (its `.alta/factory/`), then install. Or from a session of a project:
 
 ```sh
-mkdir -p .alta/factory/workflows .alta/factory/agents
-cp -r examples/feature-plan examples/feature-implement examples/quality-gates examples/issue-to-merge examples/pr-review .alta/factory/workflows/
-cp examples/agents/*.md .alta/factory/agents/
-cp examples/triggers.json .alta/factory/triggers.json
+alta factory samples list                                 # what there is, and what exists already
+alta factory samples install                              # presets, workflows and the automation, shared
+alta factory samples install --project my-app --presets   # only the presets, into a project
 ```
 
-Open the **Factory** canvas, adapt the checks of the Quality gates blocks to your stack (e.g. `pnpm build` / `pnpm test` instead of `dotnet`, or **Take the gates of AGENTS.md** in its inspector), and assign model profiles if desired. The agent blocks of the examples use the [agent presets](../README.md#agent-presets) of `examples/agents`: adapt a preset once, and every workflow that uses it follows from its next run on.
+A sample that exists is kept as it is, never overwritten; installed, the samples are your own. The automation starts `issue-to-merge` when an issue of the project gets the label `factory` (`--label` for another one); it runs the script `factory/start` of the plugin without a model, and it is made off: switch it on in the Automations tab. The trigger map [triggers.json](../plugin/factory/samples/triggers.json) is not installed: copy it to `.alta/factory/triggers.json` when you start workflows with the triggers of the Factory instead.
+
+Open the **Factory** canvas, adapt the checks of the Quality gates blocks to your stack (e.g. `pnpm build` / `pnpm test` instead of `dotnet`, or **Take the gates of AGENTS.md** in its inspector), and assign model profiles if desired. The agent blocks of the examples use the [agent presets](../README.md#agent-presets) of the samples: adapt a preset once, and every workflow that uses it follows from its next run on.
 
 ![The feature-implement workflow in the Editor of the canvas, with its quality gates as one block and the inspector of the selected review block from a preset](img/factory-editor-dark.webp)
 
@@ -36,11 +37,7 @@ Open the **Factory** canvas, adapt the checks of the Quality gates blocks to you
 
 Workflows reused across multiple repositories (such as `feature-plan`, `pr-review`, or a default `quality-gates`) live centrally on your machine under `~/.alta/factory/workflows/<name>/` (or `$FACTORY_HOME/workflows/<name>/`):
 
-```sh
-mkdir -p ~/.alta/factory/workflows ~/.alta/factory/agents
-cp -r examples/feature-plan examples/feature-implement examples/quality-gates examples/pr-review ~/.alta/factory/workflows/
-cp examples/agents/*.md ~/.alta/factory/agents/
-```
+The samples install there by default (`alta factory samples install`).
 
 - **Addressing:** Reference shared workflows as `shared/<name>` in the CLI, canvas, and `triggers.json`:
   ```sh

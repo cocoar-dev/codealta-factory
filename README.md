@@ -29,7 +29,7 @@ flowchart LR
 
 | Guide | Contents |
 | --- | --- |
-| [Workflows, Examples & Script Modules](docs/workflows-and-examples.md) | Ready-to-use templates in `examples/`, cross-project `shared/` workflows with local subflow overrides, pull requests as run sources, global model profiles (aliases), and script modules (`cli`, `agent`, `run`, `source`). |
+| [Workflows, Examples & Script Modules](docs/workflows-and-examples.md) | The samples of the plugin in `plugin/factory/samples/`, cross-project `shared/` workflows with local subflow overrides, pull requests as run sources, global model profiles (aliases), and script modules (`cli`, `agent`, `run`, `source`). |
 | [Triggers & Schedules](docs/triggers-and-schedules.md) | Reference for `.alta/factory/triggers.json`, source-agnostic tag routing, cron and interval schedules, question/conflict protection, and iterative planning. |
 | [Operations, Management & Troubleshooting](docs/operations.md) | Installation, auto-start, environment variables, workflow/worktree/run management, restart recovery, tests/CI, and common issues. |
 
@@ -44,6 +44,10 @@ The script copies `plugin/factory` to `~/.alta/plugins/factory` and publishes th
 ```sh
 alta plugin reload factory
 ```
+
+**Settings › Extensions › Factory** in CodeAlta (also **Factory settings…** in the ⋯ menu of the canvas) is the page for the whole plugin: whether the service runs, with **Restart**, **Stop** and **Start**, its log and folder; **Samples** to install; the runs of every project with **Clean up…**; the model profiles; and the skill for agents. On a first start, install the samples there or with `alta factory samples install` (see [Samples](docs/workflows-and-examples.md#samples)).
+
+The plugin brings the skill `codealta-factory`: with it an agent builds and checks workflows (`alta factory check <workflow>`), writes presets, adds triggers and automations, and starts and follows runs. Ask an agent in a session of a project, for example to build a workflow that triages an issue, implements it and opens a pull request.
 
 If the service is not running when the plugin connects, **the plugin starts it automatically** as a detached process (survives plugin reloads and CodeAlta restarts; on macOS and Linux its output goes to `~/.alta/factory/service.log`). Set `FACTORY_AUTOSTART=0` to disable auto-start and run the service manually during development:
 
@@ -61,7 +65,7 @@ Use `FACTORY_PORT` for a custom port, `FACTORY_HOME` for a custom data directory
 
 ## Building Workflows & Following Runs
 
-A workflow is a folder in the repository (`.alta/factory/workflows/<name>/`) or a shared folder under `~/.alta/factory/workflows/<name>/` (`shared/<name>`), containing `workflow.json` plus one file per script block. Ready-to-use examples live in `examples/`: [issue-to-merge](examples/issue-to-merge/README.md), [feature-plan](examples/feature-plan/workflow.json), [feature-implement](examples/feature-implement/workflow.json), [pr-review](examples/pr-review/workflow.json), [quality-gates](examples/quality-gates/workflow.json), [review-lint](examples/review-lint/workflow.json), and [triggers.json](examples/triggers.json).
+A workflow is a folder in the repository (`.alta/factory/workflows/<name>/`) or a shared folder under `~/.alta/factory/workflows/<name>/` (`shared/<name>`), containing `workflow.json` plus one file per script block. The plugin brings samples to install (see [Samples](docs/workflows-and-examples.md#samples)): [issue-to-merge](plugin/factory/samples/workflows/issue-to-merge/README.md), [feature-plan](plugin/factory/samples/workflows/feature-plan/workflow.json), [feature-implement](plugin/factory/samples/workflows/feature-implement/workflow.json), [pr-review](plugin/factory/samples/workflows/pr-review/workflow.json), [quality-gates](plugin/factory/samples/workflows/quality-gates/workflow.json), [review-lint](plugin/factory/samples/workflows/review-lint/workflow.json), and [triggers.json](plugin/factory/samples/triggers.json).
 
 Open the **Factory** canvas for a project via Search (`Ctrl+P` → "Open canvas: Factory") or with `alta canvas open factory`. Its header switches between two views: **Editor** builds workflows, **Runs** follows them.
 
@@ -107,6 +111,9 @@ alta factory retry <run-id> --block lint
 alta factory cancel <run-id>                                                  Cancel an active run
 alta factory cleanup <run-id>                                                 Remove a finished run's worktree
 alta factory report <run-id>                                                  Completion report as Markdown
+alta factory check feature                                                    Faults of a workflow, none when it can start
+alta factory samples list                                                     The samples, and whether each is there
+alta factory samples install --project my-app --automation                    Install samples into a project, with the automation
 ```
 
 `--workflow` accepts a folder name, `projects/<project>/<name>`, or `shared/<name>`.
@@ -119,7 +126,7 @@ A source has one active run by default. To run independent analyses on the same 
 
 ## Triggers & Schedules (`.alta/factory/triggers.json`)
 
-A project can define in `.alta/factory/triggers.json` (or in the canvas **Triggers** panel) which tags or schedules trigger which workflow. `questionTag` configures the clarification label (default `needs-info`). See [docs/triggers-and-schedules.md](docs/triggers-and-schedules.md) for the full reference and [examples/triggers.json](examples/triggers.json) for a starter file.
+A project can define in `.alta/factory/triggers.json` (or in the canvas **Triggers** panel) which tags or schedules trigger which workflow. `questionTag` configures the clarification label (default `needs-info`). See [docs/triggers-and-schedules.md](docs/triggers-and-schedules.md) for the full reference and [triggers.json](plugin/factory/samples/triggers.json) of the samples for a starter file.
 
 ## Building Blocks
 
@@ -172,7 +179,7 @@ Workflow-level properties in `workflow.json`:
 
 ### Subflows
 
-Any workflow containing `exit` blocks can be used as a subflow (for example [quality-gates](examples/quality-gates/workflow.json) with exits `pass` and `fail`). When a run starts, the service expands all subflows inline:
+Any workflow containing `exit` blocks can be used as a subflow (for example [quality-gates](plugin/factory/samples/workflows/quality-gates/workflow.json) with exits `pass` and `fail`). When a run starts, the service expands all subflows inline:
 
 - Inner block IDs are prefixed with the `flow` block ID: `build` inside `gates` becomes `gates.build`. That ID is used in run status, reports, `run.Outputs`, and `alta factory retry <run-id> --block gates.build`.
 - Edges entering the `flow` block connect to the subflow's entry block(s); edges reaching an `exit` block continue along the matching outgoing port of the `flow` block.
@@ -225,7 +232,7 @@ Review the diff in the worktree: is the behavior correct, do the tests prove it 
 - **What the block adds:** Its `prompt` is added under the task of the preset ("Additionally for this workflow"); the fields of `outputs` are named as fields of the result block. What the block sets itself (`ports`, model, profile, `report`, …) goes before the preset.
 - **Versions:** A run keeps every preset at the version it started with (shown with the step as `useVersion`); a change of a preset reaches only new runs, in every workflow that uses it.
 - **In the canvas:** The palette lists the presets with the general **Agent** block, which stays for agents with a task of their own. A block from a preset shows **PRESET** and its name, with **+** when the workflow adds instructions. Its inspector shows the start of the task, the ports, outputs and version of the preset, opens its file or the whole task, takes additional instructions, and can **Detach** the block into an agent block of its own; a port added or removed there applies to this block only. A missing or broken preset is a fault of the workflow.
-- **Bundled:** [examples/agents](examples/agents) has `triage`, `plan`, `implement`, `review`, and `publish`, used by the example workflows.
+- **Samples:** [the presets of the samples](plugin/factory/samples/agents) are `triage`, `plan`, `implement`, `review`, `publish` and `summarize`, used by the sample workflows; install them on the settings page or with `alta factory samples install --presets`.
 
 ### Questions and Clarifications
 
@@ -287,7 +294,7 @@ Because completed calls are replayed from the log on restart, scripts must make 
 
 The verification script checks all canvas JavaScript files (`plugin/factory/ui/*.js`), runs canvas unit tests (`plugin/factory/tests/*.mjs`), and executes `dotnet test service/Factory.slnx`:
 
-- `Factory.Tests` tests the service against an in-memory transport (engine, blocks, agents, questions, subflows, shared workflows, triggers, examples, and restart recovery).
+- `Factory.Tests` tests the service against an in-memory transport (engine, blocks, agents, questions, subflows, shared workflows, triggers, samples, and restart recovery).
 - `Factory.Plugin.Tests` loads the real `factory` plugin from source and connects it over SignalR to the real service, testing CLI commands, auto-start, agent session lifecycles, reloads, and the GitHub channel. It builds against the globally installed `codealta` dotnet tool (`CodeAltaHome` overrides the path).
 
 ## License

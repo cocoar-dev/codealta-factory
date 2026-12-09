@@ -212,6 +212,21 @@ public class CommandTests
     }
 
     [Fact]
+    public async Task Check_names_the_faults_of_a_workflow_and_none_when_it_can_start()
+    {
+        await using var bridge = await WithWorkflow();
+        bridge.Workflow(bridge.Here, "open", [Wait("hold", "go")], ["start.next -> hold"]);
+
+        var good = await bridge.Flow(bridge.Here.Id, "check", "hold");
+        Assert.Equal(0, good.ExitCode);
+        Assert.True(good.Result["ok"]!.GetValue<bool>());
+        var bad = await bridge.Flow(bridge.Here.Id, "check", "open");
+        Assert.Equal(0, bad.ExitCode);
+        Assert.False(bad.Result["ok"]!.GetValue<bool>());
+        Assert.Contains("go", bad.Result["faults"]!.AsArray().Select(f => f!.GetValue<string>()).Single());
+    }
+
+    [Fact]
     public async Task Retry_runs_a_failed_block_again()
     {
         await using var bridge = await Start();

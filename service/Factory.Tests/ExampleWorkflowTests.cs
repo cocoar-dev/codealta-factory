@@ -4,18 +4,19 @@ using Factory.Service;
 
 namespace Factory.Tests;
 
-// Validates every example workflow, its agent presets and the example trigger map so examples never drift from the engine.
+// Validates every sample workflow, its agent presets and the sample trigger map, so the samples the plugin installs
+// never drift from the engine.
 public class ExampleWorkflowTests
 {
     private static string ExamplesRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null && !Directory.Exists(Path.Combine(dir.FullName, "examples"))) dir = dir.Parent;
-        return Path.Combine(dir!.FullName, "examples");
+        while (dir != null && !Directory.Exists(Path.Combine(dir.FullName, "plugin", "factory", "samples"))) dir = dir.Parent;
+        return Path.Combine(dir!.FullName, "plugin", "factory", "samples");
     }
 
-    // A project with the examples as the docs say to copy them: the workflows to .alta/factory/workflows and the
-    // presets of examples/agents to .alta/factory/agents. Its shared root is empty, so only the project counts.
+    // A project with the samples installed in it: the workflows to .alta/factory/workflows and the presets to
+    // .alta/factory/agents. Its shared root is empty, so only the project counts.
     private sealed class ExampleProject : IDisposable
     {
         public readonly string Directory = Path.Combine(Path.GetTempPath(), "factory-examples-" + Guid.NewGuid().ToString("N"));
@@ -25,12 +26,10 @@ public class ExampleWorkflowTests
         public ExampleProject()
         {
             var examples = ExamplesRoot();
-            foreach (var dir in System.IO.Directory.GetDirectories(examples))
+            var folders = System.IO.Directory.GetDirectories(Path.Combine(examples, "workflows")).Select(dir => (dir, Path.Combine(Workflows, Path.GetFileName(dir))))
+                .Append((Path.Combine(examples, "agents"), Path.Combine(Directory, ".alta", "factory", "agents")));
+            foreach (var (dir, dest) in folders)
             {
-                var name = Path.GetFileName(dir);
-                var dest = name == "agents" ? Path.Combine(Directory, ".alta", "factory", "agents")
-                    : File.Exists(Path.Combine(dir, "workflow.json")) ? Path.Combine(Workflows, name) : null;
-                if (dest == null) continue;
                 System.IO.Directory.CreateDirectory(dest);
                 foreach (var file in System.IO.Directory.GetFiles(dir)) File.Copy(file, Path.Combine(dest, Path.GetFileName(file)));
             }
