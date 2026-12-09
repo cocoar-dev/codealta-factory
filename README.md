@@ -5,7 +5,15 @@ Factory baut und führt Workflows aus: aus Agenten-, Skript-, Kommando- und Wart
 Zwei Teile arbeiten zusammen:
 
 - Der **Factory-Service** (`service/Factory.Service`) führt die Workflows als Elsa-Workflows aus. Er läuft als eigener Prozess neben CodeAlta, einer pro Rechner.
-- Das **Plugin `factory`** (`plugin/factory`) verbindet CodeAlta mit ihm: Es gibt dem Service, was CodeAlta gehört (Agenten-Sessions mit ihren Worktrees, Workitems, Issues, Agenten-Profile und Modelle), und bringt den Canvas **Factory** und die Befehle `alta factory` mit.
+- Das **Plugin `factory`** (`plugin/factory`) verbindet CodeAlta mit ihm: Es gibt dem Service, was CodeAlta gehört (Agenten-Sessions mit ihren Worktrees, Workitems, Issues, Pull Requests, Agenten-Profile und Modelle), und bringt den Canvas **Factory** und die Befehle `alta factory` mit.
+
+## Dokumentation
+
+| Leitfaden | Inhalt |
+| --- | --- |
+| [Workflows, Beispiele & Skript-Module](docs/workflows-and-examples.md) | Fertige Vorlagen unter `examples/`, `shared/`-Workflows mit lokalem Subflow-Override, Pull Requests als Startquelle, Skript-Module (`cli`, `agent`, `run`, `source`). |
+| [Trigger & Zeitpläne](docs/triggers-and-schedules.md) | Aufbau von `.alta/factory/triggers.json`, quellen-agnostisches Routing, Cron/Intervall-Zeitpläne, Rückfrage- & Konfliktschutz, Plan-Iteration. |
+| [Betrieb, Verwaltung & Fehlerbehebung](docs/operations.md) | Installation, Auto-Start, Umgebungsvariablen, Worktree- & Laufverwaltung, Tests/CI und typische Fehlerbilder. |
 
 ## Starten & Plugin laden
 
@@ -35,11 +43,12 @@ Ein Workflow ist ein Ordner im Repository (`.alta/factory/workflows/<name>/`) od
 
 Der Canvas **Factory** eines Projekts öffnet sich über die Suche (`Ctrl+P`, „Open canvas: Factory“) oder mit `alta canvas open factory`.
 
-- **Bauen:** **Neuer Workflow**, Bausteine aus der Palette, dann den Ausgang eines Bausteins mit dem nächsten verbinden: ziehen, oder erst den Ausgang und dann den Eingang anklicken. Rechts stehen die Angaben des gewählten Bausteins, und ohne Auswahl die des Workflows.
+- **Bauen & Verwalten:** **Neuer Workflow**, Bausteine aus der Palette, dann den Ausgang eines Bausteins mit dem nächsten verbinden: ziehen, oder erst den Ausgang und dann den Eingang anklicken. Rechts stehen die Angaben des gewählten Bausteins, und ohne Auswahl die des Workflows. Workflows lassen sich im Kopf **Umbenennen** (auch zwischen lokal und `shared/`) oder **Löschen**.
 - **Speichern** schreibt `workflow.json` auch dann, wenn der Workflow noch Fehler hat, und zeigt sie an. Für ein neues Skript legt der Service die Datei mit einer Vorlage an; **Skript öffnen** zeigt sie im Editor von CodeAlta.
 - **Verwerfen** stellt den gespeicherten Stand wieder her.
 - **Geänderte Datei:** Hat sich `workflow.json` seit dem Lesen geändert, überschreibt der Canvas sie nicht, sondern fragt: **Neu laden** oder **Überschreiben**.
-- **Starten:** Auftragsquelle wählen (Freitext, ein offenes Workitem des Projekts oder eine Issue-Nummer), bei Bedarf den Zielbranch nennen, **Lauf starten**. Der Graph zeigt den Stand jedes Bausteins und ändert sich, während der Lauf arbeitet. Ein wartender Baustein bietet seine Ports als Knöpfe an, ein gescheiterter **Neuer Versuch**, ein fertiger seine Ausgabe.
+- **Trigger:** Der Tab **Trigger** pflegt `.alta/factory/triggers.json` mit Live-Validierung direkt im Canvas (siehe [Trigger & Zeitpläne](docs/triggers-and-schedules.md)).
+- **Starten & Aufräumen:** Auftragsquelle wählen (Freitext, ein offenes Workitem des Projekts, eine Issue- oder Pull-Request-Nummer), bei Bedarf den Zielbranch nennen, **Lauf starten**. Der Graph zeigt den Stand jedes Bausteins und ändert sich, während der Lauf arbeitet. Ein wartender Baustein bietet seine Ports als Knöpfe an, ein gescheiterter **Neuer Versuch**, ein fertiger seine Ausgabe. Bei beendeten oder abgebrochenen Läufen lassen sich der Git-Worktree (**Worktree entfernen**, nur wenn sauber) und der Lauf selbst (**Lauf löschen**) direkt im Canvas entfernen.
 - **Kopieren, Ausschneiden, Einfügen:** Markierte Bausteine mit Cmd/Ctrl+C, X und V oder mit den Knöpfen in der Kopfzeile. Mit ihnen gehen die Verbindungen zwischen ihnen und ihre Anordnung. Die Zwischenablage gilt im ganzen Canvas, auch nach einem Wechsel des Workflows, so wandert ein Baustein zwischen Workflow und Subflow; ein ausgeschnittener Workflow ist vor dem Wechsel zu speichern. Eingefügte Bausteine stehen rechts neben den anderen, eine vergebene ID bekommt eine Nummer (`lint-2`). Skript-Bausteine lassen sich nur in ihren eigenen Workflow einfügen, weil ihre Datei in seinem Ordner liegt.
 - **Als Subflow auslagern:** Mehrere Bausteine markieren (Shift und Rahmen, oder Cmd und Klick), einen Namen für den neuen Workflow geben und **Als Subflow auslagern**. Die Bausteine kommen in den neuen Workflow, der sofort gespeichert wird; an ihrer Stelle steht ein Subflow-Baustein, und der Workflow ist zu speichern. Was in die Bausteine führt, muss einen von ihnen erreichen, dort beginnt der Subflow. Jeder Port, über den sie hinausführen, wird ein Ausgang, und führt ein Port zu mehreren Bausteinen, je einer, mit Port und Ziel im Namen. Skript-Bausteine lassen sich noch nicht auslagern.
 - **Subflows:** Ein Baustein **Subflow** führt einen anderen Workflow des Projekts aus; **Subflow öffnen** zeigt ihn im Editor, **Zurück zu …** führt zurück. In der Laufansicht steht ein Subflow im Hauptflow da, wo der dringendste seiner Bausteine steht, mit dessen Namen („running · tests“). Die Lupe am Block, oder ein Klick auf ihn, öffnet den ganzen Subflow in einer Ebene über dem Board, mit den Ständen seiner Bausteine wie im Hauptflow; die Brotkrume oben führt zurück, ✕ schließt die Ebene.
@@ -70,13 +79,13 @@ alta factory report <run-id>                                                  Ab
 
 `--workflow` nimmt den Namen des Ordners, `projects/<projekt>/<name>` oder `shared/<name>`.
 
+`start`, `list` und `triggers` gelten für das Projekt der Session. `--project` wählt ein anderes, mit seiner ID, seinem Slug oder seinem Pfad. Der Lauf startet dann dort: mit dessen Workflows, dessen `origin` und dessen Issues/PRs. Ein voller Baumpfad muss zum gewählten Projekt passen.
+
+Ein Workitem, Issue oder Pull Request wird beim Start gelesen und mit dem Lauf gespeichert; `--stdin` ergänzt dann den Auftrag. Ein zweiter Start desselben Workflows für dieselbe Quelle liefert den Lauf, der noch unterwegs ist (ein anderer Workflow auf derselben aktiven Quelle wird abgelehnt). Ein Issue oder Pull Request gehört zum GitHub-Repository von `origin`; ohne `--target-branch` gilt bei Issues der Standardbranch des Projekts und bei Pull Requests der Base-Branch. Der Zielbranch wird von `origin` geholt, und der Lauf hält den Commit fest, auf dem er dabei steht.
+
 ## Trigger & Zeitpläne (`.alta/factory/triggers.json`)
 
-Ein Projekt kann in `.alta/factory/triggers.json` (auch im Canvas unter **Trigger**) frei definieren, welche Tags oder Zeitpläne welchen Workflow auslösen — unabhängig vom Tracker (z. B. `github.issue`, `github.pr`, `schedule`). `questionTag` legt das Rückfrage-Label fest (Standard `needs-info`). Pro Quelle läuft immer höchstens ein aktiver Workflow gleichzeitig, und solange `questionTag` gesetzt ist, starten keine weiteren Trigger auf derselben Quelle. Siehe [examples/triggers.json](examples/triggers.json).
-
-`start` und `list` gelten für das Projekt der Session. `--project` wählt ein anderes, mit seiner ID, seinem Slug oder seinem Pfad. Der Lauf startet dann dort: mit dessen Workflows, dessen `origin` und dessen Issues. Ein voller Baumpfad muss zum gewählten Projekt passen.
-
-Ein Workitem oder Issue wird beim Start gelesen und mit dem Lauf gespeichert; `--stdin` ergänzt dann den Auftrag. Ein zweiter Start desselben Workflows für dieselbe Quelle liefert den Lauf, der noch unterwegs ist. Ein Issue gehört zum GitHub-Repository von `origin`; ohne `--target-branch` gilt dafür der Standardbranch des Projekts. Der Zielbranch wird von `origin` geholt, und der Lauf hält den Commit fest, auf dem er dabei steht.
+Ein Projekt kann in `.alta/factory/triggers.json` (auch im Canvas unter **Trigger**) frei definieren, welche Tags oder Zeitpläne welchen Workflow auslösen — unabhängig vom Tracker (z. B. `github.issue`, `github.pr`, `schedule`). `questionTag` legt das Rückfrage-Label fest (Standard `needs-info`). Pro Quelle läuft immer höchstens ein aktiver Workflow gleichzeitig, und solange `questionTag` gesetzt ist, starten keine weiteren Trigger auf derselben Quelle. Vollständige Referenz in [docs/triggers-and-schedules.md](docs/triggers-and-schedules.md) und Vorlage in [examples/triggers.json](examples/triggers.json).
 
 ## Bausteine
 
@@ -142,7 +151,7 @@ Wo eine Frage steht und woran die Antwort erkannt wird, bestimmt die Quelle des 
 
 | Quelle | Frage | Antwort |
 | --- | --- | --- |
-| GitHub-Issue | als Kommentar am Issue, mit dem Label `needs-info`, und in der Session | Label entfernen, oder ein Kommentar mit `/factory continue` auf einer eigenen Zeile; oder in der Session |
+| GitHub-Issue / Pull Request | als Kommentar an der Quelle, mit dem konfigurierten `questionTag` (Standard `needs-info`), und in der Session | Label entfernen, oder ein Kommentar mit `/factory continue` auf einer eigenen Zeile; oder in der Session |
 | Workitem, Freitext | in der Session, mit einer Meldung von CodeAlta | in der Session |
 
 - **Am Issue:** Der Kommentar beginnt mit dem unsichtbaren Marker `<!-- factory:question run=<lauf> block=<baustein> -->` und ist in der Sprache des Laufs geschrieben. Eigene Kommentare erkennt die Factory am Marker, nicht am Autor. Das Label legt GitHub an, wenn es fehlt. Das Plugin schreibt mit `gh`; fehlt es oder ist es nicht angemeldet, bleibt die Frage in der Session, und der Baustein sagt das.
