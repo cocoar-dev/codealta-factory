@@ -124,7 +124,7 @@ alta factory start --workflow review-fable --pr 42 --concurrency-key analysis:fa
 
 ## Labels and Comments as Steps
 
-What `onStart` and `onFinish` do can also be steps of the workflow: a `labels` block at its start (`"add": ["planning"], "remove": ["create Plan"]`) and at its end, and a `comment` block with a `marker` for what `commentMarker` posts. Such steps work however the run started: from a rule here, by hand, or from a CodeAlta automation with an `issue@labeled:<label>` trigger that calls `alta factory start --issue <number>`. See [Building Blocks](../README.md#building-blocks).
+What `onStart` and `onFinish` do can also be steps of the workflow: a `labels` block at its start (`"add": ["planning"], "remove": ["create Plan"]`) and at its end, and a `comment` block with a `marker` for what `commentMarker` posts. For the people on the issue, post a short note rather than the whole report: the Publish preset returns `pullRequest` and a `note` (the root cause of a bug, decisions and why, departures from the request or plan, what is left open), so `Ready for review: {publish.pullRequest}` followed by `{publish.note}` says what the pull request does not. Such steps work however the run started: from a rule here, by hand, or from a CodeAlta automation with an `issue@labeled:<label>` trigger that calls `alta factory start --issue <number>`. See [Building Blocks](../README.md#building-blocks).
 
 ## Safeguards & Interaction with Questions
 
