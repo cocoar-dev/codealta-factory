@@ -329,11 +329,14 @@ def run_steps(window, project, agent):
         assert window.eval("() => !document.querySelector('.ff-panel .bp6-callout.bp6-intent-danger')"), "the panel shows errors"
 
     def moves_to_its_own_window():
+        # The canvas comes back where it was: in the runs, which it shows when it opens in the other window.
+        click(window, ".ff-seg button", "Runs")
         tab = next(r["tab"] for r in window.alta("window", "list", "--tabs") if r.get("type") == "alta.window.tab" and "plugin:factory" in r["tab"])
         window.alta("window", "tab", "move", tab, "--to", "new")
         time.sleep(3)
         to_page(window, -1)
         window.until(CONNECTED, "the canvas connects in its own window", 20)
+        window.until("() => document.querySelector('.ff-app')?.innerText.includes('New run')", "the runs it showed before")
 
     def moves_back():
         tab = next(r["tab"] for r in window.alta("window", "list", "--tabs") if r.get("type") == "alta.window.tab" and "plugin:factory" in r["tab"])
@@ -375,7 +378,7 @@ def run_steps(window, project, agent):
 
     if agent:
         check("An agent asks, the Steps tab answers, and its result reads as Markdown", answers_a_question)
-    check("The canvas works in a window of its own", moves_to_its_own_window)
+    check("The canvas works in a window of its own, in the view it was in", moves_to_its_own_window)
     check("The canvas works again when moved back to the main window", moves_back)
 
 

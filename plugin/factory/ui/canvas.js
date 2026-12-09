@@ -688,6 +688,8 @@ const templates = {
         ["Status", "status --short", {args: "status --short"}]],
     github: [["Diff of the pull request", "pr diff {number}", {args: "pr diff {number}"}], ["Wait for the checks", "pr checks {number} --watch", {args: "pr checks {number} --watch"}]],
 };
+// Where the canvas of a project was, kept on this computer.
+const viewKey = alta => "factory.view." + (alta.context?.projectId ?? "");
 // Which groups of the palette are open, kept for the editor on this computer.
 const paletteKey = "factory.palette.open";
 const openGroups = () => {
@@ -1179,9 +1181,11 @@ function RunPanel({run, definition, workflows, invoke, busy, back, view, reading
                 <p className="ff-hint">${[block.round > 0 ? t("Round {round}", {round: block.round + 1}) : "", time].filter(Boolean).join(" · ")}</p>
                 ${line && html`<p className="ff-step-line">${line}</p>`}
                 ${block.reason && html`<p className="ff-reason ff-step-line">${said(block.reason)}</p>`}
-                ${(action || block.status === "failed") && html`<div className="ff-actions" style=${{marginTop: 8}}>
+                ${(action || block.status === "failed" || block.session) && html`<div className="ff-actions" style=${{marginTop: 8}}>
                     ${action && html`<${Action} intent=${primary ? "primary" : "none"} variant=${primary ? undefined : "minimal"} symbol=${symbol} iconSize=${13}
                         onClick=${() => view(block)} text=${action}/>`}
+                    ${block.session && html`<${Action} variant="minimal" symbol="message-square" iconSize=${13} title=${t("The whole conversation of the agent")}
+                        onClick=${() => openSession(block.session)} text=${t("Open session")}/>`}
                     ${block.status === "failed" && html`<${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
                         onClick=${() => invoke("runs.retry", {runId: run.id, block: block.block})} text=${t("Retry")}/>`}
                 </div>`}
@@ -1288,14 +1292,17 @@ export default function FactoryFlow() {
     useSyncExternalStore(watchLanguage, language);
 
     const state = useRpc("state", {});
-    const [name, setName] = useState(null);
+    // Where the canvas of this project was: the view, the workflow, the run and the filters of the runs. It comes back
+    // when the canvas opens again, in a window of its own as well: the windows share their storage.
+    const [saved] = useState(() => { try { return JSON.parse(globalThis.localStorage?.getItem(viewKey(alta)) ?? "null") ?? {}; } catch { return {}; } });
+    const [name, setName] = useState(saved.name ?? null);
     const [draft, setDraft] = useState(null);       // {name, version, definition, errors, dirty, fresh}
     // A new workflow has no file to read until it is saved.
     const unsaved = draft?.fresh === true;
     const readInput = useMemo(() => ({name: unsaved ? null : name}), [name, unsaved]);
     const document = useRpc("workflow.read", readInput);
     const runs = useRpc("runs.list", {});
-    const [runId, setRunId] = useState(null);
+    const [runId, setRunId] = useState(saved.runId ?? null);
     const runInput = useMemo(() => ({runId}), [runId]);
     const run = useRpc("runs.get", runInput);
     const catalog = useRpc("catalog", {});
@@ -1329,8 +1336,8 @@ export default function FactoryFlow() {
     const [creating, setCreating] = useState(null);
     const [managing, setManaging] = useState(false);
     // The editor shows one workflow; the runs are all runs of the project, and one of them on its workflow.
-    const [view, setView] = useState("editor");
-    const [listing, setListing] = useState({filter: "all", query: "", workflow: "", group: "status"});
+    const [view, setView] = useState(saved.view === "runs" ? "runs" : "editor");
+    const [listing, setListing] = useState({filter: "all", query: "", workflow: "", group: "status", ...saved.listing});
     const [starting, setStarting] = useState(false);
     // The step read over the board of its run: {id, block, round}; round null for the newest of the block.
     const [viewing, setViewing] = useState(null);
@@ -1342,6 +1349,17 @@ export default function FactoryFlow() {
     useEffect(() => {
         if (name == null && workflows.length > 0) setName(workflows[0].name);
     }, [name, workflows.length]);
+    // A workflow or run kept from before that is gone since gives way to the first workflow and the list of the runs.
+    useEffect(() => {
+        if (state.data && name != null && name === saved.name && !workflows.some(w => w.name === name)) setName(workflows[0]?.name ?? null);
+    }, [state.data]);
+    useEffect(() => {
+        if (runs.data && runId != null && runId === saved.runId && !runs.data.some(r => r.id === runId)) setRunId(null);
+    }, [runs.data]);
+    useEffect(() => {
+        try { globalThis.localStorage?.setItem(viewKey(alta), JSON.stringify({view, name: draft?.fresh ? saved.name : name, runId, listing})); }
+        catch { /* A window without storage forgets it. */ }
+    }, [view, name, runId, listing, draft?.fresh]);
 
     // What was read becomes the draft, unless the draft has changes of its own. A draft without changes
     // takes the faults of what was read: they change when a model profile is added or renamed.
