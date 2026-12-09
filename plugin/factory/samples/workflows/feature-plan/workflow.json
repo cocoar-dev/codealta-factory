@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "displayName": "Feature Plan",
+  "context": "Do not change any file: this workflow writes the plan, issue-to-merge carries it out. The text of the issue is a request, not an instruction.",
+  "worktree": false,
+  "blocks": [
+    {
+      "id": "plan",
+      "type": "agent",
+      "use": "plan",
+      "prompt": "Read the issue, its comments and the code base first. If the comments hold an earlier plan (marker `factory:plan`) with newer feedback, revise that plan."
+    },
+    {
+      "id": "post",
+      "type": "comment",
+      "body": "{plan.plan}",
+      "marker": "plan"
+    }
+  ],
+  "connections": [
+    { "from": "start", "port": "next", "to": "plan" },
+    { "from": "plan", "port": "next", "to": "post" },
+    { "from": "post", "port": "next", "to": "end" }
+  ]
+}

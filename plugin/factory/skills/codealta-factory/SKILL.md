@@ -1,0 +1,142 @@
+---
+name: codealta-factory
+description: Use this skill to build, change, check and run workflows of the CodeAlta Factory - workflow.json with agent, script, command, Quality gates, wait, git, GitHub, labels, comment and subflow blocks; agent presets; triggers and automations that start a workflow when an issue or pull request gets a label; samples to start from - and to start, follow, answer, decide and retry runs with `alta factory`.
+---
+
+# CodeAlta Factory
+
+The Factory runs **workflows** of a project: blocks joined by ports, from `start` to `end`. Agent blocks run in CodeAlta sessions; the other blocks run in the Factory service. The person edits workflows in the **Factory** canvas of the project; you edit the files and check them.
+
+## Where things are
+
+| What | Project | Shared, for every project |
+| --- | --- | --- |
+| Workflow | `.alta/factory/workflows/<name>/workflow.json`, with its scripts beside it | `~/.alta/factory/workflows/<name>/` (`shared/<name>`) |
+| Agent preset | `.alta/factory/agents/<name>.md` | `~/.alta/factory/agents/<name>.md` |
+| Triggers of the Factory | `.alta/factory/triggers.json` | — |
+
+`"use": "review"` and `--workflow feature` look in the project first, then shared; `shared/<name>` takes only the shared one.
+
+## Work in this order
+
+1. **Look first.** `alta factory samples list` shows the samples and whether they are installed; read the workflows and presets the project has before you add one. Reuse a preset instead of writing the same task into a block.
+2. **No samples yet, and the person agrees:** `alta factory samples install` (shared) or `--project <project>`. It copies presets, workflows and, with `--automation`, an automation that is made off. What exists is kept.
+3. **Write or change** `workflow.json` (format below). Keep ids short, lowercase, unique.
+4. **Check** with `alta factory check <workflow>`: `ok: true` or the faults, as the canvas shows them. Fix every fault and check again. A run cannot start with faults.
+5. **Run** only when the person asks: `alta factory start --workflow <name> --issue 12` (or `--pr`, `--work-item`, `--stdin` for a task of text). Follow it with `alta factory show <run-id>`.
+
+Ask the person before you: install samples, create an automation, change a shared workflow or preset (it changes every project), delete a workflow, or start a run that pushes, comments on GitHub or opens a pull request.
+
+## workflow.json
+
+```json
+{
+  "version": 2,
+  "displayName": "Feature → pull request",
+  "context": "What every agent of this workflow is told first.",
+  "worktree": true,
+  "runsChecks": true,
+  "blocks": [
+    { "id": "implement", "type": "agent", "use": "implement" },
+    { "id": "gates", "type": "checks", "checks": [
+      { "name": "build", "command": "dotnet build" },
+      { "name": "tests", "command": "dotnet test --no-build" } ] },
+    { "id": "review", "type": "agent", "use": "review", "prompt": "Check against the acceptance criteria." },
+    { "id": "publish", "type": "agent", "use": "publish" }
+  ],
+  "connections": [
+    { "from": "start", "port": "next", "to": "implement" },
+    { "from": "implement", "port": "next", "to": "gates" },
+    { "from": "gates", "port": "pass", "to": "review" },
+    { "from": "gates", "port": "fail", "to": "implement" },
+    { "from": "review", "port": "pass", "to": "publish" },
+    { "from": "review", "port": "rework", "to": "implement" },
+    { "from": "publish", "port": "next", "to": "end" }
+  ]
+}
+```
+
+- Every port a block has must be connected, except `fail` of `command`, `git`, `github` and `checks`: an unconnected `fail` stops the run with the reason.
+- Two connections from one port run both targets at once; `"join": "all"` on a block waits for all its incoming branches.
+- A connection back to an earlier block is a loop: the block runs again, at most `maxRounds` times (default 3).
+- Leave `layout` out: the canvas places the blocks.
+
+### Workflow settings
+
+| Field | Meaning |
+| --- | --- |
+| `displayName`, `context` | The title; what every agent is told before its task. |
+| `worktree` | `true`: each run works in a git worktree of its own. Needed for agents that change code. |
+| `runsChecks` | `true`: the workflow runs the checks itself (its Quality gates blocks); every agent is told their commands and not to run them. Set it when the workflow has Quality gates. |
+| `maxRounds` | How often one block may run in a run (default 3, 0 no limit). |
+| `keepRuns` | Days a finished run is kept (default 30, 0 for good). |
+| `keepWorktree`, `keepSessions` | `true` keeps the worktree, or the agents' sessions in the lists, when a run finishes. |
+| `defaultModelProfile`, `concurrencyKey` | The model profile of agents that name none; runs of one source with one key never run at once. |
+
+### Blocks
+
+| Type | Fields | Ports |
+| --- | --- | --- |
+| `agent` | `prompt` (the task; with `use` it is added under the preset's task), `use`, `ports`, `profile`, `modelProfile` or `model` (`provider:model`) or `tier` (`quick`, `standard`, `complex`), `reasoning`, `report`, `subSessions` | `ports`, or the preset's, else `next`; the agent chooses |
+| `checks` | **Quality gates**: `checks` `[{ "name", "command" }]`, any command lines, in order; `runAll: true` runs all after a failure | `pass`, `fail`; the block `fail` leads to gets the output of the check that failed |
+| `command` | `command`: a command line, in the worktree or the project | `pass` on exit code 0, else `fail` |
+| `script` | `file`: a `.ts` or `.js` file in the workflow folder; `ports` | as the script names them |
+| `wait` | `ports`: what a person chooses; `prompt`: what they decide | `ports` |
+| `git`, `github` | `args`: arguments of `git` or `gh`, with placeholders | `pass`, `fail` |
+| `labels` | `add`, `remove`: labels of the issue or pull request of the run | `next` |
+| `comment` | `body`: Markdown with placeholders; `marker`: finds the comment again | `next` |
+| `flow` | `flow`: another workflow (`<name>` or `shared/<name>`) run as a subflow; `ports`: its exits | the `exit` blocks of the subflow |
+| `exit` | none; its `id` is the port of the subflow | none |
+
+Placeholders in `args` and `body`: `{number}`, `{repo}`, `{url}` (the issue or pull request), `{base}`, `{target}`; in a comment also `{<block>.<field>}` (such as `{review.findings}`, `{fetch.stdout}`) and `{report}`.
+
+Command lines, scripts, `git` and `gh` run with the person's rights, outside the sandbox of CodeAlta: never put a command into a workflow that deletes or pushes what the person did not ask for.
+
+### An agent's result
+
+An agent ends its turn with a fenced JSON block: `port` chooses the way on, the other fields are its output, which later blocks read (`{triage.criteria}`, `run.Outputs.triage`). An answer without that block is a question to the person; the run waits.
+
+### Scripts
+
+```ts
+import * as cli from 'cli';
+import * as run from 'run';
+const r = await cli.Run("pnpm test");
+export const result = { port: r.exitCode === 0 ? "pass" : "fail", output: { summary: r.stdout.slice(-2000) } };
+```
+
+Modules: `cli.Run`, `agent.Work` / `agent.Ask`, `run` (`Task`, `Source`, `Outputs`, `Worktree`, …), `source.Comment` / `source.UpdateTags`. Prefer a block (`command`, `labels`, `comment`, `checks`) to a script when one fits.
+
+## Agent presets
+
+A preset is a Markdown file: front matter and the task.
+
+```markdown
+---
+displayName: Review
+description: Reviews the diff in the worktree and passes it or sends it back with findings.
+ports: pass, rework
+outputs: findings
+---
+Review the diff in the worktree: … Choose `pass` if nothing essential is missing, otherwise `rework` with concrete `findings`.
+```
+
+Front matter: `displayName`, `description`, `ports`, `outputs`, `profile`, `modelProfile` / `model` / `tier`, `reasoning`, `report`, `subSessions`; lists separated by commas. A block with `"use"` gets the preset's ports and task; its own `prompt` is added for this workflow. Say in the task when to choose which port, and name the fields of `outputs`.
+
+## Starting a workflow by itself
+
+- **An automation of CodeAlta** (preferred for labels on GitHub): `alta automation create --name "Factory: issue-triage on the label factory" --project <project> --trigger issue@labeled:factory --script factory/start --script-args '{"workflow":"issue-triage"}' --script-mode direct --disabled`. The script `factory/start` comes with the plugin. An automation an agent creates is off: tell the person to switch it on in the Automations tab. A shared workflow is `shared/<name>` in `--script-args`.
+- **Triggers of the Factory**: `.alta/factory/triggers.json` with rules of `kind` `github.issue`, `github.pr` or `schedule`, a `tag` or a schedule, the `workflow`, and `onStart` / `onFinish` label changes. `alta factory triggers` shows them and what keeps one from firing.
+
+## Runs
+
+| Command | Does |
+| --- | --- |
+| `alta factory list` / `show <run-id>` | the runs of the project / one run with the output of every block |
+| `alta factory answer <run-id> --block <id> --stdin` | answers the question of an agent |
+| `alta factory decide <run-id> --block <id> --port <port> [--note]` | decides at a `wait` block |
+| `alta factory retry <run-id> --block <id>` | runs a failed block again, or one at its round limit once more |
+| `alta factory cancel <run-id>` / `cleanup <run-id>` | ends a run / removes the worktree of a finished one |
+| `alta factory report <run-id>` | the completion report as Markdown |
+
+Decide, answer and retry only as the person says: they are the person's decisions.

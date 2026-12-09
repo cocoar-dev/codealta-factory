@@ -11,6 +11,7 @@ public sealed record FactoryOptions(TimeSpan QuestionPoll, TimeSpan? TriggerPoll
 public sealed class FactoryCore : IAsyncDisposable
 {
     public string Home { get; }
+    public DateTime StartedAt { get; } = DateTime.UtcNow;
     public string SharedWorkflowsRoot => Path.Combine(Home, "workflows");
     public FactoryStore Store { get; }
     public FlowRunner Flow { get; } = new();
@@ -21,6 +22,7 @@ public sealed class FactoryCore : IAsyncDisposable
     public BlockRunner Runner { get; }
     public TriggerEngine Triggers { get; }
     public FactoryOptions Options { get; }
+    public Retention Retention { get; }
 
     public FactoryCore(string databasePath, IClientTransport transport, FactoryOptions? options = null, TimeProvider? clock = null)
     {
@@ -33,7 +35,12 @@ public sealed class FactoryCore : IAsyncDisposable
         Runner = new BlockRunner(Store, Scripts, Agents, Models, Engine, Options);
         Engine.Runner = Runner;
         Triggers = new TriggerEngine(Store, Engine, Models, transport, SharedWorkflowsRoot, clock);
-        Engine.OnFinished = Triggers.OnRunFinished;
+        Retention = new Retention(Store, Engine, transport, SharedWorkflowsRoot, clock ?? TimeProvider.System);
+        Engine.OnFinished = async run =>
+        {
+            await Triggers.OnRunFinished(run);
+            await Retention.Finished(run);
+        };
     }
 
     public async ValueTask DisposeAsync()

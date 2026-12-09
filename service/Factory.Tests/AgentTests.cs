@@ -23,7 +23,9 @@ public class AgentTests
         Assert.Equal("""{"summary":"Der Erfolgsfall fehlt"}""", block.Output);
         Assert.Equal("session-1", block.Session);
         var request = factory.Alta.Sent.Single().Request;
-        Assert.StartsWith($"Factory {request.Id}\nZiel ist develop.\n\nPrüfe den Arbeitsstand.\n\nTask: Tooltip bleibt offen\n", request.Prompt);
+        // First the Factory says where the agent works, then the context of the workflow, the task of the block and of the run.
+        Assert.StartsWith($"Factory {request.Id}\nYou work in a workflow of the CodeAlta Factory: “review” (review), run {run.Id}, block review, round 1. "
+            + "The workflow decides what happens before and after you: do your part, no more.\n\nZiel ist develop.\n\nPrüfe den Arbeitsstand.\n\nTask: Tooltip bleibt offen\n", request.Prompt);
         Assert.Contains("""{"port": "pass" or "rework", "summary": "…"}""", request.Prompt);
         Assert.Equal("Tooltip bleibt offen · review · " + run.Id, request.Title);
         Assert.Equal([request.Id], factory.Alta.Stopped);

@@ -11,6 +11,8 @@ export function themeVars(theme) {
         "--orange": theme.dark ? "#ec9a3c" : "#c87619", "--indigo": theme.dark ? "#9881f3" : "#634dbf",
         // The blocks of git and GitHub: green for what changes the issue, brown for git, dark gray for the GitHub CLI.
         "--tracker": s[1], "--git": theme.dark ? "#d0a06c" : "#946638", "--hub": theme.dark ? "#c5cbd3" : "#404854",
+        // Quality gates: a lime apart from the other blocks.
+        "--gates": theme.dark ? "#b6d94c" : "#6c8e00",
         "--font": theme.fontFamily, colorScheme: theme.dark ? "dark" : "light",
     };
 }
@@ -91,6 +93,7 @@ export const styles = `
 .ff-acc-body {padding:2px 0 6px}
 .ff-app .ff-acc-note {font-size:11.5px;color:var(--sub);margin:0 4px 4px 31px}
 .ff-tpls {display:grid;gap:1px;margin:-2px 0 4px 41px;padding-left:6px;border-left:1px solid var(--line)}
+.ff-tpls-own {margin:0 0 4px 25px;padding-left:0;border-left:0}
 .ff-pal-tpl {display:flex;flex-direction:column;align-items:flex-start;width:100%;padding:2px 6px;border:0;border-radius:6px;background:none;color:inherit;font:inherit;font-size:12px;text-align:left;cursor:grab}
 .ff-pal-tpl:hover {background:color-mix(in srgb,var(--ink) 7%,transparent)}
 .ff-app .ff-pal-tpl code {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;background:none;color:var(--sub);font-size:10.5px}
@@ -131,6 +134,30 @@ export const styles = `
 .ff-hint-line {display:flex;gap:6px;margin-top:8px;color:var(--sub);font-size:11.5px}
 .ff-hint-line svg,.ff-info svg {flex:none;margin-top:1px}
 .ff-info {display:flex;gap:8px;margin-top:12px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--accent) 25%,transparent);border-radius:6px;background:color-mix(in srgb,var(--accent) 9%,transparent);font-size:12px}
+/* Quality gates: the checks in the inspector, what agents are told, and a run. */
+.ff-app .ff-actions-small .bp6-button {font-size:12px;min-height:22px}
+.ff-check-row {display:grid;grid-template-columns:16px 16px minmax(0,1fr) 26px;gap:4px 6px;align-items:center;margin-top:8px;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--panel2)}
+.ff-check-row.ff-dragging {opacity:.5}
+.ff-drag-h {display:grid;place-items:center;color:var(--sub);cursor:grab}
+.ff-check-n {color:var(--sub);font-size:11px;text-align:center}
+.ff-app .ff-check-name .bp6-input {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;font-size:12.5px}
+.ff-app .ff-check-cmd {grid-column:2/5}
+.ff-app .ff-check-cmd .bp6-input {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--sub)}
+.ff-told {margin-top:14px;padding:10px 12px;border:1px dashed color-mix(in srgb,var(--accent) 45%,transparent);border-radius:8px;background:color-mix(in srgb,var(--accent) 6%,transparent);font-size:12.5px}
+.ff-told-head {display:flex;align-items:center;gap:6px;margin-bottom:6px;color:var(--accent);font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.ff-told-head .ff-chip {text-transform:none;letter-spacing:0;font-weight:400}
+.ff-told-text {white-space:pre-line}
+.ff-told .ff-switch {margin:2px 0 8px}
+.ff-app .ff-told-note {margin-top:6px;font-size:11.5px}
+.ff-gate-run.ff-detail {gap:6px}
+.ff-gr {display:inline-flex;align-items:center;gap:2px;font-weight:600}
+.ff-gr-ok {color:var(--green)}.ff-gr-bad {color:var(--red)}.ff-gr-skip {color:var(--sub)}
+.ff-checks-run {display:flex;flex-direction:column}
+.ff-crun {display:grid;grid-template-columns:20px 1fr auto;gap:4px 8px;align-items:center;padding:6px 4px;border-bottom:1px solid var(--line)}
+.ff-crun:last-of-type {border-bottom:0}
+.ff-crun-pass .ff-crun-ico {color:var(--green)}.ff-crun-fail .ff-crun-ico {color:var(--red)}.ff-crun-skip {color:var(--sub)}
+.ff-crun-ico {display:grid;place-items:center}
+.ff-crun-out {grid-column:1/4;min-width:0}
 .ff-outline-row .ff-bad {margin-left:auto;display:inline-flex;align-items:center;gap:3px;color:var(--red);font-size:11px;flex:none}
 .ff-panel {width:352px;flex:none;padding:12px 14px;border-left:1px solid var(--line);background:var(--sheet);overflow:auto}
 .ff-panel-head {display:flex;align-items:center;gap:8px;margin:10px 0 4px}
@@ -303,7 +330,7 @@ export const styles = `
 .ff-dialog-foot {display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--line);background:var(--panel2)}
 
 /* Blocks have a hue each, from the window's series colors. */
-.ff-indigo {--tone:var(--indigo)}.ff-tracker {--tone:var(--tracker)}.ff-git {--tone:var(--git)}.ff-hub {--tone:var(--hub)}.ff-mint {--tone:var(--mint)}.ff-violet {--tone:var(--violet)}.ff-amber {--tone:var(--amber)}.ff-blue {--tone:var(--blue)}.ff-rose {--tone:var(--rose)}
+.ff-indigo {--tone:var(--indigo)}.ff-tracker {--tone:var(--tracker)}.ff-git {--tone:var(--git)}.ff-hub {--tone:var(--hub)}.ff-gates {--tone:var(--gates)}.ff-mint {--tone:var(--mint)}.ff-violet {--tone:var(--violet)}.ff-amber {--tone:var(--amber)}.ff-blue {--tone:var(--blue)}.ff-rose {--tone:var(--rose)}
 .ff-symbol {display:grid;place-items:center;flex:none;border-radius:7px;height:26px;width:26px;background:color-mix(in srgb,var(--tone) 16%,transparent);color:var(--tone)}
 .ff-node {position:relative;width:200px;border:1px solid var(--line);border-left:4px solid var(--tone);border-radius:10px;background:var(--sheet);color:var(--ink);padding:9px 11px;text-align:left;box-shadow:0 6px 18px -12px #000}
 .ff-node .ff-symbol {height:32px;width:32px;border-radius:8px}
@@ -409,4 +436,44 @@ export const styles = `
 .ff-overlay-head {display:flex;align-items:center;gap:2px;padding:6px 10px;border-bottom:1px solid var(--line)}
 .ff-crumb {display:inline-flex;align-items:center;gap:2px}
 .ff-overlay-board {position:relative;flex:1;min-height:0}
+/* The settings page of the Factory: cards for the service, the samples, the runs, the model profiles and the skill. */
+.ff-app.ff-settings {position:relative;inset:auto;height:100%;overflow:auto;display:block;background:var(--sheet)}
+.ff-settings-page {max-width:1060px;padding:4px 0 24px}
+.ff-card {margin-bottom:14px;padding:14px 16px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+.ff-card-head {display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.ff-card-head h3 {margin:0;font-size:14px;font-weight:650}
+.ff-card-head svg {color:var(--sub)}
+.ff-live {width:9px;height:9px;border-radius:50%;flex:none;background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 22%,transparent)}
+.ff-live.ff-off {background:var(--sub);box-shadow:0 0 0 3px color-mix(in srgb,var(--sub) 22%,transparent)}
+.ff-sfacts {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 18px;margin-top:10px}
+.ff-sfact>span {display:block;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--sub)}
+.ff-sfact>b {font-weight:550;overflow-wrap:anywhere}
+.ff-banner {display:flex;align-items:center;gap:8px;margin-top:10px;padding:8px 10px;border-radius:6px;background:color-mix(in srgb,var(--orange) 11%,transparent);color:var(--orange);font-size:12.5px}
+.ff-samples {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:10px}
+.ff-sgroup {padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:var(--sheet)}
+.ff-sgroup-head {display:flex;align-items:center;gap:7px}
+.ff-sgroup-head .ff-n {margin-left:auto}
+.ff-sgroup p {margin:4px 0 6px;color:var(--sub);font-size:12px}
+.ff-app .ff-srow {display:flex;width:100%;align-items:center;gap:7px;padding:2px 0;font-size:12.5px;cursor:pointer}
+.ff-srow .ff-mono {font-size:12px}
+.ff-state {margin-left:auto;padding-left:6px;font-size:11.5px;color:var(--sub);white-space:nowrap}
+.ff-state.ff-new {color:var(--green)}
+.ff-state.ff-exists {color:var(--orange)}
+.ff-target {display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px}
+.ff-cli {display:flex;align-items:center;gap:6px;margin:10px 0 0;color:var(--sub);font-size:12px}
+.ff-cli code {padding:1px 6px;border-radius:4px;background:var(--panel3);color:var(--ink)}
+.ff-result {margin-top:12px;padding:10px 12px;border-radius:6px;border:1px solid color-mix(in srgb,var(--green) 40%,transparent);background:color-mix(in srgb,var(--green) 9%,transparent)}
+.ff-result b {color:var(--green)}
+.ff-result p {margin:6px 0 0;font-size:12.5px}
+.ff-warnline {display:flex;align-items:center;gap:8px;color:var(--orange)}
+.ff-cleanup {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--sheet)}
+.ff-table {width:100%;border-collapse:collapse;margin-top:8px;font-size:12.5px}
+.ff-table th,.ff-table td {text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+.ff-table th {font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--sub)}
+.ff-table tr:last-child td {border-bottom:0}
+.ff-table .ff-num {text-align:right;font-variant-numeric:tabular-nums}
+.ff-table .ff-end {text-align:right}
+.ff-skill {display:grid;grid-template-columns:1fr auto;gap:8px 16px;align-items:start}
+.ff-prompt {margin-top:8px;padding:8px 10px;border:1px dashed var(--line-strong);border-radius:6px;background:var(--sheet);font-size:12.5px}
+.ff-menu-sep {height:1px;margin:4px 2px;background:var(--line)}
 `;

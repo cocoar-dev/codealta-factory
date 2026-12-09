@@ -2,6 +2,8 @@
 #:include "Contracts.cs"
 #:include "Canvas.cs"
 #:include "Issues.cs"
+#:include "Samples.cs"
+#:include "Settings.cs"
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
@@ -121,7 +123,45 @@ public sealed partial class FactoryPlugin : PluginBase
         }
     }
 
-    private bool ShouldAutoStart => AutoStartEnabled ?? !string.Equals(Environment.GetEnvironmentVariable("FACTORY_AUTOSTART"), "0", StringComparison.Ordinal);
+    private bool ShouldAutoStart => !stoppedByHand && (AutoStartEnabled ?? !string.Equals(Environment.GetEnvironmentVariable("FACTORY_AUTOSTART"), "0", StringComparison.Ordinal));
+
+    // Stop on the settings page holds until Start there: the plugin does not start the service again by itself meanwhile.
+    private volatile bool stoppedByHand;
+
+    private async Task<ServiceFile?> ReadServiceFile(CancellationToken token)
+    {
+        var path = Path.Combine(Home, "service.json");
+        try { return File.Exists(path) ? JsonSerializer.Deserialize<ServiceFile>(await File.ReadAllTextAsync(path, token), Web) : null; }
+        catch (Exception error) when (error is IOException or JsonException) { return null; }
+    }
+
+    // Ends the service as a stop of the system would: its runs go on where they were when it starts again.
+    internal async Task StopService(CancellationToken token)
+    {
+        stoppedByHand = true;
+        if (await ReadServiceFile(token) is not { ProcessId: > 0 } file || !IsProcessAlive(file.ProcessId)) return;
+        if (OperatingSystem.IsWindows()) { using var process = Process.GetProcessById(file.ProcessId); process.Kill(); }
+        else using (Process.Start("kill", ["-TERM", file.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture)])) { }
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (IsProcessAlive(file.ProcessId) && DateTime.UtcNow < deadline) await Task.Delay(200, token);
+    }
+
+    // Starts the service now, when it is not running; the connection follows within a few seconds.
+    internal async Task StartService(CancellationToken token)
+    {
+        stoppedByHand = false;
+        var path = Path.Combine(Home, "service.json");
+        var file = await ReadServiceFile(token);
+        if (file != null && IsProcessAlive(file.ProcessId)) return;
+        var attempt = await TryAutoStart(path, file, DateTime.MinValue, token, byHand: true);
+        if (!attempt.Ready) throw Refused("Der Factory-Service ist nicht gestartet. Das Log sagt warum.", "The Factory service did not start. Its log says why.");
+    }
+
+    internal async Task RestartService(CancellationToken token)
+    {
+        await StopService(token);
+        await StartService(token);
+    }
 
     private static bool IsProcessAlive(int pid)
     {
@@ -134,9 +174,10 @@ public sealed partial class FactoryPlugin : PluginBase
         catch (Exception) { return false; }
     }
 
-    private async Task<(bool Attempted, bool Ready, DateTime At)> TryAutoStart(string servicePath, ServiceFile? stale, DateTime lastLaunch, CancellationToken token)
+    // byHand: Start on the settings page, which starts the service whatever FACTORY_AUTOSTART says.
+    private async Task<(bool Attempted, bool Ready, DateTime At)> TryAutoStart(string servicePath, ServiceFile? stale, DateTime lastLaunch, CancellationToken token, bool byHand = false)
     {
-        if (!ShouldAutoStart) return (false, false, lastLaunch);
+        if (!byHand && !ShouldAutoStart) return (false, false, lastLaunch);
         var now = DateTime.UtcNow;
         if (now - lastLaunch < TimeSpan.FromSeconds(15)) return (false, false, lastLaunch);
 
@@ -249,20 +290,26 @@ public sealed partial class FactoryPlugin : PluginBase
     {
         try
         {
-            var rows = await Alta("", "alta.project", ["project", "list"], null, token);
             var watches = new List<TriggerWatch>();
-            foreach (var row in rows)
+            foreach (var row in await Projects(token))
             {
-                var id = Field(row, "projectId") ?? Field(row, "id");
-                var path = Field(row, "projectPath") ?? Field(row, "path");
-                if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(path)) continue;
-                if (!File.Exists(Path.Combine(path, ".alta", "factory", "triggers.json"))) continue;
-                watches.Add(new TriggerWatch(id, Path.GetFullPath(path), null, HostLanguage, Field(row, "defaultBranch")));
+                if (!File.Exists(Path.Combine(row.Directory, ".alta", "factory", "triggers.json"))) continue;
+                watches.Add(new TriggerWatch(row.Id, row.Directory, null, HostLanguage, row.DefaultBranch));
             }
             await factory.WatchProjects(watches.ToArray());
         }
         catch (Exception) { /* Minimal test hosts may not implement project list; triggers are still registered on save/open. */ }
     }
+
+    internal sealed record ProjectEntry(string Id, string Name, string Directory, string? DefaultBranch);
+
+    // The projects of this CodeAlta, in every space.
+    internal async Task<ProjectEntry[]> Projects(CancellationToken token) =>
+        (await Alta("", "alta.project.item", ["project", "list", "--detailed", "--all"], null, token))
+            .Where(row => Field(row, "projectId") is { Length: > 0 } && Field(row, "projectPath") is { Length: > 0 })
+            .Select(row => new ProjectEntry(Field(row, "projectId")!, Field(row, "displayName") ?? Field(row, "name") ?? Field(row, "slug") ?? "",
+                Path.GetFullPath(Field(row, "projectPath")!), Field(row, "defaultBranch")))
+            .DistinctBy(p => p.Id).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToArray();
 
     private sealed class Client(FactoryPlugin bridge) : IFactoryClient
     {
@@ -310,6 +357,35 @@ public sealed partial class FactoryPlugin : PluginBase
             bridge.UpdateSourceTags(source, add, remove);
         public Task<string?> PostSourceComment(RunSource source, string? marker, string body) =>
             bridge.PostSourceComment(source, marker, body);
+
+        // A session that is busy again, or gone, stays as it is.
+        public async Task ArchiveSessions(string project, string[] sessions)
+        {
+            foreach (var session in sessions)
+            {
+                try { await bridge.Alta(project, "alta.session.archived", ["session", "archive", session], null, CancellationToken.None); }
+                catch (Exception error) when (error is IOException or InvalidOperationException) { }
+            }
+        }
+    }
+
+    // The label every session of an agent of a run gets, so that the window groups them and an archive policy of
+    // CodeAlta can name them. It is made once, for every space; without it the session is made without a label.
+    private const string SessionLabel = "factory";
+    private bool labelled;
+
+    private async Task<bool> Labelled(string project, CancellationToken token)
+    {
+        if (labelled) return true;
+        try
+        {
+            var known = await Alta(project, "alta.label.item", ["label", "list", "--all", "--for", "sessions"], null, token);
+            if (!known.Any(row => Field(row, "id") == SessionLabel || Field(row, "name") == SessionLabel))
+                await Alta(project, "alta.label.created", ["label", "create", SessionLabel, "--for", "sessions", "--space", "",
+                    "--description", "Sessions of the agents of CodeAlta Factory runs."], null, token);
+            return labelled = true;
+        }
+        catch (IOException) { return false; }
     }
 
     private async Task<JsonElement[]> Alta(string project, string type, string[] args, string? stdin, CancellationToken token)
@@ -354,6 +430,7 @@ public sealed partial class FactoryPlugin : PluginBase
             {
                 var create = new List<string> { "session", "create", "--project", request.Project, "--title", request.Title };
                 if (!request.SubSessions) create.Add("--no-sub-sessions");
+                if (await Labelled(request.Project, stop.Token)) create.AddRange(["--label", SessionLabel]);
                 if (!string.IsNullOrEmpty(request.Space)) create.AddRange(["--space", request.Space]);
                 if (!string.IsNullOrEmpty(request.Profile)) create.AddRange(["--prompt-id", request.Profile]);
                 if (!string.IsNullOrEmpty(request.Model)) create.AddRange(["--model-ref", string.IsNullOrEmpty(request.Reasoning) ? request.Model : request.Model + "@" + request.Reasoning]);
@@ -445,6 +522,38 @@ public sealed partial class FactoryPlugin : PluginBase
 
     private async Task<JsonElement[]> Turns(string project, string session, CancellationToken token) =>
         await Alta(project, "alta.session.turn", ["session", "turns", session, "--last", "50"], null, token);
+
+    // The skill that lets agents build and run workflows of the Factory.
+    public override IEnumerable<PluginResourceContribution> GetResources()
+    {
+        yield return Resources.SkillRoot("skills");
+    }
+
+    // The script an automation on issues or pull requests runs without a model to start a workflow.
+    private const string StartScript = """
+        // Starts a workflow of the Factory for the issue or pull request that started an automation, without a model.
+        export const meta = {
+          name: "factory/start",
+          title: "Start a Factory workflow",
+          description: "Starts a workflow of the Factory for the issue or pull request that started the automation.",
+          whenToUse: "In an automation on issues or pull requests (labeled or opened), run without a model.",
+          params: {
+            workflow: { type: "string", description: "The workflow to start: its name, or shared/<name>." },
+            event: { type: "object", description: "What started the run: the issue or pull request, as an automation gives it.", optional: true },
+          },
+        };
+
+        const event = args.event;
+        if (!Number.isInteger(event?.number)) throw new Error("factory/start runs from an automation on issues or pull requests: its event has no number.");
+        const pull = /pull/i.test(event.kind ?? "");
+        const run = await alta.factory.start({ workflow: args.workflow, ...(pull ? { pr: String(event.number) } : { issue: String(event.number) }) });
+        return { workflow: args.workflow, source: (pull ? "PR #" : "issue #") + event.number, label: event.label ?? null, run };
+        """;
+
+    public override IEnumerable<PluginScriptContribution> GetScripts()
+    {
+        yield return new PluginScriptContribution { Name = "factory/start", Content = StartScript };
+    }
 
     public override IEnumerable<PluginCommandContribution> GetCommands()
     {
@@ -609,7 +718,7 @@ public sealed partial class FactoryPlugin : PluginBase
         yield return new PluginAltaCommandContribution
         {
             Path = "factory",
-            Description = "Start a workflow of the Factory service for this project, or another one with --project, from text, a work item, a GitHub issue, or a pull request; inspect runs, triggers, and reports; decide at a wait block, retry a block, cancel a run, or clean up its worktree.",
+            Description = "Start a workflow of the Factory service for this project, or another one with --project, from text, a work item, a GitHub issue, or a pull request; inspect runs, triggers, and reports; decide at a wait block, retry a block, cancel a run, or clean up its worktree; check a workflow; install samples.",
             Policy = new PluginAltaCommandPolicy { IsMutating = true },
             CreateCommandNode = CreateCommands
         };
@@ -715,6 +824,43 @@ public sealed partial class FactoryPlugin : PluginBase
         triggers.Add((_, _) => Run(context, "triggers", async (factory, project, _) => Shown(await factory.ListTriggers(project)), triggerProject));
         root.Add(triggers);
 
+        var samples = new AltaCommand("samples", "The samples of the plugin: agent presets, workflows, and an automation that starts issue-triage when an issue gets a label. Installed, they are copies of your own; what exists is kept.") { new CommandUsage(), new HelpOption() };
+        string? sampleProject = null, sampleLabel = null; bool presets = false, flows = false, withAutomation = false;
+        void SampleOptions(AltaCommand command)
+        {
+            command.Add("project=", "Install into this project (its .alta/factory): its id, slug or path. Without it, shared, for every project.", value => sampleProject = value);
+            command.Add("automation", "The automation too, in --project or the project of the calling session. It is made off: you switch it on in the Automations tab.", _ => withAutomation = true);
+            command.Add("label=", "The label of an issue that starts the automation; factory by default.", value => sampleLabel = value);
+        }
+        var sampleList = new AltaCommand("list", "List the samples and whether each is already there.") { new CommandUsage(), new HelpOption() };
+        SampleOptions(sampleList);
+        sampleList.Add((_, _) => Run(context, "samples.list", async (_, project, token) =>
+            await ListSamples(sampleProject == null ? null : await ProjectDirectory(project, token), withAutomation ? project : null, sampleLabel ?? SampleLabel, token), sampleProject));
+        var sampleInstall = new AltaCommand("install", "Install samples: --presets, --workflows, --automation, or all three when none is given.") { new CommandUsage(), new HelpOption() };
+        sampleInstall.Add("presets", "The agent presets.", _ => presets = true);
+        sampleInstall.Add("workflows", "The workflows.", _ => flows = true);
+        SampleOptions(sampleInstall);
+        sampleInstall.Add((_, _) => Run(context, "samples.install", async (_, project, token) =>
+        {
+            string[] kinds = !presets && !flows && !withAutomation ? ["preset", "workflow", "automation"]
+                : [.. new[] { presets ? "preset" : null, flows ? "workflow" : null, withAutomation ? "automation" : null }.OfType<string>()];
+            return await InstallSamples(sampleProject == null ? null : await ProjectDirectory(project, token), kinds, project, sampleLabel ?? SampleLabel, token);
+        }, sampleProject));
+        samples.Add(sampleList);
+        samples.Add(sampleInstall);
+        root.Add(samples);
+
+        string? checkedName = null, checkProject = null;
+        var check = new AltaCommand("check", "Check a workflow as a run would start it: its faults, none when it can start. Run it after changing a workflow, a preset or a subflow.") { new CommandUsage(), new HelpOption() };
+        check.Add("<workflow>", "The name of the workflow, or shared/<name>.", value => checkedName = value);
+        check.Add("project=", "The project of the workflow: its id, slug or path. Defaults to the project of the calling session.", value => checkProject = value);
+        check.Add((_, _) => Run(context, "check", async (factory, project, token) =>
+        {
+            var document = await factory.ReadWorkflow(await ProjectDirectory(project, token), Required(checkedName, "the workflow"));
+            return new { document.Name, Ok = document.Errors.Length == 0, Faults = document.Errors.Select(e => e.In(HostLanguage)).ToArray(), document.Folder };
+        }, checkProject));
+        root.Add(check);
+
         string? cleaned = null;
         var cleanup = new AltaCommand("cleanup", "Remove the git worktree of a finished or cancelled run (only when clean).") { new CommandUsage(), new HelpOption() };
         cleanup.Add("<run-id>", "The id of the run.", value => cleaned = value);
@@ -739,7 +885,7 @@ public sealed partial class FactoryPlugin : PluginBase
 
     private static object Shown(RunInfo run) => new
     {
-        run.Id, run.Workflow, run.Project, run.Status, Error = run.Error?.In(HostLanguage), run.Waiting, run.Task, run.CreatedAt, run.ConcurrencyKey,
+        run.Id, run.Workflow, run.Project, run.Status, Error = run.Error?.In(HostLanguage), run.Waiting, run.Task, run.CreatedAt, run.ConcurrencyKey, run.Origin,
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree,
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief })
     };

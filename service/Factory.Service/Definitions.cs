@@ -44,6 +44,16 @@ public sealed record BlockDefinition
     public string? Marker { get; init; }
     // A git or github block: the arguments of git or gh, with placeholders.
     public string? Args { get; init; }
+    // A checks block (Quality gates): its checks in order, and whether all run after one has failed.
+    public CheckDefinition[]? Checks { get; init; }
+    public bool? RunAll { get; init; }
+}
+
+// A check of a Quality gates block: a name and a command line, as a command block has one.
+public sealed record CheckDefinition
+{
+    public string Name { get; init; } = "";
+    public string Command { get; init; } = "";
 }
 
 public sealed record ConnectionDefinition(string From, string Port, string To);
@@ -88,6 +98,13 @@ public sealed partial record WorkflowDefinition
     public bool? Worktree { get; init; }
     // How often a block starts in one run before the run stops there. 0 is no limit.
     public int? MaxRounds { get; init; }
+    // How many days a finished or cancelled run is kept before it is removed with its worktree. 0 keeps it.
+    public int? KeepRuns { get; init; }
+    // A run that finished keeps its worktree, and its sessions stay in the lists, instead of going at once.
+    public bool? KeepWorktree { get; init; }
+    public bool? KeepSessions { get; init; }
+    // The workflow runs the checks of the work itself, in its Quality gates blocks: every agent is told not to run them.
+    public bool? RunsChecks { get; init; }
     public BlockDefinition[] Blocks { get; init; } = [];
     public ConnectionDefinition[] Connections { get; init; } = [];
     // Only in the definition of a run: the subflows put in when it started.
@@ -99,6 +116,7 @@ public sealed partial record WorkflowDefinition
     public bool Connects(string block, string port) => Connections.Any(c => c.From == block && c.Port == port);
 
     public const int DefaultMaxRounds = 3;
+    public const int DefaultKeepRuns = 30;
     public static readonly string[] Tiers = ["quick", "standard", "complex"];
     public static readonly string[] Efforts = ["minimal", "none", "low", "medium", "high", "xhigh", "max"];
 
@@ -112,7 +130,7 @@ public sealed partial record WorkflowDefinition
 
     public string[] PortsOf(BlockDefinition block) => block.Type switch
     {
-        "command" or "git" or "github" => ["pass", "fail"],
+        "command" or "git" or "github" or "checks" => ["pass", "fail"],
         "labels" or "comment" => ["next"],
         "wait" => block.Ports ?? [],
         "agent" => block.Ports ?? ["next"],
@@ -149,6 +167,7 @@ public sealed partial record WorkflowDefinition
         if (Version != 2) errors.Add(M("Formatversion 2 verwenden.", "Use format version 2."));
         if (ConcurrencyKeyError(ConcurrencyKey) is { } keyError) errors.Add(keyError);
         if (MaxRounds < 0) errors.Add(M("Das Rundenlimit ist 0 (kein Limit) oder größer.", "The round limit is 0 (no limit) or more."));
+        if (KeepRuns < 0) errors.Add(M("Die Tage, die ein Lauf bleibt, sind 0 (für immer) oder mehr.", "The days a run is kept are 0 (for good) or more."));
         if (DefaultModelProfile is { } standard && modelProfiles?.Contains(standard) == false)
             errors.Add(M($"Das Standard-Modellprofil '{standard}' gibt es auf diesem Rechner nicht.", $"This computer has no model profile '{standard}', the default of the workflow."));
         foreach (var block in Blocks)
@@ -218,6 +237,21 @@ public sealed partial record WorkflowDefinition
                         errors.Add(M($"{block.Id}: Nur die Argumente eingeben, ohne '{tool}' davor.", $"{block.Id}: enter only the arguments, without '{tool}' in front."));
                     errors.AddRange(Unknown(block, block.Args, comment: false));
                     break;
+                case "checks":
+                    if (block.Checks is not { Length: > 0 } list) errors.Add(M($"{block.Id}: Mindestens eine Prüfung angeben.", $"{block.Id}: name at least one check."));
+                    else
+                    {
+                        foreach (var check in list)
+                        {
+                            if (!Identifier().IsMatch(check.Name))
+                                errors.Add(M($"{block.Id}: Die Prüfung '{check.Name}' braucht einen Namen aus Buchstaben, Ziffern, '-' und '_', der mit einem Buchstaben beginnt.",
+                                    $"{block.Id}: the check '{check.Name}' needs a name of letters, digits, '-' and '_', starting with a letter."));
+                            if (string.IsNullOrWhiteSpace(check.Command)) errors.Add(M($"{block.Id}.{check.Name}: Befehl eingeben.", $"{block.Id}.{check.Name}: enter a command."));
+                        }
+                        if (list.Select(c => c.Name).Distinct().Count() != list.Length)
+                            errors.Add(M($"{block.Id}: Jede Prüfung einmal benennen.", $"{block.Id}: name every check once."));
+                    }
+                    break;
                 case "exit":
                     break;
                 default:
@@ -244,8 +278,8 @@ public sealed partial record WorkflowDefinition
         if (!Connects(Start, "next")) errors.Add(M("'start' mit einem Baustein verbinden.", "Connect 'start' to a block."));
         foreach (var block in Blocks)
         {
-            // A command, git or gh that fails without a connection stops the run with the reason.
-            var required = block.Type is "command" or "git" or "github" ? ["pass"] : PortsOf(block);
+            // A command, git, gh or Quality gates block that fails without a connection stops the run with the reason.
+            var required = block.Type is "command" or "git" or "github" or "checks" ? ["pass"] : PortsOf(block);
             foreach (var port in required.Where(p => !Connects(block.Id, p)))
                 errors.Add(M($"{block.Id}.{port}: Den Port verbinden.", $"{block.Id}.{port}: connect the port."));
             if (block.Type == "script" && required.Length == 0)

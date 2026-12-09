@@ -40,6 +40,8 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     public string QuestionTag => string.IsNullOrWhiteSpace(run.QuestionTag) ? TriggerFiles.DefaultQuestionTag : run.QuestionTag;
     // Read again before an agent works, and when a question is answered there.
     public RunSource? Source { get; private set; } = RunEngine.SourceOf(run);
+    // The name of the workflow, as the last part of its address: feature for projects/sandbox/feature.
+    public string WorkflowName => run.Workflow.Split('/')[^1];
     public string? TargetBranch => run.TargetBranch;
     public string? TargetCommit => run.TargetCommit;
     public IReadOnlyDictionary<string, string> Outputs => outputs;
@@ -272,6 +274,10 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             case "labels":
                 await results.Completed(execution, "next", JsonSerializer.SerializeToElement(await Labels(context, block), WorkflowDefinition.Json));
                 return;
+            case "checks":
+                var (passed, gate) = await Checks(context, block);
+                await results.Completed(execution, passed ? "pass" : "fail", JsonSerializer.SerializeToElement(gate, WorkflowDefinition.Json));
+                return;
             case "comment":
                 await results.Completed(execution, "next", JsonSerializer.SerializeToElement(await Comment(context, block), WorkflowDefinition.Json));
                 return;
@@ -292,6 +298,52 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                 }
                 return;
         }
+    }
+
+    // A check that ran, as it is kept: its exit code, how long it took, and what it printed.
+    private sealed record CheckRun(int ExitCode, double Seconds, string Output);
+
+    // The end of the output of a check that failed: what the block it leads to reads.
+    private const int FailedOutput = 12000;
+
+    // Runs the checks of a Quality gates block in order, in the worktree of the run. Unless it runs all, the first that
+    // fails stops the others. Each check is recorded: after a restart a check that has a result does not run again.
+    private static async Task<(bool Passed, object Output)> Checks(BlockContext context, BlockDefinition block)
+    {
+        var directory = await context.WorkDirectory();
+        var checks = new List<object>();
+        string? failed = null;
+        var passed = 0;
+        foreach (var check in block.Checks!)
+        {
+            if (failed != null && block.RunAll != true)
+            {
+                checks.Add(new { name = check.Name, status = "skip" });
+                continue;
+            }
+            var run = await context.Recorded("cli.run", check.Command, async _ =>
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var result = await Cli.RunAsync(directory, check.Command, context.Cancellation);
+                var output = (result.Stdout + (result.Stderr.Length > 0 ? "\n" + result.Stderr : "")).TrimEnd();
+                return new CheckRun(result.ExitCode, Math.Round(clock.Elapsed.TotalSeconds, 1), output.Length > FailedOutput ? output[^FailedOutput..] : output);
+            });
+            if (run.ExitCode == 0)
+            {
+                passed++;
+                checks.Add(new { name = check.Name, status = "pass", seconds = run.Seconds });
+            }
+            else
+            {
+                failed ??= check.Name;
+                checks.Add(new { name = check.Name, status = "fail", seconds = run.Seconds, exitCode = run.ExitCode, output = run.Output });
+            }
+        }
+        var total = block.Checks!.Length;
+        var summary = failed == null
+            ? new Message($"{passed} von {total} Prüfungen bestanden.", $"{passed} of {total} checks passed.")
+            : new Message($"{passed} von {total} Prüfungen bestanden; {failed} ist gescheitert.", $"{passed} of {total} checks passed; {failed} failed.");
+        return (failed == null, new { summary = summary.In(context.Language), failed, checks });
     }
 
     private static readonly Message NoSource = new("Der Lauf hat kein Issue und keinen Pull Request: nichts geändert.",

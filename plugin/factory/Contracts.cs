@@ -89,6 +89,19 @@ public sealed record RunInfo(string Id, string Workflow, string Project, string 
     string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null, string? QuestionTag = null,
     RunOrigin? Origin = null);
 
+// The version of the plugin and of the service, which are built from one checkout: a service that says another one
+// is older or newer than the plugin, and a restart brings the one that was installed with the plugin.
+public static class FactoryVersion { public const string Value = "0.1.0"; }
+
+// StartedAt in UTC, ISO 8601; DatabaseBytes the size of factory.db.
+public sealed record ServiceStatus(string Version, string StartedAt, int Connections, int AgentRequests, string Home, long DatabaseBytes, ProjectRuns[] Projects);
+
+// The runs of a project: NeedsYou counts the runs on their way with a block that asks, waits or failed.
+public sealed record ProjectRuns(string Project, string Directory, int Running, int NeedsYou, int Finished, int Cancelled, string? Oldest);
+
+// The runs a clean-up removed, and those it kept because git would not remove their worktree, as one with changes not committed.
+public sealed record RunCleanup(string[] Removed, string[] Kept);
+
 // A name for a model (provider:model) or a tier, with a reasoning effort. Workflows name the profile.
 public sealed record ModelProfile(string Name, string? Model, string? Tier, string? Reasoning);
 
@@ -163,6 +176,8 @@ public interface IFactoryClient
     Task<RunSource[]> PollTaggedSources(string projectDirectory, string kind, string[] tags);
     Task<bool> UpdateSourceTags(RunSource source, string[] add, string[] remove);
     Task<string?> PostSourceComment(RunSource source, string? marker, string body);
+    // Archives the sessions of a run that finished: they leave the lists of the window and keep their history.
+    Task ArchiveSessions(string project, string[] sessions);
 }
 
 // What CodeAlta asks of the service.
@@ -182,6 +197,11 @@ public interface IFactoryService
     Task<RunInfo> Cancel(string runId);
     Task<RunInfo> CleanupWorktree(string runId);
     Task DeleteRun(string runId);
+    // Removes the finished and cancelled runs of a project (every project when empty) that ended more than days ago
+    // (0: all of them), with their worktrees.
+    Task<RunCleanup> CleanupRuns(string project, int days);
+    // How the service is: its version, since when it runs, what it holds and the runs of each project.
+    Task<ServiceStatus> Status();
     Task<WorkflowSummary[]> ListWorkflows(string projectDirectory);
     Task<PresetSummary[]> ListAgentPresets(string projectDirectory);
     Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name);

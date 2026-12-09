@@ -45,7 +45,7 @@ public static class CompletionReport
         if (source is { Kind: not "text" }) Add(M("Quelle", "Source"), source.Url == null ? $"{source.Id} · {source.Title}" : $"{source.Title} ({source.Url})");
         Add(M("Auftrag", "Task"), run.Task);
         if (run.TargetCommit != null) Add(M("Basis", "Base"), $"{run.TargetBranch} · {run.TargetCommit}");
-        if (run.Worktree != null) Add(M("Worktree", "Worktree"), run.Worktree);
+        if (run.Worktree != null) Add(WorktreeHeading, run.Worktree);
         foreach (var row in rows)
         {
             var block = definition.Block(row.BlockId);
@@ -56,6 +56,15 @@ public static class CompletionReport
                 var code = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("exitCode", out var exit) ? exit.GetRawText() : "?";
                 var line = block.Type == "command" ? block.Command : (block.Type == "git" ? "git " : "gh ") + block.Args;
                 Add(M("Kommando", "Command") is var heading ? At(heading, row.BlockId) : null!, $"{line} → Exit {code}");
+                continue;
+            }
+            if (block.Type == "checks" && result.ValueKind == JsonValueKind.Object && result.TryGetProperty("checks", out var ran))
+            {
+                Add(At(M("Prüfungen", "Checks"), row.BlockId), ran.EnumerateArray().Select(check =>
+                {
+                    var status = check.GetProperty("status").GetString();
+                    return check.GetProperty("name").GetString() + (status == "pass" ? " ✓" : status == "fail" ? " ✗" : " –");
+                }).ToArray());
                 continue;
             }
             if (block.Type == "exit")
@@ -84,11 +93,14 @@ public static class CompletionReport
         return new RunReport(title, sections.ToArray());
     }
 
-    // The sections of a report as Markdown, for a comment on the source of a run.
+    // The folder of the worktree is a path of this computer: the report shows it, a comment on the source does not.
+    private static readonly Message WorktreeHeading = M("Worktree", "Worktree");
+
+    // The sections of a report as Markdown, for a comment on the source of a run: without what only this computer has.
     public static string Markdown(RunReport report, string language)
     {
         var body = new StringBuilder();
-        foreach (var section in report.Sections)
+        foreach (var section in report.Sections.Where(section => section.Heading != WorktreeHeading))
         {
             body.Append("## ").Append(section.Heading.In(language)).Append('\n');
             foreach (var line in section.Lines) body.Append(section.Lines.Length == 1 ? "" : "- ").Append(line).Append('\n');

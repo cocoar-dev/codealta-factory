@@ -29,9 +29,37 @@ public sealed partial class FactoryPlugin
     private sealed record FlowRequest(string? Name = null, string? NewName = null, string? Definition = null, string? ExpectedVersion = null, bool Force = false,
         string? RunId = null, string? Block = null, int Round = 0, string? Port = null, string? Note = null, string? Task = null, string? RequestId = null,
         string? SourceKind = null, string? SourceId = null, string? TargetBranch = null, string? Language = null,
-        ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null);
+        ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null, int Days = 0, string? Session = null);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
+
+    private sealed record GateCheck(string Name, string Command);
+
+    // Reads the first Markdown table of an AGENTS.md whose header names a gate and a command: each row is a check, named
+    // by the first word of its gate, with the commands of its second cell (in backticks) joined by &&.
+    private static GateCheck[] GatesOf(string file)
+    {
+        if (!File.Exists(file)) return [];
+        var lines = File.ReadAllLines(file);
+        for (var i = 0; i + 2 < lines.Length; i++)
+        {
+            var header = Cells(lines[i]);
+            if (header.Length < 2 || !header[0].Contains("gate", StringComparison.OrdinalIgnoreCase) || !header[1].Contains("command", StringComparison.OrdinalIgnoreCase)) continue;
+            var checks = new List<GateCheck>();
+            for (var j = i + 2; j < lines.Length && lines[j].TrimStart().StartsWith('|'); j++)
+            {
+                var cells = Cells(lines[j]);
+                if (cells.Length < 2) continue;
+                var name = new string(cells[0].TakeWhile(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+                var commands = System.Text.RegularExpressions.Regex.Matches(cells[1], "`([^`]+)`").Select(m => m.Groups[1].Value.Trim()).ToArray();
+                if (name.Length > 0 && char.IsLetter(name[0]) && commands.Length > 0 && checks.All(c => c.Name != name))
+                    checks.Add(new GateCheck(name, string.Join(" && ", commands)));
+            }
+            return checks.ToArray();
+        }
+        return [];
+        static string[] Cells(string line) => line.Trim().Trim('|').Split('|').Select(c => c.Trim()).ToArray();
+    }
 
     private sealed record OutputText(string? Text, bool Shortened);
 
@@ -55,16 +83,20 @@ public sealed partial class FactoryPlugin
     private async Task<Catalog> ReadCatalog(string project, CancellationToken token)
     {
         var prompts = await Alta(project, "alta.prompt", ["prompt", "list", "--project", project], null, token);
-        var models = await Alta(project, "alta.model.item", ["model", "list", "--detailed"], null, token);
         return new Catalog(
             // A prompt that is shadowed is not the one a session gets, and an abstract one is only a base for others.
             prompts.Where(p => !(p.TryGetProperty("shadowed", out var shadowed) && shadowed.ValueKind == JsonValueKind.True) &&
                     !(p.TryGetProperty("abstract", out var based) && based.ValueKind == JsonValueKind.True) && Field(p, "promptKind") is null or "agent")
                 .Select(p => new AgentProfile(Field(p, "id")!, Field(p, "name"), Field(p, "description"))).DistinctBy(p => p.Id).ToArray(),
-            models.Select(m => new CatalogModel(Field(m, "providerKey") + ":" + Field(m, "modelId"), Field(m, "displayName"),
-                    m.TryGetProperty("supportedReasoningEfforts", out var efforts) && efforts.ValueKind == JsonValueKind.Array ? efforts.EnumerateArray().Select(e => e.GetString()!).ToArray() : []))
-                .DistinctBy(m => m.Model).OrderBy(m => m.Model, StringComparer.OrdinalIgnoreCase).ToArray());
+            await ReadModels(project, token));
     }
+
+    // The models of this CodeAlta, with the reasoning efforts each takes.
+    private async Task<CatalogModel[]> ReadModels(string project, CancellationToken token) =>
+        (await Alta(project, "alta.model.item", ["model", "list", "--detailed"], null, token))
+            .Select(m => new CatalogModel(Field(m, "providerKey") + ":" + Field(m, "modelId"), Field(m, "displayName"),
+                m.TryGetProperty("supportedReasoningEfforts", out var efforts) && efforts.ValueKind == JsonValueKind.Array ? efforts.EnumerateArray().Select(e => e.GetString()!).ToArray() : []))
+            .DistinctBy(m => m.Model).OrderBy(m => m.Model, StringComparer.OrdinalIgnoreCase).ToArray();
 
     public override IEnumerable<PluginCanvasContribution> GetCanvases()
     {
@@ -109,6 +141,16 @@ public sealed partial class FactoryPlugin
                     catch (Exception error) when (error is not OperationCanceledException) { return new FlowState(false, error.Message, []); }
                 });
                 Local("catalog", (_, token) => ReadCatalog(project, token));
+                // The window opens no archived session: one that a run archived when it finished comes back to the lists
+                // to be read. A session that is not archived stays as it is.
+                Local("session.restore", async (request, token) =>
+                {
+                    try { await Alta(project, "alta.session.restored", ["session", "restore", request.Session ?? ""], null, token); }
+                    catch (IOException) { }
+                    return true;
+                });
+                // The gates the AGENTS.md of the project lists in a table of gates and commands, as checks to start from.
+                Local("agents.gates", async (_, token) => GatesOf(Path.Combine(await ProjectDirectory(project, token), "AGENTS.md")));
                 Local("workitems", async (_, token) => (await Alta(project, "alta.task", ["task", "list", "--project", project], null, token))
                     .Where(row => Field(row, "status") is not ("done" or "completed" or "declined" or "dismissed"))
                     .Select(row => new WorkItem(Field(row, "id")!, Field(row, "shortId") ?? Field(row, "id")!, Field(row, "title") ?? "")).ToArray());
@@ -149,9 +191,11 @@ public sealed partial class FactoryPlugin
                 Handle("runs.cancel", (factory, _, request, _) => factory.Cancel(request.RunId ?? ""));
                 Handle("runs.cleanup", (factory, _, request, _) => factory.CleanupWorktree(request.RunId ?? ""));
                 Handle("runs.delete", async (factory, _, request, _) => { await factory.DeleteRun(request.RunId ?? ""); return true; });
+                Handle("runs.clean", (factory, _, request, _) => factory.CleanupRuns(project, request.Days));
 
                 return ValueTask.FromResult(PluginCanvasView.Html("<p>Factory …</p>") with { Script = PluginScript.File("ui/canvas.js") });
             }
         };
+        yield return SettingsCanvas();
     }
 }

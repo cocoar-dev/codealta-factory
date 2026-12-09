@@ -145,6 +145,14 @@ internal sealed class FakeCodeAlta : IClientTransport
         return Task.FromResult<string?>(source.Url + "#comment-" + Comments.Count);
     }
 
+    public readonly ConcurrentQueue<string> Archived = new();
+
+    public Task<bool> ArchiveSessions(string connection, string project, string[] sessions)
+    {
+        foreach (var session in sessions) Archived.Enqueue(session);
+        return Task.FromResult(true);
+    }
+
     // The turn to report: the one of the prompt, or the first one after the turn the request has seen.
     private static Turn? Next(Session session, AgentRequest request)
     {

@@ -23,7 +23,7 @@ flowchart LR
 
 ## Schema of `.alta/factory/triggers.json`
 
-The file lives at `.alta/factory/triggers.json` in a project and can be edited directly or through the **Triggers** panel in the **Factory** canvas. See [examples/triggers.json](../examples/triggers.json) for a full template.
+The file lives at `.alta/factory/triggers.json` in a project and can be edited directly or through the **Triggers** panel in the **Factory** canvas. See [triggers.json](../plugin/factory/samples/triggers.json) of the samples for a full template.
 
 ```json
 {
@@ -33,17 +33,17 @@ The file lives at `.alta/factory/triggers.json` in a project and can be edited d
     {
       "id": "plan-issue",
       "kind": "github.issue",
-      "tag": "create Plan",
+      "tag": "factory-plan",
       "workflow": "feature-plan",
-      "onStart": { "removeTags": ["create Plan"], "addTags": ["planning"] },
+      "onStart": { "removeTags": ["factory-plan"], "addTags": ["planning"] },
       "onFinish": { "removeTags": ["planning"], "addTags": ["plan-ready"] }
     },
     {
       "id": "implement-issue",
       "kind": "github.issue",
-      "tag": "implement",
-      "workflow": "feature-implement",
-      "onStart": { "removeTags": ["implement"] },
+      "tag": "factory-implement",
+      "workflow": "issue-to-merge",
+      "onStart": { "removeTags": ["factory-implement"] },
       "onFinish": { "addTags": ["in-review"] }
     },
     {
@@ -124,20 +124,20 @@ alta factory start --workflow review-fable --pr 42 --concurrency-key analysis:fa
 
 ## Labels and Comments as Steps
 
-What `onStart` and `onFinish` do can also be steps of the workflow: a `labels` block at its start (`"add": ["planning"], "remove": ["create Plan"]`) and at its end, and a `comment` block with a `marker` for what `commentMarker` posts. Such steps work however the run started: from a rule here, by hand, or from a CodeAlta automation with an `issue@labeled:<label>` trigger that calls `alta factory start --issue <number>`. See [Building Blocks](../README.md#building-blocks).
+What `onStart` and `onFinish` do can also be steps of the workflow: a `labels` block at its start (`"add": ["planning"], "remove": ["factory-plan"]`) and at its end, and a `comment` block with a `marker` for what `commentMarker` posts. For the people on the issue, post a short text rather than the whole report. A comment block only posts what it is given; to have the text written, put a block of the **Summarize** preset before it: on the `quick` tier, it reads the outputs of the blocks before it and returns `text` for people (the root cause of a bug, what was done, what is left open). Its additional instructions say what matters in this project, such as "At most 200 characters, in English"; for a local model, give the block a model profile that names it. The comment then posts `Ready for review: {publish.pullRequest}` and `{summarize.text}`; the Publish preset returns the address of its pull request in `pullRequest`. Such steps work however the run started: from a rule here, by hand, or from a CodeAlta automation with an `issue@labeled:<label>` trigger that calls `alta factory start --issue <number>`. See [Building Blocks](../README.md#building-blocks).
 
 ## Safeguards & Interaction with Questions
 
 - **Paused while `questionTag` is present.** The poller skips the source until the question is settled and the tag is removed.
-- **Remove the trigger tag in `onStart`.** Removing it via `onStart.removeTags` prevents a cancelled run from restarting on the next poll. Comment on a posted plan and reapply `create Plan` to start another round.
+- **Remove the trigger tag in `onStart`.** Removing it via `onStart.removeTags` prevents a cancelled run from restarting on the next poll. Comment on a posted plan and reapply `factory-plan` to start another round.
 - **Use distinct question and trigger tags.** A rule with a validation error (such as its tag being the `questionTag`, a missing workflow, an unknown `kind` or an invalid cron) does not fire until it is fixed; the other rules of the project keep firing. An error of the file itself (invalid JSON, a `version` other than 1, an invalid `poll`) pauses every rule of the project.
 
 > [!TIP]
 > Recommended two-stage feature pattern:
-> 1. Apply `create Plan` → `feature-plan` removes `create Plan`, adds `planning`, posts the plan with marker `factory:plan`, and swaps to `plan-ready` on completion.
+> 1. Apply `factory-plan` → `feature-plan` removes `factory-plan`, adds `planning`, posts the plan with marker `factory:plan`, and swaps to `plan-ready` on completion.
 > 2. If requirements are ambiguous, Factory sets `needs-info`; once answered (in the Factory canvas, or on the issue: remove the label or comment `/factory continue`), the same run continues.
-> 3. Want revisions? Comment feedback on the issue and re-apply `create Plan` — the next run reads the latest `factory:plan` comment and updates it.
-> 4. Ready to build? Apply `implement` → `feature-implement` reads the latest `factory:plan` plus all settled `factory:question` answers and implements it.
+> 3. Want revisions? Comment feedback on the issue and re-apply `factory-plan` — the next run reads the latest `factory:plan` comment and updates it.
+> 4. Ready to build? Apply `factory-implement` → `issue-to-merge` reads the latest `factory:plan` plus all settled `factory:question` answers and implements it.
 
 ## Managing Triggers in the Canvas & CLI
 

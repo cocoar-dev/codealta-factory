@@ -1,0 +1,73 @@
+using Factory.Contracts;
+using Microsoft.EntityFrameworkCore;
+
+namespace Factory.Service;
+
+// Removes the finished and cancelled runs that are past the days their workflow keeps them (keepRuns, 30 when it says
+// nothing, 0 for good), with their worktrees. What the workflow says now counts, read from its file; the definition
+// the run started with when the file is gone. A run whose worktree git does not remove, as one with changes not
+// committed, stays with it, so that no work is lost and the list of runs still shows it.
+public sealed class Retention(FactoryStore store, RunEngine engine, IClientTransport transport, string sharedRoot, TimeProvider clock)
+{
+    // A run that finished has its work on its branch and its results in its rows: its worktree goes at once, when
+    // git removes it, and its sessions are archived, unless its workflow keeps them. A run that failed or was
+    // cancelled keeps both, for a retry and to see what happened, until its days are over.
+    public async Task Finished(RunRow run)
+    {
+        var definition = System.Text.Json.JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json);
+        if (definition == null) return;
+        if (definition.KeepWorktree != true && !string.IsNullOrEmpty(run.Worktree))
+        {
+            try { await engine.CleanupWorktree(run.Id); }
+            catch (Exception error) when (error is not OperationCanceledException) { }
+        }
+        if (definition.KeepSessions == true) return;
+        string[] sessions;
+        await using (var db = store.Open())
+            sessions = await db.Blocks.Where(b => b.RunId == run.Id && b.Session != null).Select(b => b.Session!).Distinct().ToArrayAsync();
+        if (sessions.Length > 0) await transport.ArchiveSessions(run.Connection, run.Project, sessions);
+    }
+
+    // project: only its runs; days: the age past which a run goes, for every workflow, instead of what each one says.
+    public async Task<RunCleanup> Sweep(string? project = null, int? days = null, CancellationToken token = default)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        List<RunRow> over;
+        await using (var db = store.Open())
+            over = await db.Runs.Where(r => (r.Status == RunStatus.Finished || r.Status == RunStatus.Cancelled) && (project == null || r.Project == project))
+                .ToListAsync(token);
+        var removed = new List<string>();
+        var kept = new List<string>();
+        var keeps = new Dictionary<(string, string), int>();
+        foreach (var run in over)
+        {
+            token.ThrowIfCancellationRequested();
+            var keep = days ?? (keeps.TryGetValue((run.ProjectDirectory, run.Workflow), out var known) ? known : keeps[(run.ProjectDirectory, run.Workflow)] = KeepOf(run));
+            if (days == null && keep == 0 || (run.EndedAt ?? run.CreatedAt).AddDays(keep) > now) continue;
+            if (!string.IsNullOrEmpty(run.Worktree))
+            {
+                try { await engine.CleanupWorktree(run.Id); }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    kept.Add(run.Id);
+                    continue;
+                }
+            }
+            await engine.DeleteRun(run.Id);
+            removed.Add(run.Id);
+        }
+        return new RunCleanup([.. removed], [.. kept]);
+    }
+
+    private int KeepOf(RunRow run)
+    {
+        try
+        {
+            var folder = WorkflowFiles.Folder(run.Workflow, run.ProjectDirectory, sharedRoot);
+            if (Directory.Exists(folder)) return WorkflowFiles.Read(folder, sharedRoot: sharedRoot).Definition.KeepRuns ?? WorkflowDefinition.DefaultKeepRuns;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or WorkflowException or System.Text.Json.JsonException) { }
+        try { return System.Text.Json.JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)?.KeepRuns ?? WorkflowDefinition.DefaultKeepRuns; }
+        catch (System.Text.Json.JsonException) { return WorkflowDefinition.DefaultKeepRuns; }
+    }
+}

@@ -11,7 +11,7 @@ export function portsOf(id, definition) {
     if (id === END) return [];
     const block = definition.blocks.find(b => b.id === id);
     if (!block) return [];
-    if (block.type === "command" || block.type === "git" || block.type === "github") return ["pass", "fail"];
+    if (fixedPorts(block.type)) return ["pass", "fail"];
     if (block.type === "labels" || block.type === "comment") return ["next"];
     if (block.ports) return block.ports;
     if (block.type === "wait") return [];
@@ -286,6 +286,7 @@ export function addBlock(definition, type, preset = null, place = null, fields =
         : type === "labels" ? {id, type, add: [], remove: [], ...fields}
         : type === "comment" ? {id, type, body: "", ...fields}
         : type === "git" || type === "github" ? {id, type, args: "", ...fields}
+        : type === "checks" ? {id, type, checks: [{name: "check", command: ""}], ...fields}
         : {id, type, command: ""};
     const layout = layoutOf(definition);
     const others = Object.entries(layout).filter(([key]) => key !== END).map(([, at]) => at);
@@ -305,7 +306,7 @@ export function placeAfter(definition, id) {
 }
 
 // The ports of a block that lead nowhere. A command, git or gh only needs pass: a fail that leads nowhere stops the run.
-export const fixedPorts = type => type === "command" || type === "git" || type === "github";
+export const fixedPorts = type => type === "command" || type === "git" || type === "github" || type === "checks";
 export const openPorts = (definition, id) => (id === END ? [] : fixedPorts(definition.blocks.find(b => b.id === id)?.type) ? ["pass"] : portsOf(id, definition))
     .filter(port => !definition.connections.some(c => c.from === id && c.port === port));
 
@@ -554,4 +555,32 @@ export function commandOf(block, run) {
         return quoted(String(value));
     });
     return missing ? null : (block.type === "git" ? "git " : "gh ") + args;
+}
+
+// The checks of the Quality gates blocks of a workflow, each name with its command once, as the service lists them.
+export function checksOf(definition) {
+    const seen = new Set();
+    return definition.blocks.filter(b => b.type === "checks").flatMap(b => b.checks ?? [])
+        .filter(c => { const key = c.name + "\n" + c.command; if (seen.has(key)) return false; seen.add(key); return true; });
+}
+
+// What the Factory tells an agent before its task, as the service writes it in English; run: its id, when known.
+// checks: whether it says that the workflow runs the checks, which the workflow says itself (runsChecks).
+export function briefingOf(definition, name, id, run = "…", round = 0) {
+    const title = definition.displayName ?? name;
+    let text = `You work in a workflow of the CodeAlta Factory: “${title}” (${name}), run ${run}, block ${id}, round ${round + 1}. `
+        + "The workflow decides what happens before and after you: do your part, no more.";
+    if (definition.runsChecks !== true) return {text, checks: false};
+    text += "\n\n" + checksParagraph(definition);
+    const back = definition.blocks.some(b => b.type === "checks" && definition.connections.some(c => c.from === b.id && c.port === "fail" && c.to === id));
+    if (back) text += " If a check fails, you come back with its output.";
+    return {text, checks: true};
+}
+
+// The paragraph on the checks every agent of a workflow that runs them gets.
+export function checksParagraph(definition) {
+    const checks = checksOf(definition);
+    return (checks.length === 0 ? "This workflow runs the checks of the work itself, such as its build, lint and test suites."
+        : `This workflow runs the checks of the work itself: ${checks.map(c => `${c.name} (\`${c.command}\`)`).join(", ")}.`)
+        + " Do not run them yourself, not even at the end to confirm; while you work, run only the tests you write or change.";
 }

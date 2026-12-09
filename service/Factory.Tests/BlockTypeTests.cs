@@ -80,6 +80,22 @@ public class BlockTypeTests
     }
 
     [Fact]
+    public async Task The_report_in_a_comment_leaves_out_the_worktree_of_this_computer()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("report", new { worktree = true }, [TestFactory.Agent("work", "Do it."), Comment("post", "{report}")],
+            ["start.next -> work", "work.next -> post", "post.next -> end"]);
+        factory.Alta.Answer = _ => TestFactory.Result("next", "Done.");
+        var run = await StartOn(factory, "report", Pull);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.NotNull(run.Worktree);
+        var (_, _, body) = Assert.Single(factory.Alta.Comments);
+        Assert.Contains("Done.", body);
+        Assert.DoesNotContain(run.Worktree!, body);
+        Assert.DoesNotContain("## Worktree", body);
+    }
+
+    [Fact]
     public async Task Without_a_source_labels_and_a_comment_change_nothing()
     {
         await using var factory = new TestFactory();

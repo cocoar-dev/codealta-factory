@@ -13,23 +13,27 @@
     {
       "id": "architecture",
       "type": "agent",
-      "prompt": "Review correctness, architecture, API boundaries, error handling, and maintainability in the diff. Return concrete issues in `findings` and a brief `summary`."
+      "prompt": "Review correctness, architecture, API boundaries, error handling, and maintainability in the diff. Return concrete issues in `findings` and a brief `summary`.",
+      "tier": "standard"
     },
     {
       "id": "security",
       "type": "agent",
-      "prompt": "Review security risks, input validation, permission boundaries, secrets, and edge cases in the diff. Return concrete issues in `findings` and a brief `summary`."
+      "prompt": "Review security risks, input validation, permission boundaries, secrets, and edge cases in the diff. Return concrete issues in `findings` and a brief `summary`.",
+      "tier": "standard"
     },
     {
       "id": "tests-docs",
       "type": "agent",
-      "prompt": "Review test coverage, missing edge cases, flaky tests, and documentation in the diff. Return concrete issues in `findings` and a brief `summary`."
+      "prompt": "Review test coverage, missing edge cases, flaky tests, and documentation in the diff. Return concrete issues in `findings` and a brief `summary`.",
+      "tier": "standard"
     },
     {
       "id": "synthesize",
       "type": "agent",
       "join": "all",
-      "prompt": "Consolidate findings from `architecture`, `security`, and `tests-docs`: deduplicate, group by severity (Blocker, Important, Note), and write a concise review comment in `review` plus a short `summary`."
+      "prompt": "Consolidate findings from `architecture`, `security`, and `tests-docs`: deduplicate, group by severity (Blocker, Important, Note), and write a concise review comment in `review` plus a short `summary`.",
+      "tier": "quick"
     },
     {
       "id": "approval",

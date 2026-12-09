@@ -295,19 +295,28 @@ def run_steps(window, project, agent):
         click(window, ".ff-pal-tpl", "Status")
         window.until("() => (document.querySelector('.react-flow__node[data-id=\"git-1\"]')?.innerText ?? '').includes('status --short')", "the git block from the template")
         window.until("() => document.querySelector('.ff-prefix')?.textContent.trim() === 'git'", "the inspector of the git block")
+        # Quality gates is one block among the steps; on the board it is a gate, and the inspector lists its checks.
+        # A group of a single block lists its templates only, not the block a second time under its own name.
+        doubled = window.eval("() => [...document.querySelectorAll('.ff-acc-sec')].filter(s => s.querySelector('.ff-tpls-own') && s.querySelector('.ff-pal')).length")
+        assert doubled == 0, f"{doubled} groups of a single block show the block again"
+        click(window, ".ff-pal", "Quality gates")
+        window.until("() => (document.querySelector('.react-flow__node[data-id=\"checks-1\"]')?.innerText ?? '').toLowerCase().includes('gate')", "the Quality gates block")
+        window.until("() => !!document.querySelector('.ff-check-row')", "the checks in its inspector")
         click(window, ".ff-app button", "Discard")
 
     def duplicates_and_deletes():
         # The workflow actions are in the menu beside the workflow.
+        # The workflow shown is the first one: release, or ask with --agent.
+        shown = window.eval("() => [...document.querySelectorAll('.ff-bar select')][0]?.value")
         click(window, ".ff-bar button[aria-label=\"Workflow actions\"]", "", "the workflow menu")
         click(window, ".ff-menu button", "Duplicate")
-        window.until("() => [...document.querySelectorAll('.ff-bar select')][0]?.value === 'release-copy'", "the copy is shown")
-        assert os.path.isfile(os.path.join(project, ".alta", "factory", "workflows", "release-copy", "workflow.json")), "the copy has no file"
+        window.until(f"() => [...document.querySelectorAll('.ff-bar select')][0]?.value === '{shown}-copy'", "the copy is shown")
+        assert os.path.isfile(os.path.join(project, ".alta", "factory", "workflows", shown + "-copy", "workflow.json")), "the copy has no file"
         click(window, ".ff-bar button[aria-label=\"Workflow actions\"]", "", "the workflow menu")
         click(window, ".ff-menu button", "Delete workflow")
         click(window, ".ff-menu-form button", "Confirm delete")
-        window.until("() => ![...document.querySelectorAll('.ff-bar select option')].some(o => o.value === 'release-copy')", "the copy is deleted")
-        assert not os.path.exists(os.path.join(project, ".alta", "factory", "workflows", "release-copy")), "the copy is still there"
+        window.until(f"() => ![...document.querySelectorAll('.ff-bar select option')].some(o => o.value === '{shown}-copy')", "the copy is deleted")
+        assert not os.path.exists(os.path.join(project, ".alta", "factory", "workflows", shown + "-copy")), "the copy is still there"
 
     def keeps_trigger_fields():
         click(window, ".ff-seg button", "Editor")
@@ -321,11 +330,14 @@ def run_steps(window, project, agent):
         assert window.eval("() => !document.querySelector('.ff-panel .bp6-callout.bp6-intent-danger')"), "the panel shows errors"
 
     def moves_to_its_own_window():
+        # The canvas comes back where it was: in the runs, which it shows when it opens in the other window.
+        click(window, ".ff-seg button", "Runs")
         tab = next(r["tab"] for r in window.alta("window", "list", "--tabs") if r.get("type") == "alta.window.tab" and "plugin:factory" in r["tab"])
         window.alta("window", "tab", "move", tab, "--to", "new")
         time.sleep(3)
         to_page(window, -1)
         window.until(CONNECTED, "the canvas connects in its own window", 20)
+        window.until("() => document.querySelector('.ff-app')?.innerText.includes('New run')", "the runs it showed before")
 
     def moves_back():
         tab = next(r["tab"] for r in window.alta("window", "list", "--tabs") if r.get("type") == "alta.window.tab" and "plugin:factory" in r["tab"])
@@ -340,9 +352,32 @@ def run_steps(window, project, agent):
     check("The report of the finished run renders", reports)
     check("The output of a command reads as text, not JSON", shows_output_to_read)
     check("The palette offers an agent preset; its open ports are problems, and the inspector connects them", offers_presets)
-    check("The palette adds labels and git blocks from their templates", adds_git_and_github_blocks)
+    check("The palette adds labels and git blocks from their templates, and a Quality gates block", adds_git_and_github_blocks)
     check("The workflow menu duplicates and deletes a workflow", duplicates_and_deletes)
     check("Saving a trigger rule in the panel keeps interval and task", keeps_trigger_fields)
+    def cleans_up_runs():
+        click(window, ".ff-seg button", "Runs")
+        window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")
+        click(window, ".ff-app button", "Clean up…")
+        window.eval("""() => { const i = document.querySelector('.ff-dialog input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '0');
+            i.dispatchEvent(new Event('input', {bubbles: true})); return true; }""")
+        window.until("() => /Remove \\d+ runs?/.test(document.querySelector('.ff-dialog-foot').innerText)", "the dialog counts the finished runs")
+        click(window, ".ff-dialog-foot button", "Remove")
+        window.until("() => !document.querySelector('.ff-dialog') && document.querySelector('.ff-app').innerText.includes('No runs yet')", "the finished runs are gone")
+
+    def manages_the_plugin():
+        # The settings page of the Factory, in the Settings of CodeAlta: the service runs, the samples install into the
+        # shared folder of this test, and the skill of the plugin is there.
+        window.eval("() => { document.querySelector('button[title^=\"Settings\"]').click(); return true; }")
+        window.until("() => [...document.querySelectorAll('nav[aria-label=\"Settings pages\"] button')].some(b => b.textContent.trim() === 'Factory')", "Factory in the Settings")
+        window.eval("() => { [...document.querySelectorAll('nav[aria-label=\"Settings pages\"] button')].find(b => b.textContent.trim() === 'Factory').click(); return true; }")
+        window.until("() => /Running/.test(document.querySelector('.ff-settings .ff-card-head')?.innerText ?? '')", "the service runs", 30)
+        window.until("() => /available/.test(document.querySelector('.ff-settings')?.innerText ?? '')", "the skill of the plugin")
+        window.until("() => [...document.querySelectorAll('.ff-settings button')].some(b => /^Install \\d+ samples$/.test(b.textContent.trim()))", "samples to install")
+        window.eval("() => { [...document.querySelectorAll('.ff-settings button')].find(b => /^Install \\d+ samples$/.test(b.textContent.trim())).click(); return true; }")
+        window.until("() => /Installed \\d+ samples/.test(document.querySelector('.ff-settings .ff-result')?.innerText ?? '')", "the samples are installed", 30)
+        window.eval("() => { [...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.title) === 'Close settings')?.click(); document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); return true; }")
+
     def answers_a_question():
         click(window, ".ff-seg button", "Runs")
         window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")  # back from the run the Runs view still shows, if any
@@ -352,6 +387,7 @@ def run_steps(window, project, agent):
         click(window, ".ff-dialog-foot button", "Start run")
         # The run opens: the card of the asking step opens it, with the question and the answer field at its foot.
         window.until("() => [...document.querySelectorAll('.ff-step button')].some(b => b.textContent.trim() === 'Answer…')", "the agent asks", 240)
+        window.until("() => [...document.querySelectorAll('.ff-step button')].some(b => b.textContent.trim() === 'Open session')", "the step opens the agent's session")
         click(window, ".ff-step button", "Answer…")
         window.until("() => !!document.querySelector('.ff-stepview .ff-answer textarea') && !!document.querySelector('.ff-stepview .ff-q')", "the question opens to answer")
         window.eval(f"() => ({TYPE})('.ff-stepview .ff-answer textarea', 'Green, please.')")
@@ -364,10 +400,27 @@ def run_steps(window, project, agent):
         window.until("() => [...document.querySelectorAll('.ff-stepview .ff-output .ff-md')].some(m => /green/i.test(m.innerText) && !!m.querySelector('strong'))",
                      "the result of the agent reads as Markdown", 60)
         click(window, ".ff-stepview-head button[aria-label=\"Close\"]", "", "the close button of the step")
+        # The run finished: its session is archived, with the label of the Factory, and Open session still shows it.
+        def archived():
+            return [r for r in window.alta("session", "list", "--state", "archived", "--project", project) if r.get("type") == "alta.session.item"]
+        deadline = time.time() + 60
+        while not archived():
+            assert time.time() < deadline, "the session of the agent is not archived"
+            time.sleep(1)
+        row = archived()[0]
+        session = row.get("sessionId") or row.get("id")
+        assert "factory" in json.dumps(row.get("labels", [])), f"the session has no label factory: {row}"
+        click(window, ".ff-step button", "Open session")
+        deadline = time.time() + 20
+        while not any(r.get("tab") == "session:" + session for r in window.alta("window", "list", "--tabs") if r.get("type") == "alta.window.tab"):
+            assert time.time() < deadline, "Open session does not open the archived session"
+            time.sleep(1)
 
+    check("Clean up removes the finished runs", cleans_up_runs)
+    check("The settings page shows the service, installs the samples and finds the skill", manages_the_plugin)
     if agent:
-        check("An agent asks, the Steps tab answers, and its result reads as Markdown", answers_a_question)
-    check("The canvas works in a window of its own", moves_to_its_own_window)
+        check("An agent asks, the Steps tab answers, its result reads as Markdown, and its archived session opens", answers_a_question)
+    check("The canvas works in a window of its own, in the view it was in", moves_to_its_own_window)
     check("The canvas works again when moved back to the main window", moves_back)
 
 

@@ -29,7 +29,7 @@ flowchart LR
 
 | Guide | Contents |
 | --- | --- |
-| [Workflows, Examples & Script Modules](docs/workflows-and-examples.md) | Ready-to-use templates in `examples/`, cross-project `shared/` workflows with local subflow overrides, pull requests as run sources, global model profiles (aliases), and script modules (`cli`, `agent`, `run`, `source`). |
+| [Workflows, Examples & Script Modules](docs/workflows-and-examples.md) | The samples of the plugin in `plugin/factory/samples/`, cross-project `shared/` workflows with local subflow overrides, pull requests as run sources, global model profiles (aliases), and script modules (`cli`, `agent`, `run`, `source`). |
 | [Triggers & Schedules](docs/triggers-and-schedules.md) | Reference for `.alta/factory/triggers.json`, source-agnostic tag routing, cron and interval schedules, question/conflict protection, and iterative planning. |
 | [Operations, Management & Troubleshooting](docs/operations.md) | Installation, auto-start, environment variables, workflow/worktree/run management, restart recovery, tests/CI, and common issues. |
 
@@ -44,6 +44,10 @@ The script copies `plugin/factory` to `~/.alta/plugins/factory` and publishes th
 ```sh
 alta plugin reload factory
 ```
+
+**Settings › Extensions › Factory** in CodeAlta (also **Factory settings…** in the ⋯ menu of the canvas) is the page for the whole plugin: whether the service runs, with **Restart**, **Stop** and **Start**, its log and folder; **Samples** to install; the runs of every project with **Clean up…**; the model profiles; and the skill for agents. On a first start, install the samples there or with `alta factory samples install` (see [Samples](docs/workflows-and-examples.md#samples)).
+
+The plugin brings the skill `codealta-factory`: with it an agent builds and checks workflows (`alta factory check <workflow>`), writes presets, adds triggers and automations, and starts and follows runs. Ask an agent in a session of a project, for example to build a workflow that triages an issue, implements it and opens a pull request.
 
 If the service is not running when the plugin connects, **the plugin starts it automatically** as a detached process (survives plugin reloads and CodeAlta restarts; on macOS and Linux its output goes to `~/.alta/factory/service.log`). Set `FACTORY_AUTOSTART=0` to disable auto-start and run the service manually during development:
 
@@ -61,7 +65,7 @@ Use `FACTORY_PORT` for a custom port, `FACTORY_HOME` for a custom data directory
 
 ## Building Workflows & Following Runs
 
-A workflow is a folder in the repository (`.alta/factory/workflows/<name>/`) or a shared folder under `~/.alta/factory/workflows/<name>/` (`shared/<name>`), containing `workflow.json` plus one file per script block. Ready-to-use examples live in `examples/`: [issue-to-merge](examples/issue-to-merge/README.md), [feature-plan](examples/feature-plan/workflow.json), [feature-implement](examples/feature-implement/workflow.json), [pr-review](examples/pr-review/workflow.json), [quality-gates](examples/quality-gates/workflow.json), [review-lint](examples/review-lint/workflow.json), and [triggers.json](examples/triggers.json).
+A workflow is a folder in the repository (`.alta/factory/workflows/<name>/`) or a shared folder under `~/.alta/factory/workflows/<name>/` (`shared/<name>`), containing `workflow.json` plus one file per script block. The plugin brings samples to install (see [Samples](docs/workflows-and-examples.md#samples)): [issue-triage](plugin/factory/samples/workflows/issue-triage/workflow.json), [feature-plan](plugin/factory/samples/workflows/feature-plan/workflow.json), [issue-to-merge](plugin/factory/samples/workflows/issue-to-merge/README.md), [pr-review](plugin/factory/samples/workflows/pr-review/workflow.json), [quality-gates](plugin/factory/samples/workflows/quality-gates/workflow.json), and [triggers.json](plugin/factory/samples/triggers.json).
 
 Open the **Factory** canvas for a project via Search (`Ctrl+P` → "Open canvas: Factory") or with `alta canvas open factory`. Its header switches between two views: **Editor** builds workflows, **Runs** follows them.
 
@@ -91,7 +95,7 @@ Open the **Factory** canvas for a project via Search (`Ctrl+P` → "Open canvas:
 From a project session in CodeAlta:
 
 ```text
-alta factory start --workflow review-lint --stdin                             Task via stdin
+alta factory start --workflow feature-plan --stdin                            Task via stdin
 alta factory start --workflow bugfix --work-item h474                         From a CodeAlta work item
 alta factory start --workflow issue-to-merge --issue 12 --target-branch develop
 alta factory start --workflow pr-review --pr 42                               From a GitHub pull request
@@ -107,6 +111,9 @@ alta factory retry <run-id> --block lint
 alta factory cancel <run-id>                                                  Cancel an active run
 alta factory cleanup <run-id>                                                 Remove a finished run's worktree
 alta factory report <run-id>                                                  Completion report as Markdown
+alta factory check feature                                                    Faults of a workflow, none when it can start
+alta factory samples list                                                     The samples, and whether each is there
+alta factory samples install --project my-app --automation                    Install samples into a project, with the automation
 ```
 
 `--workflow` accepts a folder name, `projects/<project>/<name>`, or `shared/<name>`.
@@ -119,7 +126,7 @@ A source has one active run by default. To run independent analyses on the same 
 
 ## Triggers & Schedules (`.alta/factory/triggers.json`)
 
-A project can define in `.alta/factory/triggers.json` (or in the canvas **Triggers** panel) which tags or schedules trigger which workflow. `questionTag` configures the clarification label (default `needs-info`). See [docs/triggers-and-schedules.md](docs/triggers-and-schedules.md) for the full reference and [examples/triggers.json](examples/triggers.json) for a starter file.
+A project can define in `.alta/factory/triggers.json` (or in the canvas **Triggers** panel) which tags or schedules trigger which workflow. `questionTag` configures the clarification label (default `needs-info`). See [docs/triggers-and-schedules.md](docs/triggers-and-schedules.md) for the full reference and [triggers.json](plugin/factory/samples/triggers.json) of the samples for a starter file.
 
 ## Building Blocks
 
@@ -131,12 +138,13 @@ A project can define in `.alta/factory/triggers.json` (or in the canvas **Trigge
 | `wait` | `ports`: choices presented to a person; `prompt`: what the person decides (Markdown, shown with the decision); `summarize`: an agent sums up for the person what the decision is about (on for new wait blocks) | As listed in `ports` |
 | `flow` | `flow`: name of another workflow run as a subflow (`<name>` or `shared/<name>`); `ports`: its exits | The `exit` blocks of the subflow |
 | `exit` | none; the block `id` is the exit port name | none. Ends a subflow and continues from the matching port of the parent `flow` block |
+| `checks` | **Quality gates.** `checks`: a list of `{ "name", "command" }`, each any command line, run in order in the run's worktree (or project directory); `runAll`: `true` runs all of them after one failed | `pass` when every check passes, else `fail`; the block `fail` leads to reads the output of the check that failed |
 | `git` | `args`: the arguments of `git`, run in the run's worktree (or project directory), with [placeholders](#placeholders) | `pass` on exit code 0, else `fail` |
 | `github` | `args`: the arguments of the GitHub CLI `gh`, run like `git`, with [placeholders](#placeholders) | `pass` on exit code 0, else `fail` |
 | `labels` | `add`, `remove`: labels to add to and remove from the issue or pull request of the run, on GitHub; both at once replace a label | `next`. A run without an issue or pull request goes on unchanged; when GitHub cannot be reached, the block fails and can be retried |
 | `comment` | `body`: Markdown posted on the issue or pull request of the run, with [placeholders](#placeholders); `marker`: optional, writes `<!-- factory:<marker> run=<id> -->` at its top so a later run finds it | `next`, as for `labels` |
 
-Two connections from the same output port run both targets in parallel. `"join": "all"` makes a block wait for all incoming branches. `start` and `end` are reserved names. Every declared port must be connected, except `fail` of a `command`, `git` or `github` block: one that fails with no `fail` connection stops the run with a reason.
+Two connections from the same output port run both targets in parallel. `"join": "all"` makes a block wait for all incoming branches. `start` and `end` are reserved names. Every declared port must be connected, except `fail` of a `command`, `git`, `github` or `checks` block: one that fails with no `fail` connection stops the run with a reason, and keeps what it found.
 
 ### Placeholders
 
@@ -163,15 +171,19 @@ Workflow-level properties in `workflow.json`:
 | `defaultModelProfile` | Default global model profile for agent blocks that do not specify their own. |
 | `worktree` | `true`: each run executes in its own git worktree. |
 | `maxRounds` | Maximum number of times a block may run before pausing (default `3`, `0` for unlimited). Clicking **Retry** grants one additional round. |
+| `keepRuns` | Days a finished or cancelled run is kept before the service removes it with its worktree (default `30`, `0` keeps runs for good). A run whose worktree has changes not committed stays. The service checks once when it starts and then every hour, with what the workflow file says now. |
+| `keepWorktree` | `true`: a run that finished keeps its worktree. Without it the worktree is removed as soon as the run finishes, unless it has changes not committed; its branch stays. A run that failed or was cancelled keeps its worktree until `keepRuns` is over. |
+| `keepSessions` | `true`: the sessions of the agents of a run that finished stay in the lists. Without it they are archived with their history, and **Open session** in the run brings one back to read it. A run that failed or was cancelled leaves them in the lists. |
+| `runsChecks` | `true`: the workflow runs the checks of the work itself, and every agent is told not to run them (see [Agents](#agents)). |
 | `layout` | Canvas block coordinates as `id: [x, y]`. Ignored by the service; if omitted, the canvas uses an automatic serpentine layout. |
 
 ### Subflows
 
-Any workflow containing `exit` blocks can be used as a subflow (for example [quality-gates](examples/quality-gates/workflow.json) with exits `pass` and `fail`). When a run starts, the service expands all subflows inline:
+Any workflow containing `exit` blocks can be used as a subflow (for example [quality-gates](plugin/factory/samples/workflows/quality-gates/workflow.json) with exits `pass` and `fail`). When a run starts, the service expands all subflows inline:
 
 - Inner block IDs are prefixed with the `flow` block ID: `build` inside `gates` becomes `gates.build`. That ID is used in run status, reports, `run.Outputs`, and `alta factory retry <run-id> --block gates.build`.
 - Edges entering the `flow` block connect to the subflow's entry block(s); edges reaching an `exit` block continue along the matching outgoing port of the `flow` block.
-- `worktree` and `maxRounds` are governed by the outer workflow. The subflow's `context` and `defaultModelProfile` apply to its own agent blocks.
+- `worktree`, `maxRounds` and `runsChecks` are governed by the outer workflow: with `runsChecks` there, the agents inside the subflow are told too, and the checks of its Quality gates blocks are named; a subflow's own `runsChecks` counts only where it runs as a workflow of its own. The subflow's `context` and `defaultModelProfile` apply to its own agent blocks.
 - Subflows can be nested up to 5 levels deep; cycles are rejected by validation.
 - Running instances keep a snapshot of their expanded definition: editing a subflow later does not affect runs already in progress.
 
@@ -179,7 +191,9 @@ When started standalone, a subflow finishes at its `exit` block as if it were `e
 
 ### Agents
 
-An agent block dispatches its prompt to a CodeAlta session. The service prepends the workflow's `context` and appends the run context: task, source metadata/comments, base commit, and the latest outputs of completed blocks.
+An agent block dispatches its prompt to a CodeAlta session. The service starts it with a short paragraph of the Factory, then the workflow's `context`, the task of the block, and the run context: task, source metadata/comments, base commit, and the latest outputs of completed blocks. Every such session gets the session label `factory` (made once, for every space), so the window groups them and an archive policy of CodeAlta can name them.
+
+The paragraph of the Factory tells the agent that it works in a workflow of the CodeAlta Factory, which workflow, run, block and round, and that the workflow decides what happens before and after it. When the workflow says that it runs the checks of the work itself (`runsChecks`, the switch **The workflow runs the checks** in its settings and in the inspector of a Quality gates block), every agent also gets the checks of its Quality gates blocks with their commands, or the build, lint and test suites in general when it has none, such as a workflow that checks in a subflow; it is told not to run them, not even at the end to confirm, only the tests it writes or changes. That is the workflow's word and holds whichever way a run takes after the agent, since that is decided later. The workflow a run starts says it for the whole run, subflows included (see [Subflows](#subflows)); the inspector shows the paragraph from the workflow that is open, without the checks inside its subflows. When `fail` of a Quality gates block leads back to the agent, it is told that it comes back with the output of the check that failed. The inspector of an agent block shows the paragraph. So a project's `AGENTS.md` can list its gates for everyone, and a workflow still runs them once, in its own step.
 
 The agent ends its turn with a fenced JSON block whose `port` chooses the outgoing edge; the remaining fields become the block's output:
 
@@ -193,7 +207,7 @@ The test reproduces the issue and the fix is minimal.
 - **Questions:** An answer without a valid result block is treated as a question for the user. The block enters `asking` until a later turn returns the JSON block (see [Questions and Clarifications](#questions-and-clarifications)).
 - **One session per block:** If a loop sends execution back to the same agent block, the follow-up prompt goes to its existing session.
 - **Model profiles:** A model profile is a global alias stored on this machine (configured under **Model profiles** in the canvas) mapping a name to a `provider:model` or CodeAlta tier with optional reasoning effort. See [Model Profiles](docs/workflows-and-examples.md#model-profiles-global-model-aliases).
-- **Worktree:** With `"worktree": true`, the first agent session creates the git worktree at the pinned target commit (or current project state). Subsequent sessions and commands reuse that worktree. Running a command before the first agent fails with an explicit error. The service does not auto-delete worktrees; clean them up with `alta factory cleanup <run-id>` or in the canvas.
+- **Worktree:** With `"worktree": true`, the first agent session creates the git worktree at the pinned target commit (or current project state). Subsequent sessions and commands reuse that worktree. Running a command before the first agent fails with an explicit error. A run that is past the days its workflow keeps runs (`keepRuns`, 30 by default) is removed with its worktree, unless the worktree has changes not committed; before that, remove a worktree with `alta factory cleanup <run-id>` or in the canvas. **Clean up…** in the list of runs removes the finished and cancelled runs that ended more than a number of days ago at once, with the same rule for worktrees.
 - **Completion report (`report: true`):** Prompts the agent to include `rootCause`, `fixLocation`, `changedFiles`, `checks`, `missingPrerequisites`, `upstreamFollowUp`, `committed`, and `pushed`. The report also lists every `summary`, command exit code, and human decision.
 
 ### Agent Presets
@@ -218,7 +232,7 @@ Review the diff in the worktree: is the behavior correct, do the tests prove it 
 - **What the block adds:** Its `prompt` is added under the task of the preset ("Additionally for this workflow"); the fields of `outputs` are named as fields of the result block. What the block sets itself (`ports`, model, profile, `report`, …) goes before the preset.
 - **Versions:** A run keeps every preset at the version it started with (shown with the step as `useVersion`); a change of a preset reaches only new runs, in every workflow that uses it.
 - **In the canvas:** The palette lists the presets with the general **Agent** block, which stays for agents with a task of their own. A block from a preset shows **PRESET** and its name, with **+** when the workflow adds instructions. Its inspector shows the start of the task, the ports, outputs and version of the preset, opens its file or the whole task, takes additional instructions, and can **Detach** the block into an agent block of its own; a port added or removed there applies to this block only. A missing or broken preset is a fault of the workflow.
-- **Bundled:** [examples/agents](examples/agents) has `triage`, `plan`, `implement`, `review`, and `publish`, used by the example workflows.
+- **Samples:** [the presets of the samples](plugin/factory/samples/agents) are `triage`, `plan`, `implement`, `review`, `publish` and `summarize`, used by the sample workflows; install them on the settings page or with `alta factory samples install --presets`.
 
 ### Questions and Clarifications
 
@@ -280,7 +294,7 @@ Because completed calls are replayed from the log on restart, scripts must make 
 
 The verification script checks all canvas JavaScript files (`plugin/factory/ui/*.js`), runs canvas unit tests (`plugin/factory/tests/*.mjs`), and executes `dotnet test service/Factory.slnx`:
 
-- `Factory.Tests` tests the service against an in-memory transport (engine, blocks, agents, questions, subflows, shared workflows, triggers, examples, and restart recovery).
+- `Factory.Tests` tests the service against an in-memory transport (engine, blocks, agents, questions, subflows, shared workflows, triggers, samples, and restart recovery).
 - `Factory.Plugin.Tests` loads the real `factory` plugin from source and connects it over SignalR to the real service, testing CLI commands, auto-start, agent session lifecycles, reloads, and the GitHub channel. It builds against the globally installed `codealta` dotnet tool (`CodeAltaHome` overrides the path).
 
 ## License

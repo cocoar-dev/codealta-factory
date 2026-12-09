@@ -2,45 +2,58 @@
 
 This guide covers the bundled workflow templates, cross-project **shared workflows** with local overrides, pull requests as run sources, global **model profiles**, and the script module API. For core block types and `workflow.json` syntax, see [README.md](../README.md#building-blocks).
 
-## Bundled Templates in `examples/`
+## Samples
 
-Every folder under `examples/` is a valid format-2 workflow continuously verified by `ExampleWorkflowTests`.
+The plugin brings samples in `plugin/factory/samples/`: workflows, agent presets and a trigger map. Every sample workflow is a valid format-2 workflow verified by `ExampleWorkflowTests`.
 
-| Example | Purpose | Worktree | Highlights |
+They build on one another: look at an issue, plan it, carry it out, review a pull request.
+
+| Sample | Purpose | Worktree | Highlights |
 | --- | --- | --- | --- |
-| [feature-plan](../examples/feature-plan/workflow.json) | Analyze a feature request and write or revise an implementation plan | `false` | Two agents (`analyze` → `plan`) + script [post-plan.ts](../examples/feature-plan/post-plan.ts) posting the plan with marker `factory:plan`. |
-| [feature-implement](../examples/feature-implement/workflow.json) | Implement an approved plan through review, quality gates, and merge | `true` | `implement` ↔ `review` ↔ `quality-gates` subflow → `publish` → `wait` (`approval`) → `merge`. |
-| [quality-gates](../examples/quality-gates/workflow.json) | Reusable subflow for build, formatting, and test checks | inherited | Three `command` blocks (`build` → `lint` → `test`) with `exit` ports `pass` and `fail`. |
-| [issue-to-merge](../examples/issue-to-merge/README.md) | End-to-end bugfix workflow (issue → PR → merge) | `true` | `triage` → `implement` ↔ `review` → `lint` → `tests` → `publish` → `merge`. |
-| [pr-review](../examples/pr-review/workflow.json) | Parallel pull request review from three perspectives, without a script | `false` | `github` (`fetch-diff`: `gh pr diff {number}`) → fan-out (`architecture`, `security`, `tests-docs`) → fan-in (`synthesize`, `join: "all"`) → `wait` (`approval`) → `comment` (`post-review`: `{synthesize.review}` with the marker `review`). |
-| [review-lint](../examples/review-lint/workflow.json) | Minimal script example with fan-out/fan-in and approval | `false` | Two parallel script blocks (`security.ts`, `usability.ts`) → `lint` (`join: "all"`) → `approval`. |
-| [agents](../examples/agents) | Agent presets used by the workflows above | — | `triage`, `plan`, `implement`, `review` (`pass` / `rework`), and `publish`; see [Agent Presets](../README.md#agent-presets). |
-| [triggers.json](../examples/triggers.json) | Sample trigger configuration wiring all four core flows | — | Maps `create Plan`, `implement`, `bug`, and PR tag `review` to their matching workflows. |
+| [issue-triage](../plugin/factory/samples/workflows/issue-triage/workflow.json) | A safe first workflow: checks an issue against the code base, without changing anything | `false` | `triage` → `comment` (`post`: the goal and the acceptance criteria, marker `triage`) → `labels` (`mark`: `triaged`). Unclear issues get a question instead. |
+| [feature-plan](../plugin/factory/samples/workflows/feature-plan/workflow.json) | Writes or revises an implementation plan as a comment on the issue | `false` | `plan` → `comment` (`post`: `{plan.plan}` with the marker `factory:plan`), which `issue-to-merge` follows. |
+| [issue-to-merge](../plugin/factory/samples/workflows/issue-to-merge/README.md) | Carries out an issue, or its plan, up to a merged pull request after a person approves | `true` | `implement` → `gates` (subflow `quality-gates`) → `review` → `publish` → `wait` (`approval`) → `merge` → `summarize` → `comment`; failed gates and review findings go back to `implement`. It takes its criteria from the comments of `issue-triage` or `feature-plan`, so it reads the code base once. |
+| [pr-review](../plugin/factory/samples/workflows/pr-review/workflow.json) | Parallel pull request review from three perspectives | `false` | `github` (`fetch-diff`: `gh pr diff {number}`) → fan-out (`architecture`, `security`, `tests-docs`) → fan-in (`synthesize`, `join: "all"`) → `wait` (`approval`) → `comment` (`post-review`, marker `review`). |
+| [quality-gates](../plugin/factory/samples/workflows/quality-gates/workflow.json) | The checks of a project in one place, run as a subflow | inherited | One Quality gates block (`build`, `format`, `tests`, for .NET) with the exits `pass` and `fail`. Put in your commands once; every workflow that runs it checks the same way, and with `runsChecks` its agents are told the checks. |
+| [agents](../plugin/factory/samples/agents) | Agent presets the workflows use | — | `triage` (Markdown `criteria`, tier `standard`), `plan`, `implement`, `review` (`pass` / `rework`, tier `standard`), `publish` (returns `pullRequest`, tier `quick`), and `summarize` (returns `text` for people, tier `quick`); see [Agent Presets](../README.md#agent-presets). |
+| [triggers.json](../plugin/factory/samples/triggers.json) | Labels that start the workflows, as triggers of the Factory | — | `factory-triage`, `factory-plan`, `factory-implement`, and on pull requests `factory-review`. |
 
-### Using the Templates
+### Tokens and Models in the Samples
 
-For a single project:
+The samples spend the strong model only where it pays off:
+
+- **Checks before the review.** In `issue-to-merge` the Quality gates run first, and the review reads only code that builds and passes its tests. With `runsChecks` the agents do not run the checks themselves.
+- **One reading of the code base.** `issue-to-merge` has no triage of its own: it takes the criteria of an `issue-triage` or `feature-plan` comment.
+- **A tier for each kind of work.** Mechanical work runs on `quick`: `publish`, `merge`, `summarize` and `synthesize` in `pr-review`. Reading code runs on `standard`: `triage`, `review` and the three reviewers of `pr-review`. `implement` and `plan` take the model of the workflow, for which a strong one pays off.
+
+A tier is not a model: each person says in the settings of CodeAlta which models `quick`, `standard` and `complex` are. To run a block on a **local model**, such as `summarize` on an LLM of this computer:
+
+1. Add a model profile that names it, such as `local` → `llama:qwen3-coder`, under **Model profiles** (in the canvas or on the settings page).
+2. Choose it as the model profile of the block in its inspector (`"modelProfile": "local"`). A block that chooses a model, a tier or a profile replaces what its preset chooses.
+
+To move every `quick` block at once, make a local model the first of the `quick` tier in the settings of CodeAlta. A sample cannot name a profile itself: a profile that does not exist on a computer is a fault of the workflow there.
+
+### Installing the Samples
+
+On **Settings › Extensions › Factory**, under **Samples**: choose the presets, workflows and the automation, and where they go, **Shared · every project** (`~/.alta/factory/`) or **A project** (its `.alta/factory/`), then install. Or from a session of a project:
 
 ```sh
-mkdir -p .alta/factory/workflows .alta/factory/agents
-cp -r examples/feature-plan examples/feature-implement examples/quality-gates examples/issue-to-merge examples/pr-review .alta/factory/workflows/
-cp examples/agents/*.md .alta/factory/agents/
-cp examples/triggers.json .alta/factory/triggers.json
+alta factory samples list                                 # what there is, and what exists already
+alta factory samples install                              # presets, workflows and the automation, shared
+alta factory samples install --project my-app --presets   # only the presets, into a project
 ```
 
-Open the **Factory** canvas, adapt the commands in `quality-gates` to your stack (e.g. `pnpm build` / `pnpm test` instead of `dotnet`), and assign model profiles if desired. The agent blocks of the examples use the [agent presets](../README.md#agent-presets) of `examples/agents`: adapt a preset once, and every workflow that uses it follows from its next run on.
+A sample that exists is kept as it is, never overwritten; installed, the samples are your own. The automation starts `issue-triage` when an issue of the project gets the label `factory` (`--label` for another one); it runs the script `factory/start` of the plugin without a model, and it is made off: switch it on in the Automations tab. The trigger map [triggers.json](../plugin/factory/samples/triggers.json) is not installed: copy it to `.alta/factory/triggers.json` when you start workflows with the triggers of the Factory instead.
 
-![The feature-implement workflow in the Editor of the canvas, with the quality-gates subflow as one block and the inspector of the selected review block from a preset](img/factory-editor-dark.webp)
+Open the **Factory** canvas, put the commands of your stack into the Quality gates block of `quality-gates` (e.g. `pnpm build` / `pnpm test` instead of `dotnet`, or **Take the gates of AGENTS.md** in its inspector), and assign model profiles if desired. The agent blocks of the examples use the [agent presets](../README.md#agent-presets) of the samples: adapt a preset once, and every workflow that uses it follows from its next run on.
+
+![The feature-implement workflow in the Editor of the canvas, with its quality gates as one block and the inspector of the selected review block from a preset](img/factory-editor-dark.webp)
 
 ## Cross-Project Workflows (`shared/`)
 
 Workflows reused across multiple repositories (such as `feature-plan`, `pr-review`, or a default `quality-gates`) live centrally on your machine under `~/.alta/factory/workflows/<name>/` (or `$FACTORY_HOME/workflows/<name>/`):
 
-```sh
-mkdir -p ~/.alta/factory/workflows ~/.alta/factory/agents
-cp -r examples/feature-plan examples/feature-implement examples/quality-gates examples/pr-review ~/.alta/factory/workflows/
-cp examples/agents/*.md ~/.alta/factory/agents/
-```
+The samples install there by default (`alta factory samples install`).
 
 - **Addressing:** Reference shared workflows as `shared/<name>` in the CLI, canvas, and `triggers.json`:
   ```sh
@@ -90,6 +103,7 @@ Each `agent` block may specify at most **one** of `modelProfile`, `tier`, or `mo
 
 1. **Direct on the block:** `model` (`provider:model`) or `tier` (`quick` / `standard` / `complex`), with optional `reasoning`.
 2. **Alias on the block:** `modelProfile` (e.g. `"modelProfile": "reviewer"`).
+   A block from a [preset](../README.md#agent-presets) that chooses none of these takes what the preset chooses, as if the block chose it; a block that chooses one replaces the preset's choice.
 3. **Workflow default:** `defaultModelProfile` on the workflow (for subflows, the subflow's `defaultModelProfile` applies to its inner agents).
 4. **CodeAlta default:** If none is set, the session uses CodeAlta's default model.
 

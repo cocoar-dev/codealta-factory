@@ -27,6 +27,7 @@ public interface IClientTransport
     Task<RunSource[]> PollTaggedSources(string connection, string projectDirectory, string kind, string[] tags);
     Task<bool> UpdateSourceTags(string connection, RunSource source, string[] add, string[] remove);
     Task<string?> PostSourceComment(string connection, RunSource source, string? marker, string body);
+    Task<bool> ArchiveSessions(string connection, string project, string[] sessions);
 }
 
 // The agent sessions the service waits for. A request goes to the CodeAlta that started its run, and to no
@@ -189,6 +190,13 @@ public sealed class SignalRClientTransport(ClientManager clients, ConnectionRegi
     public Task<string?> PostSourceComment(string connection, RunSource source, string? marker, string body) =>
         Ask(connection, client => client.PostSourceComment(source, marker, body));
 
+    public async Task<bool> ArchiveSessions(string connection, string project, string[] sessions) =>
+        await Ask<object>(connection, async client =>
+        {
+            await client.ArchiveSessions(project, sessions);
+            return true;
+        }) != null;
+
     private async Task<T?> Ask<T>(string connection, Func<IFactoryClient, Task<T?>> ask) where T : class
     {
         if (registry.ConnectionOf(connection) is not { } connectionId) return null;
@@ -319,6 +327,24 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<RunInfo> Cancel(string runId) => Answer(() => core.Engine.Cancel(runId));
     public Task<RunInfo> CleanupWorktree(string runId) => Answer(() => core.Engine.CleanupWorktree(runId));
     public Task DeleteRun(string runId) => Answer(async () => { await core.Engine.DeleteRun(runId); return true; });
+    public Task<RunCleanup> CleanupRuns(string project, int days) => Answer(() => core.Retention.Sweep(string.IsNullOrEmpty(project) ? null : project, Math.Max(0, days)));
+
+    public Task<ServiceStatus> Status() => Answer(async () =>
+    {
+        await using var db = core.Store.Open();
+        var runs = await db.Runs.AsNoTracking().Select(r => new { r.Id, r.Project, r.ProjectDirectory, r.Status, r.CreatedAt }).ToListAsync();
+        var active = runs.Where(r => r.Status is RunStatus.Running or RunStatus.Blocked).Select(r => r.Id).ToList();
+        var stuck = (await db.Blocks.AsNoTracking().Where(b => active.Contains(b.RunId)).Select(b => new { b.RunId, b.Id, b.BlockId, b.Status }).ToListAsync())
+            .GroupBy(b => (b.RunId, b.BlockId)).Select(g => g.MaxBy(b => b.Id)!)
+            .Where(b => b.Status is BlockStatus.Asking or BlockStatus.Waiting or BlockStatus.Failed).Select(b => b.RunId).ToHashSet();
+        var projects = runs.GroupBy(r => r.Project).Select(g => new ProjectRuns(g.Key, g.First().ProjectDirectory,
+            g.Count(r => r.Status is RunStatus.Running or RunStatus.Blocked && !stuck.Contains(r.Id)), g.Count(r => stuck.Contains(r.Id)),
+            g.Count(r => r.Status == RunStatus.Finished), g.Count(r => r.Status == RunStatus.Cancelled),
+            DateTime.SpecifyKind(g.Min(r => r.CreatedAt), DateTimeKind.Utc).ToString("O"))).OrderBy(p => p.Directory).ToArray();
+        var database = new FileInfo(Path.Combine(core.Home, "factory.db"));
+        return new ServiceStatus(FactoryVersion.Value, DateTime.SpecifyKind(core.StartedAt, DateTimeKind.Utc).ToString("O"), registry.Count, core.Agents.Count,
+            core.Home, database.Exists ? database.Length : 0, projects);
+    });
 
     // SignalARRR withholds the message of an exception it does not know. What a caller can act on is
     // sent as an error of the application, which reaches them word for word.

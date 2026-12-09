@@ -71,6 +71,7 @@ public static class FactoryApp
             ServiceFile.Write(home, new ServiceFile.Content(Address(app), token, Environment.ProcessId));
             _ = Resume(app);
             _ = PollTriggers(app);
+            _ = RemoveOldRuns(app);
         });
         app.Lifetime.ApplicationStopped.Register(() => File.Delete(ServiceFile.PathIn(home)));
         return app;
@@ -80,6 +81,32 @@ public static class FactoryApp
     {
         try { await app.Services.GetRequiredService<FactoryCore>().Engine.ResumeAll(); }
         catch (Exception error) { app.Logger.LogError(error, "The runs that were in progress could not be taken up again."); }
+    }
+
+    // Once when the service starts, then every hour: the runs past the days their workflow keeps them go.
+    private static async Task RemoveOldRuns(WebApplication app)
+    {
+        var core = app.Services.GetRequiredService<FactoryCore>();
+        var stop = app.Lifetime.ApplicationStopping;
+        using var timer = new PeriodicTimer(TimeSpan.FromHours(1));
+        try
+        {
+            do
+            {
+                try
+                {
+                    var outcome = await core.Retention.Sweep(token: stop);
+                    if (outcome.Kept.Length > 0)
+                        app.Logger.LogInformation("Kept runs past their days, since git did not remove their worktree: {Runs}", string.Join(", ", outcome.Kept));
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    app.Logger.LogWarning(error, "Removing old runs failed.");
+                }
+            }
+            while (await timer.WaitForNextTickAsync(stop));
+        }
+        catch (OperationCanceledException) { }
     }
 
     private static async Task PollTriggers(WebApplication app)

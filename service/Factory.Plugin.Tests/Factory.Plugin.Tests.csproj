@@ -32,7 +32,7 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Contracts.cs comes with the service, which compiles it too. -->
-    <Compile Include="../../plugin/factory/plugin.cs;../../plugin/factory/Canvas.cs;../../plugin/factory/Issues.cs" LinkBase="plugin" />
+    <Compile Include="../../plugin/factory/plugin.cs;../../plugin/factory/Canvas.cs;../../plugin/factory/Issues.cs;../../plugin/factory/Samples.cs;../../plugin/factory/Settings.cs" LinkBase="plugin" />
     <Reference Include="CodeAlta.Plugins.Abstractions" HintPath="$(CodeAltaHome)/CodeAlta.Plugins.Abstractions.dll" />
     <Reference Include="XenoAtom.CommandLine" HintPath="$(CodeAltaHome)/XenoAtom.CommandLine.dll" />
     <Reference Include="XenoAtom.Logging" HintPath="$(CodeAltaHome)/XenoAtom.Logging.dll" />

@@ -219,9 +219,13 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             var position = new FlowPosition(state.State, rows.Where(r => r.Status != BlockStatus.Done).Select(r => r.BlockId).ToArray(), false, null);
             if (!definition.Connects(execution.BlockId, port))
             {
-                // Elsa would end this branch without a word; a missing connection is a fault of the workflow.
+                // Elsa would end this branch without a word; a missing connection is a fault of the workflow. What the
+                // block found is kept, and its summary goes with the reason: a command or check that failed says why.
+                var summary = output.ValueKind == JsonValueKind.Object && output.TryGetProperty("summary", out var said) && said.ValueKind == JsonValueKind.String
+                    ? " " + said.GetString() : "";
                 row.Status = BlockStatus.Failed;
-                row.Reason = M($"Der Baustein hat den Port '{port}' gewählt, der keine Verbindung hat.", $"The block chose the port '{port}', which has no connection.").ToWire();
+                row.Output = output.GetRawText();
+                row.Reason = M($"Der Baustein hat den Port '{port}' gewählt, der keine Verbindung hat.{summary}", $"The block chose the port '{port}', which has no connection.{summary}").ToWire();
             }
             else
             {

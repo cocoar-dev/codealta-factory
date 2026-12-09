@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "questionTag": "needs-info",
+  "triggers": [
+    {
+      "id": "triage-issue",
+      "kind": "github.issue",
+      "tag": "factory-triage",
+      "workflow": "issue-triage",
+      "onStart": { "removeTags": ["factory-triage"] }
+    },
+    {
+      "id": "plan-issue",
+      "kind": "github.issue",
+      "tag": "factory-plan",
+      "workflow": "feature-plan",
+      "onStart": { "removeTags": ["factory-plan"], "addTags": ["planning"] },
+      "onFinish": { "removeTags": ["planning"], "addTags": ["plan-ready"] }
+    },
+    {
+      "id": "implement-issue",
+      "kind": "github.issue",
+      "tag": "factory-implement",
+      "workflow": "issue-to-merge",
+      "onStart": { "removeTags": ["factory-implement"], "addTags": ["in-progress"] },
+      "onFinish": { "removeTags": ["in-progress"] }
+    },
+    {
+      "id": "review-pr",
+      "kind": "github.pr",
+      "tag": "factory-review",
+      "workflow": "pr-review",
+      "onStart": { "removeTags": ["factory-review"] }
+    }
+  ]
+}
