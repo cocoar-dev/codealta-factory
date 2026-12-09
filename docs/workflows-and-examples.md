@@ -14,6 +14,7 @@ Every folder under `examples/` is a valid format-2 workflow continuously verifie
 | [issue-to-merge](../examples/issue-to-merge/README.md) | End-to-end bugfix workflow (issue → PR → merge) | `true` | `triage` → `implement` ↔ `review` → `lint` → `tests` → `publish` → `merge`. |
 | [pr-review](../examples/pr-review/workflow.json) | Parallel pull request review from three perspectives | `false` | [fetch-diff.ts](../examples/pr-review/fetch-diff.ts) → fan-out (`architecture`, `security`, `tests-docs`) → fan-in (`synthesize`, `join: "all"`) → `wait` (`approval`) → [post-review.ts](../examples/pr-review/post-review.ts). |
 | [review-lint](../examples/review-lint/workflow.json) | Minimal script example with fan-out/fan-in and approval | `false` | Two parallel script blocks (`security.ts`, `usability.ts`) → `lint` (`join: "all"`) → `approval`. |
+| [agents](../examples/agents) | Agent presets used by the workflows above | — | `triage`, `plan`, `implement`, `review` (`pass` / `rework`), and `publish`; see [Agent Presets](../README.md#agent-presets). |
 | [triggers.json](../examples/triggers.json) | Sample trigger configuration wiring all four core flows | — | Maps `create Plan`, `implement`, `bug`, and PR tag `review` to their matching workflows. |
 
 ### Using the Templates
@@ -21,12 +22,13 @@ Every folder under `examples/` is a valid format-2 workflow continuously verifie
 For a single project:
 
 ```sh
-mkdir -p .alta/factory/workflows
+mkdir -p .alta/factory/workflows .alta/factory/agents
 cp -r examples/feature-plan examples/feature-implement examples/quality-gates examples/issue-to-merge examples/pr-review .alta/factory/workflows/
+cp examples/agents/*.md .alta/factory/agents/
 cp examples/triggers.json .alta/factory/triggers.json
 ```
 
-Open the **Factory** canvas, adapt the commands in `quality-gates` to your stack (e.g. `pnpm build` / `pnpm test` instead of `dotnet`), and assign model profiles if desired.
+Open the **Factory** canvas, adapt the commands in `quality-gates` to your stack (e.g. `pnpm build` / `pnpm test` instead of `dotnet`), and assign model profiles if desired. The agent blocks of the examples use the [agent presets](../README.md#agent-presets) of `examples/agents`: adapt a preset once, and every workflow that uses it follows from its next run on.
 
 ![An issue-to-merge workflow in the Editor of the canvas, with the quality-gates subflow as one block and the settings of the selected review agent block](img/factory-editor-dark.webp)
 
@@ -35,8 +37,9 @@ Open the **Factory** canvas, adapt the commands in `quality-gates` to your stack
 Workflows reused across multiple repositories (such as `feature-plan`, `pr-review`, or a default `quality-gates`) live centrally on your machine under `~/.alta/factory/workflows/<name>/` (or `$FACTORY_HOME/workflows/<name>/`):
 
 ```sh
-mkdir -p ~/.alta/factory/workflows
+mkdir -p ~/.alta/factory/workflows ~/.alta/factory/agents
 cp -r examples/feature-plan examples/feature-implement examples/quality-gates examples/pr-review ~/.alta/factory/workflows/
+cp examples/agents/*.md ~/.alta/factory/agents/
 ```
 
 - **Addressing:** Reference shared workflows as `shared/<name>` in the CLI, canvas, and `triggers.json`:
@@ -55,6 +58,8 @@ When a `flow` block references a subflow, the service resolves it in a defined o
 | `"flow": "quality-gates"` | 1. `<project>/.alta/factory/workflows/quality-gates/`<br>2. Fallback: `$FACTORY_HOME/workflows/quality-gates/` | **Recommended pattern:** A shared parent workflow (`shared/feature-implement`) references `"flow": "quality-gates"`. Repositories without a local copy automatically inherit `shared/quality-gates`; a repository using a different stack (e.g. Node or Rust) adds only `.alta/factory/workflows/quality-gates/workflow.json` to override just the verification commands. |
 
 All standard subflow rules apply equally to local and shared subflows: max depth of 5, cycle detection, `<flow-id>.<inner-id>` block prefixing, and immutable expansion once a run starts.
+
+Agent presets resolve the same way: `"use": "review"` takes `<project>/.alta/factory/agents/review.md` and falls back to `$FACTORY_HOME/agents/review.md`, so a repository can override a shared preset with its own copy; `"use": "shared/review"` always takes the shared one. A shared workflow resolves its presets in the project that runs it.
 
 ## Pull Requests as Run Sources
 
