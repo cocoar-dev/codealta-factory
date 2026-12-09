@@ -11,7 +11,7 @@ namespace Factory.Tests;
 internal sealed class FakeCodeAlta : IClientTransport
 {
     // Prompt: what began the turn; Request: the request whose prompt it was, if it was one.
-    private sealed record Turn(string Id, string? Request, bool Ok, string Text, string? Prompt);
+    private sealed record Turn(string Id, string? Request, bool Ok, string Text, string? Prompt, string? PromptFrom = null);
     private sealed class Session(string id, string? worktree)
     {
         public string Id => id;
@@ -84,7 +84,7 @@ internal sealed class FakeCodeAlta : IClientTransport
             next = Next(session, request);
         }
         Gateway.Started(new AgentSession(request.Id, session.Id, session.Worktree));
-        if (next != null) Gateway.Deliver(new AgentTurn(request.Id, session.Id, next.Id, next.Ok, next.Ok ? next.Text : null, next.Ok ? null : next.Text, next.Prompt));
+        if (next != null) Gateway.Deliver(new AgentTurn(request.Id, session.Id, next.Id, next.Ok, next.Ok ? next.Text : null, next.Ok ? null : next.Text, next.Prompt, next.PromptFrom));
     }
 
     // A person deletes the session of a request.
@@ -151,8 +151,8 @@ internal sealed class FakeCodeAlta : IClientTransport
     }
 
     // A turn ends in the session of a request: the answer to its prompt, or what the agent says after the person
-    // wrote there (prompt).
-    public void Say(string request, string text, bool ok = true, string? prompt = null)
+    // wrote there (prompt; from "canvas" when the plugin sent it from the canvas).
+    public void Say(string request, string text, bool ok = true, string? prompt = null, string? from = null)
     {
         Session session;
         Turn turn;
@@ -162,10 +162,10 @@ internal sealed class FakeCodeAlta : IClientTransport
             asked = requests[request];
             session = sessions[asked.Title];
             var first = !session.Turns.Any(t => t.Request == request);
-            turn = new Turn("turn-" + ++counter, first ? request : null, ok, text, first ? asked.Prompt : prompt);
+            turn = new Turn("turn-" + ++counter, first ? request : null, ok, text, first ? asked.Prompt : prompt, first ? null : from);
             session.Turns.Add(turn);
         }
-        Gateway.Deliver(new AgentTurn(request, session.Id, turn.Id, ok, ok ? text : null, ok ? null : text, turn.Prompt));
+        Gateway.Deliver(new AgentTurn(request, session.Id, turn.Id, ok, ok ? text : null, ok ? null : text, turn.Prompt, turn.PromptFrom));
     }
 
     public void Stop(string connection, string id) => Stopped.Enqueue(id);

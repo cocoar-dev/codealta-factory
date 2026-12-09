@@ -44,8 +44,9 @@ public sealed record AgentRequest(string Id, string Project, string? Space, stri
 public sealed record AgentSession(string Id, string Session, string? Worktree);
 
 // A turn of the session ended, or the session could not be created or prompted (Session and Turn are null then).
-// Prompt is what the turn began with, such as the answer a person wrote in the session.
-public sealed record AgentTurn(string Id, string? Session, string? Turn, bool Ok, string? Text, string? Error, string? Prompt = null);
+// Prompt is what the turn began with, such as the answer a person wrote in the session; PromptFrom is "canvas" when
+// the plugin sent that answer from the Factory canvas.
+public sealed record AgentTurn(string Id, string? Session, string? Turn, bool Ok, string? Text, string? Error, string? Prompt = null, string? PromptFrom = null);
 
 public sealed record AgentNotice(string Session, string Title, Message Body);
 
@@ -69,7 +70,12 @@ public sealed record StartRunRequest(string Workflow, string Project, string Pro
 // to the source of the run), waiting (for a decision), failed, done, or cancelled (with its run).
 // StartedAt and EndedAt are times in UTC.
 public sealed record BlockInfo(string Block, int Round, string Status, string? Port, string? Output, Message? Reason,
-    string? Session = null, string? Question = null, string? StartedAt = null, string? EndedAt = null, string? QuestionUrl = null);
+    string? Session = null, string? Question = null, string? StartedAt = null, string? EndedAt = null, string? QuestionUrl = null,
+    DialogEntry[]? Dialog = null);
+
+// A question an agent of a block asked the person, and its answer once there is one. AnsweredIn: source (the issue
+// or pull request of the run), session (the agent's session) or canvas (the Factory canvas or alta factory answer).
+public sealed record DialogEntry(string Question, string? QuestionUrl, string AskedAt, string? Answer = null, string? AnsweredIn = null, string? AnsweredAt = null);
 
 // Definition is the workflow as it was when the run started, without the text of its scripts; a list of runs leaves it out.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
