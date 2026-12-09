@@ -3,34 +3,34 @@
   "questionTag": "needs-info",
   "triggers": [
     {
+      "id": "triage-issue",
+      "kind": "github.issue",
+      "tag": "factory-triage",
+      "workflow": "issue-triage",
+      "onStart": { "removeTags": ["factory-triage"] }
+    },
+    {
       "id": "plan-issue",
       "kind": "github.issue",
-      "tag": "create Plan",
+      "tag": "factory-plan",
       "workflow": "feature-plan",
-      "onStart": { "removeTags": ["create Plan"], "addTags": ["planning"] },
+      "onStart": { "removeTags": ["factory-plan"], "addTags": ["planning"] },
       "onFinish": { "removeTags": ["planning"], "addTags": ["plan-ready"] }
     },
     {
       "id": "implement-issue",
       "kind": "github.issue",
-      "tag": "implement",
-      "workflow": "feature-implement",
-      "onStart": { "removeTags": ["implement"] },
-      "onFinish": { "addTags": ["in-review"] }
-    },
-    {
-      "id": "bugfix",
-      "kind": "github.issue",
-      "tag": "factory-fix",
+      "tag": "factory-implement",
       "workflow": "issue-to-merge",
-      "onStart": { "removeTags": ["factory-fix"] }
+      "onStart": { "removeTags": ["factory-implement"], "addTags": ["in-progress"] },
+      "onFinish": { "removeTags": ["in-progress"] }
     },
     {
       "id": "review-pr",
       "kind": "github.pr",
-      "tag": "review",
+      "tag": "factory-review",
       "workflow": "pr-review",
-      "onStart": { "removeTags": ["review"] }
+      "onStart": { "removeTags": ["factory-review"] }
     }
   ]
 }

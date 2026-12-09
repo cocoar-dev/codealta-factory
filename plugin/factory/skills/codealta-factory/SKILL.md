@@ -125,7 +125,7 @@ Front matter: `displayName`, `description`, `ports`, `outputs`, `profile`, `mode
 
 ## Starting a workflow by itself
 
-- **An automation of CodeAlta** (preferred for labels on GitHub): `alta automation create --name "Factory: issue-to-merge on the label factory" --project <project> --trigger issue@labeled:factory --script factory/start --script-args '{"workflow":"issue-to-merge"}' --script-mode direct --disabled`. The script `factory/start` comes with the plugin. An automation an agent creates is off: tell the person to switch it on in the Automations tab. A shared workflow is `shared/<name>` in `--script-args`.
+- **An automation of CodeAlta** (preferred for labels on GitHub): `alta automation create --name "Factory: issue-triage on the label factory" --project <project> --trigger issue@labeled:factory --script factory/start --script-args '{"workflow":"issue-triage"}' --script-mode direct --disabled`. The script `factory/start` comes with the plugin. An automation an agent creates is off: tell the person to switch it on in the Automations tab. A shared workflow is `shared/<name>` in `--script-args`.
 - **Triggers of the Factory**: `.alta/factory/triggers.json` with rules of `kind` `github.issue`, `github.pr` or `schedule`, a `tag` or a schedule, the `workflow`, and `onStart` / `onFinish` label changes. `alta factory triggers` shows them and what keeps one from firing.
 
 ## Runs

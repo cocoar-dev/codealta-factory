@@ -1,8 +1,8 @@
 using System.Text.Json;
 using Factory.Contracts;
 
-// The samples that come with the plugin: agent presets and workflows to start from, and an automation that starts a
-// workflow when an issue gets a label. Installed, they are copies of the user's own: what exists is kept as it is.
+// The samples that come with the plugin: agent presets and workflows to start from, and an automation that starts
+// issue-triage, which changes no file, when an issue gets a label. Installed, they are copies of the user's own: what exists is kept as it is.
 // Shared puts them in the folder of the Factory (FACTORY_HOME) for every project; a project in its .alta/factory.
 public sealed partial class FactoryPlugin
 {
@@ -13,7 +13,7 @@ public sealed partial class FactoryPlugin
 
     internal sealed record SampleOutcome(SampleItem[] Installed, SampleItem[] Kept, string Target, string? Automation);
 
-    internal const string SampleFlow = "issue-to-merge";
+    internal const string SampleFlow = "issue-triage";
     internal const string SampleLabel = "factory";
 
     private string SamplesRoot => Path.Combine(Context?.PackageDirectory ?? AppContext.BaseDirectory, "samples");

@@ -1,38 +1,23 @@
 {
   "version": 2,
   "displayName": "Quality Gates",
+  "context": "The checks of this project, in one place: every workflow that runs this subflow checks the same way.",
   "blocks": [
     {
-      "id": "build",
-      "type": "command",
-      "command": "dotnet build --no-restore -v q"
+      "id": "checks",
+      "type": "checks",
+      "checks": [
+        { "name": "build", "command": "dotnet build" },
+        { "name": "format", "command": "dotnet format --verify-no-changes" },
+        { "name": "tests", "command": "dotnet test --no-build" }
+      ]
     },
-    {
-      "id": "lint",
-      "type": "command",
-      "command": "dotnet format --verify-no-changes"
-    },
-    {
-      "id": "test",
-      "type": "command",
-      "command": "dotnet test --no-build -v q"
-    },
-    {
-      "id": "pass",
-      "type": "exit"
-    },
-    {
-      "id": "fail",
-      "type": "exit"
-    }
+    { "id": "pass", "type": "exit" },
+    { "id": "fail", "type": "exit" }
   ],
   "connections": [
-    { "from": "start", "port": "next", "to": "build" },
-    { "from": "build", "port": "pass", "to": "lint" },
-    { "from": "build", "port": "fail", "to": "fail" },
-    { "from": "lint", "port": "pass", "to": "test" },
-    { "from": "lint", "port": "fail", "to": "fail" },
-    { "from": "test", "port": "pass", "to": "pass" },
-    { "from": "test", "port": "fail", "to": "fail" }
+    { "from": "start", "port": "next", "to": "checks" },
+    { "from": "checks", "port": "pass", "to": "pass" },
+    { "from": "checks", "port": "fail", "to": "fail" }
   ]
 }

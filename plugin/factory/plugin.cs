@@ -824,7 +824,7 @@ public sealed partial class FactoryPlugin : PluginBase
         triggers.Add((_, _) => Run(context, "triggers", async (factory, project, _) => Shown(await factory.ListTriggers(project)), triggerProject));
         root.Add(triggers);
 
-        var samples = new AltaCommand("samples", "The samples of the plugin: agent presets, workflows, and an automation that starts issue-to-merge when an issue gets a label. Installed, they are copies of your own; what exists is kept.") { new CommandUsage(), new HelpOption() };
+        var samples = new AltaCommand("samples", "The samples of the plugin: agent presets, workflows, and an automation that starts issue-triage when an issue gets a label. Installed, they are copies of your own; what exists is kept.") { new CommandUsage(), new HelpOption() };
         string? sampleProject = null, sampleLabel = null; bool presets = false, flows = false, withAutomation = false;
         void SampleOptions(AltaCommand command)
         {

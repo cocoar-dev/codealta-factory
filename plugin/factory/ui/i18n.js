@@ -522,7 +522,7 @@ export const german = {
     "Agent presets": "Agent-Presets",
     "Triage, plan, implement, review, publish and summarize, as the workflows use them.": "Triage, Plan, Implement, Review, Publish und Summarize, wie die Workflows sie verwenden.",
     "Workflows": "Workflows",
-    "From an issue to a merged pull request, a plan, a review, and quality gates as a subflow.": "Vom Issue zum gemergten Pull Request, ein Plan, ein Review und Quality Gates als Subflow.",
+    "Triage an issue, plan it, carry it out up to a merged pull request, review a pull request; the checks as a subflow.": "Ein Issue prüfen, planen, bis zum gemergten Pull Request umsetzen, einen Pull Request reviewen; die Prüfungen als Subflow.",
     "Automation": "Automation",
     "Starts {flow} when an issue gets the label. Made off; you switch it on.": "Startet {flow}, wenn ein Issue das Label bekommt. Ausgeschaltet angelegt; du schaltest sie ein.",
     "Project": "Projekt",

@@ -90,8 +90,8 @@ function Samples({info, invoke, busy}) {
         <p className="ff-hint">${t("Copies to start from: they are yours afterwards, to change. What exists is kept as it is, never overwritten.")}</p>
         <div className="ff-samples">
             ${group("preset", "bot", t("Agent presets"), t("Triage, plan, implement, review, publish and summarize, as the workflows use them."))}
-            ${group("workflow", "workflow", t("Workflows"), t("From an issue to a merged pull request, a plan, a review, and quality gates as a subflow."))}
-            ${group("automation", "zap", t("Automation"), rich("Starts {flow} when an issue gets the label. Made off; you switch it on.", {flow: html`<span className="ff-mono">issue-to-merge</span>`}), html`
+            ${group("workflow", "workflow", t("Workflows"), t("Triage an issue, plan it, carry it out up to a merged pull request, review a pull request; the checks as a subflow."))}
+            ${group("automation", "zap", t("Automation"), rich("Starts {flow} when an issue gets the label. Made off; you switch it on.", {flow: html`<span className="ff-mono">issue-triage</span>`}), html`
                 ${target === "shared" && html`<${Field} label=${t("Project")}><${Select} value=${automationProject} change=${setAutomationProject}
                     options=${projects.map(p => ({value: p.id, label: p.name}))}/><//>`}
                 <${Field} label=${t("Label")}><${InputGroup} className="ff-mono" value=${label} onChange=${e => setLabel(e.target.value.trim() || "factory")}/><//>`)}

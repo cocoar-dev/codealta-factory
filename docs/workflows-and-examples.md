@@ -6,15 +6,17 @@ This guide covers the bundled workflow templates, cross-project **shared workflo
 
 The plugin brings samples in `plugin/factory/samples/`: workflows, agent presets and a trigger map. Every sample workflow is a valid format-2 workflow verified by `ExampleWorkflowTests`.
 
-| Example | Purpose | Worktree | Highlights |
+They build on one another: look at an issue, plan it, carry it out, review a pull request.
+
+| Sample | Purpose | Worktree | Highlights |
 | --- | --- | --- | --- |
-| [feature-plan](../plugin/factory/samples/workflows/feature-plan/workflow.json) | Analyze a feature request and write or revise an implementation plan | `false` | Two agents (`analyze` → `plan`) + script [post-plan.ts](../plugin/factory/samples/workflows/feature-plan/post-plan.ts) posting the plan with marker `factory:plan`. |
-| [feature-implement](../plugin/factory/samples/workflows/feature-implement/workflow.json) | Implement an approved plan through review, quality gates, and merge | `true` | `implement` ↔ `review` ↔ Quality gates (`checks`: `build`, `lint`, `test`) → `publish` → `wait` (`approval`) → `merge` → `summarize` → `comment` on the issue. |
-| [quality-gates](../plugin/factory/samples/workflows/quality-gates/workflow.json) | Reusable subflow for build, formatting, and test checks, as an example of a subflow with exits | inherited | Three `command` blocks (`build` → `lint` → `test`) with `exit` ports `pass` and `fail`. The other examples check with a Quality gates block and say that the workflow runs the checks (`runsChecks`), so their agents are told what is checked. |
-| [issue-to-merge](../plugin/factory/samples/workflows/issue-to-merge/README.md) | End-to-end bugfix workflow (issue → PR → merge) | `true` | `triage` → `implement` ↔ `review` → Quality gates (`checks`: `lint`, `tests`) → `publish` → `wait` (`approval`) → `merge`. |
-| [pr-review](../plugin/factory/samples/workflows/pr-review/workflow.json) | Parallel pull request review from three perspectives, without a script | `false` | `github` (`fetch-diff`: `gh pr diff {number}`) → fan-out (`architecture`, `security`, `tests-docs`) → fan-in (`synthesize`, `join: "all"`) → `wait` (`approval`) → `comment` (`post-review`: `{synthesize.review}` with the marker `review`). |
-| [agents](../plugin/factory/samples/agents) | Agent presets used by the workflows above | — | `triage`, `plan`, `implement`, `review` (`pass` / `rework`), `publish` (returns `pullRequest`), and `summarize` (returns `text` for people); see [Agent Presets](../README.md#agent-presets). |
-| [triggers.json](../plugin/factory/samples/triggers.json) | Sample trigger configuration wiring all four core flows | — | Maps `create Plan`, `implement`, `factory-fix`, and PR tag `review` to their matching workflows. |
+| [issue-triage](../plugin/factory/samples/workflows/issue-triage/workflow.json) | A safe first workflow: checks an issue against the code base, without changing anything | `false` | `triage` → `comment` (`post`: the goal and the acceptance criteria, marker `triage`) → `labels` (`mark`: `triaged`). Unclear issues get a question instead. |
+| [feature-plan](../plugin/factory/samples/workflows/feature-plan/workflow.json) | Writes or revises an implementation plan as a comment on the issue | `false` | `plan` → `comment` (`post`: `{plan.plan}` with the marker `factory:plan`), which `issue-to-merge` follows. |
+| [issue-to-merge](../plugin/factory/samples/workflows/issue-to-merge/README.md) | Carries out an issue, or its plan, up to a merged pull request after a person approves | `true` | `triage` → `implement` → `gates` (subflow `quality-gates`) → `review` → `publish` → `wait` (`approval`) → `merge` → `summarize` → `comment`; failed gates and review findings go back to `implement`. |
+| [pr-review](../plugin/factory/samples/workflows/pr-review/workflow.json) | Parallel pull request review from three perspectives | `false` | `github` (`fetch-diff`: `gh pr diff {number}`) → fan-out (`architecture`, `security`, `tests-docs`) → fan-in (`synthesize`, `join: "all"`) → `wait` (`approval`) → `comment` (`post-review`, marker `review`). |
+| [quality-gates](../plugin/factory/samples/workflows/quality-gates/workflow.json) | The checks of a project in one place, run as a subflow | inherited | One Quality gates block (`build`, `format`, `tests`, for .NET) with the exits `pass` and `fail`. Put in your commands once; every workflow that runs it checks the same way, and with `runsChecks` its agents are told the checks. |
+| [agents](../plugin/factory/samples/agents) | Agent presets the workflows use | — | `triage` (Markdown `criteria`), `plan`, `implement`, `review` (`pass` / `rework`), `publish` (returns `pullRequest`), and `summarize` (returns `text` for people); see [Agent Presets](../README.md#agent-presets). |
+| [triggers.json](../plugin/factory/samples/triggers.json) | Labels that start the workflows, as triggers of the Factory | — | `factory-triage`, `factory-plan`, `factory-implement`, and on pull requests `factory-review`. |
 
 ### Installing the Samples
 
@@ -26,9 +28,9 @@ alta factory samples install                              # presets, workflows a
 alta factory samples install --project my-app --presets   # only the presets, into a project
 ```
 
-A sample that exists is kept as it is, never overwritten; installed, the samples are your own. The automation starts `issue-to-merge` when an issue of the project gets the label `factory` (`--label` for another one); it runs the script `factory/start` of the plugin without a model, and it is made off: switch it on in the Automations tab. The trigger map [triggers.json](../plugin/factory/samples/triggers.json) is not installed: copy it to `.alta/factory/triggers.json` when you start workflows with the triggers of the Factory instead.
+A sample that exists is kept as it is, never overwritten; installed, the samples are your own. The automation starts `issue-triage` when an issue of the project gets the label `factory` (`--label` for another one); it runs the script `factory/start` of the plugin without a model, and it is made off: switch it on in the Automations tab. The trigger map [triggers.json](../plugin/factory/samples/triggers.json) is not installed: copy it to `.alta/factory/triggers.json` when you start workflows with the triggers of the Factory instead.
 
-Open the **Factory** canvas, adapt the checks of the Quality gates blocks to your stack (e.g. `pnpm build` / `pnpm test` instead of `dotnet`, or **Take the gates of AGENTS.md** in its inspector), and assign model profiles if desired. The agent blocks of the examples use the [agent presets](../README.md#agent-presets) of the samples: adapt a preset once, and every workflow that uses it follows from its next run on.
+Open the **Factory** canvas, put the commands of your stack into the Quality gates block of `quality-gates` (e.g. `pnpm build` / `pnpm test` instead of `dotnet`, or **Take the gates of AGENTS.md** in its inspector), and assign model profiles if desired. The agent blocks of the examples use the [agent presets](../README.md#agent-presets) of the samples: adapt a preset once, and every workflow that uses it follows from its next run on.
 
 ![The feature-implement workflow in the Editor of the canvas, with its quality gates as one block and the inspector of the selected review block from a preset](img/factory-editor-dark.webp)
 
