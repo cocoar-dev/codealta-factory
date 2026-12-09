@@ -68,7 +68,7 @@ In addition to free text, CodeAlta work items, and GitHub issues, Factory suppor
 - **Canvas:** Choose **Pull request** in the start panel and enter the PR number.
 - **Triggers:** Configure `"kind": "github.pr"` with a tag (e.g. `"tag": "review"`) in `.alta/factory/triggers.json`.
 
-On a manual start, the plugin reads the PR via `gh api repos/<owner>/<repo>/pulls/<number>` along with its comments, stores it with the run with `Branch: <head> -> <base>` before its body, and defaults the target branch to the PR's base branch unless `--target-branch` is specified. Agent blocks read the PR again before each turn and get its current body and comments, without the `Branch:` line. A PR started by a trigger uses the rule's `targetBranch`, else the project's default branch (see [Triggers & Schedules](triggers-and-schedules.md)). Questions and answers work just like issues — directly in PR comments via `questionTag` or `/factory continue`.
+On start, the plugin reads the PR via `gh api repos/<owner>/<repo>/pulls/<number>` along with its comments, and keeps its head and base branch with the run's source (`headBranch`, `baseBranch`). Agent blocks read the PR again before each turn and get its current body, comments, and both branches. The target branch defaults to the PR's base branch unless `--target-branch` (or the trigger's `targetBranch`) is specified. Questions and answers work just like issues — directly in PR comments via `questionTag` or `/factory continue`.
 
 ## Model Profiles (Global Model Aliases)
 

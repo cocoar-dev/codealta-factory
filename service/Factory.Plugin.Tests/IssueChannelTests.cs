@@ -27,6 +27,8 @@ public class IssueChannelTests
             {
                 case ["api", "repos/acme/shop/issues/7"]:
                     return Json(new { title = "Tooltip bleibt offen", body = "Auf iOS.", labels = Labels.Select(name => new { name }) });
+                case ["api", "repos/acme/shop/pulls/7"]:
+                    return Json(new { head = new { @ref = "fix/tooltip" }, @base = new { @ref = "develop" } });
                 case ["api", "--paginate", "--slurp", "repos/acme/shop/issues/7/comments"]:
                     return Json(new[] { Comments.Select(c => new { id = c.Id, html_url = Url + "#issuecomment-" + c.Id, user = new { login = c.Author }, created_at = "2026-12-06T10:00:00Z", body = c.Body }) });
                 case ["api", "-X", "POST", "repos/acme/shop/issues/7/comments", "--input", "-"]:
@@ -56,6 +58,19 @@ public class IssueChannelTests
         var plugin = Bridge.Unconnected();
         plugin.RunGh = github.Gh;
         return (plugin, github);
+    }
+
+    [Fact]
+    public async Task A_pull_request_is_read_with_its_head_and_base_branch()
+    {
+        var (plugin, _) = Channel();
+        var read = await plugin.ReadSource(new RunSource("pr", "7", "Tooltip", "https://github.com/acme/shop/pull/7", null, [], []));
+
+        Assert.Equal(("fix/tooltip", "develop"), (read!.HeadBranch, read.BaseBranch));
+        Assert.Equal("Auf iOS.", read.Body);
+        // An issue has no branches, and its read asks GitHub for none.
+        var issue = await plugin.ReadSource(Source);
+        Assert.Equal((null, null), (issue!.HeadBranch, issue.BaseBranch));
     }
 
     [Fact]

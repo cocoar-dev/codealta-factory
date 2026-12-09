@@ -218,6 +218,21 @@ public class AgentTests
         Assert.NotEqual(run.Id, (await factory.Core.Engine.Start(factory.Load("issue"), request, "alta-1")).Id);
     }
 
+    [Fact]
+    public async Task An_agent_of_a_pull_request_run_knows_its_head_and_base_branch()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("review", [Agent("review", "Prüfe den Pull Request.")], ["start.next -> review", "review.next -> end"]);
+        var source = new RunSource("pr", "31", "Tooltip schließen", "https://github.com/acme/ui/pull/31", "Schließt den Tooltip.", [], [],
+            HeadBranch: "fix/tooltip", BaseBranch: "develop");
+        await factory.Core.Engine.Start(factory.Load("review"), factory.Request("review") with { Source = source }, "alta-1");
+        await factory.Until(() => factory.Alta.Sent.Count == 1, "the agent is asked");
+
+        var prompt = factory.Alta.Sent.Single().Request.Prompt;
+        Assert.Contains("\"headBranch\":\"fix/tooltip\"", prompt);
+        Assert.Contains("\"baseBranch\":\"develop\"", prompt);
+    }
+
     private static readonly RunSource Issue = new("issue", "2", "Tooltip bleibt offen", "https://github.com/acme/ui/issues/2", "Nach dem Klick.", ["bug"], ["bea, 2026-12-05T09:00:00Z: Auch auf iOS."]);
     private const string Asked = "Welche iOS-Version ist betroffen?";
     private const string Reply = "anna, 2026-12-05T10:05:00Z: iOS 18";

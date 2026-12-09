@@ -380,8 +380,9 @@ public sealed class TriggerEngine(FactoryStore store, RunEngine engine, ModelPro
             var task = !string.IsNullOrWhiteSpace(rule.Task) ? rule.Task.Trim()
                 : source != null ? (german ? $"Bearbeite {source.Kind} #{source.Id}: {source.Title} ({source.Url})." : $"Work on {source.Kind} #{source.Id}: {source.Title} ({source.Url}).")
                 : (german ? $"Geplanter Lauf: {rule.Id}" : $"Scheduled run: {rule.Id}");
+            // A pull request goes to its base branch, as when it is started by hand.
             var targetBranch = !string.IsNullOrWhiteSpace(rule.TargetBranch) ? rule.TargetBranch
-                : definition.Worktree == true && source is { Kind: "issue" or "pr" } ? project.DefaultBranch : null;
+                : definition.Worktree == true && source is { Kind: "issue" or "pr" } ? source.BaseBranch ?? project.DefaultBranch : null;
             var request = new StartRunRequest(address, project.Project, project.ProjectDirectory, task, project.Space, project.Language, source, targetBranch);
             var run = await engine.Start(definition, request, connection, rule.Id, questionTag);
             await using (var db = store.Open())

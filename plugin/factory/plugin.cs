@@ -554,13 +554,9 @@ public sealed partial class FactoryPlugin : PluginBase
             var title = Field(pr, "title") ?? "#" + number;
             var headRef = pr.TryGetProperty("head", out var head) ? Field(head, "ref") : null;
             var baseRef = pr.TryGetProperty("base", out var @base) ? Field(@base, "ref") : null;
-            var body = Field(pr, "body");
-            if (!string.IsNullOrEmpty(headRef) || !string.IsNullOrEmpty(baseRef))
-                body = $"Branch: {headRef ?? "?"} -> {baseRef ?? "?"}\n\n{body ?? ""}".Trim();
-            var stub = new RunSource("pr", number.ToString(), title, url, body, [], []);
+            var stub = new RunSource("pr", number.ToString(), title, url, Field(pr, "body"), [], [], headRef, baseRef);
             var full = (await ReadSource(stub)) ?? stub;
-            full = full with { Body = body };
-            targetBranch ??= baseRef ?? facts.DefaultBranch;
+            targetBranch ??= full.BaseBranch ?? facts.DefaultBranch;
             return (string.IsNullOrEmpty(task) ? (german ? $"Prüfe Pull Request #{number}: {title} ({url})." : $"Review pull request #{number}: {title} ({url}).") : task,
                 full, targetBranch);
         }

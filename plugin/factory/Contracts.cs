@@ -51,7 +51,9 @@ public sealed record AgentNotice(string Session, string Title, Message Body);
 
 // Where the task of a run comes from: text (typed), workItem (a task of CodeAlta), issue (GitHub issue) or pr (GitHub pull request).
 // A comment reads "author, time: text".
-public sealed record RunSource(string Kind, string? Id, string? Title, string? Url, string? Body, string[] Labels, string[] Comments);
+// HeadBranch and BaseBranch are those of a pull request: the branch it comes from and the one it goes to.
+public sealed record RunSource(string Kind, string? Id, string? Title, string? Url, string? Body, string[] Labels, string[] Comments,
+    string? HeadBranch = null, string? BaseBranch = null);
 
 // Where a question of an agent was put to the source of its run: Url of the comment, its id, and when it was written (UTC).
 public sealed record SourceQuestion(string Kind, string Url, string CommentId, string AskedAt);
