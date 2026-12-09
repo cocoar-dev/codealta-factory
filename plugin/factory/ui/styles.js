@@ -147,6 +147,7 @@ export const styles = `
 .ff-told-head {display:flex;align-items:center;gap:6px;margin-bottom:6px;color:var(--accent);font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
 .ff-told-head .ff-chip {text-transform:none;letter-spacing:0;font-weight:400}
 .ff-told-text {white-space:pre-line}
+.ff-told .ff-switch {margin:2px 0 8px}
 .ff-app .ff-told-note {margin-top:6px;font-size:11.5px}
 .ff-gate-run.ff-detail {gap:6px}
 .ff-gr {display:inline-flex;align-items:center;gap:2px;font-weight:600}

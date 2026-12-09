@@ -3,6 +3,7 @@
   "displayName": "Feature Implementation",
   "context": "Work only inside the assigned worktree. Any existing plan in the source (marker `factory:plan`, latest wins) and answered questions (`factory:question`) are binding. Never force-push.",
   "worktree": true,
+  "runsChecks": true,
   "maxRounds": 3,
   "blocks": [
     {

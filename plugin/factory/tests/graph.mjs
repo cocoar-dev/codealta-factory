@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {addBlock, agentsBefore, arrange, briefingOf, gatesAfter, loopsOf, openPorts, pathOf, placeAfter, problemsOf, tagOf, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, pointsOf, crosses, portsOf, removeBlock, renameBlock, routesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
+import {addBlock, arrange, briefingOf, checksOf, loopsOf, openPorts, pathOf, placeAfter, problemsOf, tagOf, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, pointsOf, crosses, portsOf, removeBlock, renameBlock, routesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
 
 // An agent block has one port until it is given others; what the workflow says for all agents is left out when it is empty.
 const withAgent = addBlock(emptyWorkflow(), "agent");
@@ -238,18 +238,21 @@ assert.equal(pathOf([[0, 0], [0, 40], [100, 40]]), "M0 0 L0 30 Q0 40 10 40 L100 
 assert.deepEqual(tagOf([[0, 0], [0, 200]]), [0, 22]);
 assert.deepEqual(tagOf([[940, 358], [972, 358], [972, 20], [560, 20]]), [972, 318]);
 
-// Quality gates: their checks are told to the agents a way forward leads from to them, not over a loop back.
+// Quality gates: the agents are told about the checks when the workflow says it runs them, whichever way a run takes.
 const gated = {displayName: "Feature", blocks: [{id: "triage", type: "agent"}, {id: "implement", type: "agent"},
-    {id: "gates", type: "checks", checks: [{name: "build", command: "make"}, {name: "tests", command: "make test"}]}, {id: "review", type: "agent", ports: ["pass", "rework"]}],
+    {id: "gates", type: "checks", checks: [{name: "build", command: "make"}, {name: "tests", command: "make test"}]}, {id: "review", type: "agent", ports: ["pass", "rework"]},
+    {id: "again", type: "checks", checks: [{name: "build", command: "make"}]}],
     connections: [["start", "next", "triage"], ["triage", "next", "implement"], ["implement", "next", "gates"], ["gates", "fail", "implement"], ["gates", "pass", "review"],
-        ["review", "rework", "implement"], ["review", "pass", "end"]].map(([from, port, to]) => ({from, port, to}))};
+        ["review", "rework", "implement"], ["review", "pass", "again"], ["again", "pass", "end"]].map(([from, port, to]) => ({from, port, to}))};
 assert.deepEqual(portsOf("gates", gated), ["pass", "fail"]);
 assert.deepEqual(openPorts({...gated, connections: []}, "gates"), ["pass"]);
-assert.deepEqual(agentsBefore(gated, "gates"), ["triage", "implement"]);
-assert.deepEqual(gatesAfter(gated, "review"), []);
-assert.equal(briefingOf(gated, "feature", "implement", "r1").text, "You work in a workflow of the CodeAlta Factory: “Feature” (feature), run r1, block implement, round 1. "
-    + "The workflow decides what happens before and after you: do your part, no more.\n\nAfter you, the block gates checks the work in the project: build, tests. "
-    + "Do not run these checks yourself; run only the tests you need while you work. If a check fails, you come back with its output.");
+assert.deepEqual(checksOf(gated).map(c => c.name), ["build", "tests"]);
+assert.equal(briefingOf(gated, "feature", "implement", "r1").checks, false);
+const told = {...gated, runsChecks: true};
+assert.equal(briefingOf(told, "feature", "implement", "r1").text, "You work in a workflow of the CodeAlta Factory: “Feature” (feature), run r1, block implement, round 1. "
+    + "The workflow decides what happens before and after you: do your part, no more.\n\nThis workflow runs the checks of the work itself: build (`make`), tests (`make test`). "
+    + "Do not run them yourself, not even at the end to confirm; while you work, run only the tests you write or change. If a check fails, you come back with its output.");
+assert.ok(briefingOf(told, "feature", "review").checks && !briefingOf(told, "feature", "review").text.includes("come back"));
 assert.deepEqual(addBlock(emptyWorkflow(), "checks").definition.blocks[0], {id: "checks-1", type: "checks", checks: [{name: "check", command: ""}]});
 
 console.log("PASS editing a workflow definition");

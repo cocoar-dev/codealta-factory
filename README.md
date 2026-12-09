@@ -164,6 +164,7 @@ Workflow-level properties in `workflow.json`:
 | `defaultModelProfile` | Default global model profile for agent blocks that do not specify their own. |
 | `worktree` | `true`: each run executes in its own git worktree. |
 | `maxRounds` | Maximum number of times a block may run before pausing (default `3`, `0` for unlimited). Clicking **Retry** grants one additional round. |
+| `runsChecks` | `true`: the workflow runs the checks of the work itself, and every agent is told not to run them (see [Agents](#agents)). |
 | `layout` | Canvas block coordinates as `id: [x, y]`. Ignored by the service; if omitted, the canvas uses an automatic serpentine layout. |
 
 ### Subflows
@@ -182,7 +183,7 @@ When started standalone, a subflow finishes at its `exit` block as if it were `e
 
 An agent block dispatches its prompt to a CodeAlta session. The service starts it with a short paragraph of the Factory, then the workflow's `context`, the task of the block, and the run context: task, source metadata/comments, base commit, and the latest outputs of completed blocks.
 
-The paragraph of the Factory tells the agent that it works in a workflow of the CodeAlta Factory, which workflow, run, block and round, and that the workflow decides what happens before and after it. When a way forward from the block (not a loop back) leads to a Quality gates block, it also names the checks of that block and tells the agent not to run them itself, but only the tests it needs while it works; when `fail` of those gates leads back to the block, that it comes back with the output of the check that failed. The inspector of an agent block shows the paragraph, and that of a Quality gates block which agents are told. So a project's `AGENTS.md` can list its gates for everyone, and a workflow still runs them once, in its own step.
+The paragraph of the Factory tells the agent that it works in a workflow of the CodeAlta Factory, which workflow, run, block and round, and that the workflow decides what happens before and after it. When the workflow says that it runs the checks of the work itself (`runsChecks`, the switch **The workflow runs the checks** in its settings and in the inspector of a Quality gates block), every agent also gets the checks of its Quality gates blocks with their commands, or the build, lint and test suites in general when it has none, such as a workflow that checks in a subflow; it is told not to run them, not even at the end to confirm, only the tests it writes or changes. That is the workflow's word and holds whichever way a run takes after the agent, since that is decided later. When `fail` of a Quality gates block leads back to the agent, it is told that it comes back with the output of the check that failed. The inspector of an agent block shows the paragraph. So a project's `AGENTS.md` can list its gates for everyone, and a workflow still runs them once, in its own step.
 
 The agent ends its turn with a fenced JSON block whose `port` chooses the outgoing edge; the remaining fields become the block's output:
 

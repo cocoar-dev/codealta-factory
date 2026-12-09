@@ -55,23 +55,40 @@ public class QualityGateTests
     }
 
     [Fact]
-    public async Task The_agents_before_the_gates_are_told_that_their_work_is_checked()
+    public async Task Every_agent_is_told_when_the_workflow_runs_the_checks_whichever_way_a_run_takes()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("feature", new { displayName = "Feature", worktree = false },
-            [Agent("triage", "Triage."), Agent("implement", "Implement."), Gates("gates", null, ("build", "true"), ("tests", "true")), Agent("review", "Review.", "pass", "rework")],
-            ["start.next -> triage", "triage.next -> implement", "implement.next -> gates", "gates.fail -> implement", "gates.pass -> review",
-                "review.rework -> implement", "review.pass -> end"]);
+        // The gates lie on one way only: whether a run takes it is decided after implement, by size.
+        factory.Workflow("feature", new { displayName = "Feature", runsChecks = true },
+            [Agent("implement", "Implement."), Agent("size", "Size.", "small", "large"), Gates("gates", null, ("build", "dotnet build"), ("tests", "dotnet test")),
+                Agent("review", "Review.")],
+            ["start.next -> implement", "implement.next -> size", "size.small -> review", "size.large -> gates", "gates.fail -> implement", "gates.pass -> review",
+                "review.next -> end"]);
         var definition = factory.Load("feature");
         var implement = Briefing.Of(definition, "feature", "run-1", "implement", 1, "en");
         Assert.StartsWith("You work in a workflow of the CodeAlta Factory: “Feature” (feature), run run-1, block implement, round 2.", implement);
-        Assert.EndsWith("After you, the block gates checks the work in the project: build, tests. Do not run these checks yourself; run only the tests you need while you work. "
+        Assert.EndsWith("This workflow runs the checks of the work itself: build (`dotnet build`), tests (`dotnet test`). "
+            + "Do not run them yourself, not even at the end to confirm; while you work, run only the tests you write or change. "
             + "If a check fails, you come back with its output.", implement);
-        // triage is told too, but does not come back on a fail; review comes after the gates, and a loop back does not count.
-        var triage = Briefing.Of(definition, "feature", "run-1", "triage", 0, "en");
-        Assert.Contains("the block gates checks the work", triage);
-        Assert.DoesNotContain("come back", triage);
-        Assert.DoesNotContain("After you", Briefing.Of(definition, "feature", "run-1", "review", 0, "en"));
-        Assert.Contains("Nach dir prüft der Baustein gates die Arbeit im Projekt: build, tests.", Briefing.Of(definition, "feature", "run-1", "implement", 0, "de"));
+        // review comes after the gates and is told as well; only the block a failed check leads to comes back.
+        var review = Briefing.Of(definition, "feature", "run-1", "review", 0, "en");
+        Assert.Contains("This workflow runs the checks of the work itself", review);
+        Assert.DoesNotContain("come back", review);
+        Assert.Contains("Dieser Workflow führt die Prüfungen der Arbeit selbst aus: build (`dotnet build`), tests (`dotnet test`).",
+            Briefing.Of(definition, "feature", "run-1", "implement", 0, "de"));
+    }
+
+    [Fact]
+    public async Task Agents_are_not_told_about_checks_unless_the_workflow_says_it_runs_them()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("gated", [Agent("implement", "Implement."), Gates("gates", null, ("build", "true"))],
+            ["start.next -> implement", "implement.next -> gates", "gates.pass -> end"]);
+        Assert.DoesNotContain("checks", Briefing.Of(factory.Load("gated"), "gated", "run-1", "implement", 0, "en"));
+        // Checks of its own, such as a subflow's or a script's, are said in general.
+        factory.Workflow("own", new { runsChecks = true }, [Agent("implement", "Implement.")], ["start.next -> implement", "implement.next -> end"]);
+        Assert.EndsWith("This workflow runs the checks of the work itself, such as its build, lint and test suites. "
+            + "Do not run them yourself, not even at the end to confirm; while you work, run only the tests you write or change.",
+            Briefing.Of(factory.Load("own"), "own", "run-1", "implement", 0, "en"));
     }
 }

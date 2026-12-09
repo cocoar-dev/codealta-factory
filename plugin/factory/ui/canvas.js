@@ -1,5 +1,5 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
-import {END, START, addBlock, agentsBefore, briefingOf, commandOf, loopsOf, runValues, connect, copyOf, depthsOf, detach, disconnect, withPresets, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, openPorts, paste, pathOf, placeAfter, pointsOf, portsOf, problemsOf, removeBlock, renameBlock, routesOf, subflowState, tagOf, updateBlock, updateWorkflow, validId, viewOf, arrange} from "./graph.js";
+import {END, START, addBlock, briefingOf, checksParagraph, commandOf, loopsOf, runValues, connect, copyOf, depthsOf, detach, disconnect, withPresets, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, openPorts, paste, pathOf, placeAfter, pointsOf, portsOf, problemsOf, removeBlock, renameBlock, routesOf, subflowState, tagOf, updateBlock, updateWorkflow, validId, viewOf, arrange} from "./graph.js";
 import {Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {Button, Callout, HTMLSelect, InputGroup, NonIdealState, Spinner, Switch, Tag, TextArea} from "@blueprintjs/core";
 import {Background, BaseEdge, Controls, EdgeLabelRenderer, Handle, MarkerType, ReactFlow, useUpdateNodeInternals} from "@xyflow/react";
@@ -274,7 +274,8 @@ function WorkflowSettings({name, definition, edit, models, manageModels, manageT
         <section className="ff-sec"><h3 className="ff-sec-title">${t("Agents")}</h3>
             <${Choice} label=${t("Default model profile")} value=${definition.defaultModelProfile} options=${modelChoices(models)} none=${t("The model of CodeAlta")}
                 change=${value => change({defaultModelProfile: value})}/>
-            <div className="ff-actions"><${Action} symbol="sliders-horizontal" onClick=${manageModels} text=${t("Model profiles…")}/></div></section>
+            <div className="ff-actions"><${Action} symbol="sliders-horizontal" onClick=${manageModels} text=${t("Model profiles…")}/></div>
+            <${RunsChecks} definition=${definition} change=${change}/></section>
         <section className="ff-sec"><h3 className="ff-sec-title">${t("Runs")}</h3>
             <div className="ff-switch"><${Switch} checked=${definition.worktree === true} label=${t("Each run works in a git worktree of its own")} onChange=${e => change({worktree: e.target.checked})}/>
                 <small>${t("Agents, scripts and commands of a run share it.")}</small></div>
@@ -529,6 +530,13 @@ function ChecksList({checks, change, takeFromAgents}) {
             <${Action} variant="minimal" symbol="copy" onClick=${takeFromAgents} text=${t("Take the gates of AGENTS.md")}/></div></section>`;
 }
 
+// The workflow says it runs the checks of the work itself: then every agent is told not to run them, whichever way a run
+// takes after it, since which way that is is decided later.
+// brief: without the line on what it does, where the text the agents are told follows.
+const RunsChecks = ({definition, change, brief}) => html`<div className="ff-switch"><${Switch} checked=${definition.runsChecks === true}
+        label=${t("The workflow runs the checks")} onChange=${e => change({runsChecks: e.target.checked})}/>
+    ${!brief && html`<small>${t("Every agent is told not to build, lint or run the test suites itself, only the tests it writes or changes. The Quality gates blocks name the commands.")}</small>`}</div>`;
+
 // What the Factory tells an agent, read only: written from the workflow, not by a person.
 const Told = ({title, children, note}) => html`<div className="ff-told"><div className="ff-told-head">${icon("factory", 14)}<span>${title}</span>
     <span className="ff-grow"></span>${note && html`<span className="ff-chip">${note}</span>`}</div>${children}</div>`;
@@ -542,7 +550,6 @@ function Inspector({definition, id, edit, select, openScript, canOpen, models, p
     const preset = block.use ? block.preset : undefined;
     const fixed = ["command", "flow", "git", "github", "labels", "comment", "checks"].includes(block.type);
     const briefing = block.type === "agent" ? briefingOf(definition, current, id) : null;
-    const told = block.type === "checks" ? agentsBefore(definition, id) : [];
     const body = useRef(null);
     // Puts a placeholder where the cursor is in the text of a comment, or at the end.
     const insertInBody = token => {
@@ -615,15 +622,14 @@ function Inspector({definition, id, edit, select, openScript, canOpen, models, p
                 takeFromAgents=${async () => { const taken = await gatesOfAgents(); if (taken) change({checks: taken}); }}/>
             <div className="ff-switch"><${Switch} checked=${block.runAll !== true} label=${t("Stop at the first failure")} onChange=${e => change({runAll: e.target.checked ? null : true})}/>
                 <small>${t("Later checks need the earlier ones, as a build the tests. Off: all run, and every failure is reported.")}</small></div>
-            <${Told} title=${t("What the agents before it are told")}>
-                ${told.length > 0 ? html`<p>${told.map((agent, i) => html`<${Fragment} key=${agent}>${i > 0 && (i === told.length - 1 ? " " + t("and") + " " : ", ")}<b>${agent}</b><//>`)}:
-                    “${t("After you, the block {block} checks the work: {checks}. Do not run these checks yourself; run only the tests you need while you work.",
-                        {block: id, checks: (block.checks ?? []).map(c => c.name).join(", ")})}”</p>`
-                    : html`<p>${t("No agent comes before this block on a way forward.")}</p>`}
-                <p className="ff-hint ff-told-note">${t("Written by the Factory from this block: a check added or removed here changes it.")}</p><//>`}
+            <${Told} title=${t("What the agents are told")}>
+                <${RunsChecks} brief definition=${definition} change=${patch => edit(d => updateWorkflow(d, patch))}/>
+                ${definition.runsChecks === true ? html`<p className="ff-told-text">${checksParagraph(definition)}</p>
+                    <p className="ff-hint ff-told-note">${t("Every agent of the workflow gets this, whichever way a run takes after it. A check added or removed here changes it.")}</p>`
+                    : html`<p className="ff-hint ff-told-note">${t("Off: the agents are not told about these checks, and may run them as well.")}</p>`}<//>`}
         ${briefing && html`<${Told} title=${t("From the Factory, before the task")} note=${t("read only")}>
             <p className="ff-told-text">${briefing.text}</p>
-            <p className="ff-hint ff-told-note">${briefing.gates.length > 0 ? t("Every agent of a run gets this first, written from the workflow. The second paragraph is there because a Quality gates block follows this one.")
+            <p className="ff-hint ff-told-note">${briefing.checks ? t("Every agent of a run gets this first, written from the workflow. The second paragraph is there because the workflow runs the checks (its settings).")
                 : t("Every agent of a run gets this first, written from the workflow.")}</p><//>`}
         ${block.type === "command" && html`<${Field} label=${t("Command")}>
             <${TextArea} fill className="ff-mono" value=${block.command ?? ""} onChange=${e => change({command: e.target.value})} spellCheck=${false}/><//>`}
@@ -666,7 +672,7 @@ function Inspector({definition, id, edit, select, openScript, canOpen, models, p
 const paletteGroups = [
     {id: "agents", name: "Agents", symbol: "bot", tone: "rose"},
     {id: "steps", name: "Steps", symbol: "terminal", tone: "blue", types: ["script", "command", "wait", "flow", "exit"]},
-    {id: "gates", name: "Quality gates", symbol: "shield-check", tone: "gates", note: "Checks of the work; the agents before them are told what is checked.", types: ["checks"]},
+    {id: "gates", name: "Quality gates", symbol: "shield-check", tone: "gates", note: "Checks of the work. When the workflow runs the checks, its agents are told what is checked.", types: ["checks"]},
     {id: "git", name: "Git", symbol: "git-compare", tone: "git", note: "The repository in the worktree of the run, whatever hosts it.", types: ["git"]},
     {id: "github", name: "GitHub", symbol: "github", tone: "hub", note: "The issue or pull request the run comes from.", types: ["labels", "comment", "github"]},
 ];

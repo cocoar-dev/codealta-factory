@@ -557,39 +557,30 @@ export function commandOf(block, run) {
     return missing ? null : (block.type === "git" ? "git " : "gh ") + args;
 }
 
-// The Quality gates blocks that check the work of a block, as the service finds them: those a way forward from it
-// reaches, not by a loop back and not past another Quality gates block.
-export function gatesAfter(definition, id) {
-    const loops = loopsOf(definition);
-    const found = [], seen = new Set([id]), queue = [id];
-    while (queue.length) {
-        const from = queue.shift();
-        for (const c of definition.connections.filter(c => c.from === from && !loops(c))) {
-            if (seen.has(c.to) || c.to === END) continue;
-            seen.add(c.to);
-            const target = definition.blocks.find(b => b.id === c.to);
-            if (!target) continue;
-            if (target.type === "checks") found.push(target); else queue.push(c.to);
-        }
-    }
-    return found;
+// The checks of the Quality gates blocks of a workflow, each name with its command once, as the service lists them.
+export function checksOf(definition) {
+    const seen = new Set();
+    return definition.blocks.filter(b => b.type === "checks").flatMap(b => b.checks ?? [])
+        .filter(c => { const key = c.name + "\n" + c.command; if (seen.has(key)) return false; seen.add(key); return true; });
 }
 
-// The agent blocks that are told about a Quality gates block.
-export const agentsBefore = (definition, gatesId) =>
-    definition.blocks.filter(b => b.type === "agent" && gatesAfter(definition, b.id).some(g => g.id === gatesId)).map(b => b.id);
-
 // What the Factory tells an agent before its task, as the service writes it in English; run: its id, when known.
+// checks: whether it says that the workflow runs the checks, which the workflow says itself (runsChecks).
 export function briefingOf(definition, name, id, run = "…", round = 0) {
     const title = definition.displayName ?? name;
     let text = `You work in a workflow of the CodeAlta Factory: “${title}” (${name}), run ${run}, block ${id}, round ${round + 1}. `
         + "The workflow decides what happens before and after you: do your part, no more.";
-    const gates = gatesAfter(definition, id);
-    if (gates.length === 0) return {text, gates};
-    const where = definition.worktree === true ? "in the worktree" : "in the project";
-    const checks = gates.flatMap(g => g.checks ?? []).map(c => c.name).join(", ");
-    text += `\n\nAfter you, the block${gates.length === 1 ? "" : "s"} ${gates.map(g => g.id).join(" and ")} check${gates.length === 1 ? "s" : ""} the work ${where}: ${checks}. `
-        + "Do not run these checks yourself; run only the tests you need while you work.";
-    if (gates.some(g => definition.connections.some(c => c.from === g.id && c.port === "fail" && c.to === id))) text += " If a check fails, you come back with its output.";
-    return {text, gates};
+    if (definition.runsChecks !== true) return {text, checks: false};
+    text += "\n\n" + checksParagraph(definition);
+    const back = definition.blocks.some(b => b.type === "checks" && definition.connections.some(c => c.from === b.id && c.port === "fail" && c.to === id));
+    if (back) text += " If a check fails, you come back with its output.";
+    return {text, checks: true};
+}
+
+// The paragraph on the checks every agent of a workflow that runs them gets.
+export function checksParagraph(definition) {
+    const checks = checksOf(definition);
+    return (checks.length === 0 ? "This workflow runs the checks of the work itself, such as its build, lint and test suites."
+        : `This workflow runs the checks of the work itself: ${checks.map(c => `${c.name} (\`${c.command}\`)`).join(", ")}.`)
+        + " Do not run them yourself, not even at the end to confirm; while you work, run only the tests you write or change.";
 }

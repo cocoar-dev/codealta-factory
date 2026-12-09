@@ -98,6 +98,8 @@ public sealed partial record WorkflowDefinition
     public bool? Worktree { get; init; }
     // How often a block starts in one run before the run stops there. 0 is no limit.
     public int? MaxRounds { get; init; }
+    // The workflow runs the checks of the work itself, in its Quality gates blocks: every agent is told not to run them.
+    public bool? RunsChecks { get; init; }
     public BlockDefinition[] Blocks { get; init; } = [];
     public ConnectionDefinition[] Connections { get; init; } = [];
     // Only in the definition of a run: the subflows put in when it started.
