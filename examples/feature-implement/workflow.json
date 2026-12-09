@@ -8,14 +8,14 @@
     {
       "id": "implement",
       "type": "agent",
-      "report": true,
-      "prompt": "Implement the approved plan from the source in the worktree. If no plan exists or critical requirements are still open, ask a clarifying question instead of guessing. Write tests first and address any findings from `review` or `gates`. Do not commit."
+      "use": "implement",
+      "prompt": "Implement the approved plan from the source. If no plan exists, ask instead of guessing."
     },
     {
       "id": "review",
       "type": "agent",
-      "ports": ["pass", "rework"],
-      "prompt": "Review the diff in the worktree against the plan and acceptance criteria: behavior, tests, scope, and clean architecture. Do not edit files. Choose `pass` or `rework` with concrete `findings`."
+      "use": "review",
+      "prompt": "Check against the plan and its acceptance criteria."
     },
     {
       "id": "gates",
@@ -26,8 +26,7 @@
     {
       "id": "publish",
       "type": "agent",
-      "report": true,
-      "prompt": "Commit the verified change in the worktree, push the feature branch to origin, and open a pull request targeting the target branch. Report branch, commit, and PR in `summary`."
+      "use": "publish"
     },
     {
       "id": "approval",

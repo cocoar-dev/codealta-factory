@@ -13,7 +13,8 @@
     {
       "id": "plan",
       "type": "agent",
-      "prompt": "Based on `analyze`, write a concrete, actionable implementation plan (steps, affected files, tests, risks). If the comments already contain a plan (`factory:plan`) along with newer feedback, revise it specifically. Return the full Markdown plan in `plan` and a short `summary` in the JSON block."
+      "use": "plan",
+      "prompt": "Base the plan on `analyze`. If the comments already contain a plan (`factory:plan`) with newer feedback, revise it specifically."
     },
     {
       "id": "post-plan",
