@@ -33,6 +33,9 @@ public sealed record BlockDefinition
     public string? Flow { get; init; }
     // A wait block: an agent sums up for the person what the decision is about, from the run so far.
     public bool? Summarize { get; init; }
+    // An agent block made from a preset (Presets.cs): its name, and in a run the version of the preset it started with.
+    public string? Use { get; init; }
+    public string? UseVersion { get; init; }
 }
 
 public sealed record ConnectionDefinition(string From, string Port, string To);
@@ -161,7 +164,8 @@ public sealed partial record WorkflowDefinition
                         errors.Add(M($"{block.Id}: Die Ports benennen, zwischen denen eine Person wählt.", $"{block.Id}: name the ports a person can choose."));
                     break;
                 case "agent":
-                    if (string.IsNullOrWhiteSpace(block.Prompt)) errors.Add(M($"{block.Id}: Auftrag für den Agenten eingeben.", $"{block.Id}: enter what the agent is to do."));
+                    // A block from a preset has the task of the preset; a preset that is missing is a fault of its own.
+                    if (string.IsNullOrWhiteSpace(block.Prompt) && block.Use == null) errors.Add(M($"{block.Id}: Auftrag für den Agenten eingeben.", $"{block.Id}: enter what the agent is to do."));
                     if (block.Ports is { } offered && (offered.Length == 0 || offered.Any(string.IsNullOrWhiteSpace) || offered.Distinct().Count() != offered.Length))
                         errors.Add(M($"{block.Id}: Jeden Port einmal benennen.", $"{block.Id}: name every port once."));
                     if (new[] { block.ModelProfile, block.Model, block.Tier }.Count(choice => !string.IsNullOrWhiteSpace(choice)) > 1)
@@ -292,12 +296,14 @@ public static partial class WorkflowFiles
     // A fault does not stop the reading.
     public static (WorkflowDefinition Definition, Message[] Errors, string Version, string Text) Read(string folder, IReadOnlySet<string>? modelProfiles = null, string? sharedRoot = null, string? localRoot = null)
     {
-        var (definition, errors, version, text) = ReadFolder(folder, modelProfiles);
+        var (definition, errors, version, text) = ReadFolder(folder, modelProfiles, Presets.Roots(folder, localRoot, sharedRoot));
         return (definition, [.. errors, .. Subflows.Errors(folder, definition, modelProfiles, sharedRoot, localRoot)], version, text);
     }
 
-    // The workflow of one folder and its own faults, without looking at its subflows.
-    internal static (WorkflowDefinition Definition, Message[] Errors, string Version, string Text) ReadFolder(string folder, IReadOnlySet<string>? modelProfiles = null)
+    // The workflow of one folder and its own faults, without looking at its subflows. Its blocks that use a preset are
+    // made whole from the preset (presets: where to look; by default beside the workflows of the folder, then shared).
+    internal static (WorkflowDefinition Definition, Message[] Errors, string Version, string Text) ReadFolder(string folder, IReadOnlySet<string>? modelProfiles = null,
+        PresetRoots? presets = null)
     {
         var file = Path.Combine(folder, "workflow.json");
         if (!File.Exists(file)) throw new WorkflowException([M($"Unter {file} liegt kein Workflow.", $"There is no workflow at {file}.")]);
@@ -312,12 +318,14 @@ public static partial class WorkflowFiles
             Subflows = null,
             Blocks = definition.Blocks.Select(block =>
             {
+                block = block with { UseVersion = null };
                 if (block.Type != "script" || block.File == null || !WorkflowDefinition.ScriptFile().IsMatch(block.File)) return block with { Script = null };
                 var script = Path.Combine(folder, block.File);
                 return block with { Script = File.Exists(script) ? File.ReadAllText(script) : null };
             }).ToArray()
         };
-        return (definition, definition.Errors(modelProfiles), VersionOf(content), text);
+        var (resolved, faults) = Presets.Resolve(definition, presets ?? Presets.Roots(folder));
+        return (resolved, [.. faults, .. resolved.Errors(modelProfiles)], VersionOf(content), text);
     }
 
     // The workflow as a run starts it: without faults, and with its subflows put in.
@@ -336,7 +344,7 @@ public static partial class WorkflowFiles
         WorkflowDefinition definition;
         try { definition = JsonSerializer.Deserialize<WorkflowDefinition>(definitionJson, WorkflowDefinition.Json) ?? new(); }
         catch (JsonException error) { throw new WorkflowException([Message.Same("workflow.json: " + error.Message)]); }
-        definition = definition with { Subflows = null, Blocks = definition.Blocks.Select(b => b with { Script = null }).ToArray() };
+        definition = definition with { Subflows = null, Blocks = definition.Blocks.Select(b => b with { Script = null, UseVersion = null }).ToArray() };
 
         // A save whose answer was lost is sent again: a file that already says the same is not a conflict.
         var text = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(definition, WorkflowDefinition.FileJson) + "\n");

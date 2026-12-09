@@ -231,7 +231,8 @@ internal sealed class TestFactory : IAsyncDisposable
     public void Workflow(string name, object[] blocks, string[] connections, params (string File, string Code)[] scripts) =>
         Workflow(name, null, blocks, connections, scripts);
 
-    public WorkflowDefinition Load(string name) => WorkflowFiles.Load(WorkflowFiles.Folder("projects/test/" + name, Project));
+    // As a run starts it, with the shared workflows and presets of this test, never those of the machine.
+    public WorkflowDefinition Load(string name) => WorkflowFiles.Load(WorkflowFiles.Folder("projects/test/" + name, Project, Core.SharedWorkflowsRoot), null, Core.SharedWorkflowsRoot);
 
     public StartRunRequest Request(string name, string task = "Der Kaufen-Button reagiert nicht") => new("projects/test/" + name, "project-1", Project, task);
 
