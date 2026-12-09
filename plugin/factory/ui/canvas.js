@@ -6,6 +6,7 @@ import {Background, Controls, Handle, MarkerType, ReactFlow, useUpdateNodeIntern
 import {Code, Icon, html, useAlta, useRpc, useTheme, useVisible} from "codealta";
 import {styles, themeVars} from "./styles.js";
 import {formOf, ruleOf} from "./triggers.js";
+import {actionOf, at, countsOf, displayOf, flowOf, groupRuns, headline, kindOfSource, runState} from "./runs.js";
 
 const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End",flow:"Subflow",exit:"Exit"};
 const hints = {agent:"Gives work to an agent of CodeAlta. The agent chooses the port.",script:"Runs TypeScript or JavaScript: the foundation block.",command:"Runs a command line. Exit code 0 passes.",wait:"Waits until a person chooses a port.",
@@ -39,9 +40,6 @@ const fitOptions = {maxZoom: 1, padding: .15};
 const attempts = 4;
 // The statuses in which a block is where its run stands now.
 const live = ["running", "asking", "waiting"];
-
-// The times of the service are in UTC and say so only by convention.
-const at = text => new Date(text.endsWith("Z") ? text : text + "Z").getTime();
 
 function span(from, to) {
     const seconds = Math.max(0, Math.round((to - from) / 1000));
@@ -361,31 +359,12 @@ function Segmented({value, change, options, fill, label}) {
 const Chip = ({symbol, mono, title, children}) => html`<span className=${"ff-chip" + (mono ? " ff-mono" : "")} title=${title}>${symbol && icon(symbol, 12)}${children}</span>`;
 
 const sourceSymbols = {issue: "circle-dot", pr: "git-pull-request", workItem: "list-todo", text: "text"};
-const kindOfSource = run => !run.source || run.source.kind === "text" ? "text" : run.source.kind;
-
 // Where a run comes from: Issue #12, PR #15, a work item, or free text.
 function SourceChip({run}) {
     const kind = kindOfSource(run);
     return html`<${Chip} symbol=${sourceSymbols[kind]} title=${run.source?.title}>${kind === "text" ? t("Text")
         : html`${kind === "issue" ? t("Issue") : kind === "pr" ? t("PR") : t("Work item")} <b>${kind === "workItem" ? "" : "#"}${run.source.id}</b>`}<//>`;
 }
-
-// The state a run is shown in: a run stopped by a failed block failed, and one whose blocks only ask or wait asks or waits.
-function runState(run) {
-    if (run.status === "blocked" || run.status === "running" && run.blocks.some(b => b.status === "failed")) return "failed";
-    if (run.status !== "running" || run.blocks.some(b => b.status === "running")) return run.status;
-    return run.blocks.some(b => b.status === "asking") ? "asking" : run.blocks.some(b => b.status === "waiting") ? "waiting" : run.status;
-}
-
-// A run needs a person when it asks, waits for a decision or failed.
-const needsYou = run => ["asking", "waiting", "failed"].includes(runState(run));
-const filters = {all: () => true, needs: needsYou, running: run => runState(run) === "running", failed: run => runState(run) === "failed",
-    finished: run => run.status === "finished", cancelled: run => run.status === "cancelled"};
-
-// The workflow of a run: the longest name of the project its address ends with.
-const flowOf = (run, workflows) => workflows.map(w => w.name).filter(name => run.workflow === name || run.workflow.endsWith("/" + name))
-    .sort((a, b) => b.length - a.length)[0] ?? run.workflow.split("/").pop();
-const displayOf = (flow, workflows) => workflows.find(w => w.name === flow)?.displayName || flow;
 
 const when = time => new Date(time).toLocaleString(language(), {dateStyle: "short", timeStyle: "short"});
 
@@ -396,58 +375,6 @@ function ago(time, now) {
 }
 
 const lasted = (run, now) => span(at(run.createdAt), run.endedAt ? at(run.endedAt) : now);
-
-function dayOf(time) {
-    const day = new Date(time).toDateString();
-    if (day === new Date().toDateString()) return t("Today");
-    if (day === new Date(Date.now() - 864e5).toDateString()) return t("Yesterday");
-    return new Date(time).toLocaleDateString(language(), {weekday: "long", day: "numeric", month: "long"});
-}
-
-// Where the task of a run comes from, as "GitHub issue #12"; null for a task in free text.
-function sourceOf(run) {
-    const kind = kindOfSource(run);
-    if (kind === "text") return null;
-    return (kind === "issue" ? t("GitHub issue") : kind === "pr" ? t("Pull request") : t("Work item")) + " " + (kind === "workItem" ? "" : "#") + run.source.id;
-}
-
-// What a run is about in one line: the title of its source, else its task.
-const headline = run => run.source?.title || run.task;
-
-// The group of the overview a run belongs to. Groups with an order stand in that order, the others as their newest run.
-function groupOf(run, group, workflows) {
-    const kind = kindOfSource(run);
-    switch (group) {
-        case "status": return needsYou(run) ? {key: "needs", order: 0, title: t("Needs you"), hint: t("Answer, decide or retry")}
-            : run.status === "finished" ? {key: "finished", order: 2, title: t("Finished")}
-            : run.status === "cancelled" ? {key: "cancelled", order: 3, title: t("Cancelled")} : {key: "running", order: 1, title: t("Running")};
-        case "day": { const day = dayOf(at(run.createdAt)); return {key: day, title: day}; }
-        case "source": return {key: kind, order: ["issue", "pr", "workItem", "text"].indexOf(kind),
-            title: kind === "issue" ? t("GitHub issues") : kind === "pr" ? t("Pull requests") : kind === "workItem" ? t("Work items") : t("Free text")};
-        case "item": return kind === "text" ? {key: "", order: 1, title: t("Without a source")}
-            : {key: kind + "#" + run.source.id, order: 0, title: sourceOf(run) + (run.source.title ? " · " + run.source.title : ""), hint: t("All runs of this source")};
-        case "workflow": { const flow = flowOf(run, workflows); return {key: flow, title: displayOf(flow, workflows), hint: flow}; }
-        case "key": return {key: run.concurrencyKey ?? "", order: run.concurrencyKey ? 0 : 1, title: run.concurrencyKey ?? t("No key")};
-        default: return {key: "", title: t("All runs")};
-    }
-}
-
-// The runs the overview shows, newest first, in groups {key, title, hint, runs}.
-function groupRuns(runs, listing, workflows) {
-    const query = listing.query.trim().toLowerCase();
-    const found = runs.filter(run => (filters[listing.filter] ?? filters.all)(run) && (!listing.workflow || flowOf(run, workflows) === listing.workflow)
-        && (!query || [run.task, run.id, run.source?.title, run.source?.id && "#" + run.source.id, run.concurrencyKey]
-            .some(value => value != null && String(value).toLowerCase().includes(query))))
-        .sort((a, b) => at(b.createdAt) - at(a.createdAt));
-    const groups = [];
-    for (const run of found) {
-        const found = groupOf(run, listing.group, workflows);
-        let group = groups.find(g => g.key === found.key);
-        if (!group) groups.push(group = {...found, runs: []});
-        group.runs.push(run);
-    }
-    return groups.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-}
 
 // The marks of the bar of a run: every block of its workflow in the order of the flow, or without the workflow the
 // blocks it reached. A subflow is one mark, in the most urgent state of its blocks.
@@ -475,21 +402,15 @@ function Standing({run, marks}) {
 // What a person can do with a run from its row: answer, decide, retry, or stop it.
 function RowActions({run, definition, invoke, busy, openSession, openLink, open}) {
     const [stopping, setStopping] = useState(false);
-    const state = runState(run);
-    const asking = run.blocks.find(b => b.status === "asking");
-    const waiting = run.blocks.find(b => b.status === "waiting");
-    const failed = run.blocks.find(b => b.status === "failed");
-    if (state === "asking" && asking) return html`<${Action} intent="primary" symbol="message-square" iconSize=${13}
-        title=${asking.questionUrl ?? ""} onClick=${() => asking.questionUrl ? openLink(asking.questionUrl) : asking.session ? openSession(asking.session) : open()} text=${t("Answer")}/>`;
-    if (state === "waiting" && waiting) {
-        const ports = definition ? portsOf(waiting.block, definition) : [];
-        return ports.length === 0 ? html`<${Action} intent="primary" onClick=${open} text=${t("Decide")}/>`
-            : ports.map((port, index) => html`<${Action} key=${port} intent=${index === 0 ? "primary" : "none"} disabled=${busy}
-                onClick=${() => invoke("runs.decide", {runId: run.id, block: waiting.block, port, note: null})} text=${port}/>`);
-    }
-    if (state === "failed" && failed) return html`<${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
-        onClick=${() => invoke("runs.retry", {runId: run.id, block: failed.block})} text=${t("Retry")}/>`;
-    if (run.status === "running") return stopping
+    const action = actionOf(run, definition);
+    if (action?.kind === "answer") return html`<${Action} intent="primary" symbol="message-square" iconSize=${13} title=${action.where === "source" ? action.link : ""}
+        onClick=${() => action.where === "source" ? openLink(action.link) : action.where === "session" ? openSession(action.link) : open()} text=${t("Answer")}/>`;
+    if (action?.kind === "decide") return action.ports.length === 0 ? html`<${Action} intent="primary" onClick=${open} text=${t("Decide")}/>`
+        : action.ports.map((port, index) => html`<${Action} key=${port} intent=${index === 0 ? "primary" : "none"} disabled=${busy}
+            onClick=${() => invoke("runs.decide", {runId: run.id, block: action.block, port, note: null})} text=${port}/>`);
+    if (action?.kind === "retry") return html`<${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
+        onClick=${() => invoke("runs.retry", {runId: run.id, block: action.block})} text=${t("Retry")}/>`;
+    if (action?.kind === "cancel") return stopping
         ? html`<${Action} intent="danger" disabled=${busy} title=${t("Cancel this run? Its commands are stopped. The sessions of its agents and its worktree stay.")}
             onClick=${async () => { await invoke("runs.cancel", {runId: run.id}); setStopping(false); }} text=${t("Cancel the run")}/>
             <${Action} variant="minimal" symbol="x" title=${t("Let it run")} aria-label=${t("Let it run")} onClick=${() => setStopping(false)}/>`
@@ -517,7 +438,7 @@ function RunRow({run, definition, workflows, now, open, ...acts}) {
 function RunsOverview({runs, workflows, plans, listing, change, open, now, ...acts}) {
     const [closed, setClosed] = useState([]);
     const set = patch => change({...listing, ...patch});
-    const scoped = runs.filter(run => !listing.workflow || flowOf(run, workflows) === listing.workflow);
+    const counts = countsOf(runs, listing.workflow, workflows);
     const groups = groupRuns(runs, listing, workflows);
     const tiles = [["needs", "ff-tile-warn", t("Need you")], ["running", "ff-tile-run", t("Running")], ["failed", "ff-tile-bad", t("Failed")],
         ["finished", "ff-tile-ok", t("Finished")], ["all", "", t("All runs")]];
@@ -525,7 +446,7 @@ function RunsOverview({runs, workflows, plans, listing, change, open, now, ...ac
         .map((label, index) => html`<span key=${index} role="columnheader" className=${index === 2 ? "ff-c-wf" : ""}>${label}</span>`)}</div>`;
     return html`<div className="ff-runs">
         <div className="ff-tiles">${tiles.map(([filter, tone, label]) => html`<button type="button" key=${filter} className=${"ff-tile " + tone}
-            aria-pressed=${listing.filter === filter} onClick=${() => set({filter})}><b>${scoped.filter(filters[filter]).length}</b><span>${label}</span></button>`)}</div>
+            aria-pressed=${listing.filter === filter} onClick=${() => set({filter})}><b>${counts[filter]}</b><span>${label}</span></button>`)}</div>
         <div className="ff-runs-tools">
             <${InputGroup} type="search" className="ff-search" value=${listing.query} placeholder=${t("Search task, issue, run id")} aria-label=${t("Search runs")}
                 onChange=${e => set({query: e.target.value})}/>
@@ -1122,7 +1043,7 @@ export default function FactoryFlow() {
     }, [pending, view]);
     const files = read && read.name === name ? parse(read.definition).blocks.map(b => b.file) : [];
     const connected = state.data?.connected === true;
-    const needing = (runs.data ?? []).filter(needsYou).length;
+    const needing = countsOf(runs.data ?? [], "", []).needs;
     // The detail of a run steps through the runs in the order of the overview.
     const ordered = groupRuns(runs.data ?? [], listing, workflows).flatMap(group => group.runs);
     const position = ordered.findIndex(r => r.id === runId);
