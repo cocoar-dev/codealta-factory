@@ -58,6 +58,28 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task Every_question_of_a_block_is_kept_with_its_answer_and_where_it_was_given()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => "Welche iOS-Version?";
+        factory.Workflow("ask", [Agent("triage", "Ordne ein.")], ["start.next -> triage", "triage.next -> end"]);
+        var run = await factory.Start("ask");
+        await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the agent asks");
+        var id = factory.Alta.Ids.Single();
+
+        // Answered in the session; the agent asks a second time, which is answered in the canvas.
+        factory.Alta.Say(id, "Und welches Gerät?", prompt: "iOS 18");
+        await factory.Until(run.Id, r => r.Blocks.Single().Dialog?.Length == 2, "the second question is kept");
+        factory.Alta.Say(id, Result("next", "iPhone 15, iOS 18"), prompt: "Ein iPhone 15.", from: "canvas");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+
+        var dialog = run.Blocks.Single().Dialog!;
+        Assert.Equal([("Welche iOS-Version?", "iOS 18", "session"), ("Und welches Gerät?", "Ein iPhone 15.", "canvas")],
+            dialog.Select(d => (d.Question, d.Answer, d.AnsweredIn)));
+        Assert.All(dialog, d => Assert.NotNull(d.AnsweredAt));
+    }
+
+    [Fact]
     public async Task A_question_survives_a_restart_of_the_service_without_a_second_prompt()
     {
         await using var factory = new TestFactory();
@@ -261,6 +283,7 @@ public class AgentTests
 
         await factory.Restart();
         await factory.Until(() => factory.Alta.Sent.Count == 3, "the open request is sent again");
+        Assert.Single((await factory.Core.Engine.Get(run.Id, false)).Blocks.Single().Dialog!);
         var checks = factory.Alta.AnswerChecks.Count;
         await factory.Until(() => factory.Alta.AnswerChecks.Count > checks + 1, "the issue is checked for an answer again");
         Assert.Single(factory.Alta.Posted);
@@ -283,6 +306,8 @@ public class AgentTests
         Assert.Equal("""{"summary":"iOS 18"}""", run.Blocks.Single().Output);
         Assert.Null(run.Blocks.Single().QuestionUrl);
         Assert.Equal(AnsweredIssue.Comments, run.Source!.Comments);
+        var said = Assert.Single(run.Blocks.Single().Dialog!);
+        Assert.Equal((Asked, Issue.Url + "#issuecomment-1001", Reply, "source"), (said.Question, said.QuestionUrl, said.Answer, said.AnsweredIn));
 
         var id = factory.Alta.Ids.Single();
         var reply = factory.Alta.Sent.Last().Request.Reply!;

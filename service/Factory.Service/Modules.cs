@@ -171,6 +171,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
                 {
                     // Answered in the source: the session gets the answers, and a session that is gone a prompt with all of it.
                     await block.SetSource(answer.Source);
+                    await block.Results.Answered(block.Execution, answer.Replies.Length > 0 ? string.Join("\n\n", answer.Replies) : "", "source");
                     prompt = Prompt(block, settings, id);
                     state = state with { Posted = null, Reply = Reply(block, id, state.After!, answer.Replies) };
                     await block.CallState(call, state.Write());
@@ -178,6 +179,9 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
                     block.Agents.Resend(request with { Prompt = prompt, Reply = state.Reply });
                 }
                 var turn = await next;
+                // A turn after a question that no reply of the source began: its prompt is what the person answered.
+                if (state is { After: not null, Reply: null } && !string.IsNullOrWhiteSpace(turn.Prompt))
+                    await block.Results.Answered(block.Execution, turn.Prompt, turn.PromptFrom == "canvas" ? "canvas" : "session");
                 // Answered in the session: the source no longer waits, and keeps the answer.
                 if (state.Posted != null && block.Source != null)
                     await block.Agents.SettleQuestion(block.Connection, block.Source, state.Posted, turn.Prompt, block.QuestionTag);

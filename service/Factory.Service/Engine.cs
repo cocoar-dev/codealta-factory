@@ -36,6 +36,8 @@ public interface IBlockResults
     // hint says what was wrong with an answer that looked like a result, or why the question is only in the session.
     // questionUrl: where the question was put to the source of the run.
     Task Asking(BlockExecution execution, string? question, Message? hint, string? questionUrl = null);
+    // The person answered the question the block asks: in the source of the run, the agent's session, or the canvas.
+    Task Answered(BlockExecution execution, string answer, string answeredIn);
     // A remark about the work of the block while it runs, such as that it works with the source as it was saved.
     Task Note(BlockExecution execution, Message note);
     // The source of the run as it was read again.
@@ -296,7 +298,25 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         row.Question = question;
         row.QuestionUrl = question == null ? null : questionUrl;
         row.Reason = hint?.ToWire();
+        if (question == null) return;
+        // A question that is told again, such as after a restart, is still the open one; a new one comes after the answered ones.
+        var dialog = DialogOf(row);
+        var asked = new DialogEntry(question, questionUrl, DateTime.UtcNow.ToString("O"));
+        if (dialog.Count > 0 && dialog[^1].Answer == null) dialog[^1] = dialog[^1] with { Question = question, QuestionUrl = questionUrl ?? dialog[^1].QuestionUrl };
+        else dialog.Add(asked);
+        row.Dialog = JsonSerializer.Serialize(dialog, WorkflowDefinition.Json);
     });
+
+    public Task Answered(BlockExecution execution, string answer, string answeredIn) => Change(execution, (_, row) =>
+    {
+        var dialog = DialogOf(row);
+        if (dialog.Count == 0 || dialog[^1].Answer != null) return;
+        dialog[^1] = dialog[^1] with { Answer = answer, AnsweredIn = answeredIn, AnsweredAt = DateTime.UtcNow.ToString("O") };
+        row.Dialog = JsonSerializer.Serialize(dialog, WorkflowDefinition.Json);
+    });
+
+    private static List<DialogEntry> DialogOf(BlockRow row) =>
+        row.Dialog == null ? [] : JsonSerializer.Deserialize<List<DialogEntry>>(row.Dialog, WorkflowDefinition.Json) ?? [];
 
     public Task Note(BlockExecution execution, Message note) => Change(execution, (_, row) => row.Reason = note.ToWire());
 
@@ -517,7 +537,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         run.Error == null ? null : Message.FromWire(run.Error),
         blocks.Where(b => b.Status != BlockStatus.Done).Select(b => b.BlockId).Distinct().Order().ToArray(),
         blocks.OrderBy(b => b.Id).Select(b => new BlockInfo(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
-            b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl)).ToArray(),
+            b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
+            b.Dialog == null ? null : DialogOf(b).ToArray())).ToArray(),
         run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"), run.ConcurrencyKey, run.QuestionTag);
 
     internal static RunSource? SourceOf(RunRow run) =>
