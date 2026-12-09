@@ -146,6 +146,110 @@ public class CommandTests
         Assert.Empty(Runs(await bridge.Flow(bridge.Here.Id, "list")));
     }
 
+    [Fact]
+    public async Task A_pull_request_start_needs_a_number_and_a_GitHub_origin()
+    {
+        await using var bridge = await WithWorkflow();
+        var noNumber = await bridge.Flow(bridge.Here.Id, "start", "--workflow", "hold", "--pr", "abc");
+        Assert.Equal(1, noNumber.ExitCode);
+        Assert.Equal("Give a positive pull request number.", noNumber.Error);
+
+        Git(bridge.Here.Path, "init", "-q");
+        var noGitHub = await bridge.Flow(bridge.Here.Id, "start", "--workflow", "hold", "--pr", "#7");
+        Assert.Equal(1, noGitHub.ExitCode);
+        Assert.Equal("To start from a pull request, origin must point to a GitHub repository.", noGitHub.Error);
+        Assert.Empty(Runs(await bridge.Flow(bridge.Here.Id, "list")));
+    }
+
+    private static async Task<string> Waiting(Bridge bridge, string task)
+    {
+        var id = (await bridge.Session(bridge.Here.Id, task, null, "start", "--workflow", "hold", "--stdin")).Result["id"]!.GetValue<string>();
+        await Until(async () => (await bridge.Show(id))["waiting"]!.AsArray().Any(w => w!.GetValue<string>() == "hold"), "the run waits at hold");
+        return id;
+    }
+
+    private static string Status(JsonNode run) => run["status"]!.GetValue<string>();
+
+    [Fact]
+    public async Task Decide_follows_the_chosen_port_and_report_shows_the_finished_run()
+    {
+        await using var bridge = await WithWorkflow();
+        var id = await Waiting(bridge, "Freigabe des Releases");
+
+        var wrong = await bridge.Flow(bridge.Here.Id, "decide", id, "--block", "hold", "--port", "stop");
+        Assert.Equal(1, wrong.ExitCode);
+        var early = await bridge.Flow(bridge.Here.Id, "report", id);
+        Assert.Equal(1, early.ExitCode);
+
+        var decided = await bridge.Flow(bridge.Here.Id, "decide", id, "--block", "hold", "--port", "go", "--note", "Passt so.");
+        Assert.Equal(0, decided.ExitCode);
+        await Until(async () => Status(await bridge.Show(id)) == "finished", "the run finishes");
+        var hold = (await bridge.Show(id))["blocks"]!.AsArray().Single(b => b!["block"]!.GetValue<string>() == "hold")!;
+        Assert.Equal("go", hold["port"]!.GetValue<string>());
+
+        var report = await bridge.Flow(bridge.Here.Id, "report", id);
+        Assert.Equal(0, report.ExitCode);
+        Assert.StartsWith("# ", report.Stdout);
+        Assert.Contains("Passt so.", report.Stdout);
+    }
+
+    [Fact]
+    public async Task Cancel_ends_a_run_and_cleanup_removes_only_the_worktree_of_an_ended_run()
+    {
+        await using var bridge = await WithWorkflow();
+        var id = await Waiting(bridge, "Aufräumen");
+
+        var active = await bridge.Flow(bridge.Here.Id, "cleanup", id);
+        Assert.Equal(1, active.ExitCode);
+        Assert.Contains("once the run has finished or been cancelled", active.Error);
+
+        var cancelled = await bridge.Flow(bridge.Here.Id, "cancel", id);
+        Assert.Equal(0, cancelled.ExitCode);
+        Assert.Equal("cancelled", Status(cancelled.Result));
+        var none = await bridge.Flow(bridge.Here.Id, "cleanup", id);
+        Assert.Equal(1, none.ExitCode);
+        Assert.Equal("This run has no worktree.", none.Error);
+    }
+
+    [Fact]
+    public async Task Retry_runs_a_failed_block_again()
+    {
+        await using var bridge = await Start();
+        // The command fails until go.txt is there, and counts its runs in marker.txt (it runs in the project folder).
+        bridge.Workflow(bridge.Here, "check", [new { id = "check", type = "command", command = "echo run >> marker.txt && test -f go.txt" }],
+            ["start.next -> check", "check.pass -> end"]);
+        var id = (await bridge.Session(bridge.Here.Id, "Prüfen", null, "start", "--workflow", "check", "--stdin")).Result["id"]!.GetValue<string>();
+        await Until(async () => (await bridge.Show(id))["blocks"]!.AsArray().Any(b => b!["status"]!.GetValue<string>() == "failed"), "the command fails");
+
+        File.WriteAllText(Path.Combine(bridge.Here.Path, "go.txt"), "");
+        var retried = await bridge.Flow(bridge.Here.Id, "retry", id, "--block", "check");
+        Assert.Equal(0, retried.ExitCode);
+        await Until(async () => Status(await bridge.Show(id)) == "finished", "the retry finishes the run");
+        Assert.Equal(2, File.ReadAllLines(Path.Combine(bridge.Here.Path, "marker.txt")).Length);
+        var missing = await bridge.Flow(bridge.Here.Id, "retry", id);
+        Assert.Equal(1, missing.ExitCode);
+        Assert.Equal("Give the block with --block.", missing.Error);
+    }
+
+    [Fact]
+    public async Task Triggers_lists_every_rule_with_what_keeps_it_from_firing()
+    {
+        await using var bridge = await WithWorkflow();
+        await Waiting(bridge, "Damit der Service das Projekt kennt");
+        File.WriteAllText(Path.Combine(bridge.Here.Path, ".alta", "factory", "triggers.json"), """
+            { "version": 1, "triggers": [
+                { "id": "go", "kind": "github.issue", "workflow": "hold", "tag": "go" },
+                { "id": "typo", "kind": "github.issues", "workflow": "hold", "tag": "go" } ] }
+            """);
+
+        var listed = await bridge.Flow(bridge.Here.Id, "triggers");
+        Assert.Equal(0, listed.ExitCode);
+        Assert.Empty(listed.Result["errors"]!.AsArray());
+        var rules = listed.Result["triggers"]!.AsArray().ToDictionary(t => t!["id"]!.GetValue<string>(), t => t!["errors"]!.AsArray());
+        Assert.Empty(rules["go"]);
+        Assert.Contains("github.issues", Assert.Single(rules["typo"])!.GetValue<string>());
+    }
+
     private static void Git(string directory, params string[] args)
     {
         var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
