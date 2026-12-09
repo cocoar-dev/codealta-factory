@@ -27,6 +27,7 @@ public interface IClientTransport
     Task<RunSource[]> PollTaggedSources(string connection, string projectDirectory, string kind, string[] tags);
     Task<bool> UpdateSourceTags(string connection, RunSource source, string[] add, string[] remove);
     Task<string?> PostSourceComment(string connection, RunSource source, string? marker, string body);
+    Task<bool> ArchiveSessions(string connection, string project, string[] sessions);
 }
 
 // The agent sessions the service waits for. A request goes to the CodeAlta that started its run, and to no
@@ -188,6 +189,13 @@ public sealed class SignalRClientTransport(ClientManager clients, ConnectionRegi
 
     public Task<string?> PostSourceComment(string connection, RunSource source, string? marker, string body) =>
         Ask(connection, client => client.PostSourceComment(source, marker, body));
+
+    public async Task<bool> ArchiveSessions(string connection, string project, string[] sessions) =>
+        await Ask<object>(connection, async client =>
+        {
+            await client.ArchiveSessions(project, sessions);
+            return true;
+        }) != null;
 
     private async Task<T?> Ask<T>(string connection, Func<IFactoryClient, Task<T?>> ask) where T : class
     {

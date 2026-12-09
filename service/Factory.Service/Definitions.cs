@@ -100,6 +100,9 @@ public sealed partial record WorkflowDefinition
     public int? MaxRounds { get; init; }
     // How many days a finished or cancelled run is kept before it is removed with its worktree. 0 keeps it.
     public int? KeepRuns { get; init; }
+    // A run that finished keeps its worktree, and its sessions stay in the lists, instead of going at once.
+    public bool? KeepWorktree { get; init; }
+    public bool? KeepSessions { get; init; }
     // The workflow runs the checks of the work itself, in its Quality gates blocks: every agent is told not to run them.
     public bool? RunsChecks { get; init; }
     public BlockDefinition[] Blocks { get; init; } = [];

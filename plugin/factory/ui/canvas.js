@@ -279,6 +279,12 @@ function WorkflowSettings({name, definition, edit, models, manageModels, manageT
         <section className="ff-sec"><h3 className="ff-sec-title">${t("Runs")}</h3>
             <div className="ff-switch"><${Switch} checked=${definition.worktree === true} label=${t("Each run works in a git worktree of its own")} onChange=${e => change({worktree: e.target.checked})}/>
                 <small>${t("Agents, scripts and commands of a run share it.")}</small></div>
+            ${definition.worktree === true && html`<div className="ff-switch"><${Switch} checked=${definition.keepWorktree === true} label=${t("Keep the worktree when a run finishes")}
+                onChange=${e => change({keepWorktree: e.target.checked})}/>
+                <small>${t("Off: it goes as soon as the run finishes, unless it has changes not committed; its branch stays. A run that failed or was cancelled keeps it.")}</small></div>`}
+            <div className="ff-switch"><${Switch} checked=${definition.keepSessions === true} label=${t("Keep the sessions in the list when a run finishes")}
+                onChange=${e => change({keepSessions: e.target.checked})}/>
+                <small>${t("Off: the sessions of its agents are archived, with their history; Open session in the run brings one back to read it. A run that failed or was cancelled keeps them in the list.")}</small></div>
             <${Field} label=${t("Round limit of a block")}><${InputGroup} type="number" min="0" className="ff-narrow" value=${definition.maxRounds ?? ""} placeholder="3"
                 onChange=${e => change({maxRounds: e.target.value === "" ? null : Math.max(0, Math.floor(Number(e.target.value)) || 0)})}/>
                 <span className="ff-hint">${t("How often one block may run before the run pauses. 0: no limit.")}</span><//>
@@ -1678,6 +1684,11 @@ export default function FactoryFlow() {
                 flow.setCenter(node.position.x + 100, node.position.y + 30, {zoom, duration: 200});
         }, 60);
     };
+    // A session a finished run archived comes back to the lists first: the window does not open an archived one.
+    const openSession = async session => {
+        await invoke("session.restore", {session}, false);
+        alta.host.openSession(session);
+    };
     // The gates the AGENTS.md of the project lists, as checks; without any, nothing.
     const gatesOfAgents = async () => {
         const checks = await invoke("agents.gates", {}, false);
@@ -1913,7 +1924,7 @@ export default function FactoryFlow() {
                     </section>`}
             </main>
             ${shown ? html`<${RunPanel} run=${shown} definition=${definition} workflows=${workflows} highlight=${selected} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} view=${block => setViewing({id: shown.id, block: block.block, round: block.round})}
-                reading=${step ? step.block + "#" + step.round : null} now=${now} openSession=${session => alta.host.openSession(session)}/>`
+                reading=${step ? step.block + "#" + step.round : null} now=${now} openSession=${openSession}/>`
                 : !editing ? null
                 : managing === "models" ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
                     changed=${() => { models.reload(); state.reload(); document.reload(); }}/>`
@@ -1939,7 +1950,7 @@ export default function FactoryFlow() {
         </div>`}
         ${step && html`<${StepView} run=${viewed} block=${step} definition=${viewed === shown ? definition : plans[viewed.id]} invoke=${invoke} busy=${busy}
             close=${() => setViewing(null)} go=${b => setViewing({id: viewed.id, block: b.block, round: b.round})}
-            openSession=${session => alta.host.openSession(session)} openLink=${url => alta.host.openLink(url)}/>`}
+            openSession=${openSession} openLink=${url => alta.host.openLink(url)}/>`}
         ${starting && (editing || view === "runs") && html`<${StartDialog} workflows=${workflows} name=${view === "editor" ? name : shown ? flowOf(shown, workflows) : listing.workflow || name}
             fixed=${view === "editor"} readyOf=${readyOf} keyOf=${keyOf} invoke=${invoke} busy=${busy}
             failure=${failure} started=${started => { setStarting(false); runs.reload(); openRun(started.id); }} close=${() => setStarting(false)}/>`}

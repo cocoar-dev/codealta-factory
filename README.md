@@ -165,6 +165,8 @@ Workflow-level properties in `workflow.json`:
 | `worktree` | `true`: each run executes in its own git worktree. |
 | `maxRounds` | Maximum number of times a block may run before pausing (default `3`, `0` for unlimited). Clicking **Retry** grants one additional round. |
 | `keepRuns` | Days a finished or cancelled run is kept before the service removes it with its worktree (default `30`, `0` keeps runs for good). A run whose worktree has changes not committed stays. The service checks once when it starts and then every hour, with what the workflow file says now. |
+| `keepWorktree` | `true`: a run that finished keeps its worktree. Without it the worktree is removed as soon as the run finishes, unless it has changes not committed; its branch stays. A run that failed or was cancelled keeps its worktree until `keepRuns` is over. |
+| `keepSessions` | `true`: the sessions of the agents of a run that finished stay in the lists. Without it they are archived with their history, and **Open session** in the run brings one back to read it. A run that failed or was cancelled leaves them in the lists. |
 | `runsChecks` | `true`: the workflow runs the checks of the work itself, and every agent is told not to run them (see [Agents](#agents)). |
 | `layout` | Canvas block coordinates as `id: [x, y]`. Ignored by the service; if omitted, the canvas uses an automatic serpentine layout. |
 
@@ -182,7 +184,7 @@ When started standalone, a subflow finishes at its `exit` block as if it were `e
 
 ### Agents
 
-An agent block dispatches its prompt to a CodeAlta session. The service starts it with a short paragraph of the Factory, then the workflow's `context`, the task of the block, and the run context: task, source metadata/comments, base commit, and the latest outputs of completed blocks.
+An agent block dispatches its prompt to a CodeAlta session. The service starts it with a short paragraph of the Factory, then the workflow's `context`, the task of the block, and the run context: task, source metadata/comments, base commit, and the latest outputs of completed blocks. Every such session gets the session label `factory` (made once, for every space), so the window groups them and an archive policy of CodeAlta can name them.
 
 The paragraph of the Factory tells the agent that it works in a workflow of the CodeAlta Factory, which workflow, run, block and round, and that the workflow decides what happens before and after it. When the workflow says that it runs the checks of the work itself (`runsChecks`, the switch **The workflow runs the checks** in its settings and in the inspector of a Quality gates block), every agent also gets the checks of its Quality gates blocks with their commands, or the build, lint and test suites in general when it has none, such as a workflow that checks in a subflow; it is told not to run them, not even at the end to confirm, only the tests it writes or changes. That is the workflow's word and holds whichever way a run takes after the agent, since that is decided later. The workflow a run starts says it for the whole run, subflows included (see [Subflows](#subflows)); the inspector shows the paragraph from the workflow that is open, without the checks inside its subflows. When `fail` of a Quality gates block leads back to the agent, it is told that it comes back with the output of the check that failed. The inspector of an agent block shows the paragraph. So a project's `AGENTS.md` can list its gates for everyone, and a workflow still runs them once, in its own step.
 

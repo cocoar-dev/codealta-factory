@@ -72,6 +72,48 @@ public class RetentionTests
         Assert.Equal([fresh], (await factory.Core.Retention.Sweep("project-1", 0)).Removed);
     }
 
+    [Fact]
+    public async Task A_run_that_finishes_archives_its_sessions_unless_its_workflow_keeps_them()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("done", [Agent("work", "Do it.")], ["start.next -> work", "work.next -> end"]);
+        factory.Workflow("kept", new { keepSessions = true }, [Agent("work", "Do it.")], ["start.next -> work", "work.next -> end"]);
+        factory.Alta.Answer = _ => Result("next", "Done.");
+        var done = await factory.Start("done");
+        done = await factory.Until(done.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        await factory.Until(() => factory.Alta.Archived.Count == 1, "its session is archived");
+        Assert.Equal(done.Blocks.Single().Session, factory.Alta.Archived.Single());
+
+        var kept = await factory.Start("kept");
+        await factory.Until(kept.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        await Task.Delay(200);
+        Assert.Single(factory.Alta.Archived);
+    }
+
+    [Fact]
+    public async Task A_run_that_finishes_removes_its_worktree_unless_its_workflow_keeps_it()
+    {
+        await using var factory = new TestFactory();
+        Git(factory.Project, "init", "--quiet");
+        Git(factory.Project, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "init");
+        factory.Workflow("plain", [Command("work", "true")], ["start.next -> work", "work.pass -> end"]);
+        var plain = await Finished(factory, "plain", 0);
+        var tree = Worktree(factory, plain, "plain");
+        await using (var db = factory.Core.Store.Open())
+        {
+            var row = (await db.Runs.FindAsync(plain))!;
+            await factory.Core.Retention.Finished(row);
+        }
+        Assert.False(Directory.Exists(tree));
+
+        factory.Workflow("keeps", new { keepWorktree = true }, [Command("work", "true")], ["start.next -> work", "work.pass -> end"]);
+        var keeps = await Finished(factory, "keeps", 0);
+        var kept = Worktree(factory, keeps, "keeps");
+        await using (var db = factory.Core.Store.Open())
+            await factory.Core.Retention.Finished((await db.Runs.FindAsync(keeps))!);
+        Assert.True(Directory.Exists(kept));
+    }
+
     private static string Worktree(TestFactory factory, string runId, string name)
     {
         var path = Path.Combine(Path.GetDirectoryName(factory.Project)!, "tree-" + name);

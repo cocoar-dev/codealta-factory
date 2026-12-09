@@ -34,8 +34,12 @@ public sealed class FactoryCore : IAsyncDisposable
         Runner = new BlockRunner(Store, Scripts, Agents, Models, Engine, Options);
         Engine.Runner = Runner;
         Triggers = new TriggerEngine(Store, Engine, Models, transport, SharedWorkflowsRoot, clock);
-        Engine.OnFinished = Triggers.OnRunFinished;
-        Retention = new Retention(Store, Engine, SharedWorkflowsRoot, clock ?? TimeProvider.System);
+        Retention = new Retention(Store, Engine, transport, SharedWorkflowsRoot, clock ?? TimeProvider.System);
+        Engine.OnFinished = async run =>
+        {
+            await Triggers.OnRunFinished(run);
+            await Retention.Finished(run);
+        };
     }
 
     public async ValueTask DisposeAsync()

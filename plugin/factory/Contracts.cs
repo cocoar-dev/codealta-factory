@@ -166,6 +166,8 @@ public interface IFactoryClient
     Task<RunSource[]> PollTaggedSources(string projectDirectory, string kind, string[] tags);
     Task<bool> UpdateSourceTags(RunSource source, string[] add, string[] remove);
     Task<string?> PostSourceComment(RunSource source, string? marker, string body);
+    // Archives the sessions of a run that finished: they leave the lists of the window and keep their history.
+    Task ArchiveSessions(string project, string[] sessions);
 }
 
 // What CodeAlta asks of the service.

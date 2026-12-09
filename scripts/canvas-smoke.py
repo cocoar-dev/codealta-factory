@@ -306,15 +306,17 @@ def run_steps(window, project, agent):
 
     def duplicates_and_deletes():
         # The workflow actions are in the menu beside the workflow.
+        # The workflow shown is the first one: release, or ask with --agent.
+        shown = window.eval("() => [...document.querySelectorAll('.ff-bar select')][0]?.value")
         click(window, ".ff-bar button[aria-label=\"Workflow actions\"]", "", "the workflow menu")
         click(window, ".ff-menu button", "Duplicate")
-        window.until("() => [...document.querySelectorAll('.ff-bar select')][0]?.value === 'release-copy'", "the copy is shown")
-        assert os.path.isfile(os.path.join(project, ".alta", "factory", "workflows", "release-copy", "workflow.json")), "the copy has no file"
+        window.until(f"() => [...document.querySelectorAll('.ff-bar select')][0]?.value === '{shown}-copy'", "the copy is shown")
+        assert os.path.isfile(os.path.join(project, ".alta", "factory", "workflows", shown + "-copy", "workflow.json")), "the copy has no file"
         click(window, ".ff-bar button[aria-label=\"Workflow actions\"]", "", "the workflow menu")
         click(window, ".ff-menu button", "Delete workflow")
         click(window, ".ff-menu-form button", "Confirm delete")
-        window.until("() => ![...document.querySelectorAll('.ff-bar select option')].some(o => o.value === 'release-copy')", "the copy is deleted")
-        assert not os.path.exists(os.path.join(project, ".alta", "factory", "workflows", "release-copy")), "the copy is still there"
+        window.until(f"() => ![...document.querySelectorAll('.ff-bar select option')].some(o => o.value === '{shown}-copy')", "the copy is deleted")
+        assert not os.path.exists(os.path.join(project, ".alta", "factory", "workflows", shown + "-copy")), "the copy is still there"
 
     def keeps_trigger_fields():
         click(window, ".ff-seg button", "Editor")
@@ -385,10 +387,25 @@ def run_steps(window, project, agent):
         window.until("() => [...document.querySelectorAll('.ff-stepview .ff-output .ff-md')].some(m => /green/i.test(m.innerText) && !!m.querySelector('strong'))",
                      "the result of the agent reads as Markdown", 60)
         click(window, ".ff-stepview-head button[aria-label=\"Close\"]", "", "the close button of the step")
+        # The run finished: its session is archived, with the label of the Factory, and Open session still shows it.
+        def archived():
+            return [r for r in window.alta("session", "list", "--state", "archived", "--project", project) if r.get("type") == "alta.session.item"]
+        deadline = time.time() + 60
+        while not archived():
+            assert time.time() < deadline, "the session of the agent is not archived"
+            time.sleep(1)
+        row = archived()[0]
+        session = row.get("sessionId") or row.get("id")
+        assert "factory" in json.dumps(row.get("labels", [])), f"the session has no label factory: {row}"
+        click(window, ".ff-step button", "Open session")
+        deadline = time.time() + 20
+        while not any(r.get("tab") == "session:" + session for r in window.alta("window", "list", "--tabs") if r.get("type") == "alta.window.tab"):
+            assert time.time() < deadline, "Open session does not open the archived session"
+            time.sleep(1)
 
     check("Clean up removes the finished runs", cleans_up_runs)
     if agent:
-        check("An agent asks, the Steps tab answers, and its result reads as Markdown", answers_a_question)
+        check("An agent asks, the Steps tab answers, its result reads as Markdown, and its archived session opens", answers_a_question)
     check("The canvas works in a window of its own, in the view it was in", moves_to_its_own_window)
     check("The canvas works again when moved back to the main window", moves_back)
 

@@ -310,6 +310,35 @@ public sealed partial class FactoryPlugin : PluginBase
             bridge.UpdateSourceTags(source, add, remove);
         public Task<string?> PostSourceComment(RunSource source, string? marker, string body) =>
             bridge.PostSourceComment(source, marker, body);
+
+        // A session that is busy again, or gone, stays as it is.
+        public async Task ArchiveSessions(string project, string[] sessions)
+        {
+            foreach (var session in sessions)
+            {
+                try { await bridge.Alta(project, "alta.session.archived", ["session", "archive", session], null, CancellationToken.None); }
+                catch (Exception error) when (error is IOException or InvalidOperationException) { }
+            }
+        }
+    }
+
+    // The label every session of an agent of a run gets, so that the window groups them and an archive policy of
+    // CodeAlta can name them. It is made once, for every space; without it the session is made without a label.
+    private const string SessionLabel = "factory";
+    private bool labelled;
+
+    private async Task<bool> Labelled(string project, CancellationToken token)
+    {
+        if (labelled) return true;
+        try
+        {
+            var known = await Alta(project, "alta.label.item", ["label", "list", "--all", "--for", "sessions"], null, token);
+            if (!known.Any(row => Field(row, "id") == SessionLabel || Field(row, "name") == SessionLabel))
+                await Alta(project, "alta.label.created", ["label", "create", SessionLabel, "--for", "sessions", "--space", "",
+                    "--description", "Sessions of the agents of CodeAlta Factory runs."], null, token);
+            return labelled = true;
+        }
+        catch (IOException) { return false; }
     }
 
     private async Task<JsonElement[]> Alta(string project, string type, string[] args, string? stdin, CancellationToken token)
@@ -354,6 +383,7 @@ public sealed partial class FactoryPlugin : PluginBase
             {
                 var create = new List<string> { "session", "create", "--project", request.Project, "--title", request.Title };
                 if (!request.SubSessions) create.Add("--no-sub-sessions");
+                if (await Labelled(request.Project, stop.Token)) create.AddRange(["--label", SessionLabel]);
                 if (!string.IsNullOrEmpty(request.Space)) create.AddRange(["--space", request.Space]);
                 if (!string.IsNullOrEmpty(request.Profile)) create.AddRange(["--prompt-id", request.Profile]);
                 if (!string.IsNullOrEmpty(request.Model)) create.AddRange(["--model-ref", string.IsNullOrEmpty(request.Reasoning) ? request.Model : request.Model + "@" + request.Reasoning]);

@@ -29,7 +29,7 @@ public sealed partial class FactoryPlugin
     private sealed record FlowRequest(string? Name = null, string? NewName = null, string? Definition = null, string? ExpectedVersion = null, bool Force = false,
         string? RunId = null, string? Block = null, int Round = 0, string? Port = null, string? Note = null, string? Task = null, string? RequestId = null,
         string? SourceKind = null, string? SourceId = null, string? TargetBranch = null, string? Language = null,
-        ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null, int Days = 0);
+        ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null, int Days = 0, string? Session = null);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
@@ -138,6 +138,14 @@ public sealed partial class FactoryPlugin
                 });
                 Local("catalog", (_, token) => ReadCatalog(project, token));
                 // The gates the AGENTS.md of the project lists in a table of gates and commands, as checks to start from.
+                // The window opens no archived session: one that a run archived when it finished comes back to the lists
+                // to be read. A session that is not archived stays as it is.
+                Local("session.restore", async (request, token) =>
+                {
+                    try { await Alta(project, "alta.session.restored", ["session", "restore", request.Session ?? ""], null, token); }
+                    catch (IOException) { }
+                    return true;
+                });
                 Local("agents.gates", async (_, token) => GatesOf(Path.Combine(await ProjectDirectory(project, token), "AGENTS.md")));
                 Local("workitems", async (_, token) => (await Alta(project, "alta.task", ["task", "list", "--project", project], null, token))
                     .Where(row => Field(row, "status") is not ("done" or "completed" or "declined" or "dismissed"))

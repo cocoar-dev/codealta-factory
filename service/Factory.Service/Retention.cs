@@ -7,8 +7,27 @@ namespace Factory.Service;
 // nothing, 0 for good), with their worktrees. What the workflow says now counts, read from its file; the definition
 // the run started with when the file is gone. A run whose worktree git does not remove, as one with changes not
 // committed, stays with it, so that no work is lost and the list of runs still shows it.
-public sealed class Retention(FactoryStore store, RunEngine engine, string sharedRoot, TimeProvider clock)
+public sealed class Retention(FactoryStore store, RunEngine engine, IClientTransport transport, string sharedRoot, TimeProvider clock)
 {
+    // A run that finished has its work on its branch and its results in its rows: its worktree goes at once, when
+    // git removes it, and its sessions are archived, unless its workflow keeps them. A run that failed or was
+    // cancelled keeps both, for a retry and to see what happened, until its days are over.
+    public async Task Finished(RunRow run)
+    {
+        var definition = System.Text.Json.JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json);
+        if (definition == null) return;
+        if (definition.KeepWorktree != true && !string.IsNullOrEmpty(run.Worktree))
+        {
+            try { await engine.CleanupWorktree(run.Id); }
+            catch (Exception error) when (error is not OperationCanceledException) { }
+        }
+        if (definition.KeepSessions == true) return;
+        string[] sessions;
+        await using (var db = store.Open())
+            sessions = await db.Blocks.Where(b => b.RunId == run.Id && b.Session != null).Select(b => b.Session!).Distinct().ToArrayAsync();
+        if (sessions.Length > 0) await transport.ArchiveSessions(run.Connection, run.Project, sessions);
+    }
+
     // project: only its runs; days: the age past which a run goes, for every workflow, instead of what each one says.
     public async Task<RunCleanup> Sweep(string? project = null, int? days = null, CancellationToken token = default)
     {
