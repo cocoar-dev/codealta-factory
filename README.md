@@ -65,7 +65,7 @@ Use `FACTORY_PORT` for a custom port, `FACTORY_HOME` for a custom data directory
 
 ## Building Workflows & Following Runs
 
-A workflow is a folder in the repository (`.alta/factory/workflows/<name>/`) or a shared folder under `~/.alta/factory/workflows/<name>/` (`shared/<name>`), containing `workflow.json` plus one file per script block. The plugin brings samples to install (see [Samples](docs/workflows-and-examples.md#samples)): [issue-to-merge](plugin/factory/samples/workflows/issue-to-merge/README.md), [feature-plan](plugin/factory/samples/workflows/feature-plan/workflow.json), [feature-implement](plugin/factory/samples/workflows/feature-implement/workflow.json), [pr-review](plugin/factory/samples/workflows/pr-review/workflow.json), [quality-gates](plugin/factory/samples/workflows/quality-gates/workflow.json), [review-lint](plugin/factory/samples/workflows/review-lint/workflow.json), and [triggers.json](plugin/factory/samples/triggers.json).
+A workflow is a folder in the repository (`.alta/factory/workflows/<name>/`) or a shared folder under `~/.alta/factory/workflows/<name>/` (`shared/<name>`), containing `workflow.json` plus one file per script block. The plugin brings samples to install (see [Samples](docs/workflows-and-examples.md#samples)): [issue-to-merge](plugin/factory/samples/workflows/issue-to-merge/README.md), [feature-plan](plugin/factory/samples/workflows/feature-plan/workflow.json), [feature-implement](plugin/factory/samples/workflows/feature-implement/workflow.json), [pr-review](plugin/factory/samples/workflows/pr-review/workflow.json), [quality-gates](plugin/factory/samples/workflows/quality-gates/workflow.json), and [triggers.json](plugin/factory/samples/triggers.json).
 
 Open the **Factory** canvas for a project via Search (`Ctrl+P` → "Open canvas: Factory") or with `alta canvas open factory`. Its header switches between two views: **Editor** builds workflows, **Runs** follows them.
 
@@ -95,7 +95,7 @@ Open the **Factory** canvas for a project via Search (`Ctrl+P` → "Open canvas:
 From a project session in CodeAlta:
 
 ```text
-alta factory start --workflow review-lint --stdin                             Task via stdin
+alta factory start --workflow feature-plan --stdin                            Task via stdin
 alta factory start --workflow bugfix --work-item h474                         From a CodeAlta work item
 alta factory start --workflow issue-to-merge --issue 12 --target-branch develop
 alta factory start --workflow pr-review --pr 42                               From a GitHub pull request

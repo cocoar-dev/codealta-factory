@@ -27,8 +27,14 @@
       "id": "gates",
       "type": "checks",
       "checks": [
-        { "name": "lint", "command": "python3 -m py_compile *.py" },
-        { "name": "tests", "command": "python3 -m unittest discover -v" }
+        {
+          "name": "lint",
+          "command": "python3 -m py_compile *.py"
+        },
+        {
+          "name": "tests",
+          "command": "python3 -m unittest discover -v"
+        }
       ]
     },
     {
@@ -37,56 +43,28 @@
       "use": "publish"
     },
     {
+      "id": "approval",
+      "type": "wait",
+      "ports": ["merge", "stop"],
+      "prompt": "Review the pull request of `publish`. **merge** lands it into the target branch; **stop** leaves it open."
+    },
+    {
       "id": "merge",
       "type": "agent",
       "prompt": "Land the pushed branch into the target branch on origin. With a pull request: wait for its checks and merge only once all checks are green. Without a pull request: verify a clean merge into the target branch and push. If checks fail, conflicts arise, or approval is required, ask instead of bypassing them. Report the resulting target branch commit in `summary`."
     }
   ],
   "connections": [
-    {
-      "from": "start",
-      "port": "next",
-      "to": "triage"
-    },
-    {
-      "from": "triage",
-      "port": "next",
-      "to": "implement"
-    },
-    {
-      "from": "implement",
-      "port": "next",
-      "to": "review"
-    },
-    {
-      "from": "review",
-      "port": "rework",
-      "to": "implement"
-    },
-    {
-      "from": "review",
-      "port": "pass",
-      "to": "gates"
-    },
-    {
-      "from": "publish",
-      "port": "next",
-      "to": "merge"
-    },
-    {
-      "from": "merge",
-      "port": "next",
-      "to": "end"
-    },
-    {
-      "from": "gates",
-      "port": "pass",
-      "to": "publish"
-    },
-    {
-      "from": "gates",
-      "port": "fail",
-      "to": "implement"
-    }
+    { "from": "start", "port": "next", "to": "triage" },
+    { "from": "triage", "port": "next", "to": "implement" },
+    { "from": "implement", "port": "next", "to": "review" },
+    { "from": "review", "port": "rework", "to": "implement" },
+    { "from": "review", "port": "pass", "to": "gates" },
+    { "from": "gates", "port": "pass", "to": "publish" },
+    { "from": "gates", "port": "fail", "to": "implement" },
+    { "from": "publish", "port": "next", "to": "approval" },
+    { "from": "approval", "port": "merge", "to": "merge" },
+    { "from": "approval", "port": "stop", "to": "end" },
+    { "from": "merge", "port": "next", "to": "end" }
   ]
 }

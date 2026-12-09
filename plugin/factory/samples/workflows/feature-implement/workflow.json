@@ -46,7 +46,7 @@
       "id": "summarize",
       "type": "agent",
       "use": "summarize",
-      "prompt": "At most 300 characters, in English."
+      "prompt": "At most 300 characters."
     },
     {
       "id": "post",

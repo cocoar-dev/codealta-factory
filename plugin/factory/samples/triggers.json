@@ -21,9 +21,9 @@
     {
       "id": "bugfix",
       "kind": "github.issue",
-      "tag": "bug",
+      "tag": "factory-fix",
       "workflow": "issue-to-merge",
-      "onStart": { "removeTags": ["bug"] }
+      "onStart": { "removeTags": ["factory-fix"] }
     },
     {
       "id": "review-pr",

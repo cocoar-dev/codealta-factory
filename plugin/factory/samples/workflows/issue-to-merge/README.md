@@ -1,6 +1,6 @@
 # Issue to Merge
 
-A format-2 workflow for the Factory service: turns an issue, work item, or text prompt into a verified, merged change.
+A sample workflow of the Factory: turns an issue, a work item or a task of text into a verified change, and merges it once a person approves.
 
 ```mermaid
 flowchart LR
@@ -8,23 +8,25 @@ flowchart LR
     review -- rework --> implement
     review -- pass --> gates[Quality gates: lint, tests]
     gates -- fail --> implement
-    gates -- pass --> publish --> merge --> finish[end]
+    gates -- pass --> publish --> approval{approval}
+    approval -- merge --> merge --> finish[end]
+    approval -- stop --> finish
 ```
 
-Four agents and two shell commands. All agents and commands run inside the run's isolated git worktree. If a command fails, the implementer receives its output and the reviewer checks the updated diff again.
+Four agents, one Quality gates block and one decision of a person. Agents and checks work in the git worktree of the run. If a check fails, `implement` gets its output and `review` checks the new diff again; the workflow runs the checks itself (`runsChecks`), so the agents do not run them too.
 
 ## Usage
 
-Copy this folder to `.alta/factory/workflows/issue-to-merge/` in your project and customize it in the **Factory** canvas:
+Install it on **Settings › Extensions › Factory** under **Samples**, or with `alta factory samples install`, and adapt it in the **Factory** canvas:
 
-- **`gates`** checks with `lint` and `tests`, configured for a Python project by default. Replace them with your stack's commands (e.g. `pnpm lint` and `pnpm test`), or take the gates of your `AGENTS.md` in the inspector. The agents before it are told that their work is checked there.
-- **`context`** sets shared rules for every agent in the workflow (target repository conventions, policies, etc.).
-- **Model profiles:** None are set by default. Assign a workflow `defaultModelProfile` or per-block profiles in the canvas.
+- **`gates`** checks with `lint` and `tests` of a Python project. Put in the commands of your stack (such as `pnpm lint` and `pnpm test`), or take the gates of your `AGENTS.md` in its inspector.
+- **`context`** holds the rules every agent of the workflow gets, such as the conventions of your repository.
+- **Model profiles:** none are set. Choose a `defaultModelProfile` for the workflow, or a profile for a block, in the canvas.
 
-Start from a CodeAlta project session:
+Start it from a session of a project:
 
 ```text
 alta factory start --workflow issue-to-merge --issue 12 --target-branch develop
 ```
 
-`publish` and `merge` work through a pull request when `origin` is a GitHub repository, and directly on the branch otherwise.
+`publish` opens a pull request when `origin` is a GitHub repository, and pushes the branch otherwise; `merge` lands it after **approval**, only when its checks are green.
