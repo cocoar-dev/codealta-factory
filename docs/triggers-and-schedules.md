@@ -114,6 +114,11 @@ Factory admits one active run for each combination of project, source and key. A
 - Free-text and scheduled runs can overlap by default, subject to the schedule rule's own limit. An explicitly configured key groups source-free runs within the project.
 - For the implicit `default` key, a manual start of the same workflow returns the active run. For an explicitly configured key, the same workflow, task, target branch, space and language return the active run. Other manual starts on an occupied key report which run holds it. If several tags match, the first rule for each key takes precedence. A trigger on an occupied key can try again on a later poll while its tag is still present.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/factory-start-dialog-dark.webp">
+  <img alt="The Start a run dialog of the canvas: a workflow, GitHub issue 9 as the task source, additional instructions, the target branch, and the concurrency key field with default as its placeholder" src="img/factory-start-dialog-light.webp">
+</picture>
+
 For a model comparison, configure each workflow's model profile and use a separate key on the same PR.
 
 ```text
