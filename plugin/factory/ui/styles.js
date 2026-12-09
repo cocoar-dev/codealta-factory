@@ -199,8 +199,17 @@ export const styles = `
 .ff-ask {padding:7px 9px;border-radius:6px;background:color-mix(in srgb,var(--amber) 14%,transparent)}
 .ff-basis,.ff-brief {padding:7px 9px;border:1px solid var(--line);border-radius:6px}
 .ff-decision > .bp6-button {align-self:flex-start}
+.ff-step-line {margin-top:6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.ff-stepview {position:absolute;inset:0;z-index:12;display:flex;flex-direction:column;background:var(--sheet)}
+.ff-stepview-head {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 16px;border-bottom:1px solid var(--line)}
+.ff-stepview-title {display:flex;align-items:center;gap:10px;min-width:0}
+.ff-stepview-title h2 {font-size:15px;white-space:nowrap}
+.ff-stepview-title .ff-hint {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ff-stepview-body {flex:1;overflow:auto;padding:20px 24px 0}
+.ff-reading {max-width:860px;margin:0 auto;display:flex;flex-direction:column;gap:12px;padding-bottom:20px;font-size:14px;line-height:1.55}
+.ff-reading .ff-md {max-height:none;overflow:visible}
+.ff-foot {position:sticky;bottom:0;z-index:1;background:var(--sheet);margin-top:4px;padding:12px 0 16px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
 .ff-basis .ff-output {margin-top:4px}
-.ff-app .ff-dialog.ff-dialog-wide {width:min(760px,calc(100% - 32px))}
 .ff-output {margin-top:8px;display:flex;flex-direction:column;gap:8px;align-items:stretch}
 .ff-output h4 {margin:0 0 4px;font-size:12px;color:var(--sub)}
 .ff-output > .bp6-button {align-self:flex-start}
