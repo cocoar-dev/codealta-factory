@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "displayName": "Review und Lint",
+  "displayName": "Review and Lint",
   "blocks": [
     {
       "id": "security",

@@ -1,7 +1,7 @@
 {
   "version": 2,
-  "displayName": "Feature umsetzen",
-  "context": "Arbeite nur im zugewiesenen Worktree. Ein vorhandener Plan in der Quelle (Marker `factory:plan`, der neueste gilt) und beantwortete Rückfragen (`factory:question`) sind verbindlich. Kein Force-Push.",
+  "displayName": "Feature Implementation",
+  "context": "Work only inside the assigned worktree. Any existing plan in the source (marker `factory:plan`, latest wins) and answered questions (`factory:question`) are binding. Never force-push.",
   "worktree": true,
   "maxRounds": 3,
   "blocks": [
@@ -9,13 +9,13 @@
       "id": "implement",
       "type": "agent",
       "report": true,
-      "prompt": "Setze den freigegebenen Plan aus der Quelle im Worktree um. Fehlt ein Plan oder sind wesentliche Anforderungen offen, stelle eine Rückfrage statt zu raten. Schreibe Tests zuerst und behebe eventuelle Befunde aus `review` oder `gates`. Committe nicht."
+      "prompt": "Implement the approved plan from the source in the worktree. If no plan exists or critical requirements are still open, ask a clarifying question instead of guessing. Write tests first and address any findings from `review` or `gates`. Do not commit."
     },
     {
       "id": "review",
       "type": "agent",
       "ports": ["pass", "rework"],
-      "prompt": "Prüfe den Diff im Worktree gegen den Plan und die Akzeptanzkriterien: Verhalten, Tests, Umfang, saubere Architektur. Ändere keine Dateien. Wähle `pass` oder `rework` mit konkreten `findings`."
+      "prompt": "Review the diff in the worktree against the plan and acceptance criteria: behavior, tests, scope, and clean architecture. Do not edit files. Choose `pass` or `rework` with concrete `findings`."
     },
     {
       "id": "gates",
@@ -27,17 +27,17 @@
       "id": "publish",
       "type": "agent",
       "report": true,
-      "prompt": "Committe die geprüfte Änderung im Worktree, pushe den Feature-Branch nach origin und öffne einen Pull Request auf den Zielbranch. Nenne Branch, Commit und PR in `summary`."
+      "prompt": "Commit the verified change in the worktree, push the feature branch to origin, and open a pull request targeting the target branch. Report branch, commit, and PR in `summary`."
     },
     {
-      "id": "freigabe",
+      "id": "approval",
       "type": "wait",
       "ports": ["merge", "stop"]
     },
     {
       "id": "merge",
       "type": "agent",
-      "prompt": "Prüfe, dass alle Checks am Pull Request grün sind, und merge ihn in den Zielbranch. Bei roten Checks oder Konflikten frage nach."
+      "prompt": "Verify that all pull request checks are green and merge it into the target branch. If checks fail or conflicts exist, ask instead of bypassing them."
     }
   ],
   "connections": [
@@ -47,9 +47,9 @@
     { "from": "review", "port": "pass", "to": "gates" },
     { "from": "gates", "port": "fail", "to": "implement" },
     { "from": "gates", "port": "pass", "to": "publish" },
-    { "from": "publish", "port": "next", "to": "freigabe" },
-    { "from": "freigabe", "port": "merge", "to": "merge" },
-    { "from": "freigabe", "port": "stop", "to": "end" },
+    { "from": "publish", "port": "next", "to": "approval" },
+    { "from": "approval", "port": "merge", "to": "merge" },
+    { "from": "approval", "port": "stop", "to": "end" },
     { "from": "merge", "port": "next", "to": "end" }
   ]
 }

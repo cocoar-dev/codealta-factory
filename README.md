@@ -1,169 +1,173 @@
 # Factory for CodeAlta
 
-Factory baut und führt Workflows aus: aus Agenten-, Skript-, Kommando- und Warte-Bausteinen, vom Issue bis zum Merge oder für jede andere Arbeit, die sich in Schritte zerlegen lässt.
+Factory builds and runs workflows made of agent, script, command, subflow, and approval blocks — from issue to merge, or for any other work that can be broken down into repeatable steps.
 
-Zwei Teile arbeiten zusammen:
+Two components work together:
 
-- Der **Factory-Service** (`service/Factory.Service`) führt die Workflows als Elsa-Workflows aus. Er läuft als eigener Prozess neben CodeAlta, einer pro Rechner.
-- Das **Plugin `factory`** (`plugin/factory`) verbindet CodeAlta mit ihm: Es gibt dem Service, was CodeAlta gehört (Agenten-Sessions mit ihren Worktrees, Workitems, Issues, Pull Requests, Agenten-Profile und Modelle), und bringt den Canvas **Factory** und die Befehle `alta factory` mit.
+- The **Factory service** (`service/Factory.Service`) executes workflows on top of Elsa. It runs as a single local background process per machine alongside CodeAlta.
+- The **`factory` plugin** (`plugin/factory`) connects CodeAlta to the service: it supplies what belongs to CodeAlta (agent sessions with their git worktrees, work items, issues, pull requests, agent profiles, and models) and adds the **Factory** canvas plus the `alta factory` CLI commands.
 
-## Dokumentation
+## Documentation
 
-| Leitfaden | Inhalt |
+| Guide | Contents |
 | --- | --- |
-| [Workflows, Beispiele & Skript-Module](docs/workflows-and-examples.md) | Fertige Vorlagen unter `examples/`, `shared/`-Workflows mit lokalem Subflow-Override, Pull Requests als Startquelle, Modellprofile (globale Aliase), Skript-Module (`cli`, `agent`, `run`, `source`). |
-| [Trigger & Zeitpläne](docs/triggers-and-schedules.md) | Aufbau von `.alta/factory/triggers.json`, quellen-agnostisches Routing, Cron/Intervall-Zeitpläne, Rückfrage- & Konfliktschutz, Plan-Iteration. |
-| [Betrieb, Verwaltung & Fehlerbehebung](docs/operations.md) | Installation, Auto-Start, Umgebungsvariablen, Worktree- & Laufverwaltung, Tests/CI und typische Fehlerbilder. |
+| [Workflows, Examples & Script Modules](docs/workflows-and-examples.md) | Ready-to-use templates in `examples/`, cross-project `shared/` workflows with local subflow overrides, pull requests as run sources, global model profiles (aliases), and script modules (`cli`, `agent`, `run`, `source`). |
+| [Triggers & Schedules](docs/triggers-and-schedules.md) | Reference for `.alta/factory/triggers.json`, source-agnostic tag routing, cron and interval schedules, question/conflict protection, and iterative planning. |
+| [Operations, Management & Troubleshooting](docs/operations.md) | Installation, auto-start, environment variables, workflow/worktree/run management, restart recovery, tests/CI, and common issues. |
 
-## Starten & Plugin laden
+## Quick Start & Plugin Installation
 
 ```sh
 ./scripts/install-plugin.sh
 ```
 
-Das Skript kopiert `plugin/factory` nach `~/.alta/plugins/factory` und publiziert den **Factory-Service** nach `~/.alta/factory/bin/` (`--plugin-only` überspringt den Service). Danach in einer CodeAlta-Session `alta plugin reload factory`.
+The script copies `plugin/factory` to `~/.alta/plugins/factory` and publishes the **Factory service** to `~/.alta/factory/bin/` (pass `--plugin-only` to skip publishing the service). Then reload the plugin in a CodeAlta session:
 
-Fehlt der Service beim Verbinden, **startet das Plugin ihn selbstständig** als losgelösten Prozess (überlebt Plugin-Reloads und CodeAlta-Neustarts; Log unter `~/.alta/factory/service.log`). Mit `FACTORY_AUTOSTART=0` lässt sich das abschalten, um den Service für die Entwicklung von Hand zu starten:
+```sh
+alta plugin reload factory
+```
+
+If the service is not running when the plugin connects, **the plugin starts it automatically** as a detached process (survives plugin reloads and CodeAlta restarts; logs go to `~/.alta/factory/service.log`). Set `FACTORY_AUTOSTART=0` to disable auto-start and run the service manually during development:
 
 ```sh
 dotnet run --project service/Factory.Service
 ```
 
-Der Service lauscht auf `127.0.0.1:5187` und legt unter `~/.alta/factory/` an:
+The service listens on `127.0.0.1:5187` and stores its files under `~/.alta/factory/`:
 
-- `factory.db`: die Läufe, ihr Zustand, die Ausgaben der Bausteine, aufgezeichnete Aufrufe, Trigger-Historie und Modellprofile (SQLite).
-- `service.json`: Adresse, Token und Prozess-ID, lesbar nur für deinen Benutzer. Aufrufe ohne das Token weist der Service ab.
-- `workflows/<name>/`: projektübergreifende **Shared-Workflows** (`shared/<name>`).
+- `factory.db`: runs, block states, block outputs, recorded script/agent calls, trigger history, and global model profiles (SQLite).
+- `service.json`: local URL, random bearer token, and process ID, readable only by your user (`0600` on Unix). Requests without the token or with a browser `Origin` header are rejected.
+- `workflows/<name>/`: cross-project **shared workflows** (`shared/<name>`).
 
-`FACTORY_PORT` wählt einen anderen Port, `FACTORY_HOME` einen anderen Ordner, `FACTORY_SERVICE_COMMAND` einen eigenen Startbefehl. Der Befehl `/factory-status` zeigt den Stand.
+Use `FACTORY_PORT` for a custom port, `FACTORY_HOME` for a custom data directory, and `FACTORY_SERVICE_COMMAND` for a custom auto-start command. Run `/factory-status` in CodeAlta to check connection status.
 
-## Workflows bauen und Läufe verfolgen
+## Building Workflows & Following Runs
 
-Ein Workflow ist ein Ordner im Repository (`.alta/factory/workflows/<name>/`) oder projektübergreifend unter `~/.alta/factory/workflows/<name>/` (`shared/<name>`), mit `workflow.json` und einer Datei je Skript. Beispiele unter `examples/`: [issue-to-merge](examples/issue-to-merge/README.md), [feature-plan](examples/feature-plan/workflow.json), [feature-implement](examples/feature-implement/workflow.json), [pr-review](examples/pr-review/workflow.json), [quality-gates](examples/quality-gates/workflow.json), [review-lint](examples/review-lint/workflow.json) und [triggers.json](examples/triggers.json).
+A workflow is a folder in the repository (`.alta/factory/workflows/<name>/`) or a shared folder under `~/.alta/factory/workflows/<name>/` (`shared/<name>`), containing `workflow.json` plus one file per script block. Ready-to-use examples live in `examples/`: [issue-to-merge](examples/issue-to-merge/README.md), [feature-plan](examples/feature-plan/workflow.json), [feature-implement](examples/feature-implement/workflow.json), [pr-review](examples/pr-review/workflow.json), [quality-gates](examples/quality-gates/workflow.json), [review-lint](examples/review-lint/workflow.json), and [triggers.json](examples/triggers.json).
 
-Der Canvas **Factory** eines Projekts öffnet sich über die Suche (`Ctrl+P`, „Open canvas: Factory“) oder mit `alta canvas open factory`.
+Open the **Factory** canvas for a project via Search (`Ctrl+P` → "Open canvas: Factory") or with `alta canvas open factory`.
 
-- **Bauen & Verwalten:** **Neuer Workflow**, Bausteine aus der Palette, dann den Ausgang eines Bausteins mit dem nächsten verbinden: ziehen, oder erst den Ausgang und dann den Eingang anklicken. Rechts stehen die Angaben des gewählten Bausteins, und ohne Auswahl die des Workflows. Workflows lassen sich im Kopf **Umbenennen** (auch zwischen lokal und `shared/`) oder **Löschen**.
-- **Speichern** schreibt `workflow.json` auch dann, wenn der Workflow noch Fehler hat, und zeigt sie an. Für ein neues Skript legt der Service die Datei mit einer Vorlage an; **Skript öffnen** zeigt sie im Editor von CodeAlta.
-- **Verwerfen** stellt den gespeicherten Stand wieder her.
-- **Geänderte Datei:** Hat sich `workflow.json` seit dem Lesen geändert, überschreibt der Canvas sie nicht, sondern fragt: **Neu laden** oder **Überschreiben**.
-- **Trigger:** Der Tab **Trigger** pflegt `.alta/factory/triggers.json` mit Live-Validierung direkt im Canvas (siehe [Trigger & Zeitpläne](docs/triggers-and-schedules.md)).
-- **Starten & Aufräumen:** Auftragsquelle wählen (Freitext, ein offenes Workitem des Projekts, eine Issue- oder Pull-Request-Nummer), bei Bedarf den Zielbranch nennen, **Lauf starten**. Der Graph zeigt den Stand jedes Bausteins und ändert sich, während der Lauf arbeitet. Ein wartender Baustein bietet seine Ports als Knöpfe an, ein gescheiterter **Neuer Versuch**, ein fertiger seine Ausgabe. Bei beendeten oder abgebrochenen Läufen lassen sich der Git-Worktree (**Worktree entfernen**, nur wenn sauber) und der Lauf selbst (**Lauf löschen**) direkt im Canvas entfernen.
-- **Kopieren, Ausschneiden, Einfügen:** Markierte Bausteine mit Cmd/Ctrl+C, X und V oder mit den Knöpfen in der Kopfzeile. Mit ihnen gehen die Verbindungen zwischen ihnen und ihre Anordnung. Die Zwischenablage gilt im ganzen Canvas, auch nach einem Wechsel des Workflows, so wandert ein Baustein zwischen Workflow und Subflow; ein ausgeschnittener Workflow ist vor dem Wechsel zu speichern. Eingefügte Bausteine stehen rechts neben den anderen, eine vergebene ID bekommt eine Nummer (`lint-2`). Skript-Bausteine lassen sich nur in ihren eigenen Workflow einfügen, weil ihre Datei in seinem Ordner liegt.
-- **Als Subflow auslagern:** Mehrere Bausteine markieren (Shift und Rahmen, oder Cmd und Klick), einen Namen für den neuen Workflow geben und **Als Subflow auslagern**. Die Bausteine kommen in den neuen Workflow, der sofort gespeichert wird; an ihrer Stelle steht ein Subflow-Baustein, und der Workflow ist zu speichern. Was in die Bausteine führt, muss einen von ihnen erreichen, dort beginnt der Subflow. Jeder Port, über den sie hinausführen, wird ein Ausgang, und führt ein Port zu mehreren Bausteinen, je einer, mit Port und Ziel im Namen. Skript-Bausteine lassen sich noch nicht auslagern.
-- **Subflows:** Ein Baustein **Subflow** führt einen anderen Workflow des Projekts aus; **Subflow öffnen** zeigt ihn im Editor, **Zurück zu …** führt zurück. In der Laufansicht steht ein Subflow im Hauptflow da, wo der dringendste seiner Bausteine steht, mit dessen Namen („running · tests“). Die Lupe am Block, oder ein Klick auf ihn, öffnet den ganzen Subflow in einer Ebene über dem Board, mit den Ständen seiner Bausteine wie im Hauptflow; die Brotkrume oben führt zurück, ✕ schließt die Ebene.
-- **Agenten verfolgen:** Jeder Agenten-Schritt hat **Session öffnen**. Fragt ein Agent etwas, zeigt der Baustein die Frage, und CodeAlta meldet sie. Bei einem Lauf aus einem Issue führt **Frage in Issue #n** zum Kommentar mit der Frage (siehe [Rückfragen](#rückfragen)).
-- **Abschlussbericht:** Ein beendeter Lauf zeigt, was seine Bausteine gemeldet haben, auch als Markdown zum Kopieren.
+- **Build & Manage:** Click **New workflow**, add blocks from the palette, and connect a block's output port to the next block's input (drag, or click output then input). The right panel edits the selected block, or workflow-level settings when nothing is selected. Workflows can be **renamed** (including moving between project-local and `shared/`) or **deleted** from the header.
+- **Save:** Writes `workflow.json` even while validation errors remain, and displays them inline. For new script blocks, the service creates a starter `.ts`/`.js` file; **Open script** opens it in CodeAlta's editor.
+- **Discard:** Reverts unsaved canvas edits back to the saved file.
+- **External changes:** If `workflow.json` changed on disk since it was loaded, the canvas refuses to overwrite it silently and asks to **Reload** or **Overwrite**.
+- **Triggers:** The **Triggers** tab edits `.alta/factory/triggers.json` with live validation (see [Triggers & Schedules](docs/triggers-and-schedules.md)).
+- **Start & Clean Up:** Choose a source (free text, an open project work item, a GitHub issue number, or a pull request number), optionally set a target branch, and click **Start run**. The graph updates live as each block runs: waiting blocks offer port decision buttons, failed blocks offer **Retry**, and completed blocks show their output. Finished or cancelled runs let you **Remove worktree** (only when clean) or **Delete run** directly in the canvas.
+- **Copy, Cut & Paste:** Select blocks and use Cmd/Ctrl+C, X, and V (or the header buttons). Connections between selected blocks and their relative layout are preserved. The clipboard persists across workflow switches, making it easy to move blocks between a workflow and a subflow (save after cutting before switching). Colliding IDs are suffixed (`lint-2`). Script blocks can only be pasted within their own workflow because their script file lives in its folder.
+- **Extract to Subflow:** Multi-select blocks (Shift-drag or Cmd-click), enter a name, and click **Extract to subflow**. The selected blocks are saved as a new workflow and replaced by a `flow` block. Incoming edges must enter a single entry block; outgoing edges become `exit` blocks. Script blocks cannot be extracted yet.
+- **Subflows:** A `flow` block runs another workflow; **Open subflow** opens it in the editor and **Back to …** returns. In run view, a `flow` block displays the most urgent inner state (e.g. `running · tests`). Clicking the block or its inspect icon opens the full subflow overlay with live inner states.
+- **Follow Agents:** Every agent block provides **Open session**. When an agent asks a question, the block shows the question and CodeAlta sends a notification. For issue/PR runs, a direct link jumps to the posted question comment (see [Questions and Clarifications](#questions-and-clarifications)).
+- **Completion Report:** Finished runs render a structured summary of all block outputs, including a copyable Markdown view.
 
-## Einen Workflow von der Kommandozeile ausführen
+## Running Workflows from the CLI
 
-Aus einer Session des Projekts:
+From a project session in CodeAlta:
 
 ```text
-alta factory start --workflow review-lint --stdin                             Auftrag über die Standardeingabe
-alta factory start --workflow bugfix --work-item h474                         aus einem Workitem von CodeAlta
+alta factory start --workflow review-lint --stdin                             Task via stdin
+alta factory start --workflow bugfix --work-item h474                         From a CodeAlta work item
 alta factory start --workflow issue-to-merge --issue 12 --target-branch develop
-alta factory start --workflow pr-review --pr 42                               aus einem GitHub Pull Request
-alta factory start --workflow shared/feature-plan --issue 12                  projektübergreifender Workflow
+alta factory start --workflow pr-review --pr 42                               From a GitHub pull request
+alta factory start --workflow shared/feature-plan --issue 12                  Cross-project shared workflow
 alta factory list
-alta factory start --workflow github-issue-fix --issue 1 --project factory-sandbox   in einem anderen Projekt
-alta factory list --project factory-sandbox
-alta factory triggers                                                         Trigger & Zeitpläne des Projekts
+alta factory start --workflow issue-to-merge --issue 1 --project my-app       In another project
+alta factory list --project my-app
+alta factory triggers                                                         Configured triggers & schedules
 alta factory show <run-id>
-alta factory decide <run-id> --block approval --port approve --note "passt"
+alta factory decide <run-id> --block approval --port approve --note "looks good"
 alta factory retry <run-id> --block lint
-alta factory cancel <run-id>                                                  Lauf abbrechen
-alta factory cleanup <run-id>                                                 Worktree eines beendeten Laufs entfernen
-alta factory report <run-id>                                                  Abschlussbericht als Markdown
+alta factory cancel <run-id>                                                  Cancel an active run
+alta factory cleanup <run-id>                                                 Remove a finished run's worktree
+alta factory report <run-id>                                                  Completion report as Markdown
 ```
 
-`--workflow` nimmt den Namen des Ordners, `projects/<projekt>/<name>` oder `shared/<name>`.
+`--workflow` accepts a folder name, `projects/<project>/<name>`, or `shared/<name>`.
 
-`start`, `list` und `triggers` gelten für das Projekt der Session. `--project` wählt ein anderes, mit seiner ID, seinem Slug oder seinem Pfad. Der Lauf startet dann dort: mit dessen Workflows, dessen `origin` und dessen Issues/PRs. Ein voller Baumpfad muss zum gewählten Projekt passen.
+`start`, `list`, and `triggers` default to the calling session's project. Pass `--project` (project ID, slug, or path) to target another project with its workflows, `origin`, and issues/PRs.
 
-Ein Workitem, Issue oder Pull Request wird beim Start gelesen und mit dem Lauf gespeichert; `--stdin` ergänzt dann den Auftrag. Ein zweiter Start desselben Workflows für dieselbe Quelle liefert den Lauf, der noch unterwegs ist (ein anderer Workflow auf derselben aktiven Quelle wird abgelehnt). Ein Issue oder Pull Request gehört zum GitHub-Repository von `origin`; ohne `--target-branch` gilt bei Issues der Standardbranch des Projekts und bei Pull Requests der Base-Branch. Der Zielbranch wird von `origin` geholt, und der Lauf hält den Commit fest, auf dem er dabei steht.
+A work item, issue, or pull request is read at start time and stored with the run; `--stdin` appends extra instructions. Starting the same workflow again for an already-active source returns the existing run (starting a *different* workflow on the same active source is rejected). Issues and pull requests resolve against the GitHub repository in `origin`; without `--target-branch`, issues default to the project's default branch and PRs default to the PR's base branch. The target branch is fetched from `origin` and its commit SHA is pinned for the run.
 
-## Trigger & Zeitpläne (`.alta/factory/triggers.json`)
+## Triggers & Schedules (`.alta/factory/triggers.json`)
 
-Ein Projekt kann in `.alta/factory/triggers.json` (auch im Canvas unter **Trigger**) frei definieren, welche Tags oder Zeitpläne welchen Workflow auslösen — unabhängig vom Tracker (z. B. `github.issue`, `github.pr`, `schedule`). `questionTag` legt das Rückfrage-Label fest (Standard `needs-info`). Pro Quelle läuft immer höchstens ein aktiver Workflow gleichzeitig, und solange `questionTag` gesetzt ist, starten keine weiteren Trigger auf derselben Quelle. Vollständige Referenz in [docs/triggers-and-schedules.md](docs/triggers-and-schedules.md) und Vorlage in [examples/triggers.json](examples/triggers.json).
+A project can define in `.alta/factory/triggers.json` (or in the canvas **Triggers** tab) which tags or schedules trigger which workflow — independently of the underlying tracker (`github.issue`, `github.pr`, `schedule`). `questionTag` configures the clarification label (default `needs-info`). At most one active workflow runs per source at a time, and polling skips any source currently carrying `questionTag`. See [docs/triggers-and-schedules.md](docs/triggers-and-schedules.md) for the full reference and [examples/triggers.json](examples/triggers.json) for a starter file.
 
-## Bausteine
+## Building Blocks
 
-| Typ | Angaben | Ausgänge |
+| Type | Fields | Ports |
 | --- | --- | --- |
-| `script` | `file`: eine `.ts`- oder `.js`-Datei im Ordner des Workflows; `ports`: die Ausgänge, die das Skript nennen darf | wie in `ports`. Ohne `ports` gelten die Ports seiner Verbindungen |
-| `agent` | `prompt`: der Auftrag; `ports`; `profile`: ein Agenten-Prompt von CodeAlta; `modelProfile`, oder direkt `model` (`provider:modell`) oder `tier`, je mit `reasoning`; `report`; `subSessions` | wie in `ports`, sonst `next`. Der Agent wählt |
-| `command` | `command`: ein Kommandozeilen-String, ausgeführt über die Shell im Worktree des Laufs, sonst im Projektordner | `pass` bei Exit-Code 0, sonst `fail` |
-| `wait` | `ports`: die Ausgänge, zwischen denen eine Person wählt | wie in `ports` |
-| `flow` | `flow`: der Name eines anderen Workflows des Projekts, der als Subflow läuft; `ports`: seine Ausgänge | die Ausgänge des Subflows |
-| `exit` | keine; die ID ist der Name des Ausgangs | keine. Ein Subflow endet hier und geht am gleichnamigen Port seines `flow`-Bausteins weiter |
+| `script` | `file`: a `.ts` or `.js` file inside the workflow folder; `ports`: allowed exit ports | As listed in `ports`; if omitted, inferred from outgoing connections |
+| `agent` | `prompt`: task instructions; `ports`; `profile`: CodeAlta agent prompt; `modelProfile`, or directly `model` (`provider:model`) or `tier`, each with optional `reasoning`; `report`; `subSessions` | As listed in `ports`, else `next`. Chosen by the agent |
+| `command` | `command`: shell command string executed in the run's worktree (or project directory) | `pass` on exit code 0, else `fail` |
+| `wait` | `ports`: choices presented to a person | As listed in `ports` |
+| `flow` | `flow`: name of another workflow run as a subflow (`<name>` or `shared/<name>`); `ports`: its exits | The `exit` blocks of the subflow |
+| `exit` | none; the block `id` is the exit port name | none. Ends a subflow and continues from the matching port of the parent `flow` block |
 
-Zwei Verbindungen am selben Ausgang starten beide Ziele gleichzeitig. `"join": "all"` lässt einen Baustein auf alle eingehenden Äste warten. `start` und `end` sind feste Namen. Jeder genannte Port braucht eine Verbindung.
+Two connections from the same output port run both targets in parallel. `"join": "all"` makes a block wait for all incoming branches. `start` and `end` are reserved names. Every declared port must be connected.
 
 > [!WARNING]
-> Skripte und Kommandos laufen im Prozess des Service mit deinen Benutzerrechten, außerhalb der Sandbox und der Berechtigungsabfragen von CodeAlta. Nur die Agenten arbeiten in CodeAlta-Sessions mit deren Regeln. Ein Workflow aus einem fremden Repository verdient deshalb denselben Blick wie ein fremdes Skript.
+> Scripts and commands execute inside the Factory service process with your OS user permissions, outside CodeAlta's sandbox and permission prompts. Only agent blocks run inside CodeAlta sessions under their permission rules. Review workflows from untrusted repositories before running them.
 
-Der Workflow selbst sagt, was für alle Bausteine gilt:
+Workflow-level properties in `workflow.json`:
 
-| Angabe | Bedeutung |
+| Property | Meaning |
 | --- | --- |
-| `displayName` | Der Name im Canvas und im Abschlussbericht. |
-| `context` | Was jeder Agent vor seinem eigenen Auftrag erfährt. |
-| `defaultModelProfile` | Das Modellprofil der Agenten, die keines nennen. |
-| `worktree` | `true`: Jeder Lauf arbeitet in einem eigenen Git-Worktree. |
-| `maxRounds` | Wie oft ein Baustein je Lauf startet, bevor der Lauf dort anhält. Standard 3, `0` für kein Limit. Ein neuer Versuch erlaubt eine weitere Runde. |
-| `layout` | Die Positionen der Bausteine im Canvas, je ID als `[x, y]`. Der Service wertet es nicht aus; ohne `layout` ordnet der Canvas als Schlange an, vier Bausteine je Zeile und jede zweite Zeile von rechts nach links. |
+| `displayName` | Display title in the canvas and completion report. |
+| `context` | Shared instructions prepended to every agent block's prompt. |
+| `defaultModelProfile` | Default global model profile for agent blocks that do not specify their own. |
+| `worktree` | `true`: each run executes in its own git worktree. |
+| `maxRounds` | Maximum number of times a block may run before pausing (default `3`, `0` for unlimited). Clicking **Retry** grants one additional round. |
+| `layout` | Canvas block coordinates as `id: [x, y]`. Ignored by the service; if omitted, the canvas uses an automatic serpentine layout. |
 
 ### Subflows
 
-Ein Workflow mit Bausteinen vom Typ `exit` lässt sich als Subflow benutzen, etwa `quality-gates` mit den Ausgängen `pass` und `fail`. Beim Start fügt der Service jeden Subflow in den Workflow ein:
+Any workflow containing `exit` blocks can be used as a subflow (for example [quality-gates](examples/quality-gates/workflow.json) with exits `pass` and `fail`). When a run starts, the service expands all subflows inline:
 
-- Seine Bausteine bekommen die ID des `flow`-Bausteins als Präfix: aus `build` im Baustein `gates` wird `gates.build`. Unter dieser ID stehen sie im Lauf, im Bericht und in `alta factory retry <run-id> --block gates.build`; ihre Ergebnisse lesen spätere Bausteine unter ihr.
-- Eine Verbindung in den `flow`-Baustein führt dorthin, wo der Subflow beginnt. Eine Verbindung im Subflow zu einem Ausgang führt dorthin, wo der gleichnamige Port des `flow`-Bausteins hinführt.
-- `worktree` und `maxRounds` bestimmt der äußere Workflow. Der `context` des Subflows steht vor den Aufträgen seiner Agenten, sein `defaultModelProfile` gilt für seine Agenten ohne eigenes Modell.
-- Subflows dürfen Subflows benutzen, bis zu fünf Ebenen tief. Ein Workflow, der über Subflows auf sich selbst zurückkommt, ist ein Fehler.
-- Der Lauf behält seine Definition: Eine spätere Änderung am Subflow ändert keinen Lauf, der schon begonnen hat.
+- Inner block IDs are prefixed with the `flow` block ID: `build` inside `gates` becomes `gates.build`. That ID is used in run status, reports, `run.Outputs`, and `alta factory retry <run-id> --block gates.build`.
+- Edges entering the `flow` block connect to the subflow's entry block(s); edges reaching an `exit` block continue along the matching outgoing port of the `flow` block.
+- `worktree` and `maxRounds` are governed by the outer workflow. The subflow's `context` and `defaultModelProfile` apply to its own agent blocks.
+- Subflows can be nested up to 5 levels deep; cycles are rejected by validation.
+- Running instances keep a snapshot of their expanded definition: editing a subflow later does not affect runs already in progress.
 
-Allein gestartet endet ein Subflow an seinem Ausgang wie an `end`, und der Bericht nennt den Ausgang.
+When started standalone, a subflow finishes at its `exit` block as if it were `end`, and the report records the exit reached.
 
-### Agenten
+### Agents
 
-Ein Agenten-Baustein gibt seinen Auftrag an eine Session von CodeAlta. Der Service stellt ihm den Kontext des Workflows voran und hängt an, worum es im Lauf geht: den Auftrag, die Quelle, die Basis und die letzten Ausgaben der fertigen Bausteine.
+An agent block dispatches its prompt to a CodeAlta session. The service prepends the workflow's `context` and appends the run context: task, source metadata/comments, base commit, and the latest outputs of completed blocks.
 
-Der Agent beendet seine Antwort mit einem JSON-Block. Dessen `port` ist der Ausgang, der Rest die Ausgabe des Bausteins:
+The agent ends its turn with a fenced JSON block whose `port` chooses the outgoing edge; the remaining fields become the block's output:
 
 ````text
-Der Test zeigt das Problem, die Korrektur ist klein.
+The test reproduces the issue and the fix is minimal.
 ```json
-{"port": "pass", "summary": "Kriterien erfüllt"}
+{"port": "pass", "summary": "All acceptance criteria satisfied"}
 ```
 ````
 
-- **Rückfrage:** Eine Antwort ohne einen solchen Block ist eine Frage an dich. Der Baustein steht dann auf `asking`, bis ein späterer Turn der Session den Block bringt. Wo du antwortest, steht unter [Rückfragen](#rückfragen).
-- **Eine Session je Baustein:** Läuft ein Baustein nach einem Rücksprung erneut, geht der neue Auftrag in dieselbe Session.
-- **Modellprofile:** Ein Modellprofil ist ein Name für ein Modell oder einen Tier mit Reasoning-Aufwand. Der Workflow nennt den Namen, dieser Rechner legt im Canvas unter **Modellprofile** fest, was dahinter steht. Ein Workflow mit einem unbekannten Profil zeigt das als Fehler und startet nicht.
-- **Worktree:** Mit `worktree` legt die erste Agenten-Session des Laufs den Worktree an, auf dem festgehaltenen Commit des Zielbranches oder auf dem Stand des Projektordners. Alle weiteren Sessions und Kommandos des Laufs arbeiten darin. Ein Kommando vor dem ersten Agenten scheitert mit einer Meldung, die das sagt. Der Service räumt den Worktree nicht ab; der Abschlussbericht nennt seinen Pfad.
-- **Abschlussbericht:** Mit `report` wird der Agent zusätzlich nach `rootCause`, `fixLocation`, `changedFiles`, `checks`, `missingPrerequisites`, `upstreamFollowUp`, `committed` und `pushed` gefragt. Der Bericht nennt außerdem jede `summary`, den Exit-Code jedes Kommandos und jede Entscheidung.
+- **Questions:** An answer without a valid result block is treated as a question for the user. The block enters `asking` until a later turn returns the JSON block (see [Questions and Clarifications](#questions-and-clarifications)).
+- **One session per block:** If a loop sends execution back to the same agent block, the follow-up prompt goes to its existing session.
+- **Model profiles:** A model profile is a global alias stored on this machine (configured under **Model profiles** in the canvas) mapping a name to a `provider:model` or CodeAlta tier with optional reasoning effort. See [Model Profiles](docs/workflows-and-examples.md#model-profiles-global-model-aliases).
+- **Worktree:** With `"worktree": true`, the first agent session creates the git worktree at the pinned target commit (or current project state). Subsequent sessions and commands reuse that worktree. Running a command before the first agent fails with an explicit error. The service does not auto-delete worktrees; clean them up with `alta factory cleanup <run-id>` or in the canvas.
+- **Completion report (`report: true`):** Prompts the agent to include `rootCause`, `fixLocation`, `changedFiles`, `checks`, `missingPrerequisites`, `upstreamFollowUp`, `committed`, and `pushed`. The report also lists every `summary`, command exit code, and human decision.
 
-### Rückfragen
+### Questions and Clarifications
 
-Wo eine Frage steht und woran die Antwort erkannt wird, bestimmt die Quelle des Laufs:
+Where a question is posted and how answers are detected depends on the run's source:
 
-| Quelle | Frage | Antwort |
+| Source | Question posted | How to answer |
 | --- | --- | --- |
-| GitHub-Issue / Pull Request | als Kommentar an der Quelle, mit dem konfigurierten `questionTag` (Standard `needs-info`), und in der Session | Label entfernen, oder ein Kommentar mit `/factory continue` auf einer eigenen Zeile; oder in der Session |
-| Workitem, Freitext | in der Session, mit einer Meldung von CodeAlta | in der Session |
+| GitHub Issue / Pull Request | As a comment on the issue/PR with the configured `questionTag` (default `needs-info`), and in the session | Remove the label, or post a comment with `/factory continue` on its own line; or answer directly in the session |
+| Work item, free text | In the session, with a CodeAlta notification | Answer in the session |
 
-- **Am Issue:** Der Kommentar beginnt mit dem unsichtbaren Marker `<!-- factory:question run=<lauf> block=<baustein> -->` und ist in der Sprache des Laufs geschrieben. Eigene Kommentare erkennt die Factory am Marker, nicht am Autor. Das Label legt GitHub an, wenn es fehlt. Das Plugin schreibt mit `gh`; fehlt es oder ist es nicht angemeldet, bleibt die Frage in der Session, und der Baustein sagt das.
-- **Antwort erkennen:** Solange ein Baustein auf eine Frage am Issue wartet, liest der Service das Issue alle 3 Minuten (`Factory:QuestionPoll`, etwa als Umgebungsvariable `Factory__QuestionPoll=00:00:30`). Die Antwort sind alle Kommentare nach der Frage ohne Marker. Bei `/factory continue` entfernt die Factory das Label selbst.
-- **Fortsetzen:** Derselbe Lauf geht weiter, im selben Worktree. Die Session, die gefragt hat, bekommt die Antworten als nächsten Turn. Gibt es sie nicht mehr, entsteht eine neue mit dem ganzen Auftrag, und darin stehen Frage und Antworten in den Kommentaren des Issues.
-- **Antwort in der Session:** Der Lauf geht weiter wie bisher. Die Factory entfernt das Label und schreibt die Antwort als Kommentar ans Issue.
-- **Was ein Agent vom Issue sieht:** Vor jedem Agenten-Baustein liest der Service das Issue neu, mit allen Kommentaren als „Autor, Zeit: Text“, und speichert es im Lauf. Ein Kommentar, der während des Laufs dazukommt, steht so im Auftrag des nächsten Agenten. Ist das Issue nicht lesbar, arbeitet der Agent mit dem gespeicherten Stand, und der Baustein sagt das. Jeder Agent eines Laufs aus einem Issue erfährt, dass frühere Fragen der Factory und ihre Antworten gelten: Ein neuer Lauf zum selben Issue fragt nicht noch einmal.
-- **Nach einem Neustart** wird eine Frage nicht noch einmal gestellt, und das Nachfragen geht weiter. Eine Frage, die noch nicht am Issue steht, etwa aus einer früheren Version der Factory, stellt der Baustein beim Start einmal dorthin.
+- **On GitHub:** The comment begins with an invisible marker `<!-- factory:question run=<run-id> block=<block-id> -->`. Factory identifies its own comments by marker rather than author. GitHub creates the label automatically if it does not exist. The plugin uses `gh`; if `gh` is unavailable or unauthenticated, the question remains in the session and the block notes this.
+- **Answer detection:** While a block waits on a GitHub question, the service polls every 3 minutes (`Factory__QuestionPoll`, e.g. `00:00:30`). All non-marker comments posted after the question are collected as the answer. On `/factory continue`, Factory removes the label automatically.
+- **Resuming:** The same run continues in the same worktree. The asking session receives the comments as its next turn (or is recreated with full context if deleted).
+- **Answering in the session:** Removes the label on GitHub and mirrors the session answer as a comment on the issue/PR.
+- **Fresh source context:** Before every agent block runs, the service refreshes the issue/PR and its comments. Comments added mid-run are visible to subsequent agents, and agents are instructed to respect previously answered `factory:question` threads and the latest `factory:plan` comment.
+- **Across restarts:** Open questions are not re-posted on service restart and polling continues automatically.
 
-### Skripte
+### Scripts
 
-Ein Skript exportiert `result` mit dem Port und der Ausgabe:
+A script block exports `result` with the chosen `port` and `output`:
 
 ```ts
 import * as cli from 'cli';
@@ -171,37 +175,30 @@ import * as agent from 'agent';
 import * as run from 'run';
 
 const r = await cli.Run("pnpm test");
-const answer = await agent.Ask("Fasse zusammen: " + r.stdout, { tier: "quick" });
+const answer = await agent.Ask("Summarize the failure: " + r.stdout, { tier: "quick" });
 export const result = { port: r.exitCode === 0 ? "pass" : "fail", output: { summary: answer.text } };
 ```
 
-Die Module sind C#-Klassen. Ihre Funktionen heißen wie dort (`cli.Run`, `agent.Ask`); die Felder ihrer Ergebnisse lassen sich klein oder groß geschrieben lesen (`r.exitCode` oder `r.ExitCode`).
+Modules are backed by C# classes; methods use PascalCase (`cli.Run`, `agent.Ask`), while result fields can be read in either camelCase or PascalCase (`r.exitCode` or `r.ExitCode`). Full module reference and `source` examples live in [docs/workflows-and-examples.md](docs/workflows-and-examples.md#script-modules-in-detail).
 
-Der Agenten-Baustein ruft dieselbe Funktion auf, die ein Skript als `agent.Work` erreicht. Ein Skript nimmt sie, wenn es mehr braucht als der Baustein kann, etwa zwei Agenten nacheinander:
-
-```ts
-const r = await agent.Work("Prüfe den Arbeitsstand …", { ports: ["pass", "rework"], profile: "factory-review", modelProfile: "gründlich" });
-export const result = { port: r.port, output: r.output };
-```
-
-| Modul | Inhalt |
+| Module | Summary |
 | --- | --- |
-| `cli` | `Run(command)` liefert `exitCode`, `stdout`, `stderr` |
-| `agent` | `Work(prompt, { ports, profile, modelProfile, model, tier, reasoning, report, subSessions, name })` liefert `port`, `output`, `text` und `session` und wartet bei einer Rückfrage auf die Antwort in der Session. `Ask(prompt, { profile, tier })` stellt eine einzelne Frage in einer eigenen Session und liefert `text`, oder `needsInput` mit der Rückfrage |
-| `run` | `Task`, `Project`, `Directory`, `Id`, `Source` (Quelle des Auftrags), `TargetBranch`, `TargetCommit`, `Worktree` und `Outputs`: die letzte Ausgabe jedes fertigen Bausteins nach seiner ID |
-| `source` | `Comment(body, { marker })` kommentiert an der Quelle (optional mit `<!-- factory:<marker> -->`); `UpdateTags({ add, remove })` ändert Tags an der Quelle — tracker-unabhängig |
+| `cli` | `Run(command)` returns `{ exitCode, stdout, stderr }` |
+| `agent` | `Work(prompt, options)` runs a full agent turn with ports, model/profile selection, and question handling; `Ask(prompt, { profile, tier })` asks a single question in its own session |
+| `run` | Read-only run metadata: `Id`, `Task`, `Project`, `Directory`, `Source`, `TargetBranch`, `TargetCommit`, `Worktree`, and `Outputs` |
+| `source` | Tracker-agnostic source actions: `Comment(body, { marker })` and `UpdateTags({ add, remove })` |
 
-### Typen für Skripte
+### TypeScript Definitions for Scripts
 
-Beim Speichern schreibt der Service `.alta/factory/workflows/modules.d.ts` und `tsconfig.json`. Die Datei beschreibt die Module so, wie sie der laufende Service hat, erzeugt aus den C#-Klassen. Der Canvas zeigt denselben Text unter **Module**, solange kein Baustein gewählt ist.
+On save, the service generates `.alta/factory/workflows/modules.d.ts` and `tsconfig.json` directly from the running service's C# module definitions. The canvas displays the same declarations under **Modules** when no block is selected.
 
-## Nach einem Neustart
+## Restart & Recovery Behavior
 
-- **CodeAlta oder das Plugin startet neu:** Die Bausteine laufen im Service weiter. Das Plugin findet seine Sessions über ihren Titel wieder, legt keine zweite an und sendet keinen Auftrag doppelt.
-- **Der Service startet neu:** Ein Baustein beginnt von vorn. Aufrufe von `agent.Work`, `agent.Ask` und `cli.Run`, die schon ein Ergebnis haben, liefern es sofort; ein Agent, der noch arbeitet oder auf deine Antwort wartet, wird weiter beobachtet. Ein `cli.Run`, das beim Ende des Service noch lief, wird nicht von selbst wiederholt: Der Baustein hält an, und ein neuer Versuch (`alta factory retry` oder der Knopf im Canvas) führt nur diesen Aufruf erneut aus.
-- **Ein Skript scheitert von selbst:** Der neue Versuch beginnt den Baustein von vorn und macht alle seine Aufrufe noch einmal.
+- **CodeAlta or plugin reload:** Workflows keep running in the service. On reconnect, the plugin rediscovers active agent sessions by title and never duplicates sessions or prompts.
+- **Service restart:** Active blocks resume automatically. Recorded `agent.Work`, `agent.Ask`, `cli.Run`, `source.Comment`, and `source.UpdateTags` calls that already finished return their cached result immediately; active or asking agents continue being watched. A `cli.Run` that was mid-flight when the service stopped is not blindly re-executed: the block pauses, and **Retry** (`alta factory retry`) replays just that call.
+- **Script error:** Retrying a failed script block restarts it from the beginning.
 
-Deshalb muss ein Skript bei gleichem Stand dieselben Aufrufe in derselben Reihenfolge machen. Weicht es ab, hält der Baustein mit einer Meldung an.
+Because completed calls are replayed from the log on restart, scripts must make deterministic calls in the same order for the same state; divergence stops the block with an explicit error.
 
 ## Tests
 
@@ -209,11 +206,11 @@ Deshalb muss ein Skript bei gleichem Stand dieselben Aufrufe in derselben Reihen
 ./scripts/verify.sh
 ```
 
-Das Skript prüft die Skripte des Canvas (`plugin/factory/tests`) und führt `dotnet test service/Factory.slnx` aus:
+The verification script checks all canvas JavaScript files (`plugin/factory/ui/*.js`), runs canvas unit tests (`plugin/factory/tests/*.mjs`), and executes `dotnet test service/Factory.slnx`:
 
-- `Factory.Tests` prüft den Service gegen einen Nachbau von CodeAlta und Plugin: Engine, Bausteine, Agenten, Rückfragen, Subflows, Neustart.
-- `Factory.Plugin.Tests` lädt das echte Plugin `factory` aus seinen Quellen, wie CodeAlta es lädt, und verbindet es über SignalR mit dem echten Service. Nur die `alta`-Befehle von CodeAlta und `gh` sind nachgebaut. Geprüft werden die Befehle `alta factory`, die Agenten-Sessions (anlegen, Prompt genau einmal senden, auch nach einem Reload, Rückfragen) und der Kanal über GitHub-Issues. Das Projekt baut gegen das CodeAlta, das als globales dotnet-Tool installiert ist; `CodeAltaHome` wählt ein anderes.
+- `Factory.Tests` tests the service against an in-memory transport (engine, blocks, agents, questions, subflows, shared workflows, triggers, examples, and restart recovery).
+- `Factory.Plugin.Tests` loads the real `factory` plugin from source and connects it over SignalR to the real service, testing CLI commands, auto-start, agent session lifecycles, reloads, and the GitHub channel. It builds against the globally installed `codealta` dotnet tool (`CodeAltaHome` overrides the path).
 
 ## License
 
-BSD 2-Clause, the license of [CodeAlta](https://github.com/CodeAlta/CodeAlta): see [license.txt](license.txt).
+BSD 2-Clause, the same license as [CodeAlta](https://github.com/CodeAlta/CodeAlta): see [license.txt](license.txt).

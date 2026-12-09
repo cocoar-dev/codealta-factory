@@ -6,7 +6,7 @@ const diff = pr ? await cli.Run(`gh pr diff ${pr}`) : await cli.Run('git diff or
 export const result = {
   port: 'next',
   output: {
-    summary: pr ? `Diff für PR #${pr} geladen` : 'Lokaler Diff geladen',
+    summary: pr ? `Loaded diff for PR #${pr}` : 'Loaded local diff',
     diff: diff.stdout
   }
 };

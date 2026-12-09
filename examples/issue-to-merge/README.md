@@ -1,6 +1,6 @@
-# Issue bis Merge
+# Issue to Merge
 
-Ein Workflow im Format 2 für den Factory-Service: Aus einem Issue, einem Workitem oder einem Text wird eine gemergte Änderung.
+A format-2 workflow for the Factory service: turns an issue, work item, or text prompt into a verified, merged change.
 
 ```mermaid
 flowchart LR
@@ -12,20 +12,20 @@ flowchart LR
     tests -- pass --> publish --> merge --> finish[end]
 ```
 
-Vier Agenten und zwei Kommandos. Die Agenten arbeiten im Worktree des Laufs, die Kommandos laufen dort. Schlägt ein Kommando fehl, bekommt der Implementierer dessen Ausgabe, und der Reviewer prüft erneut.
+Four agents and two shell commands. All agents and commands run inside the run's isolated git worktree. If a command fails, the implementer receives its output and the reviewer checks the updated diff again.
 
-## Verwenden
+## Usage
 
-Den Ordner nach `.alta/factory/workflows/issue-to-merge/` des Projekts kopieren und im Canvas **Factory** anpassen:
+Copy this folder to `.alta/factory/workflows/issue-to-merge/` in your project and customize it in the **Factory** canvas:
 
-- **`lint` und `tests`** sind für ein Python-Projekt geschrieben. Für ein anderes Projekt die Kommandos ersetzen, etwa durch `pnpm lint` und `pnpm test`, und weitere Kommandos dazwischenhängen.
-- **Der Kontext** des Workflows nennt die Regeln für alle Agenten. Hier gehören das Ziel-Repository und die Vorgaben des Projekts hinein.
-- **Modellprofile:** Der Workflow nennt keines. Im Canvas ein Standard-Modellprofil wählen oder einzelnen Bausteinen eines geben.
+- **`lint` and `tests`** are configured for a Python project by default. Replace them with your stack's commands (e.g. `pnpm lint` and `pnpm test`) or swap in a `quality-gates` subflow.
+- **`context`** sets shared rules for every agent in the workflow (target repository conventions, policies, etc.).
+- **Model profiles:** None are set by default. Assign a workflow `defaultModelProfile` or per-block profiles in the canvas.
 
-Starten aus einer Session des Projekts:
+Start from a CodeAlta project session:
 
 ```text
 alta factory start --workflow issue-to-merge --issue 12 --target-branch develop
 ```
 
-`publish` und `merge` arbeiten mit einem Pull Request, wenn `origin` ein GitHub-Repository ist, und sonst direkt mit dem Branch.
+`publish` and `merge` work through a pull request when `origin` is a GitHub repository, and directly on the branch otherwise.

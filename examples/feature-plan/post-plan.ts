@@ -4,7 +4,7 @@ import * as source from 'source';
 const planOut = run.Outputs.plan ?? {};
 const markdown = typeof planOut.plan === 'string' && planOut.plan.trim().length > 0
   ? planOut.plan.trim()
-  : (planOut.summary ?? 'Kein Plan-Text geliefert.');
+  : (planOut.summary ?? 'No plan text returned.');
 
 const url = await source.Comment(markdown, { marker: 'plan' });
-export const result = { port: 'next', output: { summary: url ? `Plan gepostet: ${url}` : 'Plan erstellt (kein Quellen-Kanal)' } };
+export const result = { port: 'next', output: { summary: url ? `Plan posted: ${url}` : 'Plan created (no source channel)' } };

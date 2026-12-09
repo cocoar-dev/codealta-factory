@@ -1,12 +1,12 @@
 import * as agent from 'agent';
 import * as run from 'run';
 
-// Ein Reviewer mit einem Schwerpunkt. Der Baustein endet immer mit dem Port "next";
-// sein Urteil ist die Ausgabe, die spätere Bausteine über run.Outputs.security lesen.
+// A focused reviewer block. Always exits via "next"; its verdict is stored
+// as output and readable by downstream blocks via run.Outputs.security.
 const answer = await agent.Ask(
-  `Du prüfst einen Auftrag aus Sicht der Sicherheit. Lies keine Dateien und ändere nichts.\n` +
-  `Auftrag: ${run.Task}\n` +
-  `Antworte nur mit JSON: {"ok": true oder false, "note": "ein kurzer Satz"}`,
+  `Review the following task from a security perspective. Do not read or modify any files.\n` +
+  `Task: ${run.Task}\n` +
+  `Reply with JSON only: {"ok": true or false, "note": "one short sentence"}`,
   { tier: "quick" });
 
 function verdict(text: string) {
@@ -15,5 +15,5 @@ function verdict(text: string) {
 }
 
 export const result = answer.NeedsInput
-  ? { port: "next", output: { ok: false, note: "Rückfrage: " + answer.NeedsInput } }
+  ? { port: "next", output: { ok: false, note: "Question: " + answer.NeedsInput } }
   : { port: "next", output: verdict(answer.Text) };
