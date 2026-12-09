@@ -28,6 +28,11 @@ cp examples/triggers.json .alta/factory/triggers.json
 
 Open the **Factory** canvas, adapt the commands in `quality-gates` to your stack (e.g. `pnpm build` / `pnpm test` instead of `dotnet`), and assign model profiles if desired.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/factory-editor-dark.webp">
+  <img alt="An issue-to-merge workflow in the Editor of the canvas, with the quality-gates subflow as one block and the settings of the selected review agent block" src="img/factory-editor-light.webp">
+</picture>
+
 ## Cross-Project Workflows (`shared/`)
 
 Workflows reused across multiple repositories (such as `feature-plan`, `pr-review`, or a default `quality-gates`) live centrally on your machine under `~/.alta/factory/workflows/<name>/` (or `$FACTORY_HOME/workflows/<name>/`):

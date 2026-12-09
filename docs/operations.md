@@ -71,15 +71,26 @@ Factory runs **one** local service per machine (`127.0.0.1:5187`). Whenever the 
 
 ### Renaming & Deleting Workflows
 
-- The **Factory** canvas header provides **Rename** and **Delete** actions.
+- The workflow settings of the **Factory** Editor (shown when no block is selected) provide **Rename workflow** and **Delete workflow**.
 - **Rename** can also move a workflow between project-local (`my-flow`) and cross-project (`shared/my-flow`).
 - Active runs store their expanded definition in `factory.db` and continue unaffected if a workflow is renamed or deleted.
 
+### Runs That Need You
+
+The **Runs** view of the canvas puts the runs that wait for a person first, under **Needs you**: an agent that asks a question, a `wait` block that waits for a decision, or a failed block. Its tile counts them, and the **Runs** tab of the header shows the count as a badge. Each row offers the action it needs: **Answer** opens the question (in the issue or PR, or in the session), a `wait` block offers one button per port, and a failed block offers **Retry**.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/factory-run-waiting-dark.webp">
+  <img alt="A run of a release workflow that waits at its approval block: the block is highlighted in the graph, and the Steps tab offers a note for the blocks that follow and the buttons approve and reject" src="img/factory-run-waiting-light.webp">
+</picture>
+
+In the run itself, the **Steps** tab offers the same buttons with a note for the blocks that follow. From the CLI: `alta factory decide <run-id> --block <id> --port <port> --note "…"` and `alta factory retry <run-id> --block <id>`.
+
 ### Cancelling Runs, Cleaning Up Worktrees & Deleting Runs
 
-- **Cancel a run:** `alta factory cancel <run-id>` (or **Cancel** in the canvas). Running shell commands are terminated and no further blocks start. Existing agent sessions and the git worktree are preserved so work in progress is not lost.
-- **Clean up a worktree:** `alta factory cleanup <run-id>` (or **Remove worktree** in the canvas). Runs `git worktree remove` deliberately **without** `--force`. Succeeds only when the run is `finished` or `cancelled` **and** the worktree has no uncommitted changes.
-- **Delete a run:** Click **Delete run** in the canvas on a finished or cancelled run. Removes the run, its block history, recorded calls, and trigger events from `factory.db` (active runs must be cancelled first).
+- **Cancel a run:** `alta factory cancel <run-id>` (or **Cancel run** in the canvas). Running shell commands are terminated and no further blocks start. Existing agent sessions and the git worktree are preserved so work in progress is not lost.
+- **Clean up a worktree:** `alta factory cleanup <run-id>` (or **Remove worktree** on the **Details** tab of the run). Runs `git worktree remove` deliberately **without** `--force`. Succeeds only when the run is `finished` or `cancelled` **and** the worktree has no uncommitted changes.
+- **Delete a run:** Click **Delete run** on the **Details** tab of a finished or cancelled run. Removes the run, its block history, recorded calls, and trigger events from `factory.db` (active runs must be cancelled first).
 
 ## Restart & Recovery Behavior
 
