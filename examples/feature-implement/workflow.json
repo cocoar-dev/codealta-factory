@@ -1,0 +1,55 @@
+{
+  "version": 2,
+  "displayName": "Feature umsetzen",
+  "context": "Arbeite nur im zugewiesenen Worktree. Ein vorhandener Plan in der Quelle (Marker `factory:plan`, der neueste gilt) und beantwortete Rückfragen (`factory:question`) sind verbindlich. Kein Force-Push.",
+  "worktree": true,
+  "maxRounds": 3,
+  "blocks": [
+    {
+      "id": "implement",
+      "type": "agent",
+      "report": true,
+      "prompt": "Setze den freigegebenen Plan aus der Quelle im Worktree um. Fehlt ein Plan oder sind wesentliche Anforderungen offen, stelle eine Rückfrage statt zu raten. Schreibe Tests zuerst und behebe eventuelle Befunde aus `review` oder `gates`. Committe nicht."
+    },
+    {
+      "id": "review",
+      "type": "agent",
+      "ports": ["pass", "rework"],
+      "prompt": "Prüfe den Diff im Worktree gegen den Plan und die Akzeptanzkriterien: Verhalten, Tests, Umfang, saubere Architektur. Ändere keine Dateien. Wähle `pass` oder `rework` mit konkreten `findings`."
+    },
+    {
+      "id": "gates",
+      "type": "flow",
+      "flow": "quality-gates",
+      "ports": ["pass", "fail"]
+    },
+    {
+      "id": "publish",
+      "type": "agent",
+      "report": true,
+      "prompt": "Committe die geprüfte Änderung im Worktree, pushe den Feature-Branch nach origin und öffne einen Pull Request auf den Zielbranch. Nenne Branch, Commit und PR in `summary`."
+    },
+    {
+      "id": "freigabe",
+      "type": "wait",
+      "ports": ["merge", "stop"]
+    },
+    {
+      "id": "merge",
+      "type": "agent",
+      "prompt": "Prüfe, dass alle Checks am Pull Request grün sind, und merge ihn in den Zielbranch. Bei roten Checks oder Konflikten frage nach."
+    }
+  ],
+  "connections": [
+    { "from": "start", "port": "next", "to": "implement" },
+    { "from": "implement", "port": "next", "to": "review" },
+    { "from": "review", "port": "rework", "to": "implement" },
+    { "from": "review", "port": "pass", "to": "gates" },
+    { "from": "gates", "port": "fail", "to": "implement" },
+    { "from": "gates", "port": "pass", "to": "publish" },
+    { "from": "publish", "port": "next", "to": "freigabe" },
+    { "from": "freigabe", "port": "merge", "to": "merge" },
+    { "from": "freigabe", "port": "stop", "to": "end" },
+    { "from": "merge", "port": "next", "to": "end" }
+  ]
+}

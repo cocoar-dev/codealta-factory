@@ -278,6 +278,18 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<SaveResult> SaveWorkflow(string projectDirectory, string name, string definition, string? expectedVersion) =>
         Answer(async () => WorkflowFiles.Save(projectDirectory, name, definition, expectedVersion, await core.Models.Names(), core.SharedWorkflowsRoot));
 
+    public Task DeleteWorkflow(string projectDirectory, string name) => Answer(() =>
+    {
+        WorkflowFiles.Delete(projectDirectory, name, core.SharedWorkflowsRoot);
+        return Task.FromResult(true);
+    });
+
+    public Task RenameWorkflow(string projectDirectory, string name, string newName) => Answer(() =>
+    {
+        WorkflowFiles.Rename(projectDirectory, name, newName, core.SharedWorkflowsRoot);
+        return Task.FromResult(true);
+    });
+
     public Task<TriggerDocument> ReadTriggers(string projectDirectory) => Answer(async () =>
     {
         var (_, errors, version, text) = TriggerFiles.Read(projectDirectory, core.SharedWorkflowsRoot, await core.Models.Names());
@@ -296,6 +308,8 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<RunInfo> Decide(string runId, string block, string port, string? note) => Answer(() => core.Engine.Decide(runId, block, port, note));
     public Task<RunInfo> Retry(string runId, string block) => Answer(() => core.Engine.Retry(runId, block));
     public Task<RunInfo> Cancel(string runId) => Answer(() => core.Engine.Cancel(runId));
+    public Task<RunInfo> CleanupWorktree(string runId) => Answer(() => core.Engine.CleanupWorktree(runId));
+    public Task DeleteRun(string runId) => Answer(async () => { await core.Engine.DeleteRun(runId); return true; });
 
     // SignalARRR withholds the message of an exception it does not know. What a caller can act on is
     // sent as an error of the application, which reaches them word for word.

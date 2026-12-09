@@ -347,6 +347,27 @@ public static partial class WorkflowFiles
         return new SaveResult(version, errors, false);
     }
 
+    public static void Delete(string projectDirectory, string name, string? sharedRoot = null)
+    {
+        var folder = FolderOf(projectDirectory, name, sharedRoot);
+        if (!Directory.Exists(folder))
+            throw new FactoryException(M($"Den Workflow '{name}' gibt es nicht.", $"There is no workflow '{name}'."));
+        Directory.Delete(folder, recursive: true);
+    }
+
+    public static void Rename(string projectDirectory, string name, string newName, string? sharedRoot = null)
+    {
+        var from = FolderOf(projectDirectory, name, sharedRoot);
+        var to = FolderOf(projectDirectory, newName, sharedRoot);
+        if (!Directory.Exists(from))
+            throw new FactoryException(M($"Den Workflow '{name}' gibt es nicht.", $"There is no workflow '{name}'."));
+        if (string.Equals(Path.GetFullPath(from), Path.GetFullPath(to), StringComparison.OrdinalIgnoreCase)) return;
+        if (Directory.Exists(to))
+            throw new FactoryException(M($"Den Workflow '{newName}' gibt es schon.", $"There is a workflow '{newName}' already."));
+        Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+        Directory.Move(from, to);
+    }
+
     private static string ScriptTemplate(BlockDefinition block, WorkflowDefinition definition) => $$"""
         import * as cli from 'cli';
         import * as agent from 'agent';

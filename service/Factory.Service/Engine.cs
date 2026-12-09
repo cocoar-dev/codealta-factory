@@ -398,6 +398,52 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         return await Get(runId, true);
     }
 
+    // Removes the git worktree of a finished or cancelled run (only when clean) and clears the recorded path.
+    public async Task<RunInfo> CleanupWorktree(string runId)
+    {
+        var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
+        {
+            await using var db = store.Open();
+            var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
+            if (run.Status is not (RunStatus.Finished or RunStatus.Cancelled))
+                throw new FactoryException(M("Der Worktree kann erst nach Abschluss oder Abbruch entfernt werden.", "The worktree can only be removed once the run has finished or been cancelled."));
+            if (string.IsNullOrEmpty(run.Worktree))
+                throw new FactoryException(M("Dieser Lauf hat keinen Worktree.", "This run has no worktree."));
+            await Git.RemoveWorktree(run.ProjectDirectory, run.Worktree);
+            run.Worktree = null;
+            await db.SaveChangesAsync();
+            changed?.Invoke(run.Connection, run.Id, run.Project);
+        }
+        finally { gate.Release(); }
+        return await Get(runId, true);
+    }
+
+    // Removes a finished or cancelled run and its recorded rows from the database.
+    public async Task DeleteRun(string runId)
+    {
+        var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
+        {
+            await using var db = store.Open();
+            var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
+            if (run.Status is not (RunStatus.Finished or RunStatus.Cancelled))
+                throw new FactoryException(M("Ein laufender Lauf kann nicht gelöscht werden. Zuerst abbrechen.", "An active run cannot be deleted. Cancel it first."));
+            var conn = run.Connection;
+            var project = run.Project;
+            db.TriggerEvents.RemoveRange(await db.TriggerEvents.Where(e => e.RunId == runId).ToListAsync());
+            db.Calls.RemoveRange(await db.Calls.Where(c => c.RunId == runId).ToListAsync());
+            db.Blocks.RemoveRange(await db.Blocks.Where(b => b.RunId == runId).ToListAsync());
+            if (await db.States.FindAsync(runId) is { } state) db.States.Remove(state);
+            db.Runs.Remove(run);
+            await db.SaveChangesAsync();
+            changed?.Invoke(conn, runId, project);
+        }
+        finally { gate.Release(); }
+    }
+
     // After a start of the service: the work that was running goes on.
     public async Task ResumeAll()
     {

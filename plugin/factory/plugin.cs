@@ -200,16 +200,16 @@ public sealed partial class FactoryPlugin : PluginBase
         else
         {
             var bin = Path.Combine(home, "bin");
-            var nativeExe = Path.Combine(bin, OperatingSystem.IsWindows() ? "Factory.Service.exe" : "Factory.Service");
             var dll = Path.Combine(bin, "Factory.Service.dll");
-            if (File.Exists(nativeExe))
-            {
-                fileName = nativeExe;
-            }
-            else if (File.Exists(dll))
+            var nativeExe = Path.Combine(bin, OperatingSystem.IsWindows() ? "Factory.Service.exe" : "Factory.Service");
+            if (File.Exists(dll))
             {
                 fileName = "dotnet";
                 args = [dll];
+            }
+            else if (File.Exists(nativeExe))
+            {
+                fileName = nativeExe;
             }
             else if (FindServiceProject() is { } csproj)
             {
@@ -687,6 +687,12 @@ public sealed partial class FactoryPlugin : PluginBase
         triggers.Add("project=", "The project whose triggers to list: its id, slug or path.", value => triggerProject = value);
         triggers.Add((_, _) => Run(context, "triggers", async (factory, project, _) => await factory.ListTriggers(project), triggerProject));
         root.Add(triggers);
+
+        string? cleaned = null;
+        var cleanup = new AltaCommand("cleanup", "Remove the git worktree of a finished or cancelled run (only when clean).") { new CommandUsage(), new HelpOption() };
+        cleanup.Add("<run-id>", "The id of the run.", value => cleaned = value);
+        cleanup.Add((_, _) => Run(context, "cleanup", async (factory, _, _) => Shown(await factory.CleanupWorktree(Required(cleaned, "the id of the run")))));
+        root.Add(cleanup);
         return root;
     }
 

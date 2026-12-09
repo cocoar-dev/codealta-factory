@@ -26,7 +26,7 @@ public sealed partial class FactoryPlugin
         return (Task<T>)answers.GetOrAdd(requestId, _ => (call(CancellationToken.None), now)).Answer;
     }
 
-    private sealed record FlowRequest(string? Name = null, string? Definition = null, string? ExpectedVersion = null, bool Force = false,
+    private sealed record FlowRequest(string? Name = null, string? NewName = null, string? Definition = null, string? ExpectedVersion = null, bool Force = false,
         string? RunId = null, string? Block = null, int Round = 0, string? Port = null, string? Note = null, string? Task = null, string? RequestId = null,
         string? SourceKind = null, string? SourceId = null, string? TargetBranch = null, string? Language = null,
         ModelProfile? Profile = null, string? Previous = null);
@@ -116,6 +116,8 @@ public sealed partial class FactoryPlugin
                     request.Name == null ? null : await factory.ReadWorkflow(directory, request.Name));
                 Handle("workflow.save", (factory, directory, request, _) =>
                     factory.SaveWorkflow(directory, request.Name ?? "", request.Definition ?? "", request.Force ? null : request.ExpectedVersion ?? ""));
+                Handle("workflow.delete", async (factory, directory, request, _) => { await factory.DeleteWorkflow(directory, request.Name ?? ""); return true; });
+                Handle("workflow.rename", async (factory, directory, request, _) => { await factory.RenameWorkflow(directory, request.Name ?? "", request.NewName ?? ""); return true; });
                 Handle("triggers.read", (factory, directory, _, _) => factory.ReadTriggers(directory));
                 Handle("triggers.save", async (factory, directory, request, token) =>
                 {
@@ -142,6 +144,8 @@ public sealed partial class FactoryPlugin
                 Handle("runs.decide", (factory, _, request, _) => factory.Decide(request.RunId ?? "", request.Block ?? "", request.Port ?? "", request.Note));
                 Handle("runs.retry", (factory, _, request, _) => factory.Retry(request.RunId ?? "", request.Block ?? ""));
                 Handle("runs.cancel", (factory, _, request, _) => factory.Cancel(request.RunId ?? ""));
+                Handle("runs.cleanup", (factory, _, request, _) => factory.CleanupWorktree(request.RunId ?? ""));
+                Handle("runs.delete", async (factory, _, request, _) => { await factory.DeleteRun(request.RunId ?? ""); return true; });
 
                 return ValueTask.FromResult(PluginCanvasView.Html("<p>Factory …</p>") with { Script = PluginScript.File("ui/canvas.js") });
             }

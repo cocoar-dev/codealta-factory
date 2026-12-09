@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "displayName": "Feature planen",
+  "context": "Lies den Code und die Quelle gründlich. Ändere keine Dateien — dieser Workflow erstellt oder überarbeitet nur den Plan.",
+  "worktree": false,
+  "maxRounds": 3,
+  "blocks": [
+    {
+      "id": "analyse",
+      "type": "agent",
+      "prompt": "Untersuche die Anfrage anhand der Codebasis: Welche Module sind betroffen, welche Randbedingungen und Risiken bestehen? Ist etwas fachlich unklar, stelle gezielte Rückfragen (ohne JSON-Block). Gib in summary das Ziel und in scope die betroffenen Bereiche zurück."
+    },
+    {
+      "id": "plan",
+      "type": "agent",
+      "prompt": "Erstelle auf Basis von `analyse` einen konkreten, umsetzbaren Plan (Schritte, betroffene Dateien, Tests, Risiken). Gibt es in den Kommentaren bereits einen Plan (`factory:plan`) und neues Feedback, überarbeite ihn gezielt. Gib den vollständigen Markdown-Plan im Feld `plan` und eine kurze `summary` im JSON-Block zurück."
+    },
+    {
+      "id": "post-plan",
+      "type": "script",
+      "file": "post-plan.ts"
+    }
+  ],
+  "connections": [
+    { "from": "start", "port": "next", "to": "analyse" },
+    { "from": "analyse", "port": "next", "to": "plan" },
+    { "from": "plan", "port": "next", "to": "post-plan" },
+    { "from": "post-plan", "port": "next", "to": "end" }
+  ]
+}

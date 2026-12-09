@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "poll": "00:02:00",
+  "questionTag": "needs-info",
+  "triggers": [
+    {
+      "id": "plan-issue",
+      "kind": "github.issue",
+      "tag": "create Plan",
+      "workflow": "feature-plan",
+      "onStart": { "removeTags": ["create Plan"], "addTags": ["planning"] },
+      "onFinish": { "removeTags": ["planning"], "addTags": ["plan-ready"] }
+    },
+    {
+      "id": "implement-issue",
+      "kind": "github.issue",
+      "tag": "implement",
+      "workflow": "feature-implement",
+      "onStart": { "removeTags": ["implement"] },
+      "onFinish": { "addTags": ["in-review"] }
+    },
+    {
+      "id": "bugfix",
+      "kind": "github.issue",
+      "tag": "bug",
+      "workflow": "issue-to-merge",
+      "onStart": { "removeTags": ["bug"] }
+    },
+    {
+      "id": "review-pr",
+      "kind": "github.pr",
+      "tag": "review",
+      "workflow": "pr-review",
+      "onStart": { "removeTags": ["review"] }
+    }
+  ]
+}

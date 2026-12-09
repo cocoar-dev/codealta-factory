@@ -1,0 +1,58 @@
+{
+  "version": 2,
+  "displayName": "Paralleles PR-Review",
+  "context": "Prüfe den Pull Request anhand des Diffs aus `fetch-diff`. Ändere keine Dateien. Melde nur konkrete, belegte Befunde mit Datei und Zeile.",
+  "worktree": false,
+  "maxRounds": 2,
+  "blocks": [
+    {
+      "id": "fetch-diff",
+      "type": "script",
+      "file": "fetch-diff.ts"
+    },
+    {
+      "id": "architektur",
+      "type": "agent",
+      "prompt": "Prüfe Korrektheit, Architektur, API-Grenzen, Fehlerbehandlung und Wartbarkeit im Diff. Nenne konkrete Befunde in `findings` und eine knappe `summary`."
+    },
+    {
+      "id": "security",
+      "type": "agent",
+      "prompt": "Prüfe Sicherheitsrisiken, Eingabevalidierung, Rechtegrenzen, Geheimnisse und Edge Cases im Diff. Nenne konkrete Befunde in `findings` und eine knappe `summary`."
+    },
+    {
+      "id": "tests-doku",
+      "type": "agent",
+      "prompt": "Prüfe Testabdeckung, fehlende Randfälle, flaky Tests und Dokumentation im Diff. Nenne konkrete Befunde in `findings` und eine knappe `summary`."
+    },
+    {
+      "id": "synthesize",
+      "type": "agent",
+      "join": "all",
+      "prompt": "Führe die Befunde aus `architektur`, `security` und `tests-doku` zusammen: entferne Duplikate, sortiere nach Schweregrad (Blocker, Wichtig, Hinweis) und schreibe einen präzisen Review-Kommentar ins Feld `review` sowie eine `summary`."
+    },
+    {
+      "id": "freigabe",
+      "type": "wait",
+      "ports": ["post", "discard"]
+    },
+    {
+      "id": "post-review",
+      "type": "script",
+      "file": "post-review.ts"
+    }
+  ],
+  "connections": [
+    { "from": "start", "port": "next", "to": "fetch-diff" },
+    { "from": "fetch-diff", "port": "next", "to": "architektur" },
+    { "from": "fetch-diff", "port": "next", "to": "security" },
+    { "from": "fetch-diff", "port": "next", "to": "tests-doku" },
+    { "from": "architektur", "port": "next", "to": "synthesize" },
+    { "from": "security", "port": "next", "to": "synthesize" },
+    { "from": "tests-doku", "port": "next", "to": "synthesize" },
+    { "from": "synthesize", "port": "next", "to": "freigabe" },
+    { "from": "freigabe", "port": "post", "to": "post-review" },
+    { "from": "freigabe", "port": "discard", "to": "end" },
+    { "from": "post-review", "port": "next", "to": "end" }
+  ]
+}

@@ -91,6 +91,7 @@ public class WorkflowFileTests
     {
         var text = ModuleTypes.Declarations;
         Assert.Contains("declare module 'cli' {", text);
+        Assert.Contains("declare module 'source' {", text);
         Assert.Contains("export function Run(command: string): Promise<CliResult>;", text);
         Assert.Contains("Ask(prompt: string, options?: Record<string, any>): Promise<AgentAnswer>;", text);
         Assert.Contains("export const Outputs: any;", text);
@@ -99,5 +100,24 @@ public class WorkflowFileTests
         Assert.DoesNotContain("interface Cli {", text);
         Assert.DoesNotContain("constructor(", text);
         Assert.DoesNotContain("Factory.Service.", text);
+    }
+
+    [Fact]
+    public async Task Workflows_can_be_renamed_and_deleted_and_finished_runs_can_be_deleted()
+    {
+        await using var factory = new TestFactory();
+        WorkflowFiles.Save(factory.Project, "old-flow", Two, "");
+        WorkflowFiles.Rename(factory.Project, "old-flow", "new-flow");
+        Assert.DoesNotContain("old-flow", WorkflowFiles.Names(factory.Project));
+        Assert.Contains("new-flow", WorkflowFiles.Names(factory.Project));
+
+        WorkflowFiles.Delete(factory.Project, "new-flow");
+        Assert.DoesNotContain("new-flow", WorkflowFiles.Names(factory.Project));
+
+        factory.Workflow("quick", [TestFactory.Command("ok", "echo ok")], ["start.next -> ok", "ok.pass -> end"]);
+        var run = await factory.Start("quick");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "run finishes");
+        await factory.Core.Engine.DeleteRun(run.Id);
+        Assert.Empty(await factory.Core.Engine.List("project-1"));
     }
 }

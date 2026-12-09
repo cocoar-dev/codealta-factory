@@ -156,10 +156,14 @@ public interface IFactoryService
     Task<RunInfo> Decide(string runId, string block, string port, string? note);
     Task<RunInfo> Retry(string runId, string block);
     Task<RunInfo> Cancel(string runId);
+    Task<RunInfo> CleanupWorktree(string runId);
+    Task DeleteRun(string runId);
     Task<WorkflowSummary[]> ListWorkflows(string projectDirectory);
     Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name);
     // expectedVersion: the version that was read; "" for a workflow that must not exist yet; null to write whatever is there.
     Task<SaveResult> SaveWorkflow(string projectDirectory, string name, string definition, string? expectedVersion);
+    Task DeleteWorkflow(string projectDirectory, string name);
+    Task RenameWorkflow(string projectDirectory, string name, string newName);
     Task<TriggerDocument> ReadTriggers(string projectDirectory);
     Task<SaveResult> SaveTriggers(string projectDirectory, string definition, string? expectedVersion);
     Task<TriggerStatus[]> ListTriggers(string project);

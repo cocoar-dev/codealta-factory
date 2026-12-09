@@ -107,7 +107,10 @@ const describeModel = profile => [profile.tier ?? profile.model, profile.reasoni
 const modelChoices = models => models.map(profile => ({value: profile.name, label: profile.name + " (" + describeModel(profile) + ")"}));
 
 // What the workflow says besides its blocks, shown while no block is selected.
-function WorkflowSettings({definition, edit, models, manage, modules}) {
+function WorkflowSettings({name, definition, edit, models, manageModels, manageTriggers, onRename, onDelete, busy, dirty, modules}) {
+    const [renaming, setRenaming] = useState(null);
+    const [confirmDelete, setConfirmDelete] = useState(false);
+    useEffect(() => { setRenaming(null); setConfirmDelete(false); }, [name]);
     const change = patch => edit(d => updateWorkflow(d, patch));
     return html`<aside className="ff-panel"><h2>${t("Workflow")}</h2>
         <p className="ff-hint">${t("Select a block to edit it.")} ${t("Connect the output of a block to the next block. Two connections at one output start both at once.")}</p>
@@ -117,12 +120,120 @@ function WorkflowSettings({definition, edit, models, manage, modules}) {
             <textarea className="ff-prose" value=${definition.context ?? ""} placeholder=${t("What every agent of this workflow is told first")} onChange=${e => change({context: e.target.value})}/></label>
         <${Choice} label=${t("Default model profile")} value=${definition.defaultModelProfile} options=${modelChoices(models)} none=${t("The model of CodeAlta")}
             change=${value => change({defaultModelProfile: value})}/>
-        <div className="ff-field"><button type="button" className="ff-button" onClick=${manage}>${icon("sliders-horizontal")}${t("Model profiles")}</button></div>
+        <div className="ff-panel-actions">
+            <button type="button" className="ff-button" onClick=${manageModels}>${icon("sliders-horizontal")}${t("Model profiles")}</button>
+            <button type="button" className="ff-button" onClick=${manageTriggers}>${icon("zap")}${t("Triggers")}</button>
+        </div>
         <label className="ff-check"><input type="checkbox" checked=${definition.worktree === true} onChange=${e => change({worktree: e.target.checked})}/>${t("A run works in a git worktree of its own")}</label>
         <label className="ff-field"><span>${t("Round limit of a block (0: none)")}</span>
             <input type="number" min="0" value=${definition.maxRounds ?? ""} placeholder="3"
                 onChange=${e => change({maxRounds: e.target.value === "" ? null : Math.max(0, Math.floor(Number(e.target.value)) || 0)})}/></label>
+        ${name && !dirty && html`<div className="ff-panel-actions">
+            ${renaming == null ? html`<button type="button" className="ff-button small" disabled=${busy} onClick=${() => setRenaming(name)}>${t("Rename workflow")}</button>`
+                : html`<input type="text" style=${{flex: 1}} value=${renaming} onChange=${e => setRenaming(e.target.value)} spellCheck=${false}/>
+                    <button type="button" className="ff-button small primary" disabled=${busy || !workflowName.test(renaming.trim()) || renaming.trim() === name}
+                        onClick=${async () => { if (await onRename(renaming.trim())) setRenaming(null); }}>${t("Rename")}</button>
+                    <button type="button" className="ff-button small" onClick=${() => setRenaming(null)}>${t("Cancel")}</button>`}
+            ${confirmDelete ? html`<button type="button" className="ff-button small" disabled=${busy} onClick=${() => onDelete()}>${t("Confirm delete")}</button>
+                <button type="button" className="ff-button small" onClick=${() => setConfirmDelete(false)}>${t("Cancel")}</button>`
+                : html`<button type="button" className="ff-button small" disabled=${busy} onClick=${() => setConfirmDelete(true)}>${icon("trash-2", 13)}${t("Delete workflow")}</button>`}
+        </div>`}
         ${modules && html`<h3>${t("Modules")}</h3><p className="ff-hint">${t("What a script can import")}</p><${Code} code=${modules} language="typescript"/>`}</aside>`;
+}
+
+const splitTags = text => text.split(",").map(s => s.trim()).filter(Boolean);
+const joinTags = list => (list ?? []).join(", ");
+
+// Source-agnostic triggers (.alta/factory/triggers.json): tag -> workflow rules and schedules.
+function TriggersPanel({doc, workflows, invoke, busy, close, changed}) {
+    const parsed = useMemo(() => {
+        try { return {version: 1, questionTag: "needs-info", triggers: [], ...JSON.parse(doc?.definition ?? "{}")}; }
+        catch { return {version: 1, questionTag: "needs-info", triggers: []}; }
+    }, [doc?.definition]);
+    const [questionTag, setQuestionTag] = useState(parsed.questionTag ?? "needs-info");
+    const [rules, setRules] = useState(parsed.triggers ?? []);
+    const [errors, setErrors] = useState(doc?.errors ?? []);
+    const [form, setForm] = useState(null);
+    useEffect(() => {
+        setQuestionTag(parsed.questionTag ?? "needs-info");
+        setRules(parsed.triggers ?? []);
+        setErrors(doc?.errors ?? []);
+    }, [doc?.version]);
+
+    const persist = async (nextTag, nextRules) => {
+        const body = JSON.stringify({version: 1, poll: parsed.poll ?? null, questionTag: nextTag.trim() || "needs-info", triggers: nextRules}, null, 2);
+        const saved = await invoke("triggers.save", {definition: body, expectedVersion: doc?.version ?? ""}, false);
+        if (saved) { setErrors(saved.errors ?? []); changed(); return (saved.errors ?? []).length === 0; }
+        return false;
+    };
+
+    const open = (rule, index) => setForm(rule
+        ? {index, id: rule.id, kind: rule.kind ?? "github.issue", workflow: rule.workflow ?? "", tag: rule.tag ?? "", cron: rule.cron ?? "",
+            startRemove: joinTags(rule.onStart?.removeTags), startAdd: joinTags(rule.onStart?.addTags),
+            finishRemove: joinTags(rule.onFinish?.removeTags), finishAdd: joinTags(rule.onFinish?.addTags), enabled: rule.enabled !== false}
+        : {index: -1, id: "", kind: "github.issue", workflow: workflows[0]?.name ?? "", tag: "", cron: "",
+            startRemove: "", startAdd: "", finishRemove: "", finishAdd: "", enabled: true});
+
+    const saveRule = async () => {
+        const onStart = splitTags(form.startAdd).length || splitTags(form.startRemove).length
+            ? {addTags: splitTags(form.startAdd), removeTags: splitTags(form.startRemove)} : null;
+        const onFinish = splitTags(form.finishAdd).length || splitTags(form.finishRemove).length
+            ? {addTags: splitTags(form.finishAdd), removeTags: splitTags(form.finishRemove)} : null;
+        const next = {
+            id: form.id.trim(), kind: form.kind, workflow: form.workflow.trim(),
+            tag: form.kind === "schedule" ? null : form.tag.trim(),
+            cron: form.kind === "schedule" ? form.cron.trim() : null,
+            onStart, onFinish, enabled: form.enabled
+        };
+        const updated = form.index >= 0 ? rules.map((r, i) => i === form.index ? next : r) : [...rules, next];
+        setRules(updated);
+        if (await persist(questionTag, updated)) setForm(null);
+    };
+
+    const removeRule = async index => {
+        const updated = rules.filter((_, i) => i !== index);
+        setRules(updated);
+        await persist(questionTag, updated);
+        setForm(null);
+    };
+
+    return html`<aside className="ff-panel"><button type="button" className="ff-button small" onClick=${close}>${icon("arrow-left", 13)}${t("Back to the workflow")}</button>
+        <h2 style=${{marginTop: 12}}>${t("Triggers")}</h2>
+        <p className="ff-hint">${t("Map tags or schedules to workflows in .alta/factory/triggers.json.")}</p>
+        ${errors.length > 0 && html`<ul className="ff-errors" style=${{paddingLeft: 18, marginTop: 8}}>${errors.map((e, i) => html`<li key=${i}>${said(e)}</li>`)}</ul>`}
+        ${form == null ? html`
+            <label className="ff-field"><span>${t("Question tag")}</span>
+                <div className="ff-list-row"><input type="text" value=${questionTag} onChange=${e => setQuestionTag(e.target.value)}/>
+                    <button type="button" className="ff-button small" disabled=${busy} onClick=${() => persist(questionTag, rules)}>${t("Save")}</button></div></label>
+            <h3>${t("Rules")}</h3>
+            ${rules.length === 0 && html`<p className="ff-hint">${t("No triggers yet")}</p>`}
+            ${rules.map((r, i) => html`<button type="button" key=${r.id + i} className="ff-run" onClick=${() => open(r, i)}>
+                <b>${r.id} · ${r.workflow}</b><small>${r.kind} · ${r.tag || r.cron || r.interval || ""}${r.enabled === false ? " · off" : ""}</small></button>`)}
+            <div className="ff-field"><button type="button" className="ff-button" onClick=${() => open(null, -1)}>${icon("plus")}${t("New trigger")}</button></div>`
+        : html`
+            <label className="ff-field"><span>${t("Id")}</span><input type="text" autoFocus value=${form.id} onChange=${e => setForm({...form, id: e.target.value})}/></label>
+            <label className="ff-field"><span>${t("Trigger kind")}</span>
+                <select value=${form.kind} onChange=${e => setForm({...form, kind: e.target.value})}>
+                    <option value="github.issue">github.issue</option>
+                    <option value="github.pr">github.pr</option>
+                    <option value="schedule">schedule</option></select></label>
+            <label className="ff-field"><span>${t("Workflow")}</span>
+                <select value=${form.workflow} onChange=${e => setForm({...form, workflow: e.target.value})}>
+                    ${workflows.map(w => html`<option key=${w.name} value=${w.name}>${w.name}</option>`)}</select></label>
+            ${form.kind === "schedule"
+                ? html`<label className="ff-field"><span>${t("Cron (UTC)")}</span><input type="text" value=${form.cron} placeholder="0 8 * * 1" onChange=${e => setForm({...form, cron: e.target.value})}/></label>`
+                : html`<label className="ff-field"><span>${t("Trigger tag")}</span><input type="text" value=${form.tag} placeholder="create Plan" onChange=${e => setForm({...form, tag: e.target.value})}/></label>
+                    <label className="ff-field"><span>${t("On start: remove tags")}</span><input type="text" value=${form.startRemove} placeholder="create Plan" onChange=${e => setForm({...form, startRemove: e.target.value})}/></label>
+                    <label className="ff-field"><span>${t("On start: add tags")}</span><input type="text" value=${form.startAdd} placeholder="planning" onChange=${e => setForm({...form, startAdd: e.target.value})}/></label>
+                    <label className="ff-field"><span>${t("On finish: remove tags")}</span><input type="text" value=${form.finishRemove} placeholder="planning" onChange=${e => setForm({...form, finishRemove: e.target.value})}/></label>
+                    <label className="ff-field"><span>${t("On finish: add tags")}</span><input type="text" value=${form.finishAdd} placeholder="plan-ready" onChange=${e => setForm({...form, finishAdd: e.target.value})}/></label>`}
+            <label className="ff-check"><input type="checkbox" checked=${form.enabled} onChange=${e => setForm({...form, enabled: e.target.checked})}/>${t("Enabled")}</label>
+            <div className="ff-panel-actions">
+                <button type="button" className="ff-button primary" disabled=${busy || !form.id.trim() || !form.workflow.trim()} onClick=${saveRule}>${t("Save")}</button>
+                <button type="button" className="ff-button" onClick=${() => setForm(null)}>${t("Cancel")}</button>
+                ${form.index >= 0 && html`<button type="button" className="ff-button" disabled=${busy} onClick=${() => removeRule(form.index)}>${icon("trash-2")}${t("Delete")}</button>`}
+            </div>`}
+    </aside>`;
 }
 
 // The model profiles of this computer: a name for a tier or a model, with a reasoning effort.
@@ -254,7 +365,7 @@ function RunPanel({run, definition, invoke, busy, back, openSession, openLink, n
     return html`<aside className="ff-panel"><button type="button" className="ff-button small" onClick=${back}>${icon("arrow-left", 13)}${t("Back to the editor")}</button>
         <h2 style=${{marginTop: 12}}>${t("Run {id}", {id: run.id})} <span className=${"ff-state ff-" + runState(run)}>${t(states[runState(run)])}</span></h2>
         <p className="ff-hint" style=${{marginTop: 6}}>${run.task}</p>
-        ${source && html`<p className="ff-hint">${source.kind === "issue" ? t("GitHub issue") : t("Work item")}: ${source.kind === "issue" ? "#" : ""}${source.id} · ${source.title}</p>`}
+        ${source && html`<p className="ff-hint">${source.kind === "issue" ? t("GitHub issue") : source.kind === "pr" ? t("Pull request") : t("Work item")}: ${source.kind === "workItem" ? "" : "#"}${source.id} · ${source.title}</p>`}
         ${run.targetCommit && html`<p className="ff-hint">${t("Base")}: ${run.targetBranch} · <code>${run.targetCommit.slice(0, 10)}</code></p>`}
         ${run.worktree && html`<p className="ff-hint" style=${{overflowWrap: "anywhere"}}>${t("Worktree")}: <code>${run.worktree}</code></p>`}
         ${run.error && html`<p className="ff-reason" style=${{color: "var(--rose)", marginTop: 6}}>${said(run.error)}</p>`}
@@ -272,6 +383,10 @@ function RunPanel({run, definition, invoke, busy, back, openSession, openLink, n
                 <button type="button" className="ff-button small" onClick=${() => setStopping(false)}>${t("Let it run")}</button></div>`
             : html`<div className="ff-field"><button type="button" className="ff-button small" onClick=${() => setStopping(true)}>${icon("square", 13)}${t("Cancel the run")}</button></div>`)}
         ${run.status === "finished" && html`<div className="ff-field"><button type="button" className="ff-button" disabled=${busy} onClick=${toggleReport}>${icon("clipboard-list")}${report ? t("Hide the completion report") : t("Completion report")}</button></div>`}
+        ${(run.status === "finished" || run.status === "cancelled") && html`<div className="ff-panel-actions">
+            ${run.worktree && html`<button type="button" className="ff-button small" disabled=${busy} onClick=${() => invoke("runs.cleanup", {runId: run.id})}>${icon("folder-minus", 13)}${t("Remove worktree")}</button>`}
+            <button type="button" className="ff-button small" disabled=${busy} onClick=${async () => { if (await invoke("runs.delete", {runId: run.id})) back(); }}>${icon("trash-2", 13)}${t("Delete run")}</button>
+        </div>`}
         ${report && html`<section className="ff-step ff-report"><strong>${report.title}</strong>
             ${report.sections.map((section, index) => html`<div key=${index}><h3>${said(section.heading)}</h3>
                 ${section.lines.length === 1 ? html`<p>${section.lines[0]}</p>` : html`<ul>${section.lines.map((line, at) => html`<li key=${at}>${line}</li>`)}</ul>`}</div>`)}
@@ -341,6 +456,7 @@ export default function FactoryFlow() {
     const run = useRpc("runs.get", runInput);
     const catalog = useRpc("catalog", {});
     const models = useRpc("models.list", {});
+    const triggers = useRpc("triggers.read", {});
 
     const [selected, select] = useState(null);
     // The blocks marked on the board.
@@ -732,12 +848,12 @@ export default function FactoryFlow() {
                 <h3>${t("Runs")}</h3>
                 ${name && html`<label className="ff-field" style=${{marginTop: 0}}><span>${t("Task source")}</span>
                         <select value=${source} onChange=${e => chooseSource(e.target.value)}>
-                            <option value="text">${t("Free text")}</option><option value="workItem">${t("Work item")}</option><option value="issue">${t("GitHub issue")}</option></select></label>
+                            <option value="text">${t("Free text")}</option><option value="workItem">${t("Work item")}</option><option value="issue">${t("GitHub issue")}</option><option value="pr">${t("Pull request")}</option></select></label>
                     ${source === "workItem" && html`<label className="ff-field"><span>${t("Work item")}</span>
                         <select value=${sourceId} onChange=${e => setSourceId(e.target.value)}>
                             <option value="">${items == null ? t("Loading…") : items.length === 0 ? t("No open work item") : t("Choose a work item")}</option>
                             ${(items ?? []).map(item => html`<option key=${item.id} value=${item.shortId}>${item.shortId} · ${item.title}</option>`)}</select></label>`}
-                    ${source === "issue" && html`<label className="ff-field"><span>${t("Issue number")}</span>
+                    ${(source === "issue" || source === "pr") && html`<label className="ff-field"><span>${source === "pr" ? t("Pull request number") : t("Issue number")}</span>
                         <input type="text" inputMode="numeric" value=${sourceId} placeholder="12" onChange=${e => setSourceId(e.target.value)}/></label>`}
                     <label className="ff-field"><span>${source === "text" ? t("Task") : t("Additional instructions (optional)")}</span>
                         <textarea className="ff-prose" value=${task} placeholder=${source === "text" ? t("What should this run do?") : ""} onChange=${e => setTask(e.target.value)}/></label>
@@ -776,8 +892,10 @@ export default function FactoryFlow() {
             </main>
             ${shown ? html`<${RunPanel} run=${shown} definition=${definition} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} openSession=${session => alta.host.openSession(session)} openLink=${url => alta.host.openLink(url)} now=${now}/>`
                 : !editing ? null
-                : managing ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
+                : managing === "models" ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
                     changed=${() => { models.reload(); state.reload(); document.reload(); }}/>`
+                : managing === "triggers" ? html`<${TriggersPanel} doc=${triggers.data} workflows=${workflows} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
+                    changed=${() => { triggers.reload(); }}/>`
                 : markedBlocks.length > 1 ? html`<${SubflowMaker} count=${markedBlocks.length} workflows=${workflows} make=${moveOut}/>`
                 : definition.blocks.some(b => b.id === selected) ? html`<${Inspector} definition=${definition} id=${selected} edit=${edit} select=${select}
                     workflows=${workflows} current=${name} openFlow=${flow => {
@@ -787,7 +905,17 @@ export default function FactoryFlow() {
                     models=${models.data ?? []} profiles=${catalog.data?.profiles ?? []}
                     canOpen=${files.includes(definition.blocks.find(b => b.id === selected)?.file)}
                     openScript=${file => alta.host.openFile(".alta/factory/workflows/" + name + "/" + file)}/>`
-                : html`<${WorkflowSettings} definition=${definition} edit=${edit} models=${models.data ?? []} manage=${() => setManaging(true)} modules=${read?.modules}/>`}
+                : html`<${WorkflowSettings} name=${name} definition=${definition} edit=${edit} models=${models.data ?? []} busy=${busy} dirty=${draft?.dirty}
+                    manageModels=${() => setManaging("models")} manageTriggers=${() => setManaging("triggers")}
+                    onRename=${async newName => {
+                        if (!await invoke("workflow.rename", {name, newName}, false)) return false;
+                        setName(newName); setDraft(null); state.reload(); return true;
+                    }}
+                    onDelete=${async () => {
+                        if (!await invoke("workflow.delete", {name}, false)) return;
+                        setName(null); setDraft(null); state.reload();
+                    }}
+                    modules=${read?.modules}/>`}
         </div>
     </div>`;
 }

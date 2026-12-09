@@ -7,30 +7,31 @@ Zwei Teile arbeiten zusammen:
 - Der **Factory-Service** (`service/Factory.Service`) führt die Workflows als Elsa-Workflows aus. Er läuft als eigener Prozess neben CodeAlta, einer pro Rechner.
 - Das **Plugin `factory`** (`plugin/factory`) verbindet CodeAlta mit ihm: Es gibt dem Service, was CodeAlta gehört (Agenten-Sessions mit ihren Worktrees, Workitems, Issues, Agenten-Profile und Modelle), und bringt den Canvas **Factory** und die Befehle `alta factory` mit.
 
-## Starten
-
-```sh
-dotnet run --project service/Factory.Service
-```
-
-Der Service lauscht auf `127.0.0.1:5187` und legt unter `~/.alta/factory/` zwei Dateien an:
-
-- `factory.db`: die Läufe, ihr Zustand, die Ausgaben der Bausteine, die aufgezeichneten Aufrufe und die Modellprofile (SQLite).
-- `service.json`: Adresse und Token, lesbar nur für deinen Benutzer. Das Plugin liest sie bei jedem Verbindungsversuch. Aufrufe ohne das Token weist der Service ab.
-
-`FACTORY_PORT` wählt einen anderen Port, `FACTORY_HOME` einen anderen Ordner. Das Plugin liest `FACTORY_HOME` ebenfalls.
-
-## Plugin laden
+## Starten & Plugin laden
 
 ```sh
 ./scripts/install-plugin.sh
 ```
 
-Das Skript kopiert `plugin/factory` nach `~/.alta/plugins/factory` und entfernt dort, was es im Repository nicht mehr gibt. Danach in einer CodeAlta-Session `alta plugin reload factory`. Das Plugin verbindet sich beim Laden und versucht es alle drei Sekunden neu, solange der Service nicht läuft. Der Befehl `/factory-status` zeigt den Stand.
+Das Skript kopiert `plugin/factory` nach `~/.alta/plugins/factory` und publiziert den **Factory-Service** nach `~/.alta/factory/bin/` (`--plugin-only` überspringt den Service). Danach in einer CodeAlta-Session `alta plugin reload factory`.
+
+Fehlt der Service beim Verbinden, **startet das Plugin ihn selbstständig** als losgelösten Prozess (überlebt Plugin-Reloads und CodeAlta-Neustarts; Log unter `~/.alta/factory/service.log`). Mit `FACTORY_AUTOSTART=0` lässt sich das abschalten, um den Service für die Entwicklung von Hand zu starten:
+
+```sh
+dotnet run --project service/Factory.Service
+```
+
+Der Service lauscht auf `127.0.0.1:5187` und legt unter `~/.alta/factory/` an:
+
+- `factory.db`: die Läufe, ihr Zustand, die Ausgaben der Bausteine, aufgezeichnete Aufrufe, Trigger-Historie und Modellprofile (SQLite).
+- `service.json`: Adresse, Token und Prozess-ID, lesbar nur für deinen Benutzer. Aufrufe ohne das Token weist der Service ab.
+- `workflows/<name>/`: projektübergreifende **Shared-Workflows** (`shared/<name>`).
+
+`FACTORY_PORT` wählt einen anderen Port, `FACTORY_HOME` einen anderen Ordner, `FACTORY_SERVICE_COMMAND` einen eigenen Startbefehl. Der Befehl `/factory-status` zeigt den Stand.
 
 ## Workflows bauen und Läufe verfolgen
 
-Ein Workflow ist ein Ordner im Repository: `.alta/factory/workflows/<name>/` mit `workflow.json` und einer Datei je Skript. Zwei Beispiele: [review-lint](examples/review-lint/workflow.json) mit Skripten und [issue-to-merge](examples/issue-to-merge/README.md) mit Agenten-Bausteinen, vom Issue bis zum Merge.
+Ein Workflow ist ein Ordner im Repository (`.alta/factory/workflows/<name>/`) oder projektübergreifend unter `~/.alta/factory/workflows/<name>/` (`shared/<name>`), mit `workflow.json` und einer Datei je Skript. Beispiele unter `examples/`: [issue-to-merge](examples/issue-to-merge/README.md), [feature-plan](examples/feature-plan/workflow.json), [feature-implement](examples/feature-implement/workflow.json), [pr-review](examples/pr-review/workflow.json), [quality-gates](examples/quality-gates/workflow.json), [review-lint](examples/review-lint/workflow.json) und [triggers.json](examples/triggers.json).
 
 Der Canvas **Factory** eines Projekts öffnet sich über die Suche (`Ctrl+P`, „Open canvas: Factory“) oder mit `alta canvas open factory`.
 
@@ -53,17 +54,25 @@ Aus einer Session des Projekts:
 alta factory start --workflow review-lint --stdin                             Auftrag über die Standardeingabe
 alta factory start --workflow bugfix --work-item h474                         aus einem Workitem von CodeAlta
 alta factory start --workflow issue-to-merge --issue 12 --target-branch develop
+alta factory start --workflow pr-review --pr 42                               aus einem GitHub Pull Request
+alta factory start --workflow shared/feature-plan --issue 12                  projektübergreifender Workflow
 alta factory list
 alta factory start --workflow github-issue-fix --issue 1 --project factory-sandbox   in einem anderen Projekt
 alta factory list --project factory-sandbox
+alta factory triggers                                                         Trigger & Zeitpläne des Projekts
 alta factory show <run-id>
 alta factory decide <run-id> --block approval --port approve --note "passt"
 alta factory retry <run-id> --block lint
 alta factory cancel <run-id>                                                  Lauf abbrechen
+alta factory cleanup <run-id>                                                 Worktree eines beendeten Laufs entfernen
 alta factory report <run-id>                                                  Abschlussbericht als Markdown
 ```
 
-`--workflow` nimmt den Namen des Ordners oder den vollen Baumpfad `projects/<projekt>/<name>`.
+`--workflow` nimmt den Namen des Ordners, `projects/<projekt>/<name>` oder `shared/<name>`.
+
+## Trigger & Zeitpläne (`.alta/factory/triggers.json`)
+
+Ein Projekt kann in `.alta/factory/triggers.json` (auch im Canvas unter **Trigger**) frei definieren, welche Tags oder Zeitpläne welchen Workflow auslösen — unabhängig vom Tracker (z. B. `github.issue`, `github.pr`, `schedule`). `questionTag` legt das Rückfrage-Label fest (Standard `needs-info`). Pro Quelle läuft immer höchstens ein aktiver Workflow gleichzeitig, und solange `questionTag` gesetzt ist, starten keine weiteren Trigger auf derselben Quelle. Siehe [examples/triggers.json](examples/triggers.json).
 
 `start` und `list` gelten für das Projekt der Session. `--project` wählt ein anderes, mit seiner ID, seinem Slug oder seinem Pfad. Der Lauf startet dann dort: mit dessen Workflows, dessen `origin` und dessen Issues. Ein voller Baumpfad muss zum gewählten Projekt passen.
 
@@ -171,6 +180,7 @@ export const result = { port: r.port, output: r.output };
 | `cli` | `Run(command)` liefert `exitCode`, `stdout`, `stderr` |
 | `agent` | `Work(prompt, { ports, profile, modelProfile, model, tier, reasoning, report, subSessions, name })` liefert `port`, `output`, `text` und `session` und wartet bei einer Rückfrage auf die Antwort in der Session. `Ask(prompt, { profile, tier })` stellt eine einzelne Frage in einer eigenen Session und liefert `text`, oder `needsInput` mit der Rückfrage |
 | `run` | `Task`, `Project`, `Directory`, `Id`, `Source` (Quelle des Auftrags), `TargetBranch`, `TargetCommit`, `Worktree` und `Outputs`: die letzte Ausgabe jedes fertigen Bausteins nach seiner ID |
+| `source` | `Comment(body, { marker })` kommentiert an der Quelle (optional mit `<!-- factory:<marker> -->`); `UpdateTags({ add, remove })` ändert Tags an der Quelle — tracker-unabhängig |
 
 ### Typen für Skripte
 

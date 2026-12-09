@@ -33,4 +33,11 @@ public static partial class Git
         var commit = await Run(directory, "rev-parse", "--verify", "--end-of-options", local + "^{commit}");
         return CommitId().IsMatch(commit) ? commit : throw new FactoryException(Message.Same("git rev-parse: " + commit));
     }
+
+    // Removes a clean worktree created for a run; refuses when uncommitted changes remain.
+    public static async Task RemoveWorktree(string directory, string worktreePath)
+    {
+        if (!Directory.Exists(worktreePath)) return;
+        await Run(directory, "worktree", "remove", worktreePath);
+    }
 }

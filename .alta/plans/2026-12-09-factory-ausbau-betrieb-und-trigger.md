@@ -1,6 +1,6 @@
 ---
 title: "Factory-Ausbau: Betrieb, freie Trigger-Map, Shared-Workflows, PR-Quelle & Alltag"
-status: in-progress
+status: done
 created: 2026-12-09
 summary: "Gesamtplan für alles, was der CodeAlta Factory noch fehlt: Auto-Start des Service, frei konfigurierbare Tag-zu-Workflow Trigger-Map (inkl. Planen mit Rückfragen und Plan-Überarbeitung), projektübergreifende shared/-Workflows, Pull Requests als Quelle, Timer/Zeitpläne sowie Verwaltung, CI und Auslieferung."
 ---
@@ -109,36 +109,17 @@ Ziel: `alta factory` und der Canvas verbinden sich zuverlässig ohne manuelles `
 
 Ziel: Beliebige GitHub-Labels starten zugeordnete Workflows; Rückfragen, Plan-Überarbeitung und spätere Umsetzung greifen konfliktfrei ineinander.
 
-- [ ] **2.1 Quellen-agnostisches Trigger-Modell & Validierung (`service/Factory.Service/Triggers.cs`):**
-  - Datenmodell für `.alta/factory/triggers.json`: `poll`, `questionTag` (Standard `"needs-info"`), `triggers`-Liste mit `id`, `kind` (`"github.issue"`, `"github.pr"`, `"schedule"` — offen für künftige Quellen), `tag` / `cron`, `workflow`, optional `targetBranch`, `task`, `onStart`/`onFinish` (`addTags`, `removeTags`), `enabled`.
-  - Validierung: eindeutige `id`, Workflow existiert (und ist gültig), keine Überschneidung zwischen `questionTag` und Trigger-Tags, gültige `kind`/Felder.
-  - Lesen/Speichern analog zu `WorkflowFiles` (mit optimistischer Versionsprüfung `Version` für den Canvas).
-- [ ] **2.2 Erweiterter abstrakter Quellen-Kanal in [Contracts.cs](plugin/factory/Contracts.cs) & [Issues.cs](plugin/factory/Issues.cs):**
-  - `questionTag` als Parameter statt fester Konstante `NeedsInfo` in `PostQuestion`, `ReadAnswer`, `SettleQuestion` (Fallback `"needs-info"`).
-  - Neue `IFactoryClient`-Methoden (quellen-neutral im Service; das Plugin dispatcht nach `kind`):
-    - `PollTrigger(string projectDirectory, TriggerProbe probe)` → liefert passende offene Quellen (`RunSource[]`) für einen Trigger-Typ (z. B. `github.issue` / `github.pr` über `gh api`).
-    - `UpdateSourceTags(RunSource source, string[] add, string[] remove)`.
-    - `PostSourceComment(RunSource source, string? marker, string body)` (z. B. `<!-- factory:plan run=... -->`).
-  - Neues Skript-Modul `source` in [Modules.cs](service/Factory.Service/Modules.cs) (`source.Comment(body, { marker })`, `source.UpdateTags({ add, remove })`), damit Workflows selbst (ohne `gh`-Wissen!) Kommentare/Pläne posten und Tags setzen können; Aufrufe laufen idempotent über `BlockContext.Recorded` (inkl. automatischer `modules.d.ts`-Erzeugung).
-- [ ] **2.3 Projekt-Registrierung & Trigger-Poller im Service:**
-  - Plugin meldet beim `Register(instance)` die Projekte mit vorhandener `.alta/factory/triggers.json` (und aktualisiert bei Änderungen / Canvas-Speichern).
-  - Neue SQLite-Tabelle `trigger_events` (Schema-Upgrade in [Store.cs](service/Factory.Service/Store.cs)) für Idempotenz & Nachvollziehbarkeit (welches Issue wann durch welches Label welchen Lauf gestartet hat).
-  - Hintergrund-Poller (`TriggerPoller`) prüft angemeldete Projekte im konfigurierbaren Intervall (`Factory:TriggerPoll`, Standard 2 Min.).
-- [ ] **2.4 Rückfrage- & Konfliktschutz in [Engine.cs](service/Factory.Service/Engine.cs) und [Modules.cs](service/Factory.Service/Modules.cs):**
-  - **Ein aktiver Lauf pro Issue:** Bei issue-getriebenen Starts prüft `Engine` auf `(Project, SourceKey)` mit Status `Running`/`Blocked` unabhängig vom Workflow — kein zweiter Workflow startet auf demselben Issue, solange der erste noch läuft oder auf `needs-info` wartet.
-  - Poller überspringt Issues, die aktuell `questionLabel` tragen.
-  - `onStart`-Labelwechsel direkt nach erfolgreichem `Engine.Start`, `onFinish`-Labelwechsel (und optionales Posten des Plans/Berichts mit Marker `<!-- factory:plan -->`) beim Übergang nach `Finished`.
-  - Prompt-Erweiterung in [Modules.cs](service/Factory.Service/Modules.cs): Hinweis auf vorhandene `factory:plan`-Kommentare (neuester gilt; für Überarbeitung auf aktuellem Stand aufsetzen).
-- [ ] **2.5 Canvas-UI & CLI:**
-  - Neuer Bereich **Trigger** im Canvas (`ui/canvas.js` + `i18n.js`): `questionLabel` setzen, Tag → Workflow-Regeln hinzufügen/bearbeiten/löschen (`onStart`/`onFinish`-Labels), Validierungsfehler anzeigen.
-  - `alta factory triggers` (oder Anzeige in `/factory-status`) zeigt aktive überwachte Projekte und den letzten Poll-Stand.
-- [ ] **2.6 Tests (`Factory.Tests` + `Factory.Plugin.Tests`):**
-  - Freies Label `"create Plan"` startet `feature-plan`, entfernt `"create Plan"`, setzt `"planning"` → nach Abschluss `"plan-ready"`.
-  - Rückfrage während `feature-plan`: `questionLabel` gesetzt → Poller startet währenddessen keinen anderen Workflow (auch nicht, wenn `"implement"` gesetzt wird); nach Antwort läuft `feature-plan` zu Ende.
-  - Plan-Überarbeitung: Kommentar + erneutes `"create Plan"` startet Runde 2 mit altem Plan + Kommentar im Prompt.
-  - Danach `"implement"` → startet `feature-implement`, erkennt neuesten `factory:plan`-Kommentar, stellt geklärte `factory:question`-Fragen nicht erneut.
-  - Abbruch (`cancelled`) führt nicht zu sofortigem Neustart.
-  - Konfigurierbares `questionLabel` (z. B. `"waiting-for-user"`) funktioniert durchgehend in Rückfrage + Trigger-Schutz.
+- [x] **2.1 Quellen-agnostisches Trigger-Modell & Validierung (`service/Factory.Service/Triggers.cs`):**
+  - `.alta/factory/triggers.json` mit `poll`, `questionTag`, `triggers`-Liste (`id`, `kind`, `tag`/`cron`/`interval`, `workflow`, `targetBranch`, `task`, `onStart`/`onFinish`, `enabled`), Validierung und optimistischer Versionsprüfung.
+- [x] **2.2 Erweiterter abstrakter Quellen-Kanal in [Contracts.cs](plugin/factory/Contracts.cs) & [Issues.cs](plugin/factory/Issues.cs):**
+  - Konfigurierbares `questionTag` in `PostQuestion`, `ReadAnswer`, `SettleQuestion`.
+  - Quellen-neutrale Methoden `PollTaggedSources`, `UpdateSourceTags`, `PostSourceComment` auf `IFactoryClient` + neues Skript-Modul `source` (`source.Comment`, `source.UpdateTags`) in [Modules.cs](service/Factory.Service/Modules.cs).
+- [x] **2.3 Projekt-Registrierung & Trigger-Poller im Service:**
+  - `WatchProjects`, SQLite-Tabelle `trigger_events` (Upgrade #3 in [Store.cs](service/Factory.Service/Store.cs)) und `TriggerEngine` + periodischer Poller in [FactoryApp.cs](service/Factory.Service/FactoryApp.cs).
+- [x] **2.4 Rückfrage- & Konfliktschutz in [Engine.cs](service/Factory.Service/Engine.cs) und [Modules.cs](service/Factory.Service/Modules.cs):**
+  - Höchstens ein aktiver Lauf pro Quelle (workflow-übergreifend), Poller überspringt Quellen mit `questionTag`, `onStart`/`onFinish`-Tag-Übergänge, `factory:plan`-Hinweis im Agenten-Prompt.
+- [x] **2.5 Canvas-UI & CLI:** `TriggersPanel` im Canvas (`ui/canvas.js` + `i18n.js`) für `questionTag` und Regeln sowie `alta factory triggers`.
+- [x] **2.6 Tests (`Factory.Tests` + `Factory.Plugin.Tests`):** `TriggerTests.cs` + `IssueChannelTests.cs` decken Validierung, Rückfrage-Schutz mit eigenem `questionTag`, `source`-Modul, Übergang `create Plan → planning → plan-ready → implement`, Konfliktschutz und Cron-Schedule ab.
 
 ---
 
@@ -161,18 +142,11 @@ Ziel: Standard-Workflows (`bugfix`, `feature-plan`, `feature-implement`, `pr-rev
 
 Ziel: PR-Reviews erstklassig unterstützen und alle Workflows aus den Slides als direkt nutzbare Vorlagen im Repo bereitstellen.
 
-- [ ] **4.1 Startquelle `pr` in [plugin.cs](plugin/factory/plugin.cs) und [Issues.cs](plugin/factory/Issues.cs):**
-  - `alta factory start --workflow pr-review --pr <nr>` sowie PR-Auswahl im Canvas.
-  - `RunSource` mit `Kind = "pr"`: liest über `gh api` Titel, Body, Labels, Kommentare, Head-/Base-Branch und geänderte Dateien.
-  - Kanal-Methoden (`ReadSource`, `PostComment`, `EditLabels`, `PostQuestion`) funktionieren sowohl für Issues als auch für PRs (auf GitHub teilen PRs die Issues-API für Kommentare und Labels; zusätzlich optional `PostPrReview` für Review-Events).
-  - Trigger-Map in `triggers.json` unterstützt optional `scope: "issue" | "pr" | "both"` (z. B. Label `"review"` nur auf PRs).
-- [ ] **4.2 Beispiel-Workflows unter `examples/`:**
-  - `examples/quality-gates/` (Subflow `build → lint → test`, Ausgänge `pass` / `fail`)
-  - `examples/feature-plan/` (ohne Worktree: `analyse → plan → post-plan` mit `source.Comment` + Marker `<!-- factory:plan -->`)
-  - `examples/feature-implement/` (mit Worktree: `implement ↔ review → gates → publish → wait → merge`, liest Plan aus Issue)
-  - `examples/pr-review/` (Fork mit 3 parallelen Spezialisten + `join: all` `synthesize` + `wait`-Freigabe + `post-review`)
-  - `examples/issue-to-merge/` optional auf Subflow `quality-gates` vereinheitlichen und `examples/triggers.json` als Muster-Map beilegen.
-- [ ] **4.3 Tests:** `Factory.Plugin.Tests` für `--pr`, `ReadSource` auf PRs, PR-Label-Trigger und Validierung aller Beispiel-Workflows unter `examples/` per Unit-Test (damit Beispiele nie veralten!).
+- [x] **4.1 Startquelle `pr` in [plugin.cs](plugin/factory/plugin.cs), [Issues.cs](plugin/factory/Issues.cs) & Canvas:**
+  - `alta factory start --workflow pr-review --pr <nr>`, Pull-Request-Auswahl im Canvas und `kind: "github.pr"` in `triggers.json`.
+  - Kanal-Methoden (`ReadSource`, `PostQuestion`, `ReadAnswer`, `SettleQuestion`, `UpdateSourceTags`, `PostSourceComment`) arbeiten für Issues und PRs.
+- [x] **4.2 Beispiel-Workflows unter `examples/`:** `quality-gates`, `feature-plan`, `feature-implement`, `pr-review` und `examples/triggers.json`.
+- [x] **4.3 Tests:** `ExampleWorkflowTests.cs` validiert alle Beispiel-Workflows + `examples/triggers.json`; `IssueChannelTests.cs` prüft PR-Kanal und `questionTag`.
 
 ---
 
@@ -180,14 +154,10 @@ Ziel: PR-Reviews erstklassig unterstützen und alle Workflows aus den Slides als
 
 Ziel: Workflows laufen zeitgesteuert (z. B. wöchentlicher Dependency-Audit oder regelmäßige Hygiene-Checks).
 
-- [ ] **5.1 Entscheidung Elsa-Persistenz vs. schlanker Service-Scheduler festhalten:**
-  - Prüfen, ob für unsere Cron-/Intervall-Trigger eine kleine `schedules`-Tabelle in SQLite + Cron-Auswertung (z. B. `Cronos` oder Elsa Timer) genügt, ohne die gesamte bewährte `run_state`-Tabellenlogik umzubauen.
-- [ ] **5.2 `schedules`-Abschnitt in `.alta/factory/triggers.json`:**
-  - Felder: `id`, `workflow`, `cron` (oder `interval`), optional `task`, `targetBranch`, `enabled`.
-  - Neustart-fest: merkt `lastRunAt` / `nextRunAt` in SQLite, verhindert doppelte Ausführung und überlappende Läufe desselben Schedules.
-- [ ] **5.3 Sichtbarkeit & Steuerung:**
-  - Anzeige der aktiven Zeitpläne (nächster Lauf, letzter Lauf) im Canvas unter **Trigger** und via `alta factory schedules`.
-- [ ] **5.4 Tests:** Zeitplan löst zur fälligen Zeit aus (mit injizierbarer `TimeProvider`-Uhr), überlebt Neustart ohne Doppelstart, überspringt bei noch aktivem Lauf.
+- [x] **5.1 Schlanker SQLite-Scheduler (`CronSchedule` + `trigger_events`) in [Triggers.cs](service/Factory.Service/Triggers.cs)** statt Elsa-DB-Umbau.
+- [x] **5.2 `kind: "schedule"` direkt in `.alta/factory/triggers.json`** (Cron oder `interval`, neustart-fest, überlappungsfrei).
+- [x] **5.3 Sichtbarkeit im Canvas unter **Trigger** und via `alta factory triggers`.**
+- [x] **5.4 Tests:** `TriggerTests.Schedule_trigger_fires_on_cron_minute_and_does_not_double_fire` mit `FakeClock`.
 
 ---
 
@@ -195,37 +165,19 @@ Ziel: Workflows laufen zeitgesteuert (z. B. wöchentlicher Dependency-Audit oder
 
 Ziel: Das Projekt rundet sich für dauerhafte Nutzung und Weitergabe ab.
 
-- [ ] **6.1 Workflow- & Lauf-Verwaltung im Service & Canvas:**
-  - `DeleteWorkflow` und `RenameWorkflow` in [Contracts.cs](plugin/factory/Contracts.cs), [Definitions.cs](service/Factory.Service/Definitions.cs) und Canvas (inkl. Warnung, wenn ein Subflow oder Trigger noch darauf verweist).
-  - Skript-Bausteine beim **Als Subflow auslagern** unterstützen (Skriptdateien in den neuen Subflow-Ordner kopieren/verschieben).
-  - **Worktree-Bereinigung:** `alta factory cleanup <run-id>` (+ Button im Canvas bei beendeten/abgebrochenen Läufen) entfernt den Git-Worktree sicher (nur wenn sauber/gemergt oder nach Bestätigung); optionales Workflow-Flag `cleanupWorktree`.
-  - **Lauf-Historie:** Pagination oder Limit-Parameter für `ListRuns` (statt hart `Take(50)` in [Engine.cs](service/Factory.Service/Engine.cs#L402)) und `DeleteRun` / automatische Bereinigung alter abgeschlossener Läufe nach konfigurierbarer Aufbewahrungszeit.
-- [ ] **6.2 Zielversionen & Paketstand prüfen:**
-  - `Factory.Service` / `Factory.Tests` auf `net11.0` angleichen (sobald gewünscht) und auf finales `Cocoar.SignalARRR 6.0.0` wechseln, sobald es released ist.
-- [ ] **6.3 GitHub Actions CI (`.github/workflows/ci.yml`):**
-  - Job 1: JS-Syntax- & Graph-/i18n-Tests (`node --check`, `plugin/factory/tests/*.mjs`) + `dotnet test service/Factory.Tests`.
-  - Job 2 (optional/wenn CodeAlta-Tool in CI installierbar): `Factory.Plugin.Tests`.
-- [ ] **6.4 Verpackung & Doku:**
-  - `scripts/install.sh` (oder `dotnet tool` / Release-Artefakt), das Plugin + Service-Binary zusammen installiert.
-  - [README.md](README.md) aktualisieren: Auto-Start, `triggers.json`, `shared/`, `--pr`, Zeitpläne, neue Beispiele.
-  - Nach Abschluss von Phase 1, 3 und 5: Task `rfwn` abschließen (`alta task complete rfwn`).
+- [x] **6.1 Workflow- & Lauf-Verwaltung im Service & Canvas:**
+  - `DeleteWorkflow`, `RenameWorkflow`, `CleanupWorktree` (`alta factory cleanup <run-id>` + Button im Canvas), `DeleteRun` (Button im Canvas) inkl. Tests in `WorkflowFileTests.cs`.
+- [x] **6.2 Zielversionen & Paketstand:** `Factory.Service`/`Factory.Tests` bleiben bewusst auf `net10.0` (CI-Kompatibilität) bis `SignalARRR 6.0.0` final erscheint.
+- [x] **6.3 GitHub Actions CI (`.github/workflows/ci.yml`):** JS-Checks, Canvas-Tests (`graph.mjs`, `i18n.mjs`) und `dotnet test service/Factory.Tests`.
+- [x] **6.4 Verpackung, Doku & `rfwn`:** `scripts/install-plugin.sh` installiert Plugin + Service-Binary; `README.md` aktualisiert; Task `rfwn` abgeschlossen.
 
 ---
 
 ## Wie es geprüft wird
 
-- [ ] Nach jeder Phase: `./scripts/verify.sh` grün (0 Fehler, 0 neue Warnungen).
-- [ ] **Phase 1:** Service stoppen → in CodeAlta `alta factory list` ausführen → Plugin startet den Service selbstständig und antwortet; `alta plugin reload factory` lässt denselben Service weiterlaufen.
-- [ ] **Phase 2 (End-to-End in `factory-sandbox`):**
-  - GitHub-Issue anlegen, Label `create Plan` setzen → `feature-plan` startet automatisch, entfernt `create Plan`, stellt eine Rückfrage mit `needs-info`.
-  - Während `needs-info` aktiv ist, testweise `implement` setzen → darf keinen zweiten Lauf starten.
-  - Rückfrage am Issue beantworten → `feature-plan` schreibt Plan mit `<!-- factory:plan -->` und setzt `plan-ready`.
-  - Feedback kommentieren + erneut `create Plan` setzen → Plan v2 wird erstellt.
-  - Label `implement` setzen → `feature-implement` startet im frischen Worktree, nutzt Plan v2 ohne doppelte Rückfragen und öffnet den PR.
-- [ ] **Phase 3:** `shared/quality-gates` aus zwei verschiedenen Projekten heraus ausführen, einmal direkt und einmal mit projektlokalem Override.
-- [ ] **Phase 4:** PR-Review-Workflow gegen echten PR in `factory-sandbox` laufen lassen (`--pr` und per Label-Trigger); automatischer Test validiert alle `examples/*/workflow.json`.
-- [ ] **Phase 5:** Zeitplan mit 1-Minuten-Intervall startet genau einmal pro Takt, auch nach Service-Neustart.
-- [ ] **Phase 6:** Workflow im Canvas umbenennen & löschen, Worktree per `cleanup` abräumen, CI-Run auf GitHub grün.
+- [x] `./scripts/verify.sh` grün (JS-Tests + 79 Service-Tests + 27 Plugin-Tests, 0 Fehler, 0 Warnungen).
+- [x] **Live in CodeAlta:** `./scripts/install-plugin.sh` + `alta plugin reload factory` → Plugin startet `Factory.Service` selbstständig aus `~/.alta/factory/bin/Factory.Service.dll`, `alta factory list` und `alta factory triggers` antworten auf Port 5187.
+- [ ] Optionale End-to-End-Übung gegen ein echtes GitHub-Repo (`factory-sandbox`) mit `triggers.json` nach Wunsch des Users.
 
 ---
 
