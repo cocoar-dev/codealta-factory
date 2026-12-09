@@ -6,6 +6,38 @@ namespace Factory.Plugin.Tests;
 // Auto-start of the Factory service by the plugin when service.json is missing or stale.
 public class AutoStartTests
 {
+    [Fact]
+    public void The_service_starts_from_the_command_then_the_published_dll_then_the_native_program_then_the_checkout()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "factory-command-" + Guid.NewGuid().ToString("N"));
+        var home = Path.Combine(root, "home");
+        var bin = Directory.CreateDirectory(Path.Combine(home, "bin")).FullName;
+        // The plugin was installed from a checkout: plugin/factory beside service/Factory.Service.
+        var package = Directory.CreateDirectory(Path.Combine(root, "checkout", "plugin", "factory")).FullName;
+        var csproj = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "checkout", "service", "Factory.Service")).FullName, "Factory.Service.csproj");
+        try
+        {
+            Assert.Null(FactoryPlugin.ServiceCommand(home, null, null, windows: false));
+            File.WriteAllText(csproj, "");
+            Is("dotnet", ["run", "--project", csproj], FactoryPlugin.ServiceCommand(home, null, package, windows: false));
+            File.WriteAllText(Path.Combine(bin, "Factory.Service"), "");
+            Is(Path.Combine(bin, "Factory.Service"), [], FactoryPlugin.ServiceCommand(home, null, package, windows: false));
+            File.WriteAllText(Path.Combine(bin, "Factory.Service.exe"), "");
+            Is(Path.Combine(bin, "Factory.Service.exe"), [], FactoryPlugin.ServiceCommand(home, null, package, windows: true));
+            File.WriteAllText(Path.Combine(bin, "Factory.Service.dll"), "");
+            Is("dotnet", [Path.Combine(bin, "Factory.Service.dll")], FactoryPlugin.ServiceCommand(home, null, package, windows: false));
+            Is("/bin/sh", ["-c", "make serve"], FactoryPlugin.ServiceCommand(home, "make serve", package, windows: false));
+            Is("cmd.exe", ["/c", "make serve"], FactoryPlugin.ServiceCommand(home, "make serve", package, windows: true));
+        }
+        finally { Directory.Delete(root, true); }
+
+        static void Is(string fileName, string[] args, (string FileName, string[] Args)? command)
+        {
+            Assert.Equal(fileName, command!.Value.FileName);
+            Assert.Equal(args, command.Value.Args);
+        }
+    }
+
     private static async Task<(string Home, TestServices Services, FactoryPlugin Plugin, FakeCodeAlta.Project Project)> Setup(
         Func<string, CancellationToken, Task<bool>> launcher, bool autoStart = true)
     {

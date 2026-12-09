@@ -186,38 +186,25 @@ public sealed partial class FactoryPlugin : PluginBase
         }
     }
 
+    // What starts the service, in this order: FACTORY_SERVICE_COMMAND, the published service in $FACTORY_HOME/bin (its dll,
+    // then its native program), the service project of the checkout the plugin was installed from; null when there is none.
+    internal static (string FileName, string[] Args)? ServiceCommand(string home, string? custom, string? packageDirectory, bool windows)
+    {
+        if (!string.IsNullOrWhiteSpace(custom)) return windows ? ("cmd.exe", ["/c", custom]) : ("/bin/sh", ["-c", custom]);
+        var bin = Path.Combine(home, "bin");
+        var dll = Path.Combine(bin, "Factory.Service.dll");
+        if (File.Exists(dll)) return ("dotnet", [dll]);
+        var nativeExe = Path.Combine(bin, windows ? "Factory.Service.exe" : "Factory.Service");
+        if (File.Exists(nativeExe)) return (nativeExe, []);
+        return FindServiceProject(packageDirectory) is { } csproj ? ("dotnet", ["run", "--project", csproj]) : null;
+    }
+
     // Starts the service as a detached process that survives plugin reload and CodeAlta restart.
     private Task<bool> LaunchDetachedService(string home, CancellationToken token)
     {
-        var custom = Environment.GetEnvironmentVariable("FACTORY_SERVICE_COMMAND");
-        string? fileName = null;
-        string[] args = [];
-        if (!string.IsNullOrWhiteSpace(custom))
-        {
-            fileName = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh";
-            args = OperatingSystem.IsWindows() ? ["/c", custom] : ["-c", custom];
-        }
-        else
-        {
-            var bin = Path.Combine(home, "bin");
-            var dll = Path.Combine(bin, "Factory.Service.dll");
-            var nativeExe = Path.Combine(bin, OperatingSystem.IsWindows() ? "Factory.Service.exe" : "Factory.Service");
-            if (File.Exists(dll))
-            {
-                fileName = "dotnet";
-                args = [dll];
-            }
-            else if (File.Exists(nativeExe))
-            {
-                fileName = nativeExe;
-            }
-            else if (FindServiceProject() is { } csproj)
-            {
-                fileName = "dotnet";
-                args = ["run", "--project", csproj];
-            }
-        }
-        if (fileName == null) return Task.FromResult(false);
+        if (ServiceCommand(home, Environment.GetEnvironmentVariable("FACTORY_SERVICE_COMMAND"), Context?.PackageDirectory, OperatingSystem.IsWindows())
+            is not { } command) return Task.FromResult(false);
+        var (fileName, args) = command;
 
         var logPath = Path.Combine(home, "service.log");
         ProcessStartInfo start;
@@ -242,11 +229,10 @@ public sealed partial class FactoryPlugin : PluginBase
         return Task.FromResult(launched != null);
     }
 
-    private string? FindServiceProject()
+    private static string? FindServiceProject(string? packageDirectory)
     {
-        var pkg = Context?.PackageDirectory;
-        if (string.IsNullOrEmpty(pkg)) return null;
-        var dir = new DirectoryInfo(pkg);
+        if (string.IsNullOrEmpty(packageDirectory)) return null;
+        var dir = new DirectoryInfo(packageDirectory);
         for (var i = 0; i < 4 && dir != null; i++, dir = dir.Parent)
         {
             var candidate = Path.Combine(dir.FullName, "service", "Factory.Service", "Factory.Service.csproj");

@@ -22,3 +22,13 @@ jobs:
           for test in plugin/factory/tests/*.mjs; do node "$test"; done
       - name: Run Factory service tests
         run: dotnet test service/Factory.Tests/Factory.Tests.csproj --configuration Release --verbosity minimal
+      - name: Install the plugin and the service into temporary folders
+        env:
+          ALTA_PLUGINS: ${{ runner.temp }}/plugins
+          FACTORY_HOME: ${{ runner.temp }}/factory
+        run: |
+          scripts/install-plugin.sh
+          test -f "$ALTA_PLUGINS/factory/plugin.cs"
+          test -f "$ALTA_PLUGINS/factory/ui/canvas.js"
+          test ! -e "$ALTA_PLUGINS/factory/tests"
+          test -f "$FACTORY_HOME/bin/Factory.Service.dll"
