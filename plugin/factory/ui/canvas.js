@@ -1,7 +1,7 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
 import {END, START, addBlock, connect, copyOf, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, paste, portsOf, removeBlock, renameBlock, sidesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf, arrange} from "./graph.js";
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
-import {Button, Callout, HTMLSelect, InputGroup, NonIdealState, Spinner, Switch, Tag, TextArea} from "@blueprintjs/core";
+import {Button, ButtonGroup, Callout, HTMLSelect, InputGroup, NonIdealState, Spinner, Switch, Tag, TextArea} from "@blueprintjs/core";
 import {Background, Controls, Handle, MarkerType, ReactFlow, useUpdateNodeInternals} from "@xyflow/react";
 import {Code, Icon, html, useAlta, useRpc, useTheme, useVisible} from "codealta";
 import {styles, themeVars} from "./styles.js";
@@ -123,7 +123,7 @@ const describeModel = profile => [profile.tier ?? profile.model, profile.reasoni
 const modelChoices = models => models.map(profile => ({value: profile.name, label: profile.name + " (" + describeModel(profile) + ")"}));
 
 // What the workflow says besides its blocks, shown while no block is selected.
-function WorkflowSettings({name, definition, edit, models, manageModels, manageTriggers, onRename, onDelete, busy, dirty, modules}) {
+function WorkflowSettings({name, definition, edit, models, manageModels, manageTriggers, onRename, onDelete, busy, dirty, modules, recent, openRun, allRuns}) {
     const [renaming, setRenaming] = useState(null);
     const [confirmDelete, setConfirmDelete] = useState(false);
     useEffect(() => { setRenaming(null); setConfirmDelete(false); }, [name]);
@@ -137,6 +137,7 @@ function WorkflowSettings({name, definition, edit, models, manageModels, manageT
             change=${value => change({defaultModelProfile: value})}/>
         <${Field} label=${t("Concurrency key (optional)")}><${Text} value=${definition.concurrencyKey} spellCheck=${false}
             maxLength=${128} change=${value => change({concurrencyKey: value})}/><//>
+        <p className="ff-hint" style=${{marginTop: 4}}>${t("Runs of one source with the same key never run at the same time; different keys run in parallel.")}</p>
         <div className="ff-actions">
             <${Action} symbol="sliders-horizontal" onClick=${manageModels} text=${t("Model profiles")}/>
             <${Action} symbol="zap" onClick=${manageTriggers} text=${t("Triggers")}/>
@@ -154,6 +155,10 @@ function WorkflowSettings({name, definition, edit, models, manageModels, manageT
                 <${Action} variant="minimal" onClick=${() => setConfirmDelete(false)} text=${t("Cancel")}/>`
                 : html`<${Action} symbol="trash-2" variant="minimal" intent="danger" disabled=${busy} onClick=${() => setConfirmDelete(true)} text=${t("Delete workflow")}/>`}
         </div>`}
+        ${recent.length > 0 && html`<h3>${t("Recent runs")}</h3>
+            ${recent.map(run => html`<button type="button" key=${run.id} className="ff-run" onClick=${() => openRun(run.id)}>
+                <b>${headline(run)}</b><small><${StateTag} status=${runState(run)}/>${when(at(run.createdAt))}</small></button>`)}
+            <div className="ff-actions" style=${{marginTop: 4}}><${Action} variant="minimal" symbol="arrow-right" onClick=${allRuns} text=${t("All runs of this workflow")}/></div>`}
         ${modules && html`<h3>${t("Modules")}</h3><p className="ff-hint" style=${{marginBottom: 6}}>${t("What a script can import")}</p><${Code} code=${modules} language="typescript"/>`}</aside>`;
 }
 
@@ -378,10 +383,11 @@ function RunPanel({run, definition, invoke, busy, back, openSession, openLink, n
     };
     const source = run.source && run.source.kind !== "text" ? run.source : null;
     const state = runState(run);
-    return html`<aside className="ff-panel"><${PanelHead} back=${back} backText=${t("Back to the editor")} title=${t("Run {id}", {id: run.id})}><${StateTag} status=${state}/><//>
+    return html`<aside className="ff-panel"><div className="ff-panel-head" style=${{marginTop: 0}}><h2>${t("Run {id}", {id: run.id})}</h2><${StateTag} status=${state}/></div>
         <p style=${{marginTop: 4, overflowWrap: "anywhere"}}>${run.task}</p>
         <div className="ff-meta">
-            ${source && html`<span>${source.kind === "issue" ? t("GitHub issue") : source.kind === "pr" ? t("Pull request") : t("Work item")}: ${source.kind === "workItem" ? "" : "#"}${source.id} · ${source.title}</span>`}
+            ${source && html`<span>${sourceOf(run)} · ${source.title}</span>`}
+            <span>${t("Started")}: ${when(at(run.createdAt))}</span>
             ${run.targetCommit && html`<span>${t("Base")}: ${run.targetBranch} · <code>${run.targetCommit.slice(0, 10)}</code></span>`}
             ${run.concurrencyKey && html`<span>${t("Concurrency key")}: <code>${run.concurrencyKey}</code></span>`}
             ${run.worktree && html`<span>${t("Worktree")}: <code>${run.worktree}</code></span>`}
@@ -450,6 +456,163 @@ const runState = run => run.status === "running" && !run.blocks.some(b => b.stat
 // Where a run stands, in a few words: the blocks that work or wait.
 const standsAt = run => run.blocks.filter(block => live.includes(block.status)).map(block => block.block).join(", ");
 
+// Under which heading of the overview a run counts: it needs a person, failed, runs, finished or was cancelled.
+const kinds = ["needs", "failed", "running", "finished", "cancelled"];
+const kindOf = run => run.status === "finished" ? "finished" : run.status === "cancelled" ? "cancelled"
+    : run.status === "blocked" || run.blocks.some(b => b.status === "failed") ? "failed"
+    : run.blocks.some(b => b.status === "asking" || b.status === "waiting") ? "needs" : "running";
+const kindLabel = kind => ({needs: t("Needs you"), failed: t("Failed"), running: t("Running"), finished: t("Finished"), cancelled: t("Cancelled"), all: t("All")})[kind];
+
+// The workflow of a run: the longest name of the project its address ends with.
+const flowOf = (run, workflows) => workflows.map(w => w.name).filter(name => run.workflow === name || run.workflow.endsWith("/" + name))
+    .sort((a, b) => b.length - a.length)[0] ?? run.workflow.split("/").pop();
+
+const when = time => new Date(time).toLocaleString(language(), {dateStyle: "short", timeStyle: "short"});
+
+function dayOf(time) {
+    const day = new Date(time).toDateString();
+    if (day === new Date().toDateString()) return t("Today");
+    if (day === new Date(Date.now() - 864e5).toDateString()) return t("Yesterday");
+    return new Date(time).toLocaleDateString(language(), {weekday: "long", day: "numeric", month: "long"});
+}
+
+// Where the task of a run comes from, as "GitHub issue #12"; null for a task in free text.
+function sourceOf(run) {
+    const source = run.source;
+    if (!source || source.kind === "text") return null;
+    return (source.kind === "issue" ? t("GitHub issue") : source.kind === "pr" ? t("Pull request") : t("Work item")) + " " + (source.kind === "workItem" ? "" : "#") + source.id;
+}
+
+// What a run is about in one line: the title of its source, else its task.
+const headline = run => run.source?.title || run.task;
+
+// The runs the overview shows, newest first, in groups {key, runs}; a group of the status grouping is a kind.
+function groupRuns(runs, listing, workflows) {
+    const query = listing.query.trim().toLowerCase();
+    const found = runs.filter(run => (listing.filter === "all" || kindOf(run) === listing.filter)
+        && (!listing.workflow || flowOf(run, workflows) === listing.workflow)
+        && (!query || [run.task, run.id, run.source?.title, run.source?.id, run.concurrencyKey].some(value => value != null && String(value).toLowerCase().includes(query))))
+        .sort((a, b) => at(b.createdAt) - at(a.createdAt));
+    const keyOf = {status: kindOf, day: run => dayOf(at(run.createdAt)), workflow: run => flowOf(run, workflows), key: run => run.concurrencyKey ?? "",
+        source: run => run.source && run.source.kind !== "text" ? run.source.kind + "#" + run.source.id : ""}[listing.group] ?? (() => "");
+    const groups = [];
+    for (const run of found) {
+        const key = keyOf(run);
+        let group = groups.find(g => g.key === key);
+        if (!group) groups.push(group = {key, runs: []});
+        group.runs.push(run);
+    }
+    if (listing.group === "status") groups.sort((a, b) => kinds.indexOf(a.key) - kinds.indexOf(b.key));
+    return groups;
+}
+
+function RunRow({run, flow, now, open, invoke, busy, openSession}) {
+    const kind = kindOf(run);
+    const failed = kind === "failed" ? run.blocks.find(b => b.status === "failed") : null;
+    const asking = run.blocks.find(b => b.status === "asking" && b.session);
+    const source = sourceOf(run);
+    const rounds = Math.max(0, ...run.blocks.map(b => b.round));
+    const stands = kind === "finished" || kind === "cancelled" ? t("{count} steps", {count: run.blocks.length})
+        : [standsAt(run), failed?.block].filter(Boolean).join(", ");
+    return html`<div role="row" tabIndex="0" className="ff-row" onClick=${open} onKeyDown=${e => { if (e.key === "Enter") open(); }}>
+        <span role="cell"><${StateTag} status=${runState(run)}/></span>
+        <span role="cell" className="ff-row-task"><b title=${run.task}>${headline(run)}</b><small>${source ?? t("Free text")}${run.concurrencyKey && run.concurrencyKey !== "default"
+            && html` · <span title=${t("Concurrency key")}>${icon("key-round", 11)} ${run.concurrencyKey}</span>`} · <code>${run.id}</code></small></span>
+        <span role="cell" className="ff-cell">${flow}</span>
+        <span role="cell" className="ff-cell">${stands}${rounds > 0 && html` <span className="ff-round">· ${t("Round {round}", {round: rounds + 1})}</span>`}</span>
+        <span role="cell" className="ff-cell">${when(at(run.createdAt))}</span>
+        <span role="cell" className="ff-cell">${span(at(run.createdAt), run.endedAt ? at(run.endedAt) : now)}</span>
+        <span role="cell" className="ff-row-actions" onClick=${e => e.stopPropagation()} onKeyDown=${e => e.stopPropagation()}>
+            ${failed && html`<${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy} onClick=${() => invoke("runs.retry", {runId: run.id, block: failed.block})} text=${t("Retry")}/>`}
+            ${asking && html`<${Action} symbol="message-square" iconSize=${13} onClick=${() => openSession(asking.session)} text=${t("Open session")}/>`}
+        </span></div>`;
+}
+
+// All runs of the project: counts that filter, a search, and groups. A click on a run shows it on its workflow.
+function RunsOverview({runs, workflows, listing, change, open, invoke, busy, now, openSession}) {
+    const set = patch => change({...listing, ...patch});
+    const counts = Object.fromEntries(kinds.map(kind => [kind, runs.filter(run => kindOf(run) === kind).length]));
+    const groups = groupRuns(runs, listing, workflows);
+    const display = name => workflows.find(w => w.name === name)?.displayName || name;
+    const heading = group => listing.group === "status" ? kindLabel(group.key) : listing.group === "workflow" ? display(group.key)
+        : listing.group === "key" ? group.key || t("No key")
+        : listing.group === "source" ? (group.key ? sourceOf(group.runs[0]) + (group.runs[0].source.title ? " · " + group.runs[0].source.title : "") : t("Free text"))
+        : group.key;
+    return html`<div className="ff-runs">
+        <div className="ff-tiles">${["needs", "running", "failed", "finished", "all"].map(kind => html`<button type="button" key=${kind}
+            className=${"ff-tile ff-" + kind} aria-pressed=${listing.filter === kind} onClick=${() => set({filter: listing.filter === kind ? "all" : kind})}>
+            <b>${kind === "all" ? runs.length : counts[kind]}</b><span>${kindLabel(kind)}</span></button>`)}</div>
+        <div className="ff-runs-tools">
+            <${InputGroup} type="search" value=${listing.query} placeholder=${t("Search runs")} aria-label=${t("Search runs")}
+                leftElement=${html`<span className="ff-input-icon">${icon("search", 14)}</span>`} onChange=${e => set({query: e.target.value})}/>
+            <${Select} fill=${false} aria-label=${t("Workflow")} value=${listing.workflow} change=${value => set({workflow: value})}
+                options=${[{value: "", label: t("All workflows")}, ...workflows.map(w => ({value: w.name, label: display(w.name)}))]}/>
+            <span className="ff-grow"></span>
+            <span className="ff-hint">${t("Group by")}</span>
+            <${Select} fill=${false} aria-label=${t("Group by")} value=${listing.group} change=${value => set({group: value})}
+                options=${[{value: "status", label: t("Status")}, {value: "day", label: t("Day")}, {value: "source", label: t("Source")},
+                    {value: "workflow", label: t("Workflow")}, {value: "key", label: t("Concurrency key")}, {value: "none", label: t("No grouping")}]}/>
+        </div>
+        ${runs.length === 0 ? html`<div className="ff-runs-empty"><${NonIdealState} icon=${icon("list", 40)} description=${t("No runs yet")}/></div>`
+        : groups.length === 0 ? html`<div className="ff-runs-empty"><${NonIdealState} icon=${icon("search", 40)} description=${t("No run matches")}/></div>`
+        : html`<div className="ff-table" role="table" aria-label=${t("Runs")}>
+            <div className="ff-row ff-row-head" role="row">${[t("Status"), t("Task"), t("Workflow"), t("Where it stands"), t("Started"), t("Duration"), ""]
+                .map((label, index) => html`<span key=${index} role="columnheader">${label}</span>`)}</div>
+            ${groups.flatMap(group => [
+                listing.group !== "none" && html`<div key=${"group:" + group.key} className="ff-group" role="row"><span role="cell">${heading(group)}</span><span className="ff-hint">${group.runs.length}</span></div>`,
+                ...group.runs.map(run => html`<${RunRow} key=${run.id} run=${run} flow=${display(flowOf(run, workflows))} now=${now} open=${() => open(run.id)}
+                    invoke=${invoke} busy=${busy} openSession=${openSession}/>`)])}
+        </div>`}
+    </div>`;
+}
+
+// The form that starts a run of the workflow in the editor, over the canvas.
+function StartDialog({name, label, ready, defaultKey, invoke, busy, failure, started, close}) {
+    const [source, setSource] = useState("text");
+    const [sourceId, setSourceId] = useState("");
+    const [task, setTask] = useState("");
+    const [branch, setBranch] = useState("");
+    const [concurrencyKey, setConcurrencyKey] = useState("");
+    const [items, setItems] = useState(null);
+    const choose = async kind => {
+        setSource(kind);
+        setSourceId("");
+        if (kind === "workItem") setItems(await invoke("workitems", {}, false) ?? []);
+    };
+    const filled = source === "text" ? task.trim().length > 0 : sourceId.trim().length > 0;
+    const start = async () => {
+        const run = await invoke("runs.start", {name, task: task.trim(), sourceKind: source, sourceId: source === "text" ? null : sourceId.trim(),
+            targetBranch: branch.trim() || null, concurrencyKey: concurrencyKey.trim() || null, language: language()});
+        if (run) started(run);
+    };
+    return html`<div className="ff-backdrop" onClick=${close}></div>
+        <section className="ff-dialog alta-card bp6-card" role="dialog" aria-modal="true" aria-label=${t("Start a run of {name}", {name: label})}
+            onKeyDown=${e => { if (e.key === "Escape") close(); }}>
+            <div className="ff-panel-head ff-mint" style=${{marginTop: 0}}><span className="ff-symbol">${icon("play", 15)}</span>
+                <h2 className="ff-grow">${t("Start a run of {name}", {name: label})}</h2>
+                <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></div>
+            <${Field} label=${t("Task source")}><${Select} value=${source} change=${choose}
+                options=${[{value: "text", label: t("Free text")}, {value: "workItem", label: t("Work item")}, {value: "issue", label: t("GitHub issue")}, {value: "pr", label: t("Pull request")}]}/><//>
+            ${source === "workItem" && html`<${Field} label=${t("Work item")}><${Select} value=${sourceId} change=${setSourceId}
+                options=${[{value: "", label: items == null ? t("Loading…") : items.length === 0 ? t("No open work item") : t("Choose a work item")},
+                    ...(items ?? []).map(item => ({value: item.shortId, label: item.shortId + " · " + item.title}))]}/><//>`}
+            ${(source === "issue" || source === "pr") && html`<${Field} label=${source === "pr" ? t("Pull request number") : t("Issue number")}>
+                <${Text} inputMode="numeric" value=${sourceId} placeholder="12" change=${setSourceId}/><//>`}
+            <${Field} label=${source === "text" ? t("Task") : t("Additional instructions (optional)")}>
+                <${TextArea} fill autoFocus className="ff-prose" value=${task} placeholder=${source === "text" ? t("What should this run do?") : ""} onChange=${e => setTask(e.target.value)}/><//>
+            <${Field} label=${t("Target branch (optional)")}>
+                <${Text} value=${branch} placeholder=${source === "issue" ? t("default branch") : ""} spellCheck=${false} change=${setBranch}/><//>
+            <${Field} label=${t("Concurrency key (optional)")}>
+                <${Text} value=${concurrencyKey} placeholder=${defaultKey ?? (source === "text" ? "" : "default")} spellCheck=${false} maxLength=${128} change=${setConcurrencyKey}/><//>
+            <p className="ff-hint" style=${{marginTop: 4}}>${t("Runs of one source with the same key never run at the same time; different keys run in parallel.")}</p>
+            ${!ready && html`<p className="ff-reason">${t("Save the workflow without faults to start a run.")}</p>`}
+            ${failure && html`<${Callout} compact intent="danger" style=${{marginTop: 10}} role="alert">${failure}<//>`}
+            <div className="ff-actions" style=${{justifyContent: "flex-end", marginTop: 16}}>
+                <${Action} variant="minimal" onClick=${close} text=${t("Cancel")}/>
+                <${Action} intent="primary" symbol="play" disabled=${!ready || !filled || busy} onClick=${start} text=${t("Start run")}/></div>
+        </section>`;
+}
+
 function pretty(text) {
     try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
 }
@@ -493,12 +656,10 @@ export default function FactoryFlow() {
     const [busy, setBusy] = useState(false);
     const [creating, setCreating] = useState(null);
     const [managing, setManaging] = useState(false);
-    const [task, setTask] = useState("");
-    const [source, setSource] = useState("text");
-    const [sourceId, setSourceId] = useState("");
-    const [branch, setBranch] = useState("");
-    const [concurrencyKey, setConcurrencyKey] = useState("");
-    const [items, setItems] = useState(null);
+    // The editor shows one workflow; the runs are all runs of the project, and one of them on its workflow.
+    const [view, setView] = useState("editor");
+    const [listing, setListing] = useState({filter: "all", query: "", workflow: "", group: "status"});
+    const [starting, setStarting] = useState(false);
     const [now, setNow] = useState(Date.now());
 
     const workflows = state.data?.workflows ?? [];
@@ -542,7 +703,7 @@ export default function FactoryFlow() {
         const unwatch = alta.rpc.connected.subscribe(() => { if (!alta.rpc.connected.value) listen(); });
         return () => { gone = true; clearTimeout(retry); unwatch(); stop.forEach(off => off()); };
     }, [alta]);
-    const active = run.data?.status === "running";
+    const active = view === "runs" && (runId ? run.data?.status === "running" : (runs.data ?? []).some(r => r.status === "running"));
     useEffect(() => {
         if (!visible || !active) return;
         // The times that are shown go on, and what an announcement missed is read.
@@ -608,32 +769,26 @@ export default function FactoryFlow() {
         const fresh = creating.trim();
         if (!workflowName.test(fresh) || workflows.some(w => w.name === fresh)) return;
         setCreating(null);
-        setRunId(null);
         select(null);
         setName(fresh);
         setDraft({name: fresh, version: "", definition: emptyWorkflow(), errors: [], dirty: true, fresh: true});
     };
 
-    const chooseSource = async kind => {
-        setSource(kind);
-        setSourceId("");
-        if (kind === "workItem") setItems(await invoke("workitems", {}, false) ?? []);
+    // A run is shown on the board in place of the editor.
+    const openRun = id => { setRunId(id); setView("runs"); select(null); setMarked([]); setManaging(false); };
+    const showRuns = () => { if (view === "runs") setRunId(null); setView("runs"); select(null); setMarked([]); };
+    // Back to the editor, with the workflow of a run when one is given.
+    const toEditor = flow => {
+        if (flow && flow !== name) {
+            if (draft?.dirty) { setFailure(t("Save the workflow first.")); return; }
+            setName(flow); setDraft(null); setTrail([]);
+        }
+        select(null); setMarked([]); setView("editor");
     };
 
-    const start = async () => {
-        const started = await invoke("runs.start", {name, task: task.trim(), sourceKind: source, sourceId: source === "text" ? null : sourceId.trim(),
-            targetBranch: branch.trim() || null, concurrencyKey: concurrencyKey.trim() || null, language: language()});
-        if (!started) return;
-        setRunId(started.id);
-        select(null);
-        setTask("");
-        setSourceId("");
-        setConcurrencyKey("");
-    };
-
-    const shown = runId && run.data?.id === runId ? run.data : null;
+    const shown = view === "runs" && runId && run.data?.id === runId ? run.data : null;
     const ran = useMemo(() => shown ? parse(shown.definition) : null, [shown?.definition]);
-    const definition = ran ?? (draft?.name === name ? draft.definition : null);
+    const definition = ran ?? (view === "editor" && draft?.name === name ? draft.definition : null);
     const editing = !shown && definition != null;
     const errors = editing ? draft.errors ?? [] : [];
     const latest = shown ? latestBlocks(shown) : {};
@@ -823,11 +978,17 @@ export default function FactoryFlow() {
         edit(d => ({...d, layout: {...layoutOf(d), ...Object.fromEntries(positions.map(c => [c.id, [Math.round(c.position.x), Math.round(c.position.y)]]))}}));
     };
 
-    const projectRuns = (runs.data ?? []).filter(r => name && r.workflow.endsWith("/" + name));
+    const flowRuns = (runs.data ?? []).filter(r => name && flowOf(r, workflows) === name).sort((a, b) => at(b.createdAt) - at(a.createdAt));
     const files = read && read.name === name ? parse(read.definition).blocks.map(b => b.file) : [];
     const connected = state.data?.connected === true;
-    const startable = connected && draft && draft.name === name && !draft.dirty && (draft.errors ?? []).length === 0 &&
-        (source === "text" ? task.trim().length > 0 : sourceId.trim().length > 0);
+    // A run starts from what is saved, and only from a workflow without faults.
+    const ready = connected && draft != null && draft.name === name && !draft.dirty && !draft.fresh && (draft.errors ?? []).length === 0;
+    const needing = (runs.data ?? []).filter(r => kindOf(r) === "needs" || kindOf(r) === "failed").length;
+    // The detail of a run steps through the runs in the order of the overview.
+    const ordered = groupRuns(runs.data ?? [], listing, workflows).flatMap(group => group.runs);
+    const position = ordered.findIndex(r => r.id === runId);
+    const shownFlow = shown ? flowOf(shown, workflows) : null;
+    const display = flow => workflows.find(w => w.name === flow)?.displayName || flow;
 
     const notices = [
         !connected && state.data && html`<${Callout} key="service" compact intent="warning">${t("Start the Factory service: dotnet run --project service/Factory.Service")}<//>`,
@@ -837,64 +998,72 @@ export default function FactoryFlow() {
         errors.length > 0 && html`<${Callout} key="errors" compact intent="danger"><ul>${errors.map((error, index) => html`<li key=${index}>${said(error)}</li>`)}</ul><//>`,
     ].filter(Boolean);
 
+    const editorBar = html`<${Select} fill=${false} aria-label=${t("Workflow")} value=${name} disabled=${draft?.dirty || workflows.length === 0 && !draft?.fresh}
+            change=${value => { setName(value); select(null); setDraft(null); setTrail([]); }}
+            options=${[...(workflows.length === 0 && !draft?.fresh ? [{value: "", label: t("No workflow yet")}] : []),
+                ...(draft?.fresh ? [{value: draft.name, label: draft.name}] : []),
+                ...workflows.map(w => ({value: w.name, label: w.displayName ? w.displayName + " (" + w.name + ")" : w.name}))]}/>
+        ${creating == null ? html`<${Action} symbol="plus" variant="minimal" disabled=${!connected || draft?.dirty} onClick=${() => setCreating("")} text=${t("New workflow")}/>`
+            : html`<${Text} size="small" autoFocus value=${creating} change=${setCreating} placeholder=${t("Letters, digits, - and _")} aria-label=${t("Name of the new workflow")}
+                onKeyDown=${e => { if (e.key === "Enter") create(); if (e.key === "Escape") setCreating(null); }}/>
+                <${Action} intent="primary" disabled=${!workflowName.test(creating.trim()) || workflows.some(w => w.name === creating.trim())} onClick=${create} text=${t("Create")}/>
+                <${Action} variant="minimal" onClick=${() => setCreating(null)} text=${t("Cancel")}/>`}
+        ${trail.length > 0 && !draft?.dirty && html`<${Action} symbol="arrow-left" variant="minimal" onClick=${() => {
+            setName(trail[trail.length - 1]); setTrail(trail.slice(0, -1)); setDraft(null); select(null);
+        }} text=${t("Back to {name}", {name: trail[trail.length - 1]})}/>`}
+        <span className="ff-grow"></span>
+        ${editing && html`<span className="ff-hint">${draft.dirty ? t("Unsaved changes") : t("Saved")}</span>
+            ${draft.dirty && html`<${Action} symbol="undo-2" variant="minimal" disabled=${busy} onClick=${discard} text=${t("Discard")}/>`}
+            <span className="ff-divider"></span>
+            <${Action} symbol="copy" variant="minimal" title=${t("Copy (Cmd+C)")} aria-label=${t("Copy (Cmd+C)")} disabled=${markedBlocks.length === 0} onClick=${copy}/>
+            <${Action} symbol="scissors" variant="minimal" title=${t("Cut (Cmd+X)")} aria-label=${t("Cut (Cmd+X)")} disabled=${markedBlocks.length === 0} onClick=${cutOut}/>
+            <${Action} symbol="clipboard-paste" variant="minimal" title=${clipboard ? t("Paste {count} blocks (Cmd+V)", {count: clipboard.blocks.length}) : t("Paste (Cmd+V)")} aria-label=${t("Paste (Cmd+V)")}
+                disabled=${!clipboard} onClick=${pasteIn}/>
+            <${Action} symbol="layout-grid" variant="minimal" title=${t("Arrange blocks")} aria-label=${t("Arrange blocks")} onClick=${() => { edit(d => ({...d, layout: arrange(d)})); fit(); }}/>
+            <span className="ff-divider"></span>
+            <${Action} symbol="save" intent="primary" disabled=${!draft.dirty || busy || !connected} onClick=${() => save(false)} text=${t("Save")}/>
+            <${Action} symbol="play" disabled=${draft.fresh} onClick=${() => { setFailure(null); setStarting(true); }} text=${t("Start run…")}/>`}`;
+
+    const runBar = html`<${Action} symbol="arrow-left" variant="minimal" onClick=${() => setRunId(null)} text=${t("All runs")}/>
+        ${shown && html`<strong className="ff-bar-task" title=${shown.task}>${headline(shown)}</strong><${StateTag} status=${runState(shown)}/>`}
+        <span className="ff-grow"></span>
+        ${position >= 0 && html`<span className="ff-hint">${t("{index} of {count}", {index: position + 1, count: ordered.length})}</span>`}
+        <${Action} variant="minimal" symbol="chevron-left" disabled=${position <= 0} title=${t("Previous run")} aria-label=${t("Previous run")} onClick=${() => openRun(ordered[position - 1].id)}/>
+        <${Action} variant="minimal" symbol="chevron-right" disabled=${position < 0 || position >= ordered.length - 1} title=${t("Next run")} aria-label=${t("Next run")}
+            onClick=${() => openRun(ordered[position + 1].id)}/>
+        <span className="ff-divider"></span>
+        <${Action} symbol="pencil" disabled=${!shown || !workflows.some(w => w.name === shownFlow)}
+            title=${shown && !workflows.some(w => w.name === shownFlow) ? t("The workflow of this run no longer exists.") : ""} onClick=${() => toEditor(shownFlow)} text=${t("Open in editor")}/>`;
+
+    const empty = view === "runs"
+        ? run.error ? html`<${NonIdealState} icon=${icon("circle-x", 40)} description=${t("The run could not be read.")}/>` : html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
+        : !state.data || name && !document.error && !read ? html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
+        : html`<${NonIdealState} icon=${icon("workflow", 40)} description=${t("Create the first workflow of this project.")}
+            action=${connected && creating == null ? html`<${Action} symbol="plus" intent="primary" onClick=${() => setCreating("")} text=${t("New workflow")}/>` : undefined}/>`;
+
     return html`<div ref=${app} className="ff-app" style=${themeVars(theme)}><style>${styles}</style>
         <header className="ff-bar"><span className="ff-emblem">${icon("workflow", 16)}</span><strong className="ff-title">${t("Factory")}</strong>
-            <${Select} fill=${false} aria-label=${t("Workflow")} value=${name} disabled=${draft?.dirty || workflows.length === 0 && !draft?.fresh}
-                change=${value => { setName(value); setRunId(null); select(null); setDraft(null); setTrail([]); }}
-                options=${[...(workflows.length === 0 && !draft?.fresh ? [{value: "", label: t("No workflow yet")}] : []),
-                    ...(draft?.fresh ? [{value: draft.name, label: draft.name}] : []),
-                    ...workflows.map(w => ({value: w.name, label: w.displayName ? w.displayName + " (" + w.name + ")" : w.name}))]}/>
-            ${creating == null ? html`<${Action} symbol="plus" variant="minimal" disabled=${!connected || draft?.dirty} onClick=${() => setCreating("")} text=${t("New workflow")}/>`
-                : html`<${Text} size="small" autoFocus value=${creating} change=${setCreating} placeholder=${t("Letters, digits, - and _")} aria-label=${t("Name of the new workflow")}
-                    onKeyDown=${e => { if (e.key === "Enter") create(); if (e.key === "Escape") setCreating(null); }}/>
-                    <${Action} intent="primary" disabled=${!workflowName.test(creating.trim()) || workflows.some(w => w.name === creating.trim())} onClick=${create} text=${t("Create")}/>
-                    <${Action} variant="minimal" onClick=${() => setCreating(null)} text=${t("Cancel")}/>`}
-            ${trail.length > 0 && !draft?.dirty && html`<${Action} symbol="arrow-left" variant="minimal" onClick=${() => {
-                setName(trail[trail.length - 1]); setTrail(trail.slice(0, -1)); setDraft(null); select(null); setRunId(null);
-            }} text=${t("Back to {name}", {name: trail[trail.length - 1]})}/>`}
-            <span className="ff-grow"></span>
-            ${editing && html`<span className="ff-hint">${draft.dirty ? t("Unsaved changes") : t("Saved")}</span>
-                ${draft.dirty && html`<${Action} symbol="undo-2" variant="minimal" disabled=${busy} onClick=${discard} text=${t("Discard")}/>`}
-                <span className="ff-divider"></span>
-                <${Action} symbol="copy" variant="minimal" title=${t("Copy (Cmd+C)")} aria-label=${t("Copy (Cmd+C)")} disabled=${markedBlocks.length === 0} onClick=${copy}/>
-                <${Action} symbol="scissors" variant="minimal" title=${t("Cut (Cmd+X)")} aria-label=${t("Cut (Cmd+X)")} disabled=${markedBlocks.length === 0} onClick=${cutOut}/>
-                <${Action} symbol="clipboard-paste" variant="minimal" title=${clipboard ? t("Paste {count} blocks (Cmd+V)", {count: clipboard.blocks.length}) : t("Paste (Cmd+V)")} aria-label=${t("Paste (Cmd+V)")}
-                    disabled=${!clipboard} onClick=${pasteIn}/>
-                <${Action} symbol="layout-grid" variant="minimal" title=${t("Arrange blocks")} aria-label=${t("Arrange blocks")} onClick=${() => { edit(d => ({...d, layout: arrange(d)})); fit(); }}/>
-                <span className="ff-divider"></span>
-                <${Action} symbol="save" intent="primary" disabled=${!draft.dirty || busy || !connected} onClick=${() => save(false)} text=${t("Save")}/>`}
+            <${ButtonGroup} className="ff-views">
+                <${Action} symbol="pencil" active=${view === "editor"} aria-pressed=${view === "editor"} onClick=${() => toEditor(null)} text=${t("Editor")}/>
+                <${Action} symbol="list" active=${view === "runs"} aria-pressed=${view === "runs"} onClick=${showRuns} text=${t("Runs")}
+                    endIcon=${needing > 0 ? html`<span className="ff-count" title=${t("{count} runs need you", {count: needing})}>${needing}</span>` : undefined}/><//>
+            <span className="ff-divider"></span>
+            ${view === "editor" ? editorBar : runId ? runBar : html`<span className="ff-grow"></span>`}
             <${Tag} minimal round intent=${connected ? "success" : "danger"} title=${state.data?.state ?? ""} icon=${icon(connected ? "plug-zap" : "unplug", 12)}>${connected ? t("connected") : t("not connected")}<//>
         </header>
         ${notices.length > 0 && html`<div className="ff-notices">${notices}</div>`}
-        <div className="ff-work">
-            <aside className="ff-side">
-                ${editing && html`<h3>${t("Blocks")}</h3>
-                    ${["agent", "script", "command", "wait", "flow", "exit"].map(type => html`<button type="button" key=${type} className=${"ff-palette ff-" + tones[type]} title=${t(hints[type])}
-                        onClick=${() => { let id; edit(d => { const added = addBlock(d, type); id = added.id; return added.definition; }); select(id ?? null); setManaging(false); fit(); }}>
-                        <span className="ff-symbol">${icon(symbols[type], 15)}</span>${t(names[type])}</button>`)}`}
-                <h3>${t("Runs")}</h3>
-                ${name && html`<div style=${{padding: "0 4px"}}>
-                    <${Field} label=${t("Task source")}><${Select} value=${source} change=${chooseSource}
-                        options=${[{value: "text", label: t("Free text")}, {value: "workItem", label: t("Work item")}, {value: "issue", label: t("GitHub issue")}, {value: "pr", label: t("Pull request")}]}/><//>
-                    ${source === "workItem" && html`<${Field} label=${t("Work item")}><${Select} value=${sourceId} change=${setSourceId}
-                        options=${[{value: "", label: items == null ? t("Loading…") : items.length === 0 ? t("No open work item") : t("Choose a work item")},
-                            ...(items ?? []).map(item => ({value: item.shortId, label: item.shortId + " · " + item.title}))]}/><//>`}
-                    ${(source === "issue" || source === "pr") && html`<${Field} label=${source === "pr" ? t("Pull request number") : t("Issue number")}>
-                        <${Text} inputMode="numeric" value=${sourceId} placeholder="12" change=${setSourceId}/><//>`}
-                    <${Field} label=${source === "text" ? t("Task") : t("Additional instructions (optional)")}>
-                        <${TextArea} fill className="ff-prose" value=${task} placeholder=${source === "text" ? t("What should this run do?") : ""} onChange=${e => setTask(e.target.value)}/><//>
-                    <${Field} label=${t("Target branch (optional)")}>
-                        <${Text} value=${branch} placeholder=${source === "issue" ? t("default branch") : ""} spellCheck=${false} change=${setBranch}/><//>
-                    <${Field} label=${t("Concurrency key (optional)")}>
-                        <${Text} value=${concurrencyKey} placeholder=${draft?.name === name ? draft.definition?.concurrencyKey : undefined}
-                            spellCheck=${false} maxLength=${128} change=${setConcurrencyKey}/><//>
-                    <${Button} className="ff-start" fill intent="primary" icon=${icon("play", 14)} disabled=${!startable || busy} title=${startable ? "" : t("Save the workflow without faults to start a run.")}
-                        onClick=${start} text=${t("Start run")}/></div>
-                    <h3>${t("Recent runs")}</h3>`}
-                ${projectRuns.length === 0 && html`<p className="ff-hint" style=${{padding: "0 4px"}}>${t("No runs yet")}</p>`}
-                ${projectRuns.map(r => html`<button type="button" key=${r.id} className="ff-run" aria-pressed=${r.id === runId} onClick=${() => { setRunId(r.id === runId ? null : r.id); select(null); }}>
-                    <b>${r.task}</b><small><${StateTag} status=${runState(r)}/>${standsAt(r) || new Date(at(r.createdAt)).toLocaleString()}</small></button>`)}
-            </aside>
+        ${view === "runs" && !runId ? html`<main className="ff-work ff-runs-main"><${RunsOverview} runs=${runs.data ?? []} workflows=${workflows} listing=${listing} change=${setListing}
+            open=${openRun} invoke=${invoke} busy=${busy} now=${now} openSession=${session => alta.host.openSession(session)}/></main>`
+        : html`<div className="ff-work">
+            ${editing && html`<aside className="ff-side"><h3>${t("Blocks")}</h3>
+                ${["agent", "script", "command", "wait", "flow", "exit"].map(type => html`<button type="button" key=${type} className=${"ff-palette ff-" + tones[type]} title=${t(hints[type])}
+                    onClick=${() => { let id; edit(d => { const added = addBlock(d, type); id = added.id; return added.definition; }); select(id ?? null); setManaging(false); fit(); }}>
+                    <span className="ff-symbol">${icon(symbols[type], 15)}</span>${t(names[type])}</button>`)}
+                ${definition.blocks.length > 0 && html`<h3>${t("Outline")}</h3>
+                    ${definition.blocks.map(b => html`<button type="button" key=${b.id} className=${"ff-palette ff-outline ff-" + tones[b.type]} aria-pressed=${b.id === selected}
+                        onClick=${() => { select(b.id); setManaging(false); board.current?.fitView({nodes: [{id: shownAs(b.id)}], maxZoom: 1, padding: .4, duration: 200}); }}>
+                        <span className="ff-symbol">${icon(symbols[b.type], 13)}</span><span>${b.label || b.id}</span></button>`)}`}
+            </aside>`}
             <main className="ff-board">
                 ${below ? html`<${ReactFlow} nodes=${below.nodes} edges=${below.edges} nodeTypes=${types} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
                     nodesDraggable=${editing && !overlay} nodesConnectable=${editing && !overlay} edgesReconnectable=${editing && !overlay} elementsSelectable=${true}
@@ -905,10 +1074,7 @@ export default function FactoryFlow() {
                     onEdgesDelete=${gone => { if (editing) edit(d => gone.reduce((next, edge) => disconnect(next, edge.id), d)); }}
                     onNodesDelete=${gone => { if (editing) { edit(d => gone.reduce((next, node) => removeBlock(next, node.id), d)); select(null); } }}>
                     <${Background}/><${Controls} showInteractive=${false}/><//>`
-                    : html`<div className="ff-empty">${!state.data || name && !document.error && !read
-                        ? html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
-                        : html`<${NonIdealState} icon=${icon("workflow", 40)} description=${t("Create the first workflow of this project.")}
-                            action=${connected && creating == null ? html`<${Action} symbol="plus" intent="primary" onClick=${() => setCreating("")} text=${t("New workflow")}/>` : undefined}/>`}</div>`}
+                    : html`<div className="ff-empty">${empty}</div>`}
                 ${above && html`<div className="ff-backdrop"></div>
                     <section className="ff-overlay" aria-label=${overlay.label}>
                         <header className="ff-overlay-head"><span className="ff-emblem">${icon("workflow", 15)}</span>${contexts.map((ctx, index) => html`<span key=${index} className="ff-crumb">
@@ -933,7 +1099,7 @@ export default function FactoryFlow() {
                 : definition.blocks.some(b => b.id === selected) ? html`<${Inspector} definition=${definition} id=${selected} edit=${edit} select=${select}
                     workflows=${workflows} current=${name} openFlow=${flow => {
                         if (draft?.dirty) { setFailure(t("Save the workflow first.")); return; }
-                        setTrail(current => [...current, name]); setName(flow); setDraft(null); select(null); setRunId(null);
+                        setTrail(current => [...current, name]); setName(flow); setDraft(null); select(null);
                     }}
                     models=${models.data ?? []} profiles=${catalog.data?.profiles ?? []}
                     canOpen=${files.includes(definition.blocks.find(b => b.id === selected)?.file)}
@@ -948,7 +1114,11 @@ export default function FactoryFlow() {
                         if (!await invoke("workflow.delete", {name}, false)) return;
                         setName(null); setDraft(null); state.reload();
                     }}
+                    recent=${flowRuns.slice(0, 3)} openRun=${openRun}
+                    allRuns=${() => { setListing({...listing, filter: "all", query: "", workflow: name}); setRunId(null); setView("runs"); select(null); }}
                     modules=${read?.modules}/>`}
-        </div>
+        </div>`}
+        ${starting && editing && html`<${StartDialog} name=${name} label=${display(name)} ready=${ready} defaultKey=${draft.definition?.concurrencyKey} invoke=${invoke} busy=${busy}
+            failure=${failure} started=${started => { setStarting(false); runs.reload(); openRun(started.id); }} close=${() => setStarting(false)}/>`}
     </div>`;
 }
