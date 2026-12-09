@@ -30,6 +30,8 @@ export const styles = `
 .ff-app .bp6-html-select select {padding-right:26px;text-overflow:ellipsis}
 .ff-app .ff-bar .bp6-input-group {width:200px}
 .ff-divider {width:1px;align-self:stretch;margin:2px 4px;background:var(--line)}
+.ff-count {display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--amber);color:var(--sheet);font-size:11px;font-weight:700}
+.ff-bar-task {min-width:0;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 
 .ff-notices {display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
 .ff-notices .bp6-callout ul {margin:0;padding-left:18px;max-height:110px;overflow:auto}
@@ -63,7 +65,45 @@ export const styles = `
 .ff-run[aria-pressed=true] {background:color-mix(in srgb,var(--accent) 14%,transparent);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
 .ff-run b {font-weight:550;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .ff-run small {display:flex;align-items:center;flex-wrap:wrap;gap:6px;color:var(--sub);font-size:11px}
-.ff-side .ff-start {margin-top:10px}
+.ff-palette[aria-pressed=true] {background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.ff-outline {padding:3px 6px;font-size:12px}
+.ff-outline .ff-symbol {height:20px;width:20px;border-radius:5px}
+.ff-outline>span:last-child {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* All runs of the project: counts that filter, tools, and a table in groups. */
+.ff-runs-main {overflow:auto}
+.ff-runs {flex:1;min-width:0;display:flex;flex-direction:column;gap:12px;padding:14px 18px 24px;container-type:inline-size}
+.ff-tiles {display:grid;grid-template-columns:repeat(5,minmax(100px,1fr));gap:8px}
+.ff-tile {display:grid;gap:2px;padding:8px 12px;border:1px solid var(--line);border-left:4px solid var(--status);border-radius:8px;background:var(--sheet);color:inherit;font:inherit;text-align:left;cursor:pointer}
+.ff-tile:hover {background:color-mix(in srgb,var(--ink) 5%,var(--sheet))}
+.ff-tile[aria-pressed=true] {border-color:var(--status);box-shadow:0 0 0 1px var(--status)}
+.ff-tile b {font-size:20px;font-weight:600;line-height:1.2}
+.ff-tile span {color:var(--sub);font-size:12px}
+.ff-needs {--status:var(--amber)}.ff-all {--status:var(--sub)}
+.ff-runs-tools {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ff-app .ff-runs-tools .bp6-input-group {width:260px}
+.ff-input-icon {display:grid;place-items:center;height:30px;padding:0 2px 0 9px;color:var(--sub)}
+.ff-table {display:grid;border:1px solid var(--line);border-radius:8px;background:var(--sheet);overflow:hidden}
+.ff-row {display:grid;grid-template-columns:104px minmax(200px,2.4fr) minmax(100px,1fr) minmax(140px,1.3fr) 124px 76px 150px;align-items:center;gap:12px;padding:8px 12px;border-top:1px solid var(--line);cursor:pointer}
+.ff-row:hover {background:color-mix(in srgb,var(--ink) 5%,transparent)}
+.ff-app .ff-row:focus-visible {outline-offset:-2px}
+.ff-row-head {padding:6px 12px;border-top:none;color:var(--sub);font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;cursor:default}
+.ff-row-head:hover {background:none}
+.ff-group {display:flex;align-items:center;gap:8px;padding:6px 12px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--ink) 4%,transparent);font-size:12px;font-weight:600}
+.ff-row-task {display:grid;min-width:0}
+.ff-row-task b {font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ff-row-task small,.ff-cell {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sub);font-size:12px}
+.ff-row-task small {font-size:11px}
+.ff-row-actions {display:flex;justify-content:flex-end;gap:6px}
+.ff-runs-empty {padding:40px 0}
+/* A narrow tab leaves out the workflow and the start of a run. */
+@container (max-width: 900px) {
+    .ff-row {grid-template-columns:104px minmax(160px,1fr) minmax(120px,.8fr) 76px 150px}
+    .ff-row>:nth-child(3),.ff-row>:nth-child(5) {display:none}
+}
+
+/* The form that starts a run, over the canvas. */
+.ff-app .ff-dialog {position:absolute;z-index:10;top:56px;left:50%;transform:translateX(-50%);width:min(480px,calc(100% - 32px));max-height:calc(100% - 72px);overflow:auto;padding:16px 18px;box-shadow:0 14px 44px -12px #000}
 
 /* Blocks have a hue each, from the window's series colors. */
 .ff-mint {--tone:var(--mint)}.ff-violet {--tone:var(--violet)}.ff-amber {--tone:var(--amber)}.ff-blue {--tone:var(--blue)}.ff-rose {--tone:var(--rose)}
