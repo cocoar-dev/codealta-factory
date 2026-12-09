@@ -117,10 +117,10 @@ GitHub Actions runs [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) on
 Before a release, run the smoke test of the canvas in a real CodeAlta Desktop:
 
 ```sh
-./scripts/canvas-smoke.py            # --alta <path> for another build, --keep to keep its folders
+./scripts/canvas-smoke.py            # --alta <path> for another build, --keep to keep its folders, --agent (see below)
 ```
 
-It installs this checkout into a throwaway CodeAlta profile with a service of its own (nothing of `~/.alta` is used), starts CodeAlta Desktop beside the normal instance, and drives the canvas through the MCP server of its window: open and connect, start a run in the dialog, decide at the wait block, read the report, save a trigger rule in the panel, and move the canvas to a window of its own and back. It prints one line per step and exits with 1 when a step fails.
+It installs this checkout into a throwaway CodeAlta profile with a service of its own (nothing of `~/.alta` is used), starts CodeAlta Desktop beside the normal instance, and drives the canvas through the MCP server of its window: open and connect, start a run in the dialog, decide at the wait block, read the report, save a trigger rule in the panel, and move the canvas to a window of its own and back. With `--agent`, a real agent (Claude Code, through the signed-in `claude` CLI; the profile holds no credential) also asks a question, which is answered in the **Steps** tab; that costs a few cents. It prints one line per step and exits with 1 when a step fails.
 
 ## Troubleshooting
 

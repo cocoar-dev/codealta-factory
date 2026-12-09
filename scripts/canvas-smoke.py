@@ -7,7 +7,10 @@ starts a run in the dialog, decides at its wait block, reads its report, saves a
 and moves the canvas to a window of its own and back. Nothing of ~/.alta is used: the profile, the service folder and
 the ports are its own, and all of it is removed at the end (keep it with --keep).
 
-Usage: scripts/canvas-smoke.py [--alta <path of alta>] [--keep]
+With --agent, a real agent (Claude Code, through the signed-in claude CLI) also asks a question, which is answered in
+the Steps tab of its run; that costs a few cents and up to a few minutes.
+
+Usage: scripts/canvas-smoke.py [--alta <path of alta>] [--keep] [--agent]
 Needs CodeAlta Desktop (alta on PATH, or --alta), the .NET SDK, git, rsync and python3. Takes about a minute.
 """
 import argparse, json, os, shutil, signal, socket, subprocess, sys, tempfile, time, urllib.request
@@ -98,7 +101,16 @@ def check(name, step):
         results.append(("FAIL", name, f"{error}"))
 
 
-def prepare(base):
+# An agent that asks first, then gives its result: the question and its answer in the canvas.
+ASKING = {
+    "version": 2, "displayName": "Ask first", "worktree": False,
+    "blocks": [{"id": "ask", "type": "agent", "model": "claude-code:sonnet", "reasoning": "low",
+                "prompt": "Use no tools. First ask the person which color the button should have: reply with only that question and "
+                          "no JSON block. Once you have the answer, end your reply with the JSON block, whose summary is the color in bold."}],
+    "connections": [{"from": "start", "port": "next", "to": "ask"}, {"from": "ask", "port": "next", "to": "end"}]}
+
+
+def prepare(base, agent):
     project = os.path.join(base, "project")
     flows = os.path.join(project, ".alta", "factory", "workflows", "release")
     os.makedirs(flows)
@@ -117,6 +129,10 @@ def prepare(base):
                                            "task": "Nightly release check", "enabled": False}]}
     with open(os.path.join(project, ".alta", "factory", "triggers.json"), "w") as f:
         json.dump(triggers, f, indent=2)
+    if agent:
+        os.makedirs(os.path.join(project, ".alta", "factory", "workflows", "ask"))
+        with open(os.path.join(project, ".alta", "factory", "workflows", "ask", "workflow.json"), "w") as f:
+            json.dump(ASKING, f, indent=2)
     return project
 
 
@@ -124,6 +140,7 @@ def main():
     options = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     options.add_argument("--alta", default=shutil.which("alta") or "alta", help="the alta of CodeAlta Desktop")
     options.add_argument("--keep", action="store_true", help="keep the profile, the project and the service folder")
+    options.add_argument("--agent", action="store_true", help="also let a real agent ask a question (Claude Code; costs a few cents)")
     args = options.parse_args()
 
     # The real path: on macOS the temporary folder is a link, and CodeAlta knows the project by where it really is.
@@ -131,7 +148,12 @@ def main():
     profile, home = os.path.join(base, "profile"), os.path.join(base, "factory")
     mcp_port, service_port = free_port(), free_port()
     env = {**os.environ, "FACTORY_HOME": home, "FACTORY_PORT": str(service_port), "FACTORY_AUTOSTART": "1"}
-    project = prepare(base)
+    project = prepare(base, args.agent)
+    if args.agent:
+        # Claude Code signs in through the claude CLI: the profile names the provider, and holds no credential.
+        os.makedirs(profile, exist_ok=True)
+        with open(os.path.join(profile, "config.toml"), "w") as f:
+            f.write('[providers.claude-code]\ntype = "claude-code"\n')
     subprocess.run([os.path.join(ROOT, "scripts", "install-plugin.sh")], env={**env, "ALTA_PLUGINS": os.path.join(profile, "plugins")},
                    check=True, stdout=subprocess.DEVNULL)
     log = open(os.path.join(base, "alta.log"), "w")
@@ -159,7 +181,7 @@ def main():
                 if time.time() > deadline:
                     raise
                 time.sleep(1)
-        run_steps(window, project)
+        run_steps(window, project, args.agent)
     finally:
         subprocess.run([args.alta, "--profile", profile, "--exit"], env={**env, "CODEALTA_AUTOMATED": "1"},
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
@@ -178,20 +200,28 @@ def main():
     sys.exit(1 if any(status == "FAIL" for status, _, _ in results) else 0)
 
 
-def run_steps(window, project):
+SELECT = """(name) => { const select = document.querySelector('.ff-dialog select');
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, name);
+    select.dispatchEvent(new Event('change', {bubbles: true})); return select.value === name; }"""
+
+TYPE = """(selector, text) => { const area = document.querySelector(selector);
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, text);
+    area.dispatchEvent(new Event('input', {bubbles: true})); return true; }"""
+
+
+def run_steps(window, project, agent):
     def opens():
         window.alta("canvas", "open", "plugin:factory/factory", "--project", project)
         window.until(CONNECTED, "the canvas connects to the service", 45)
-        window.until("() => document.querySelector('.ff-app').innerText.includes('approval')", "the outline lists the blocks")
+        window.until("() => document.querySelector('.ff-app').innerText.includes('Release check (release)')", "the editor lists the workflow")
 
     def starts_a_run():
         click(window, ".ff-seg button", "Runs")
         click(window, ".ff-app button", "New run")
         window.until("() => !!document.querySelector('.ff-dialog')", "the start dialog")
         assert window.eval("() => !document.querySelector('[aria-modal=\"true\"]')"), "the start dialog is modal and holds the window"
-        window.eval("""() => { const area = document.querySelector('.ff-dialog textarea');
-            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, %s);
-            area.dispatchEvent(new Event('input', {bubbles: true})); return true; }""" % json.dumps(TASK))
+        window.until(f"() => ({SELECT})('release')", "the workflow release is chosen")
+        window.eval(f"() => ({TYPE})('.ff-dialog textarea', {json.dumps(TASK)})")
         click(window, ".ff-dialog-foot button", "Start run")
         window.until("() => !document.querySelector('.ff-dialog')", "the dialog closes")
 
@@ -251,6 +281,24 @@ def run_steps(window, project):
     check("The report of the finished run renders", reports)
     check("The output of a command reads as text, not JSON", shows_output_to_read)
     check("Saving a trigger rule in the panel keeps interval and task", keeps_trigger_fields)
+    def answers_a_question():
+        click(window, ".ff-seg button", "Runs")
+        window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")  # back from the run the Runs view still shows, if any
+        click(window, ".ff-app button", "New run")
+        window.until(f"() => ({SELECT})('ask')", "the workflow ask is chosen")
+        window.eval(f"() => ({TYPE})('.ff-dialog textarea', 'Pick the color of the buy button.')")
+        click(window, ".ff-dialog-foot button", "Start run")
+        # The run opens: its Steps tab shows the question with the answer field.
+        window.until("() => !!document.querySelector('.ff-answer textarea') && !!document.querySelector('.ff-q')", "the agent asks in the Steps tab", 240)
+        window.eval(f"() => ({TYPE})('.ff-answer textarea', 'Green, please.')")
+        click(window, ".ff-answer button", "Send answer")
+        window.until("() => [...document.querySelectorAll('.ff-a')].some(a => /answer in the canvas/i.test(a.innerText) && a.innerText.includes('Green'))",
+                     "the answer stands under the question, as given in the canvas", 240)
+        window.until("() => [...document.querySelectorAll('.ff-output .ff-md')].some(m => /green/i.test(m.innerText) && !!m.querySelector('strong'))",
+                     "the result of the agent reads as Markdown", 240)
+
+    if agent:
+        check("An agent asks, the Steps tab answers, and its result reads as Markdown", answers_a_question)
     check("The canvas works in a window of its own", moves_to_its_own_window)
     check("The canvas works again when moved back to the main window", moves_back)
 
