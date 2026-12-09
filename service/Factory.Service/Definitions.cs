@@ -387,6 +387,24 @@ public static partial class WorkflowFiles
         Directory.Move(from, to);
     }
 
+    // A copy of a workflow beside it, with its scripts, under the first free name of name-copy, name-copy-2, …
+    public static string Duplicate(string projectDirectory, string name, string? sharedRoot = null)
+    {
+        var from = FolderOf(projectDirectory, name, sharedRoot);
+        if (!Directory.Exists(from))
+            throw new FactoryException(M($"Den Workflow '{name}' gibt es nicht.", $"There is no workflow '{name}'."));
+        var copy = name + "-copy";
+        for (var number = 2; Directory.Exists(FolderOf(projectDirectory, copy, sharedRoot)); number++) copy = name + "-copy-" + number;
+        var to = FolderOf(projectDirectory, copy, sharedRoot);
+        foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(to, Path.GetRelativePath(from, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
+        }
+        return copy;
+    }
+
     private static string ScriptTemplate(BlockDefinition block, WorkflowDefinition definition) => $$"""
         import * as cli from 'cli';
         import * as agent from 'agent';

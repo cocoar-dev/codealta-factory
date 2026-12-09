@@ -296,6 +296,9 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         return Task.FromResult(true);
     });
 
+    public Task<string> DuplicateWorkflow(string projectDirectory, string name) =>
+        Answer(() => Task.FromResult(WorkflowFiles.Duplicate(projectDirectory, name, core.SharedWorkflowsRoot)));
+
     public Task<TriggerDocument> ReadTriggers(string projectDirectory) => Answer(async () =>
     {
         var (_, faults, version, text) = TriggerFiles.Read(projectDirectory, core.SharedWorkflowsRoot, await core.Models.Names());

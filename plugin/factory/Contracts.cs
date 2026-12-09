@@ -182,6 +182,8 @@ public interface IFactoryService
     Task<SaveResult> SaveWorkflow(string projectDirectory, string name, string definition, string? expectedVersion);
     Task DeleteWorkflow(string projectDirectory, string name);
     Task RenameWorkflow(string projectDirectory, string name, string newName);
+    // Copies a workflow with its scripts; the name of the copy.
+    Task<string> DuplicateWorkflow(string projectDirectory, string name);
     Task<TriggerDocument> ReadTriggers(string projectDirectory);
     Task<SaveResult> SaveTriggers(string projectDirectory, string definition, string? expectedVersion);
     Task<TriggerList> ListTriggers(string project);

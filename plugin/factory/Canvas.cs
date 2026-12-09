@@ -119,6 +119,7 @@ public sealed partial class FactoryPlugin
                     factory.SaveWorkflow(directory, request.Name ?? "", request.Definition ?? "", request.Force ? null : request.ExpectedVersion ?? ""));
                 Handle("workflow.delete", async (factory, directory, request, _) => { await factory.DeleteWorkflow(directory, request.Name ?? ""); return true; });
                 Handle("workflow.rename", async (factory, directory, request, _) => { await factory.RenameWorkflow(directory, request.Name ?? "", request.NewName ?? ""); return true; });
+                Handle("workflow.duplicate", (factory, directory, request, _) => factory.DuplicateWorkflow(directory, request.Name ?? ""));
                 Handle("triggers.read", (factory, directory, _, _) => factory.ReadTriggers(directory));
                 Handle("triggers.save", async (factory, directory, request, token) =>
                 {
