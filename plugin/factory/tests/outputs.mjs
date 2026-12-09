@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import {sectionsOf} from "../ui/outputs.js";
+
+// An agent: its summary first as the main text, other text fields under their name, lists as Markdown lists, the rest as JSON.
+assert.deepEqual(sectionsOf("agent", JSON.stringify({plan: "## Steps\n1. Test\n2. Fix", summary: "Plan **ready**", risks: ["iOS only", "no test yet"], files: 3})), [
+    {kind: "markdown", title: null, content: "Plan **ready**"},
+    {kind: "markdown", title: "plan", content: "## Steps\n1. Test\n2. Fix"},
+    {kind: "markdown", title: "risks", content: "- iOS only\n- no test yet"},
+    {kind: "code", title: "files", content: "3", language: "json"},
+]);
+// Empty fields say nothing.
+assert.deepEqual(sectionsOf("agent", JSON.stringify({summary: "Done", note: "", extra: null})), [{kind: "markdown", title: null, content: "Done"}]);
+
+// A command: its output and its errors as text, with the exit code.
+assert.deepEqual(sectionsOf("command", JSON.stringify({exitCode: 1, stdout: "3 passed\n1 failed\n", stderr: "AssertionError\n"})), [
+    {kind: "code", title: "Output · exit code 1", content: "3 passed\n1 failed", language: "text"},
+    {kind: "code", title: "Error output", content: "AssertionError", language: "text"},
+]);
+assert.deepEqual(sectionsOf("command", JSON.stringify({exitCode: 0, stdout: "", stderr: ""})), [{kind: "markdown", title: null, content: "No output · exit code 0"}]);
+
+// A decision: its note; the port is shown with the step.
+assert.deepEqual(sectionsOf("wait", JSON.stringify({port: "approve", note: "Ship it **today**."})), [{kind: "markdown", title: null, content: "Ship it **today**."}]);
+assert.deepEqual(sectionsOf("wait", JSON.stringify({port: "approve", note: null})), []);
+
+// A script: text is Markdown, anything else JSON; an output that is no JSON shows as it is.
+assert.deepEqual(sectionsOf("script", JSON.stringify("ready")), [{kind: "markdown", title: null, content: "ready"}]);
+assert.deepEqual(sectionsOf("script", JSON.stringify([1, 2])), [{kind: "code", title: null, content: "[\n  1,\n  2\n]", language: "json"}]);
+assert.deepEqual(sectionsOf("script", "not json"), [{kind: "code", title: null, content: "not json", language: "text"}]);
+assert.deepEqual(sectionsOf("agent", null), []);
