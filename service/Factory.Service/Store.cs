@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Factory.Service;
@@ -176,11 +177,13 @@ public sealed class FactoryStore
     ];
 
     private readonly DbContextOptions<FactoryDb> options;
+    private readonly string connection;
 
     public FactoryStore(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        options = new DbContextOptionsBuilder<FactoryDb>().UseSqlite($"Data Source={path}").Options;
+        connection = $"Data Source={path}";
+        options = new DbContextOptionsBuilder<FactoryDb>().UseSqlite(connection).Options;
         using var db = Open();
         var created = db.Database.EnsureCreated();
         // A new database has the current tables. One that was there is brought up from the version it says it has.
@@ -200,4 +203,12 @@ public sealed class FactoryStore
     }
 
     public FactoryDb Open() => new(options);
+
+    // Closes the pooled connections of the database: they keep its files open after the store is no longer used, and
+    // on Windows a file that is open cannot be deleted or replaced.
+    public void Release()
+    {
+        using var pooled = new SqliteConnection(connection);
+        SqliteConnection.ClearPool(pooled);
+    }
 }

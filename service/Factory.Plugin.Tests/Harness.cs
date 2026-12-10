@@ -251,6 +251,6 @@ internal sealed class Bridge : IAsyncDisposable
         await services.TaskService.Unload();
         await app.StopAsync();
         await app.DisposeAsync();
-        try { Directory.Delete(home, true); } catch (IOException) { }
+        TestFolders.Delete(home);
     }
 }

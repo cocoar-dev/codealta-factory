@@ -36,7 +36,7 @@ public class ExampleWorkflowTests
 
         public void Dispose()
         {
-            try { System.IO.Directory.Delete(Directory, true); } catch (IOException) { }
+            TestFolders.Delete(Directory);
         }
     }
 

@@ -241,15 +241,26 @@ public class EngineTests
         Assert.Equal("\"fixed\"", run.Blocks.Single().Output);
     }
 
+    // Reads a file that a process may still be writing.
+    private static string ReadShared(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return new StreamReader(stream).ReadToEnd();
+        }
+        catch (IOException) { return ""; }
+    }
+
     [Fact]
     public async Task A_tool_that_was_running_when_the_service_ended_waits_for_a_deliberate_retry()
     {
         await using var factory = new TestFactory();
         factory.Workflow("tool", [Command("test", TestShell.Of("echo ran >> marker.txt; echo $$ > pid.txt; test -f go.txt || sleep 30", "powershell -NoProfile -Command \"Add-Content marker.txt ran; $PID | Set-Content pid.txt; if (-not (Test-Path go.txt)) { Start-Sleep 30 }\""))], ["start.next -> test", "test.pass -> end"]);
         var run = await factory.Start("tool");
-        await factory.Until(() => File.Exists(factory.File("marker.txt")), "the tool runs");
-
-        var tool = int.Parse(File.ReadAllText(factory.File("pid.txt")));
+        // The tool writes its process id after the marker: wait for that, as long as a cold PowerShell may take to start.
+        var tool = 0;
+        await factory.Until(() => File.Exists(factory.File("pid.txt")) && int.TryParse(ReadShared(factory.File("pid.txt")).Trim(), out tool), "the tool runs", 60);
         await factory.Restart();
         Assert.Throws<ArgumentException>(() => System.Diagnostics.Process.GetProcessById(tool));
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the block stops");

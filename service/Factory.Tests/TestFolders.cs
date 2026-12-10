@@ -22,12 +22,18 @@ public static class TestFolders
         return run;
     }
 
+    // Deletes a folder of a test as far as it can: a file still open stays, for a later run to remove.
+    public static void Delete(string folder) => Delete(folder, tries: 3);
+
     private static void Delete(string folder, int tries)
     {
         for (var attempt = 1; ; attempt++)
         {
             try
             {
+                // git makes its object files read-only, which Directory.Delete refuses on Windows.
+                foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+                    if (File.GetAttributes(file).HasFlag(FileAttributes.ReadOnly)) File.SetAttributes(file, FileAttributes.Normal);
                 Directory.Delete(folder, true);
                 return;
             }

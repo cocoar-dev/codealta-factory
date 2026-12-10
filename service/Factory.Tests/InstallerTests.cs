@@ -23,7 +23,7 @@ public sealed class InstallerTests : IDisposable
         Write("payload/service/runtimes/linux-x64/native/libe_sqlite3.so", "native");
     }
 
-    public void Dispose() => Directory.Delete(root, recursive: true);
+    public void Dispose() => TestFolders.Delete(root);
 
     private void Write(string relative, string text)
     {
