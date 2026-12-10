@@ -417,9 +417,10 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         if (context.Source is not { Kind: "issue" or "pr" } source) return new { summary = NoSource.In(context.Language) };
         var add = (block.Add ?? []).Select(l => l.Trim()).ToArray();
         var remove = (block.Remove ?? []).Select(l => l.Trim()).ToArray();
-        var applied = await context.Recorded("source.tags", JsonSerializer.Serialize(new { add, remove }),
-            async _ => await context.Agents.UpdateSourceTags(context.Connection, source, add, remove, context.Cancellation));
-        if (!applied) throw new FactoryException(new($"Die Labels von {source.Url} ließen sich nicht ändern.", $"The labels of {source.Url} could not be changed."));
+        // A change that failed keeps no result: a retry tries it again.
+        await context.Recorded("source.tags", JsonSerializer.Serialize(new { add, remove }),
+            async _ => await context.Agents.UpdateSourceTags(context.Connection, source, add, remove, context.Cancellation) ? true
+                : throw new FactoryException(new($"Die Labels von {source.Url} ließen sich nicht ändern.", $"The labels of {source.Url} could not be changed.")));
         var summary = string.Join(" ", add.Select(l => "+" + l).Concat(remove.Select(l => "−" + l)));
         return new { summary, added = add, removed = remove };
     }
@@ -434,8 +435,8 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             : Placeholders.OfRunValue(name, source, context.TargetCommit, context.TargetBranch));
         var marker = string.IsNullOrWhiteSpace(block.Marker) ? null : $"{block.Marker.Trim()} run={context.Execution.RunId}";
         var url = await context.Recorded("source.comment", JsonSerializer.Serialize(new { marker, body }),
-            async _ => await context.Agents.PostSourceComment(context.Connection, source, marker, body, context.Cancellation));
-        if (url == null) throw new FactoryException(new($"Der Kommentar auf {source.Url} ließ sich nicht schreiben.", $"The comment on {source.Url} could not be posted."));
+            async _ => await context.Agents.PostSourceComment(context.Connection, source, marker, body, context.Cancellation)
+                ?? throw new FactoryException(new($"Der Kommentar auf {source.Url} ließ sich nicht schreiben.", $"The comment on {source.Url} could not be posted.")));
         return new { summary = url, url };
     }
 

@@ -474,8 +474,10 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         return await Get(runId, true);
     }
 
-    // Runs a block again that failed or was interrupted. Calls that have a result keep it.
-    public async Task<RunInfo> Retry(string runId, string block)
+    // Runs a block again that failed or was interrupted. Calls that have a result keep it, so that what a block did
+    // before it failed, such as a comment it posted, is not done twice. fromStart: every call runs again, for a block that
+    // would fail the same way with the results it recorded.
+    public async Task<RunInfo> Retry(string runId, string block, bool fromStart = false)
     {
         BlockExecution execution;
         var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
@@ -494,11 +496,10 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             var asking = row.Status == BlockStatus.Asking;
             execution = new BlockExecution(runId, block, row.Round);
             var prefix = execution.Key + "/";
-            // After an interruption only the call that was cut off runs again. A block that failed by itself starts
-            // anew: with the results it recorded it would fail the same way. One that asked starts anew in a new session.
+            // Only the calls that did not succeed run again: the one that was cut off or failed, and a command that ended
+            // with an error. A block that asked starts anew in a new session.
             var calls = await db.Calls.Where(c => c.RunId == runId && c.Key.StartsWith(prefix)).ToListAsync();
-            var interrupted = calls.Where(c => c.Result == null).ToList();
-            db.Calls.RemoveRange(interrupted.Count > 0 && !asking ? interrupted : calls);
+            db.Calls.RemoveRange(fromStart || asking ? calls : calls.Where(c => !Succeeded(c)));
             row.Status = Idle(Definition(run), block);
             row.Reason = null;
             row.Question = null;
@@ -511,6 +512,16 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         finally { gate.Release(); }
         Runner.Start(execution);
         return await Get(runId, true);
+    }
+
+    // A call that a retry keeps: one with a result, and for a command one that ended with 0.
+    private static bool Succeeded(CallRow call)
+    {
+        if (call.Result == null) return false;
+        if (call.Name != "cli.run") return true;
+        using var result = JsonDocument.Parse(call.Result);
+        return result.RootElement.ValueKind == JsonValueKind.Object && result.RootElement.TryGetProperty("exitCode", out var code)
+            && code.ValueKind == JsonValueKind.Number && code.GetInt32() == 0;
     }
 
     // A person ends a run that is on its way: what works is stopped, and nothing more starts.

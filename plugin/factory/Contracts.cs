@@ -178,7 +178,8 @@ public interface IFactoryService
     Task<string?> GetBlockOutput(string runId, string block, int round);
     // round: the round the person saw; null for the round that waits longest (the CLI).
     Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null);
-    Task<RunInfo> Retry(string runId, string block);
+    // fromStart: every call of the block runs again; else those with a result keep it.
+    Task<RunInfo> Retry(string runId, string block, bool fromStart = false);
     Task<RunInfo> Cancel(string runId);
     Task<RunInfo> CleanupWorktree(string runId);
     Task DeleteRun(string runId);

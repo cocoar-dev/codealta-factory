@@ -878,11 +878,13 @@ public sealed partial class FactoryPlugin : PluginBase
         root.Add(answer);
 
         string? failed = null;
-        var retry = new AltaCommand("retry", "Run a block again that failed or was interrupted, or let a block at its round limit run once more.") { new CommandUsage(), new HelpOption() };
+        var fromStart = false;
+        var retry = new AltaCommand("retry", "Run a block again that failed or was interrupted, or let a block at its round limit run once more. What the block did before it failed, such as a comment it posted, is not done again.") { new CommandUsage(), new HelpOption() };
         retry.Add("<run-id>", "The id of the run.", value => runId = value);
         retry.Add("block=", "The block to run again.", value => failed = value);
+        retry.Add("from-start", "Run every step of the block again, also those that had a result.", _ => fromStart = true);
         retry.Add((_, _) => Run(context, "retry", async (factory, _, _) =>
-            Shown(await factory.Retry(Required(runId, "the id of the run"), Required(failed, "the block with --block")))));
+            Shown(await factory.Retry(Required(runId, "the id of the run"), Required(failed, "the block with --block"), fromStart))));
         root.Add(retry);
 
 

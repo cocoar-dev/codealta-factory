@@ -295,7 +295,7 @@ public class EngineTests
     }
 
     [Fact]
-    public async Task A_script_that_throws_stops_its_block_and_a_retry_runs_it_again()
+    public async Task A_script_that_throws_stops_its_block_and_a_retry_runs_its_failed_command_again()
     {
         await using var factory = new TestFactory();
         factory.Workflow("throws", [Script("fragile")], ["start.next -> fragile", "fragile.next -> end"], ("fragile.ts", """
@@ -308,11 +308,58 @@ public class EngineTests
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the block fails");
         Assert.Contains("not ready", run.Error!.En);
         Assert.Equal(run.Error.En, run.Error.De);
-        // With the result it recorded the block would fail the same way, so the retry makes the call again.
+        // A command that failed runs again on a retry.
         File.WriteAllText(factory.File("ready.txt"), "");
         await factory.Core.Engine.Retry(run.Id, "fragile");
-        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the retry runs the script anew");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the retry runs the command again");
         Assert.Equal("\"ready\"", (await factory.Core.Engine.Get(run.Id, true)).Blocks.Single().Output);
+    }
+
+    [Fact]
+    public async Task A_retry_goes_on_from_the_failure_and_does_not_post_a_comment_twice()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("post", [Script("notify")], ["start.next -> notify", "notify.next -> end"], ("notify.ts", """
+            import * as agent from 'agent';
+            import * as source from 'source';
+            await source.Comment("Started.");
+            const answer = await agent.Ask("Sum it up.");
+            export const result = { port: "next", output: answer.Text };
+            """));
+        var issue = new RunSource("issue", "4", "Langsam", "https://github.com/acme/ui/issues/4", null, [], []);
+        var run = await factory.Core.Engine.Start(factory.Load("post"), factory.Request("post") with { Source = issue }, "alta-1");
+        await factory.Until(() => factory.Alta.Ids.Length == 1, "the agent is asked");
+        factory.Alta.Say(factory.Alta.Ids.Single(), "provider down", ok: false);
+        await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the block fails with its agent");
+
+        factory.Alta.Answer = _ => "Summed up.";
+        await factory.Core.Engine.Retry(run.Id, "notify");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the retry asks the agent again");
+        Assert.Equal("\"Summed up.\"", run.Blocks.Single().Output);
+        Assert.Single(factory.Alta.Comments);
+    }
+
+    [Fact]
+    public async Task A_retry_from_the_start_asks_again_what_a_kept_result_would_fail_on()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("strict", [Script("judge")], ["start.next -> judge", "judge.next -> end"], ("judge.ts", """
+            import * as agent from 'agent';
+            const answer = await agent.Ask("Say yes.");
+            if (answer.Text !== "yes") throw new Error("not yes: " + answer.Text);
+            export const result = { port: "next", output: answer.Text };
+            """));
+        factory.Alta.Answer = _ => "maybe";
+        var run = await factory.Start("strict");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the script fails on the answer");
+
+        factory.Alta.Answer = _ => "yes";
+        await factory.Core.Engine.Retry(run.Id, "judge");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked && r.Blocks.Single().Status == BlockStatus.Failed, "the kept answer fails again");
+        Assert.Single(factory.Alta.Ids);
+        await factory.Core.Engine.Retry(run.Id, "judge", fromStart: true);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the agent is asked again");
+        Assert.Equal(2, factory.Alta.Ids.Length);
     }
 
     [Fact]

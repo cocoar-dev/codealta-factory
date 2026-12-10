@@ -308,7 +308,11 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
             ${gates && (block.status === "done" || block.status === "failed") && output?.text ? html`<${ChecksResult} text=${output.text} run=${run} block=${block} definition=${definition}/>`
                 : block.status === "done" && (output ? html`<${Output} text=${output.text} shortened=${output.shortened}/>` : html`<${Spinner} size=${20}/>`)}
             ${block.status === "failed" && html`<div className="ff-foot"><div className="ff-actions"><${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
-                onClick=${async () => { if (await invoke("runs.retry", {runId: run.id, block: block.block})) close(); }} text=${t("Retry")}/></div></div>`}
+                title=${t("Goes on from the failure: what the block did before, such as a comment it posted, is not done again.")}
+                onClick=${async () => { if (await invoke("runs.retry", {runId: run.id, block: block.block})) close(); }} text=${t("Retry")}/>
+                <${Action} variant="minimal" symbol="skip-back" iconSize=${13} disabled=${busy}
+                title=${t("Runs every step of the block again, also those that had a result.")}
+                onClick=${async () => { if (await invoke("runs.retry", {runId: run.id, block: block.block, fromStart: true})) close(); }} text=${t("Run again from the start")}/></div></div>`}
         </div></div>
     </section>`;
 }
