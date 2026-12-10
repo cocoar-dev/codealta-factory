@@ -60,6 +60,8 @@ public interface IBlockResults
     // A turn of an agent of the block ended: what it cost, added to what the round cost so far, and the size of what
     // the Factory sent the agent for it.
     Task Usage(BlockExecution execution, TurnUsage? usage, long promptChars);
+    // The counts of the runs of a project, as JSON (Stats.cs).
+    Task<string> Stats(string project, string? workflow = null, int days = 0);
 }
 
 // Keeps the runs: asks Elsa for the next blocks, saves where a run stands together with the output that

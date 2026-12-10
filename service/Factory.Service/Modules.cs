@@ -582,3 +582,45 @@ public sealed class SourceModule(BlockContext block) : IJsModule
         }, resumable: false);
     }
 }
+
+// What factory.Check found: whether a run of the workflow could start, and the faults that keep it from starting.
+public sealed record WorkflowCheck(bool Ok, string[] Faults);
+
+// import * as factory from 'factory' — what the Factory knows of the runs and workflows of the project of the run, for
+// a workflow that looks at how the others do, such as a retrospective. It reads and changes nothing.
+public sealed class FactoryModule(BlockContext block, IScriptEngine engine) : IJsModule
+{
+    private static object? Setting(IDictionary<string, object?>? options, string name) =>
+        options?.FirstOrDefault(s => string.Equals(s.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
+
+    [Description("Counts the runs of the project of this run, per workflow, without a model: how they ended, which block sent work back to which, which checks fail, what was decided at each wait block, time, tokens and cost, by version of the workflow and by label or input. options: { workflow?: string, days?: number } for one workflow and for the runs that started in the last days. Returns { days, runs, workflows: [{ workflow, counts, blocks, rework, checks, decisions, versions, groups, runIds }] }.")]
+    public async Task<object?> Stats(IDictionary<string, object?>? options = null)
+    {
+        var workflow = Setting(options, "workflow")?.ToString();
+        var days = int.TryParse(Setting(options, "days")?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var given) ? Math.Max(0, given)
+            : double.TryParse(Setting(options, "days")?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number) ? Math.Max(0, (int)number) : 0;
+        // Recorded like a call with an effect: after a restart of the service the script reads the counts it read before.
+        var json = await block.Recorded("factory.stats", JsonSerializer.Serialize(new { workflow, days }), _ => block.Results.Stats(block.Project, workflow, days));
+        return engine.JsonParse(json);
+    }
+
+    [Description("Checks a workflow as a run would start it, as it is in the worktree of this run (or in the project, for a run without a worktree): a name, or shared/<name>. Returns { ok, faults }, with the faults as texts.")]
+    public async Task<object?> Check(string workflow)
+    {
+        var directory = block.Definition.Worktree == true ? await block.WorkDirectory() : block.Directory;
+        var models = await block.Models.Names();
+        var result = await block.Recorded("factory.check", workflow, _ =>
+        {
+            try
+            {
+                var folder = WorkflowFiles.FolderOf(directory, workflow.Trim(), block.Options.SharedWorkflowsRoot);
+                if (!File.Exists(Path.Combine(folder, "workflow.json")))
+                    return Task.FromResult(new WorkflowCheck(false, [block.Language == "de" ? $"Den Workflow '{workflow}' gibt es in {directory} nicht." : $"There is no workflow '{workflow}' in {directory}."]));
+                var errors = WorkflowFiles.Read(folder, models, block.Options.SharedWorkflowsRoot, WorkflowFiles.Root(directory)).Errors;
+                return Task.FromResult(new WorkflowCheck(errors.Length == 0, errors.Select(e => e.In(block.Language)).ToArray()));
+            }
+            catch (WorkflowException error) { return Task.FromResult(new WorkflowCheck(false, error.Errors.Select(e => e.In(block.Language)).ToArray())); }
+        });
+        return engine.JsonParse(JsonSerializer.Serialize(new { ok = result.Ok, faults = result.Faults }));
+    }
+}

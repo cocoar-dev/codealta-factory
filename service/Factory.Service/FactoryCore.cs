@@ -9,6 +9,8 @@ namespace Factory.Service;
 public sealed record FactoryOptions(TimeSpan QuestionPoll)
 {
     public string? WorktreesRoot { get; init; }
+    // The shared workflows of the computer, which a script checks a workflow against.
+    public string? SharedWorkflowsRoot { get; init; }
     public int KeepFacts { get; init; } = 365;
 
     public static readonly FactoryOptions Default = new(TimeSpan.FromMinutes(3));
@@ -34,7 +36,7 @@ public sealed class FactoryCore : IAsyncDisposable
     {
         Home = Path.GetDirectoryName(Path.GetFullPath(databasePath))!;
         var given = options ?? FactoryOptions.Default;
-        Options = given.WorktreesRoot == null ? given with { WorktreesRoot = Path.Combine(Home, "worktrees") } : given;
+        Options = (given.WorktreesRoot == null ? given with { WorktreesRoot = Path.Combine(Home, "worktrees") } : given) with { SharedWorkflowsRoot = Path.Combine(Home, "workflows") };
         Store = new FactoryStore(databasePath);
         Agents = new AgentGateway(transport);
         Models = new ModelProfiles(Store);

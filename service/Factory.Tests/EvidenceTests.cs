@@ -224,6 +224,28 @@ public class EvidenceTests
     }
 
     [Fact]
+    public async Task A_script_counts_the_runs_of_its_project_and_checks_a_workflow()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("plain", [Command("work", "exit 0")], ["start.next -> work", "work.pass -> end"]);
+        factory.Workflow("open", [Wait("hold", "go")], ["start.next -> hold"]);
+        factory.Workflow("look", [Script("look")], ["start.next -> look", "look.next -> end"], ("look.ts", """
+            import * as factory from 'factory';
+            const stats = await factory.Stats({ workflow: "plain", days: 7 });
+            const good = await factory.Check("plain");
+            const bad = await factory.Check("open");
+            const none = await factory.Check("missing");
+            export const result = { port: "next", output: { runs: stats.workflows[0].counts.runs, good: good.ok, bad: bad.ok, faults: bad.faults.length, none: none.ok } };
+            """));
+        var plain = await factory.Start("plain");
+        await factory.Until(plain.Id, r => r.Status == RunStatus.Finished, "the plain run finishes");
+
+        var look = await factory.Start("look", "Look at plain");
+        look = await factory.Until(look.Id, r => r.Status == RunStatus.Finished, "the script has counted");
+        Assert.Equal("""{"runs":1,"good":true,"bad":false,"faults":1,"none":false}""", look.Blocks.Single().Output);
+    }
+
+    [Fact]
     public async Task The_fingerprint_of_a_workflow_follows_what_a_run_does_not_how_it_is_drawn()
     {
         await using var factory = new TestFactory();
