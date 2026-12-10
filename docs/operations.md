@@ -97,7 +97,7 @@ When a clean-up removes a run that is past its days, its **facts** stay for a ye
 
 | Count | Says |
 | --- | --- |
-| `counts` | The runs and how they ended (`outcomes`), the verdicts on their results, the rounds of rework, what a person had to do that the workflow did not plan (`unplanned`: questions, retries, cancels, restarts, round limits, failures), the median time of a run and of its waiting for a person, and tokens and cost. |
+| `counts` | The runs and how they ended (`outcomes`), the verdicts on their results, how often work was sent back and in how many runs (`sentBack`, `runsWithRework`), what a person had to do that the workflow did not plan (`unplanned`: questions, retries, cancels, restarts, round limits, failures), the median time of a run and of its waiting for a person, and tokens and cost. |
 | `blocks` | Per block: the runs that reached it, its rounds, how often its first round was its last (`firstPass`), its time, its failures, and where its agents saw the fault that brought work back (`faults`). |
 | `rework` | Which block and port sent work back to which block, in how many rounds and runs. |
 | `checks` | Per check of a Quality gates block: how often it ran and failed, and how often in the first round. |

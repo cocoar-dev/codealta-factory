@@ -162,10 +162,21 @@ public static class Stats
         };
     }
 
+    // The later rounds of the blocks of a run that began because work was sent back: by a block that first ran after
+    // the one it sent the work to, or by the block itself. The rounds that follow in the loop, such as the review after
+    // the reworked work, are not ways back.
+    private static IEnumerable<BlockFact> SentBack(RunFact run)
+    {
+        var firstRan = run.Blocks.Where(b => !b.NotRun).GroupBy(b => b.Block).ToDictionary(g => g.Key, g => g.Min(b => b.StartedAt));
+        return run.Blocks.Where(b => !b.NotRun && b.Round > 0 && b.CauseBlock != null
+            && (b.CauseBlock == b.Block || firstRan.TryGetValue(b.CauseBlock, out var from) && firstRan[b.Block] < from));
+    }
+
     private static object Summary(IReadOnlyList<RunFact> runs)
     {
         var ended = runs.Where(r => r.EndedAt != null).ToList();
         var ran = runs.SelectMany(r => r.Blocks).Where(b => !b.NotRun).ToList();
+        var sentBack = runs.Sum(r => SentBack(r).Count());
         int Events(string kind) => runs.Sum(r => r.Events.Count(e => e.Kind == kind));
         return new
         {
@@ -173,8 +184,8 @@ public static class Stats
             first = runs.Min(r => r.CreatedAt).ToString("yyyy-MM-dd"), last = runs.Max(r => r.CreatedAt).ToString("yyyy-MM-dd"),
             outcomes = Count(runs, Ending),
             verdicts = Count(runs, r => r.Verdict) is { Count: > 0 } verdicts ? verdicts : null,
-            reworkRounds = ran.Count(b => b.Round > 0),
-            reworkRoundsPerRun = Math.Round((double)ran.Count(b => b.Round > 0) / runs.Count, 2),
+            // How often work was sent back, and in how many of the runs.
+            sentBack, sentBackPerRun = Math.Round((double)sentBack / runs.Count, 2), runsWithRework = runs.Count(r => SentBack(r).Any()),
             // What a person had to do that the workflow did not plan: answer a question, retry, cancel, restart.
             unplanned = new
             {
@@ -213,12 +224,8 @@ public static class Stats
                     usage = Usage(of.Select(x => x.Block))
                 };
             }).ToList();
-            // A later round of a block, by what sent the work back to it: a block that first ran after it. The rounds
-            // that follow in the loop, such as the review after the reworked work, are not ways back.
-            var firstRan = runs.ToDictionary(r => r.Id, r => r.Blocks.Where(b => !b.NotRun).GroupBy(b => b.Block).ToDictionary(g => g.Key, g => g.Min(b => b.StartedAt)));
-            bool Back((RunFact Run, BlockFact Block) x) => x.Block.CauseBlock == x.Block.Block
-                || firstRan[x.Run.Id].TryGetValue(x.Block.CauseBlock!, out var from) && firstRan[x.Run.Id][x.Block.Block] < from;
-            var rework = rounds.Where(x => x.Block.Round > 0 && x.Block.CauseBlock != null && Back(x)).GroupBy(x => (x.Block.CauseBlock, x.Block.CausePort, x.Block.Block))
+            // The ways back, by what sent the work back to which block.
+            var rework = runs.SelectMany(r => SentBack(r).Select(b => (Run: r, Block: b))).GroupBy(x => (x.Block.CauseBlock, x.Block.CausePort, x.Block.Block))
                 .Select(back => new
                 {
                     from = back.Key.CauseBlock, port = back.Key.CausePort, to = back.Key.Block, rounds = back.Count(), runs = back.Select(x => x.Run.Id).Distinct().Count(),

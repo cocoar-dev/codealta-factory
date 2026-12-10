@@ -10,6 +10,6 @@ const found = stats.workflows.length > 0 ? stats.workflows[0] : null;
 export const result = {
     port: 'next',
     output: found
-        ? { summary: `${found.counts.runs} runs of ${found.workflow} in ${days} days, ${found.counts.reworkRounds} rounds of rework.`, stats: found }
+        ? { summary: `${found.counts.runs} runs of ${found.workflow} in ${days} days, work was sent back ${found.counts.sentBack} times, in ${found.counts.runsWithRework} of them.`, stats: found }
         : { summary: `No runs of '${workflow}' in the last ${days} days.` }
 };
