@@ -78,7 +78,8 @@ assert.deepEqual([snake.start, snake.a, snake.b, snake.c], [[0, 0], [300, 0], [6
 assert.ok(snake.d[1] > 0 && snake.d[0] === 900 && snake.e[0] === 600 && snake.end[0] === 300);
 
 // A connection leaves on the side where its target lies. A loop to another row runs straight up when its blocks stand
-// in one column and nothing is in the way, and else around all blocks, out on the outer side and into the top.
+// in one column and nothing is in the way; else through the space between the rows, out of the top and into the
+// bottom; and when a block stands in that space, around all blocks, out on the outer side and into the top.
 // The connection that closes a circle leads back; connections that meet at one block do not.
 assert.deepEqual(chain.connections.filter(loopsOf(chain)).map(edgeKey), ["d|fail|a"]);
 const meet = {blocks: [{id: "x", type: "command"}, {id: "y", type: "command"}, {id: "out", type: "exit"}],
@@ -89,7 +90,11 @@ const sides = routesOf(chain, snake);
 assert.deepEqual(sideOf(sides.connections["c|pass|d"]), {back: false, out: "bottom", in: "top"});
 assert.deepEqual(sideOf(sides.connections["d|pass|e"]), {back: false, out: "left", in: "right"});
 assert.equal(sides.connections["d|pass|e"].target, "in-d|pass|e");
-const around = sides.connections["d|fail|a"];
+const between = sides.connections["d|fail|a"];
+assert.deepEqual([between.out, between.in, between.lane.kind], ["top", "bottom", "bottom"]);
+assert.ok(between.lane.y > 58 && between.lane.y < snake.d[1]);
+const gapped = routesOf({...chain, blocks: [...chain.blocks, {id: "z", type: "command", command: "true"}]}, {...snake, z: [450, 70]});
+const around = gapped.connections["d|fail|a"];
 assert.deepEqual([around.out, around.in, around.lane.kind], ["right", "top", "outer"]);
 assert.ok(around.lane.x > 900 + 220 && around.lane.y < 0);
 assert.deepEqual(sideOf(routesOf(chain, {...snake, d: [0, 240]}).connections["c|pass|d"]), {back: false, out: "bottom", in: "top"});
@@ -102,8 +107,8 @@ const fail = column.handles("d").find(h => h.id === "fail"), into = column.handl
 assert.equal(snake.a[0] + into.offset, 300 + fail.offset);
 // Lines into one side are spread along it: the one from further off enters further in.
 const twice = routesOf({...chain, connections: [...chain.connections, {from: "e", port: "fail", to: "a"}]}, snake);
-const tops = twice.handles("a").filter(h => h.side === "top").map(h => h.id);
-assert.deepEqual(tops.length, 2);
+const bottoms = twice.handles("a").filter(h => h.side === "bottom").map(h => h.id);
+assert.deepEqual(bottoms.length, 2);
 assert.deepEqual(sides.handles("start").filter(h => h.target), []);
 assert.equal(routesOf({...chain, connections: [...chain.connections, {from: "a", port: "fail", to: "gone"}]}, snake).connections["a|fail|gone"], undefined);
 

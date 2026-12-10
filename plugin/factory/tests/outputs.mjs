@@ -8,6 +8,14 @@ assert.deepEqual(sectionsOf(JSON.stringify({plan: "## Steps\n1. Test\n2. Fix", s
     {kind: "markdown", title: "risks", content: "- iOS only\n- no test yet"},
     {kind: "code", title: "files", content: "3", language: "json"},
 ]);
+// A path or a name shows as code, so __tests__ stays as it is; an address stays a link; a yes or no as a mark.
+assert.deepEqual(sectionsOf(JSON.stringify({changedFiles: ["web/src/__tests__/a.spec.ts", "a file with words"], branch: "alta/x__y", pullRequest: "https://github.com/o/r/pull/2", pushed: true, committed: false})), [
+    {kind: "markdown", title: "changedFiles", content: "- `web/src/__tests__/a.spec.ts`\n- a file with words"},
+    {kind: "markdown", title: "branch", content: "`alta/x__y`"},
+    {kind: "markdown", title: "pullRequest", content: "https://github.com/o/r/pull/2"},
+    {kind: "markdown", title: "pushed", content: "✓ yes"},
+    {kind: "markdown", title: "committed", content: "✗ no"},
+]);
 // Empty fields say nothing.
 assert.deepEqual(sectionsOf(JSON.stringify({summary: "Done", note: "", extra: null})), [{kind: "markdown", title: null, content: "Done"}]);
 

@@ -1,0 +1,246 @@
+# Workflow reference
+
+A workflow is a folder with a `workflow.json` and one file per script block:
+
+- in a project: `.alta/factory/workflows/<name>/`, named `<name>`, or `projects/<project>/<name>` from elsewhere;
+- shared by every project of the computer: `~/.alta/factory/workflows/<name>/` (`$FACTORY_HOME/workflows/`), named `shared/<name>`.
+
+The canvas writes it, an agent with the skill `codealta-factory` writes it, and it can be written by hand. `alta factory check <workflow>` names its faults, none when a run can start.
+
+```json
+{
+  "version": 2,
+  "displayName": "Fix and review",
+  "worktree": true,
+  "runsChecks": true,
+  "blocks": [
+    { "id": "implement", "type": "agent", "use": "implement" },
+    { "id": "gates", "type": "flow", "flow": "quality-gates", "ports": ["pass", "fail"] },
+    { "id": "review", "type": "agent", "use": "review" }
+  ],
+  "connections": [
+    { "from": "start", "port": "next", "to": "implement" },
+    { "from": "implement", "port": "next", "to": "gates" },
+    { "from": "gates", "port": "fail", "to": "implement" },
+    { "from": "gates", "port": "pass", "to": "review" },
+    { "from": "review", "port": "rework", "to": "implement" },
+    { "from": "review", "port": "pass", "to": "end" }
+  ]
+}
+```
+
+## Settings of a workflow
+
+| Property | Meaning |
+| --- | --- |
+| `version` | `2`. |
+| `displayName` | The title in the canvas and the completion report. |
+| `context` | What every agent of the workflow is told before its task, such as the rules of the repository. |
+| `defaultModelProfile` | The [model profile](#model-profiles) of the agent blocks that choose no model of their own. |
+| `worktree` | `true`: each run works in a git worktree of its own, at the commit of its target branch. Its agents, scripts and commands share it. |
+| `maxRounds` | How often one block may run in a run before the run pauses there (default `3`, `0` for no limit). **Retry** grants one more round. |
+| `concurrencyKey` | Runs of one source with the same key never run at the same time (see [Concurrency keys](automations.md#concurrency-keys)). |
+| `questionTag` | The label a question of an agent puts on the issue or pull request of the run until it is answered (default `needs-info`). |
+| `runsChecks` | `true`: the workflow runs the checks of the work itself, and every agent is told not to run them (see [Agents](#agents)). |
+| `keepRuns` | Days a finished or cancelled run is kept (default `30`, `0` for good). |
+| `keepWorktree` | `true`: a run that finished keeps its worktree, and its branch. |
+| `keepSessions` | `true`: the sessions of the agents of a run that finished stay in the lists instead of being archived. |
+| `layout` | Where the canvas draws the blocks, as `id: [x, y]`. The service does not read it; without it the canvas lays the blocks out by itself. |
+
+What `keepRuns`, `keepWorktree` and `keepSessions` do is described in [The life of a run](operations.md#the-life-of-a-run).
+
+## Blocks
+
+| Type | Fields | Ports |
+| --- | --- | --- |
+| `agent` | `prompt`: the task; `use`: an [agent preset](#agent-presets), whose task `prompt` adds to; `ports`; `profile`: an agent prompt of CodeAlta; `modelProfile`, or `model` (`provider:model`), or `tier` (`quick`, `standard`, `complex`), each with an optional `reasoning`; `report`; `subSessions` | `ports`, or the preset's, else `next`. The agent chooses |
+| `checks` | **Quality gates.** `checks`: `[{ "name", "command" }]`, any command lines, run in order in the worktree of the run (or the project); `runAll: true` runs all of them after one failed | `pass` when every check passes, else `fail`; the block `fail` leads to gets the output of the check that failed |
+| `command` | `command`: a command line, run in the worktree of the run (or the project) | `pass` on exit code 0, else `fail` |
+| `script` | `file`: a `.ts` or `.js` file in the folder of the workflow; `ports` | As the script names them (see [Scripts](#scripts)) |
+| `wait` | `ports`: what a person chooses; `prompt`: what they decide, in Markdown; `summarize: true`: an agent sums up the run for them, on `tier`, `model` or `modelProfile` (see [Decisions](#decisions)) | `ports` |
+| `git` | `args`: the arguments of `git`, run in the worktree of the run (or the project), with [placeholders](#placeholders) | `pass` on exit code 0, else `fail` |
+| `github` | `args`: the arguments of the GitHub CLI `gh`, run like `git` | `pass` on exit code 0, else `fail` |
+| `labels` | `add`, `remove`: labels of the issue or pull request of the run, on GitHub; both at once replace a label | `next`. A run without an issue or pull request goes on unchanged; when GitHub cannot be reached, the block fails and can be retried |
+| `comment` | `body`: Markdown posted on the issue or pull request of the run, with placeholders; `marker`: optional, writes `<!-- factory:<marker> run=<id> -->` at its top, so that a later run finds it | `next`, as for `labels` |
+| `flow` | `flow`: another workflow, run as a [subflow](#subflows) (`<name>` or `shared/<name>`); `ports`: its exits | The `exit` blocks of the subflow |
+| `exit` | none; its `id` is the port of the subflow | none |
+
+### Ports and connections
+
+- Every port of a block must lead somewhere, except `fail` of a `checks`, `command`, `git` or `github` block: one that fails with no `fail` connection stops the run with the reason, and keeps what it found.
+- Two connections from one port run both blocks at the same time. `"join": "all"` makes a block wait for all its incoming branches.
+- `start` and `end` are reserved ids.
+- A connection back to an earlier block makes a loop, such as `review.rework → implement`. Each time a block runs again is a round; `maxRounds` limits them.
+
+### Placeholders
+
+`git` and `github` arguments and the `body` of a comment name values in braces. A name the workflow cannot have is a fault of the workflow; one the run has no value for, such as `{number}` in a run without an issue or pull request, fails the block with the reason.
+
+| Placeholder | Value |
+| --- | --- |
+| `{number}`, `{repo}`, `{url}` | The issue or pull request of the run: its number, `owner/name` and address |
+| `{base}`, `{target}` | The commit the run started from, and its target branch |
+| `{<block>.<field>}` | In a comment only: a field of the latest output of a block, such as `{review.findings}` or `{fetch-diff.stdout}` |
+| `{report}` | In a comment only: the completion report of the steps so far |
+
+In arguments, a value with characters other than letters, digits and `._/:@%+=,-` is quoted for the shell, so that a branch name cannot run anything. `{"id": "fetch-diff", "type": "github", "args": "pr diff {number}"}` loads the diff of the pull request; `{"id": "mark", "type": "labels", "add": ["reviewing"], "remove": ["review"]}` marks it.
+
+## Subflows
+
+A workflow with `exit` blocks runs as a subflow of others, such as the sample `quality-gates` with the exits `pass` and `fail`: change its checks once, and every workflow that runs it checks the same way. When a run starts, the service puts its subflows in place:
+
+- The ids of the blocks inside get the id of the `flow` block in front: `build` inside `gates` becomes `gates.build`, in the state of the run, the report, `run.Outputs` and `alta factory retry <run-id> --block gates.build`.
+- The connections into the `flow` block lead to the entry block of the subflow; one that reaches an `exit` block goes on from the port of the same name of the `flow` block.
+- `worktree`, `maxRounds` and `runsChecks` are the outer workflow's. With `runsChecks` there, the agents inside the subflow are told too, with the checks of its Quality gates blocks; the subflow's own `runsChecks` counts only where it runs as a workflow of its own. Its `context` and `defaultModelProfile` apply to its own agent blocks.
+- Subflows nest up to 5 levels; a cycle is a fault.
+- A run keeps the definition it started with: changing a subflow later reaches only new runs.
+- A subflow started on its own ends at its `exit` block as at `end`, and the report names the exit.
+
+`"flow": "quality-gates"` takes the project's `quality-gates` and else the shared one; `"flow": "shared/quality-gates"` always the shared one (see [Shared workflows](samples.md#shared-workflows)).
+
+## Agents
+
+An agent block sends its prompt to a CodeAlta session: first a paragraph of the Factory, then the `context` of the workflow, the task of the block, and what the run is about: its task, its source with its comments, the base commit, and the latest outputs of the blocks done. Every such session gets the label `factory`, so the window groups them and an archive policy of CodeAlta can name them.
+
+**What the Factory tells the agent.** That it works in a workflow of the CodeAlta Factory, which workflow, run, block and round, and that the workflow decides what happens before and after it: do its part, no more. The inspector of an agent block shows the paragraph.
+
+**When the workflow runs the checks** (`runsChecks`, the switch **The workflow runs the checks** in its settings and in the inspector of a Quality gates block), every agent also gets the checks of its Quality gates blocks with their commands, or "its build, lint and test suites" when it has none of its own, such as a workflow that checks in a subflow. It is told not to run them, not even at the end to confirm, only the tests it writes or changes. That holds whichever way a run takes after the agent, since that is decided later. When `fail` of a Quality gates block leads back to the agent, it is told that it comes back with the output of the check that failed. So a project's `AGENTS.md` can list its gates for everyone, and a workflow still runs them once, in its own step.
+
+**When a person sends work back.** When the port a person chooses at a `wait` block leads to the agent and the person wrote a note, the prompt says so in a paragraph of its own: "A person chose 'rework' at the block 'approval', which leads to you, and wrote: …".
+
+**The result.** The agent ends its turn with a fenced JSON block whose `port` chooses the way on; the other fields are the output of the block:
+
+````text
+The test reproduces the issue and the fix is minimal.
+```json
+{"port": "pass", "summary": "All acceptance criteria are met."}
+```
+````
+
+- **A question:** an answer without a valid JSON block is a question for the person; the block waits in `asking` until a later turn ends with the JSON block (see [Questions](#questions)).
+- **One session per block:** when a loop comes back to the same agent block, its next prompt goes to the session it has.
+- **Worktree:** with `"worktree": true`, the first agent session makes the worktree of the run, at its pinned commit; later sessions and commands work in it. A command before the first agent fails with the reason.
+- **Completion report (`report: true`):** the agent also gives `rootCause`, `fixLocation`, `changedFiles`, `checks`, `missingPrerequisites`, `upstreamFollowUp`, `committed` and `pushed`. The report lists every `summary`, the exit codes of commands, and the decisions of people.
+
+## Agent presets
+
+An agent block used in many workflows, such as **Triage** or **Review**, is kept once as a preset and used with `"use"`. A preset is a Markdown file: simple front matter (`displayName`, `description`, `ports`, `outputs`, `profile`, `modelProfile` / `model` / `tier`, `reasoning`, `report`, `subSessions`; lists separated by commas) and the task of the agent as its text.
+
+```markdown
+---
+displayName: Review
+description: Reviews the diff in the worktree and passes it or sends it back with findings.
+ports: pass, rework
+outputs: findings
+tier: standard
+---
+Review the diff in the worktree: is the behavior correct, do the tests prove it …
+```
+
+```json
+{"id": "review", "type": "agent", "use": "review", "prompt": "Check against the acceptance criteria of the triage comment."}
+```
+
+- **Where presets lie:** `<project>/.alta/factory/agents/<name>.md`, or shared in `~/.alta/factory/agents/<name>.md`. `"use": "review"` looks in the project first, then in the shared ones; `"use": "shared/review"` only in the shared ones. A shared workflow finds its presets in the project that runs it.
+- **What the block adds:** its `prompt` comes under the task of the preset ("Additionally for this workflow"); the fields of `outputs` are named as fields of the JSON block. What the block sets itself (`ports`, model, profile, `report` …) replaces the preset's.
+- **Versions:** a run keeps every preset at the version it started with (`useVersion`); a change reaches new runs, in every workflow that uses the preset.
+- **In the canvas:** the palette lists the presets beside the general **Agent** block. A block from a preset shows **PRESET** and its name, with **+** when the workflow adds instructions; its inspector opens the file of the preset or its whole task, and **Detach** makes the block an agent of its own with the task copied in. A missing or broken preset is a fault of the workflow.
+
+## Decisions
+
+A `wait` block waits for a person to choose one of its `ports`. They decide in the canvas (see [Answering and deciding](canvas.md#answering-and-deciding)) or with `alta factory decide <run-id> --block <id> --port <port> --note "…"`.
+
+- **What they see:** the `prompt` of the block, the outputs of the blocks that lead to it, a field for a note, and a button for each port.
+- **A summary** (`"summarize": true`, the switch **An agent sums up what the decision is about**, on for new wait blocks): while the block waits, an agent writes for the person what the decision is about, from the task, the source and the results so far. Give it a `tier`, a `model` or a `modelProfile` of its own (the samples use `quick`), or it takes the model of the workflow. The person can decide before the summary is there; a summary that fails leaves a note on the block.
+- **The note** goes with the decision into the output of the block, and to the agent the chosen port leads to (see [Agents](#agents)). A port such as `rework` or `revise` that leads back to an agent sends the work back with what is missing.
+
+## Questions
+
+An agent asks when it needs an answer before it can go on. Where the question goes and how the answer comes back depends on the source of the run:
+
+| Source | Where the question is | How to answer |
+| --- | --- | --- |
+| GitHub issue or pull request | In the canvas, in the session, and as a comment on the issue or pull request with the label of `questionTag` (default `needs-info`) | In the canvas; in the session; or on GitHub: remove the label, or write a comment with `/factory continue` on a line of its own |
+| Work item, text | In the canvas and in the session, with a notification of CodeAlta | In the canvas, or in the session |
+
+- **On GitHub:** the comment starts with an invisible marker `<!-- factory:question run=<run-id> block=<block-id> -->`; the Factory finds its comments by the marker, not by their author. GitHub makes the label when it does not exist. Without `gh`, or when it is not signed in, the question stays in the session and the block says so.
+- **The answer from GitHub:** while a block waits on a question there, the service looks every 3 minutes (`Factory__QuestionPoll`); every comment without a marker after the question is the answer. On `/factory continue`, the Factory removes the label.
+- **The answer from the canvas or the session** goes to the agent's session as its next prompt (`alta factory answer <run-id> --block <id> --stdin` does the same). For a run from an issue or pull request, the label goes and the answer is copied there as a comment that says where it was given.
+- **The run goes on** in the same session and worktree. Every question of a block is kept with its answer, where and when it was given; the **Steps** tab and `alta factory show` list them.
+- **Fresh comments:** before each agent block, the service reads the issue or pull request again, so a comment written during the run reaches the next agents. They are told that answered `factory:question` threads hold and that the latest `factory:plan` comment is the plan.
+- **After a restart** open questions are not posted again, and the service goes on looking for answers.
+
+## Model profiles
+
+A model profile is a name on this computer for a model (`provider:model`) or a tier of CodeAlta (`quick`, `standard`, `complex`), each with an optional reasoning effort (`minimal`, `none`, `low`, `medium`, `high`, `xhigh`, `max`). Make them under **Model profiles** in the canvas or on the settings page.
+
+- **One place to change a model:** every block and workflow that names the profile takes the new model from the next run.
+- **Tiers fall back:** a block on a tier goes on with the next model of the tier when its provider fails (quota, outage).
+- **Portable workflows:** `workflow.json` keeps only the name; a profile that does not exist on a computer is a fault of the workflow there.
+
+An agent block names at most one of `modelProfile`, `model` and `tier`. The model of a block is, in this order:
+
+1. what the block names: `model` or `tier` with its `reasoning`, or `modelProfile`;
+2. for a block from a preset that names none, what the preset names;
+3. `defaultModelProfile` of the workflow (of the subflow, for the agents inside it);
+4. the default model of CodeAlta.
+
+`agent.Work(prompt, { modelProfile, model, tier, reasoning })` in a script takes the same options.
+
+## Scripts
+
+A script block runs TypeScript or JavaScript in the Factory service and exports `result`, with the port and the output:
+
+```ts
+import * as cli from 'cli';
+import * as agent from 'agent';
+
+const r = await cli.Run("pnpm test");
+const answer = await agent.Ask("Summarize the failure: " + r.stdout, { tier: "quick" });
+export const result = { port: r.exitCode === 0 ? "pass" : "fail", output: { summary: answer.text } };
+```
+
+Saving a workflow writes the declarations of the modules to `modules.d.ts` and a `tsconfig.json` beside the workflow folders (`.alta/factory/workflows/` of the project, or `~/.alta/factory/workflows/` for a shared one); the canvas shows them under **Script API**. The methods are written in PascalCase (`cli.Run`); the fields of results read in camelCase or PascalCase (`r.exitCode` or `r.ExitCode`).
+
+### `cli`
+
+- `cli.Run(command)` returns `{ exitCode, stdout, stderr }`. The command runs in the system shell (`/bin/sh -c`, or `cmd.exe /c`), in the worktree of the run, and fails before the first agent has made it; in a workflow without a worktree it runs in the project.
+- `stdout` and `stderr` keep their last 256 KiB.
+
+### `agent`
+
+- `agent.Work(prompt, options?)` starts or continues an agent session, reads its JSON block, and handles its questions like an agent block. `options`: `{ ports, profile, modelProfile, model, tier, reasoning, report, subSessions, name }`; calls with the same `name` share a session. Returns `{ port, output, text, session }`.
+- `agent.Ask(prompt, options?)` asks one question in a session of its own, without ports. `options`: `{ profile, tier }`. Returns `{ text, needsInput }`.
+
+### `run`
+
+What the script knows of its run, to read:
+
+| Property | Value |
+| --- | --- |
+| `run.Id`, `run.Task` | The id of the run and the task it started with |
+| `run.Project`, `run.Directory` | The id of the CodeAlta project and its folder |
+| `run.Worktree` | The worktree of the run, or `null` |
+| `run.TargetBranch`, `run.TargetCommit` | The target branch and the commit the run started from, or `null` |
+| `run.Source` | `{ kind, id, title, url, body, labels, comments }` with `kind` `text`, `workItem`, `issue` or `pr`, or `null` |
+| `run.Outputs` | The latest output of every block done, by id (`run.Outputs["gates.test"]` inside a subflow) |
+
+### `source`
+
+Comments and labels on the source of the run, whatever tracker it comes from:
+
+```ts
+import * as run from 'run';
+import * as source from 'source';
+
+const url = await source.Comment(run.Outputs.plan?.plan ?? '', { marker: 'plan' });
+await source.UpdateTags({ add: ['plan-ready'], remove: ['planning'] });
+export const result = { port: 'next', output: { summary: url ? `Plan posted: ${url}` : 'No source to post to' } };
+```
+
+- `source.Comment(body, { marker })` posts a comment, with `<!-- factory:<marker> run=<run-id> -->` at its top when a marker is given. Returns its address, or `null` for a run without an issue or pull request.
+- `source.UpdateTags({ add, remove })` adds and removes labels. Returns whether it did.
+
+### Calls are recorded
+
+`cli.Run`, `agent.Work`, `agent.Ask`, `source.Comment` and `source.UpdateTags` are recorded. When the service restarts, a call that finished returns its recorded result, and an agent that works or asks is followed on; a `cli.Run`, `source.Comment` or `source.UpdateTags` that was under way is not run again by itself: the block pauses until **Retry**, which repeats only that call. A script that failed starts over on **Retry**. So a script must make the same calls in the same order for the same state; one that does otherwise stops with the reason.

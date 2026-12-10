@@ -34,10 +34,31 @@ public static partial class Git
         return CommitId().IsMatch(commit) ? commit : throw new FactoryException(Message.Same("git rev-parse: " + commit));
     }
 
-    // Removes a clean worktree created for a run; refuses when uncommitted changes remain.
-    public static async Task RemoveWorktree(string directory, string worktreePath)
+    // Removes a clean worktree created for a run; refuses when uncommitted changes remain. Its branch goes too when
+    // the target branch of origin already has its work (see DeleteLanded); a branch with more work stays.
+    public static async Task RemoveWorktree(string directory, string worktreePath, string? target)
     {
         if (!Directory.Exists(worktreePath)) return;
+        string? branch = null;
+        try { branch = await Run(worktreePath, "symbolic-ref", "--quiet", "--short", "HEAD"); }
+        catch (FactoryException) { } // detached: no branch of its own
         await Run(directory, "worktree", "remove", worktreePath);
+        if (branch != null && target != null && branch != target) await DeleteLanded(directory, branch, target);
+    }
+
+    // Deletes a branch whose work the target branch of origin has, merged in any way, a squash merge too: merging the
+    // branch there would change nothing. Since git counts a squashed branch as not merged, the deletion is forced, but
+    // only after that check. Best effort: a branch that cannot be checked stays.
+    private static async Task DeleteLanded(string directory, string branch, string target)
+    {
+        try
+        {
+            await FetchCommit(directory, target);
+            var landed = "refs/remotes/origin/" + target;
+            var merged = (await Run(directory, "merge-tree", "--write-tree", landed, "refs/heads/" + branch)).Split('\n')[0];
+            if (merged != await Run(directory, "rev-parse", landed + "^{tree}")) return;
+            await Run(directory, "branch", "-D", "--end-of-options", branch);
+        }
+        catch (FactoryException) { }
     }
 }

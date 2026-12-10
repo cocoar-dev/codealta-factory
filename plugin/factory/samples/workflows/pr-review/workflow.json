@@ -32,13 +32,16 @@
       "id": "synthesize",
       "type": "agent",
       "join": "all",
-      "prompt": "Consolidate findings from `architecture`, `security`, and `tests-docs`: deduplicate, group by severity (Blocker, Important, Note), and write a concise review comment in `review` plus a short `summary`.",
+      "prompt": "Consolidate findings from `architecture`, `security`, and `tests-docs`: deduplicate, group by severity (Blocker, Important, Note), and write a concise review comment in `review` plus a short `summary`. When the approval sends it back with a note, revise the review as the note says.",
       "tier": "quick"
     },
     {
       "id": "approval",
       "type": "wait",
-      "ports": ["post", "discard"]
+      "ports": ["post", "revise", "discard"],
+      "summarize": true,
+      "tier": "quick",
+      "prompt": "Read the review `synthesize` wrote. **post** comments it on the pull request; **revise** sends it back to `synthesize` with your note; **discard** posts nothing."
     },
     {
       "id": "post-review",
@@ -57,6 +60,7 @@
     { "from": "tests-docs", "port": "next", "to": "synthesize" },
     { "from": "synthesize", "port": "next", "to": "approval" },
     { "from": "approval", "port": "post", "to": "post-review" },
+    { "from": "approval", "port": "revise", "to": "synthesize" },
     { "from": "approval", "port": "discard", "to": "end" },
     { "from": "post-review", "port": "next", "to": "end" }
   ]

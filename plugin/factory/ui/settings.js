@@ -148,7 +148,7 @@ function Skill({info}) {
     return html`<${Card} symbol="book-open" title=${t("Skill for agents")}
         end=${html`<${Tag} minimal round intent=${info.skill ? "success" : "warning"}>${info.skill ? t("available") : t("not found")}<//>`}>
         <div className="ff-skill"><div>
-            <p className="ff-hint">${rich("The skill {skill} comes with the plugin. With it an agent builds and checks workflows, writes presets, adds triggers and automations, and starts and follows runs. Ask an agent in a session of a project, for example:", {skill: html`<span className="ff-mono">codealta-factory</span>`})}</p>
+            <p className="ff-hint">${rich("The skill {skill} comes with the plugin. With it an agent builds and checks workflows, writes presets, adds automations, and starts and follows runs. Ask an agent in a session of a project, for example:", {skill: html`<span className="ff-mono">codealta-factory</span>`})}</p>
             <div className="ff-prompt">“${example}”</div></div>
             <${Action} symbol=${copied ? "check" : "copy"} onClick=${copy} text=${copied ? t("Copied") : t("Copy the example")}/></div><//>`;
 }

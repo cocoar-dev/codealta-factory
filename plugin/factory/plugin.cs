@@ -96,7 +96,6 @@ public sealed partial class FactoryPlugin : PluginBase
                 var methods = connection.GetTypedMethods<IFactoryService>();
                 await methods.Register(instance);
                 service = methods;
-                _ = RegisterWatchedProjects(methods, token);
                 state = "connected to " + file.Url;
                 Announce("state.changed", null, new { });
                 await closed.Task.WaitAsync(token);
@@ -286,21 +285,6 @@ public sealed partial class FactoryPlugin : PluginBase
         return null;
     }
 
-    private async Task RegisterWatchedProjects(IFactoryService factory, CancellationToken token)
-    {
-        try
-        {
-            var watches = new List<TriggerWatch>();
-            foreach (var row in await Projects(token))
-            {
-                if (!File.Exists(Path.Combine(row.Directory, ".alta", "factory", "triggers.json"))) continue;
-                watches.Add(new TriggerWatch(row.Id, row.Directory, null, HostLanguage, row.DefaultBranch));
-            }
-            await factory.WatchProjects(watches.ToArray());
-        }
-        catch (Exception) { /* Minimal test hosts may not implement project list; triggers are still registered on save/open. */ }
-    }
-
     internal sealed record ProjectEntry(string Id, string Name, string Directory, string? DefaultBranch);
 
     // The projects of this CodeAlta, in every space.
@@ -351,8 +335,6 @@ public sealed partial class FactoryPlugin : PluginBase
             bridge.ReadAnswer(source, question, questionTag);
         public Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null) =>
             bridge.SettleQuestion(source, question, answeredInSession, questionTag);
-        public Task<RunSource[]> PollTaggedSources(string projectDirectory, string kind, string[] tags) =>
-            bridge.PollTaggedSources(projectDirectory, kind, tags);
         public Task<bool> UpdateSourceTags(RunSource source, string[] add, string[] remove) =>
             bridge.UpdateSourceTags(source, add, remove);
         public Task<string?> PostSourceComment(RunSource source, string? marker, string body) =>
@@ -531,23 +513,30 @@ public sealed partial class FactoryPlugin : PluginBase
 
     // The script an automation on issues or pull requests runs without a model to start a workflow.
     private const string StartScript = """
-        // Starts a workflow of the Factory for the issue or pull request that started an automation, without a model.
+        // Starts a workflow of the Factory from an automation, without a model: for the issue or pull request that
+        // started it, or, on a schedule, with the task of its arguments.
         export const meta = {
           name: "factory/start",
           title: "Start a Factory workflow",
-          description: "Starts a workflow of the Factory for the issue or pull request that started the automation.",
-          whenToUse: "In an automation on issues or pull requests (labeled or opened), run without a model.",
+          description: "Starts a workflow of the Factory for the issue or pull request that started the automation, or with a task on a schedule.",
+          whenToUse: "In an automation on issues or pull requests (labeled or opened), or on a schedule with a task, run without a model.",
           params: {
             workflow: { type: "string", description: "The workflow to start: its name, or shared/<name>." },
+            task: { type: "string", description: "What the run is to do, for an automation on a schedule.", optional: true },
             event: { type: "object", description: "What started the run: the issue or pull request, as an automation gives it.", optional: true },
           },
         };
 
         const event = args.event;
-        if (!Number.isInteger(event?.number)) throw new Error("factory/start runs from an automation on issues or pull requests: its event has no number.");
-        const pull = /pull/i.test(event.kind ?? "");
-        const run = await alta.factory.start({ workflow: args.workflow, ...(pull ? { pr: String(event.number) } : { issue: String(event.number) }) });
-        return { workflow: args.workflow, source: (pull ? "PR #" : "issue #") + event.number, label: event.label ?? null, run };
+        if (Number.isInteger(event?.number)) {
+          const pull = /pull/i.test(event.kind ?? "");
+          const run = await alta.factory.start({ workflow: args.workflow, ...(pull ? { pr: String(event.number) } : { issue: String(event.number) }) });
+          return { workflow: args.workflow, source: (pull ? "PR #" : "issue #") + event.number, label: event.label ?? null, run };
+        }
+        if (typeof args.task !== "string" || !args.task.trim())
+          throw new Error("factory/start needs an issue or pull request that started the automation, or a task in its arguments for a schedule.");
+        const run = await alta.factory.start({ workflow: args.workflow, stdin: args.task });
+        return { workflow: args.workflow, task: args.task, run };
         """;
 
     public override IEnumerable<PluginScriptContribution> GetScripts()
@@ -718,7 +707,7 @@ public sealed partial class FactoryPlugin : PluginBase
         yield return new PluginAltaCommandContribution
         {
             Path = "factory",
-            Description = "Start a workflow of the Factory service for this project, or another one with --project, from text, a work item, a GitHub issue, or a pull request; inspect runs, triggers, and reports; decide at a wait block, retry a block, cancel a run, or clean up its worktree; check a workflow; install samples.",
+            Description = "Start a workflow of the Factory service for this project, or another one with --project, from text, a work item, a GitHub issue, or a pull request; inspect runs and reports; decide at a wait block, retry a block, cancel a run, or clean up its worktree; check a workflow; install samples.",
             Policy = new PluginAltaCommandPolicy { IsMutating = true },
             CreateCommandNode = CreateCommands
         };
@@ -818,11 +807,6 @@ public sealed partial class FactoryPlugin : PluginBase
             Shown(await factory.Retry(Required(runId, "the id of the run"), Required(failed, "the block with --block")))));
         root.Add(retry);
 
-        string? triggerProject = null;
-        var triggers = new AltaCommand("triggers", "List the configured triggers and schedules of the project, with what keeps a rule from firing.") { new CommandUsage(), new HelpOption() };
-        triggers.Add("project=", "The project whose triggers to list: its id, slug or path.", value => triggerProject = value);
-        triggers.Add((_, _) => Run(context, "triggers", async (factory, project, _) => Shown(await factory.ListTriggers(project)), triggerProject));
-        root.Add(triggers);
 
         var samples = new AltaCommand("samples", "The samples of the plugin: agent presets, workflows, and an automation that starts issue-triage when an issue gets a label. Installed, they are copies of your own; what exists is kept.") { new CommandUsage(), new HelpOption() };
         string? sampleProject = null, sampleLabel = null; bool presets = false, flows = false, withAutomation = false;
@@ -862,7 +846,7 @@ public sealed partial class FactoryPlugin : PluginBase
         root.Add(check);
 
         string? cleaned = null;
-        var cleanup = new AltaCommand("cleanup", "Remove the git worktree of a finished or cancelled run (only when clean).") { new CommandUsage(), new HelpOption() };
+        var cleanup = new AltaCommand("cleanup", "Remove the git worktree of a finished or cancelled run (only when clean), and its branch when the target branch of origin has its work.") { new CommandUsage(), new HelpOption() };
         cleanup.Add("<run-id>", "The id of the run.", value => cleaned = value);
         cleanup.Add((_, _) => Run(context, "cleanup", async (factory, _, _) => Shown(await factory.CleanupWorktree(Required(cleaned, "the id of the run")))));
         root.Add(cleanup);
@@ -876,12 +860,6 @@ public sealed partial class FactoryPlugin : PluginBase
     private static string HostLanguage => System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de" ? "de" : "en";
 
     private static object Summary(RunInfo run) => new { run.Id, run.Workflow, run.Status, run.Waiting, Error = run.Error?.In(HostLanguage), run.CreatedAt };
-
-    private static object Shown(TriggerList list) => new
-    {
-        Triggers = list.Triggers.Select(t => new { t.Id, t.Kind, t.Workflow, t.Tag, t.Schedule, t.Enabled, t.LastTriggeredAt, t.LastRunId, Errors = t.Errors.Select(e => e.In(HostLanguage)) }),
-        Errors = list.Errors.Select(e => e.In(HostLanguage))
-    };
 
     private static object Shown(RunInfo run) => new
     {

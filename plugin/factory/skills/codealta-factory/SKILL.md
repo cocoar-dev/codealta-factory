@@ -1,6 +1,6 @@
 ---
 name: codealta-factory
-description: Use this skill to build, change, check and run workflows of the CodeAlta Factory - workflow.json with agent, script, command, Quality gates, wait, git, GitHub, labels, comment and subflow blocks; agent presets; triggers and automations that start a workflow when an issue or pull request gets a label; samples to start from - and to start, follow, answer, decide and retry runs with `alta factory`.
+description: Use this skill to build, change, check and run workflows of the CodeAlta Factory - workflow.json with agent, script, command, Quality gates, wait, git, GitHub, labels, comment and subflow blocks; agent presets; automations that start a workflow when an issue or pull request gets a label, or on a schedule; samples to start from - and to start, follow, answer, decide and retry runs with `alta factory`.
 ---
 
 # CodeAlta Factory
@@ -13,7 +13,6 @@ The Factory runs **workflows** of a project: blocks joined by ports, from `start
 | --- | --- | --- |
 | Workflow | `.alta/factory/workflows/<name>/workflow.json`, with its scripts beside it | `~/.alta/factory/workflows/<name>/` (`shared/<name>`) |
 | Agent preset | `.alta/factory/agents/<name>.md` | `~/.alta/factory/agents/<name>.md` |
-| Triggers of the Factory | `.alta/factory/triggers.json` | — |
 
 `"use": "review"` and `--workflow feature` look in the project first, then shared; `shared/<name>` takes only the shared one.
 
@@ -70,7 +69,7 @@ Ask the person before you: install samples, create an automation, change a share
 | `runsChecks` | `true`: the workflow runs the checks itself (its Quality gates blocks); every agent is told their commands and not to run them. Set it when the workflow has Quality gates. |
 | `maxRounds` | How often one block may run in a run (default 3, 0 no limit). |
 | `keepRuns` | Days a finished run is kept (default 30, 0 for good). |
-| `keepWorktree`, `keepSessions` | `true` keeps the worktree, or the agents' sessions in the lists, when a run finishes. |
+| `keepWorktree`, `keepSessions` | `true` keeps the worktree, or the agents' sessions in the lists, when a run finishes. A removed worktree takes its branch along once the target branch of origin has its work, squashed too. |
 | `defaultModelProfile`, `concurrencyKey` | The model profile of agents that name none; runs of one source with one key never run at once. |
 
 ### Blocks
@@ -81,7 +80,7 @@ Ask the person before you: install samples, create an automation, change a share
 | `checks` | **Quality gates**: `checks` `[{ "name", "command" }]`, any command lines, in order; `runAll: true` runs all after a failure | `pass`, `fail`; the block `fail` leads to gets the output of the check that failed |
 | `command` | `command`: a command line, in the worktree or the project | `pass` on exit code 0, else `fail` |
 | `script` | `file`: a `.ts` or `.js` file in the workflow folder; `ports` | as the script names them |
-| `wait` | `ports`: what a person chooses; `prompt`: what they decide | `ports` |
+| `wait` | `ports`: what a person chooses; `prompt`: what they decide; `summarize: true` has an agent sum up the run for the decision, on `tier`, `model` or `modelProfile` | `ports`; the agent a port leads to gets the person's note, as for a `rework` |
 | `git`, `github` | `args`: arguments of `git` or `gh`, with placeholders | `pass`, `fail` |
 | `labels` | `add`, `remove`: labels of the issue or pull request of the run | `next` |
 | `comment` | `body`: Markdown with placeholders; `marker`: finds the comment again | `next` |
@@ -125,8 +124,13 @@ Front matter: `displayName`, `description`, `ports`, `outputs`, `profile`, `mode
 
 ## Starting a workflow by itself
 
-- **An automation of CodeAlta** (preferred for labels on GitHub): `alta automation create --name "Factory: issue-triage on the label factory" --project <project> --trigger issue@labeled:factory --script factory/start --script-args '{"workflow":"issue-triage"}' --script-mode direct --disabled`. The script `factory/start` comes with the plugin. An automation an agent creates is off: tell the person to switch it on in the Automations tab. A shared workflow is `shared/<name>` in `--script-args`.
-- **Triggers of the Factory**: `.alta/factory/triggers.json` with rules of `kind` `github.issue`, `github.pr` or `schedule`, a `tag` or a schedule, the `workflow`, and `onStart` / `onFinish` label changes. `alta factory triggers` shows them and what keeps one from firing.
+An **automation of CodeAlta** starts a workflow by itself, with the script `factory/start` that comes with the plugin, run without a model. The person also creates one under **Automations** in the workflow settings of the canvas.
+
+- **On a label:** `alta automation create --name "Factory: issue-triage on the label factory" --project <project> --trigger issue@labeled:factory --script factory/start --script-args '{"workflow":"issue-triage"}' --script-mode direct --disabled`; `pull_request@labeled:<label>` for pull requests.
+- **On a schedule:** `--trigger ' type = "cron", expression = "0 9 * * 1-5" '` and `--script-args '{"workflow":"<name>","task":"What the run is to do"}'`.
+- Name it `Factory: <workflow> …`: the canvas finds the automations of a workflow by that name. `--store project` writes it to the `.alta/config.toml` of the project, for everyone of its repository. A shared workflow is `shared/<name>` in `--script-args`.
+- An automation an agent creates is off: tell the person to switch it on in the Automations tab.
+- What happens when the run starts or ends (a label, a comment) are blocks of the workflow (`labels`, `comment`), not part of the automation. The label for questions is the workflow's `questionTag` (default `needs-info`).
 
 ## Runs
 
@@ -136,7 +140,7 @@ Front matter: `displayName`, `description`, `ports`, `outputs`, `profile`, `mode
 | `alta factory answer <run-id> --block <id> --stdin` | answers the question of an agent |
 | `alta factory decide <run-id> --block <id> --port <port> [--note]` | decides at a `wait` block |
 | `alta factory retry <run-id> --block <id>` | runs a failed block again, or one at its round limit once more |
-| `alta factory cancel <run-id>` / `cleanup <run-id>` | ends a run / removes the worktree of a finished one |
+| `alta factory cancel <run-id>` / `cleanup <run-id>` | ends a run / removes the worktree of a finished one, and its branch once landed |
 | `alta factory report <run-id>` | the completion report as Markdown |
 
 Decide, answer and retry only as the person says: they are the person's decisions.

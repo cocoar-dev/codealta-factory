@@ -24,7 +24,6 @@ public interface IClientTransport
     Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language, string? questionTag = null);
     Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null);
     Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null);
-    Task<RunSource[]> PollTaggedSources(string connection, string projectDirectory, string kind, string[] tags);
     Task<bool> UpdateSourceTags(string connection, RunSource source, string[] add, string[] remove);
     Task<string?> PostSourceComment(string connection, RunSource source, string? marker, string body);
     Task<bool> ArchiveSessions(string connection, string project, string[] sessions);
@@ -181,8 +180,6 @@ public sealed class SignalRClientTransport(ClientManager clients, ConnectionRegi
             return true;
         }) != null;
 
-    public async Task<RunSource[]> PollTaggedSources(string connection, string projectDirectory, string kind, string[] tags) =>
-        await Ask<RunSource[]>(connection, async client => await client.PollTaggedSources(projectDirectory, kind, tags)) ?? [];
 
     public async Task<bool> UpdateSourceTags(string connection, RunSource source, string[] add, string[] remove) =>
         await Ask<object>(connection, async client => await client.UpdateSourceTags(source, add, remove) ? true : null) != null;
@@ -242,11 +239,6 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         return Task.CompletedTask;
     }
 
-    public Task WatchProjects(TriggerWatch[] projects)
-    {
-        core.Triggers.Watch(Instance, projects ?? []);
-        return Task.CompletedTask;
-    }
 
     public Task AgentStarted(AgentSession session)
     {
@@ -307,16 +299,8 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<string> DuplicateWorkflow(string projectDirectory, string name) =>
         Answer(() => Task.FromResult(WorkflowFiles.Duplicate(projectDirectory, name, core.SharedWorkflowsRoot)));
 
-    public Task<TriggerDocument> ReadTriggers(string projectDirectory) => Answer(async () =>
-    {
-        var (_, faults, version, text) = TriggerFiles.Read(projectDirectory, core.SharedWorkflowsRoot, await core.Models.Names());
-        return new TriggerDocument(version, text, faults.All);
-    });
 
-    public Task<SaveResult> SaveTriggers(string projectDirectory, string definition, string? expectedVersion) =>
-        Answer(async () => TriggerFiles.Save(projectDirectory, definition, expectedVersion, core.SharedWorkflowsRoot, await core.Models.Names()));
 
-    public Task<TriggerList> ListTriggers(string project) => Answer(() => core.Triggers.List(project));
 
     public Task<ModelProfile[]> ListModelProfiles() => Answer(() => core.Models.List());
     public Task<ModelProfile[]> SaveModelProfile(ModelProfile profile, string? previous) => Answer(() => core.Models.Save(profile, previous));

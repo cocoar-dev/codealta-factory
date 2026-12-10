@@ -4,8 +4,7 @@ using Factory.Service;
 
 namespace Factory.Tests;
 
-// Validates every sample workflow, its agent presets and the sample trigger map, so the samples the plugin installs
-// never drift from the engine.
+// Validates every sample workflow and its agent presets, so the samples the plugin installs never drift from the engine.
 public class ExampleWorkflowTests
 {
     private static string ExamplesRoot()
@@ -60,16 +59,5 @@ public class ExampleWorkflowTests
         Assert.Equal(["implement", "plan", "publish", "review", "summarize", "triage"], presets.Select(p => p.Name).Order());
         var used = folders.SelectMany(folder => WorkflowFiles.Load(folder, null, project.Shared, project.Workflows).Blocks).Select(b => b.Use).OfType<string>().ToHashSet();
         Assert.Equal(presets.Select(p => p.Name).Order(), used.Order());
-    }
-
-    [Fact]
-    public void Example_triggers_json_is_valid_against_the_example_workflows()
-    {
-        using var project = new ExampleProject();
-        var examples = ExamplesRoot();
-        var json = File.ReadAllText(Path.Combine(examples, "triggers.json"));
-        var config = JsonSerializer.Deserialize<TriggerConfig>(json, WorkflowDefinition.Json)!;
-        var errors = TriggerFiles.Validate(project.Directory, config, project.Shared);
-        Assert.True(errors.Length == 0, string.Join("; ", errors.Select(e => e.En)));
     }
 }

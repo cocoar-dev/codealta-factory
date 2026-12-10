@@ -37,7 +37,7 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     public string Connection => run.Connection;
     public string? Space => run.Space;
     public string Language => run.Language;
-    public string QuestionTag => string.IsNullOrWhiteSpace(run.QuestionTag) ? TriggerFiles.DefaultQuestionTag : run.QuestionTag;
+    public string QuestionTag => string.IsNullOrWhiteSpace(run.QuestionTag) ? WorkflowDefinition.DefaultQuestionTag : run.QuestionTag;
     // Read again before an agent works, and when a question is answered there.
     public RunSource? Source { get; private set; } = RunEngine.SourceOf(run);
     // The name of the workflow, as the last part of its address: feature for projects/sandbox/feature.

@@ -46,7 +46,6 @@ internal sealed class FakeCodeAlta : IClientTransport
     public readonly ConcurrentQueue<(SourceQuestion Question, string? Answer)> Settled = new();
     public readonly ConcurrentQueue<(RunSource Source, string[] Add, string[] Remove)> TagUpdates = new();
     public readonly ConcurrentQueue<(RunSource Source, string? Marker, string Body)> Comments = new();
-    public Func<string, string, string[], RunSource[]>? PolledSources;
 
     public bool IsConnected(string connection)
     {
@@ -127,9 +126,6 @@ internal sealed class FakeCodeAlta : IClientTransport
         Settled.Enqueue((question, answeredInSession));
         return Task.FromResult(true);
     }
-
-    public Task<RunSource[]> PollTaggedSources(string connection, string projectDirectory, string kind, string[] tags) =>
-        Task.FromResult(PolledSources?.Invoke(projectDirectory, kind, tags) ?? []);
 
     public Task<bool> UpdateSourceTags(string connection, RunSource source, string[] add, string[] remove)
     {

@@ -207,6 +207,15 @@ export function routesOf(definition, layout, size = () => BLOCK) {
             const aligned = Math.abs(from.x + from.w / 2 - (to.x + to.w / 2)) < 40;
             route = sides.map(out => ({out, in: entry(out, from, to)})).find(r => clear(r) && (!back || aligned));
             if (!route && back) {
+                // Through the space between the two rows: out of the side that faces the other row, along that space, and
+                // into the side of the block that faces it, when no block stands in the way.
+                const up = to.y < from.y;
+                const kind = up ? "bottom" : "top", base = up ? to.y + to.h : to.y;
+                const between = {out: up ? "top" : "bottom", in: up ? "bottom" : "top"};
+                if ((!fixed || fixed === between.out) && clear({...between, lane: {kind, y: up ? base + GAP : base - GAP}}))
+                    route = {...between, lane: {kind, y: laneOf(kind, from.x + from.w / 2, to.x + to.w / 2, base)}};
+            }
+            if (!route && back) {
                 // Around all blocks: out on the outer side, up beside them, over them, and down into its block.
                 const right = fixed ? fixed !== "left" : from.x + from.w / 2 >= (bounds.left + bounds.right) / 2;
                 const x = right ? bounds.right + GAP + outers * STEP : bounds.left - GAP - outers * STEP;

@@ -10,7 +10,7 @@
       "id": "implement",
       "type": "agent",
       "use": "implement",
-      "prompt": "Follow the plan and the acceptance criteria in the comments of the issue, if there are any; otherwise work out what the issue asks for, and say in `summary` what you took as its criteria."
+      "prompt": "Follow the plan and the acceptance criteria in the comments of the issue, if there are any, and the notes for the implementation of a triage comment; otherwise work out what the issue asks for, and say in `summary` what you took as its criteria. A note of the approval asks for rework: do what it says."
     },
     {
       "id": "gates",
@@ -32,13 +32,15 @@
     {
       "id": "approval",
       "type": "wait",
-      "ports": ["merge", "stop"],
-      "prompt": "Review the pull request of `publish`. **merge** lands it into the target branch; **stop** leaves it open."
+      "ports": ["merge", "rework", "stop"],
+      "prompt": "Review the pull request of `publish`. **merge** lands it into the target branch; **rework** sends it back to `implement` with your note, and the checks, the review and this decision come again; **stop** leaves it open.",
+      "summarize": true,
+      "tier": "quick"
     },
     {
       "id": "merge",
       "type": "agent",
-      "prompt": "Land the pushed branch into the target branch on origin. With a pull request: wait for its checks and merge only once all checks are green. Without a pull request: verify a clean merge into the target branch and push. If checks fail, conflicts arise, or approval is required, ask instead of bypassing them. Report the resulting target branch commit in `summary`.",
+      "prompt": "Land the pushed branch into the target branch on origin. With a pull request: wait for its checks and merge only once all checks are green. Without a pull request: verify a clean merge into the target branch and push. Once merged, delete the branch of the run on origin; the local one goes with the worktree. If checks fail, conflicts arise, or approval is required, ask instead of bypassing them. Report the resulting target branch commit in `summary`.",
       "tier": "quick"
     },
     {
@@ -63,6 +65,7 @@
     { "from": "review", "port": "rework", "to": "implement" },
     { "from": "publish", "port": "next", "to": "approval" },
     { "from": "approval", "port": "merge", "to": "merge" },
+    { "from": "approval", "port": "rework", "to": "implement" },
     { "from": "approval", "port": "stop", "to": "end" },
     { "from": "merge", "port": "next", "to": "summarize" },
     { "from": "summarize", "port": "next", "to": "post" },

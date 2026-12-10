@@ -246,25 +246,6 @@ public class CommandTests
         Assert.Equal("Give the block with --block.", missing.Error);
     }
 
-    [Fact]
-    public async Task Triggers_lists_every_rule_with_what_keeps_it_from_firing()
-    {
-        await using var bridge = await WithWorkflow();
-        await Waiting(bridge, "Damit der Service das Projekt kennt");
-        File.WriteAllText(Path.Combine(bridge.Here.Path, ".alta", "factory", "triggers.json"), """
-            { "version": 1, "triggers": [
-                { "id": "go", "kind": "github.issue", "workflow": "hold", "tag": "go" },
-                { "id": "typo", "kind": "github.issues", "workflow": "hold", "tag": "go" } ] }
-            """);
-
-        var listed = await bridge.Flow(bridge.Here.Id, "triggers");
-        Assert.Equal(0, listed.ExitCode);
-        Assert.Empty(listed.Result["errors"]!.AsArray());
-        var rules = listed.Result["triggers"]!.AsArray().ToDictionary(t => t!["id"]!.GetValue<string>(), t => t!["errors"]!.AsArray());
-        Assert.Empty(rules["go"]);
-        Assert.Contains("github.issues", Assert.Single(rules["typo"])!.GetValue<string>());
-    }
-
     private static void Git(string directory, params string[] args)
     {
         var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };

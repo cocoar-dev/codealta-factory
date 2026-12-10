@@ -9,11 +9,12 @@ flowchart LR
     gates -- pass --> review
     review -- rework --> implement
     review -- pass --> publish --> approval{approval}
+    approval -- rework --> implement
     approval -- merge --> merge --> summarize --> post[comment] --> finish[end]
     approval -- stop --> finish
 ```
 
-The checks run first, then the review: the reviewer reads only code that builds and passes its tests. Failed checks and the findings of the review go back to `implement` with their output. The workflow runs the checks itself (`runsChecks`), so the agents are told the commands of `quality-gates` and do not run them too.
+The checks run first, then the review: the reviewer reads only code that builds and passes its tests. Failed checks and the findings of the review go back to `implement` with their output. At `approval`, an agent on the tier `quick` sums up the run, and a person chooses: `merge`, `rework` (back to `implement`, with a note that says what is missing) or `stop`. The workflow runs the checks itself (`runsChecks`), so the agents are told the commands of `quality-gates` and do not run them too.
 
 ## Usage
 
@@ -21,7 +22,7 @@ Install the samples on **Settings › Extensions › Factory** or with `alta fac
 
 - **`quality-gates`** checks a .NET project. Put in the commands of your stack, such as `pnpm build` and `pnpm test`, or take the gates of your `AGENTS.md` in the inspector of its Quality gates block. Every workflow that runs this subflow checks the same way.
 - **`context`** holds the rules every agent of the workflow gets, such as the conventions of your repository.
-- **Models:** `review` runs on the tier `standard`; `publish`, `merge` and `summarize` on `quick`; `implement` on the model of the workflow. Choose a `defaultModelProfile` for the workflow, or a profile for a block, in the canvas; see [Tokens and Models in the Samples](../../../../../docs/workflows-and-examples.md#tokens-and-models-in-the-samples).
+- **Models:** `review` runs on the tier `standard`; `publish`, `merge`, `summarize` and the summary at `approval` on `quick`; `implement` on the model of the workflow. Choose a `defaultModelProfile` for the workflow, or a profile for a block, in the canvas; see [How they spend tokens](../../../../../docs/samples.md#how-they-spend-tokens).
 
 Start it from a session of a project:
 
@@ -29,4 +30,4 @@ Start it from a session of a project:
 alta factory start --workflow issue-to-merge --issue 12 --target-branch develop
 ```
 
-`publish` opens a pull request when `origin` is a GitHub repository, and pushes the branch otherwise; `merge` lands it after **approval**, only when its checks are green; `post` tells the people on the issue in a few sentences what was done.
+`publish` opens a pull request when `origin` is a GitHub repository, and pushes the branch otherwise; `merge` lands it after **approval**, only when its checks are green, and deletes the branch on `origin`; `post` tells the people on the issue in a few sentences what was done.

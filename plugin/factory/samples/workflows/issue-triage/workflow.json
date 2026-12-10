@@ -12,7 +12,7 @@
     {
       "id": "post",
       "type": "comment",
-      "body": "## Triage\n\n{triage.summary}\n\n### Acceptance criteria\n\n{triage.criteria}",
+      "body": "## Triage\n\n{triage.summary}\n\n### Acceptance criteria\n\n{triage.criteria}\n\n<details><summary>Notes for the implementation</summary>\n\n{triage.notes}\n\n</details>",
       "marker": "triage"
     },
     {

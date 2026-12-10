@@ -1,141 +1,162 @@
-# Operations, Management & Troubleshooting
+# Operations
 
-This guide covers installation, auto-start mechanics, configuration variables, day-to-day run management, testing/CI, and common issues.
+Installing is in [INSTALL.md](../INSTALL.md). This page covers what comes after: the settings page, the service, the life of a run, the CLI, restarts, tests and troubleshooting.
 
-## Installation & Upgrades
+## The settings page
+
+**Settings › Extensions › Factory** in CodeAlta, or **Factory settings…** in the **⋯** menu beside the workflow in the Editor of the canvas, is the page for the whole plugin, every project included:
+
+- **Service:** whether it runs, its version against the plugin's, since when, what it is doing and where its data is; **Restart**, **Stop** and **Start**, **Open log** and **Open folder**. A version that differs from the plugin's is a service from before an update: **Restart** starts the one installed with the plugin. **Stop** holds until **Start**: the plugin does not start the service again by itself meanwhile.
+- **Samples:** install presets, workflows and the automation, shared or into a project (see [Samples](samples.md#installing)).
+- **Runs of every project:** how many each project has, how many need you, the oldest; **Open canvas** per project; **Clean up…** for all of them.
+- **Model profiles:** the [model profiles](workflow-reference.md#model-profiles) of this computer.
+- **Skill for agents:** whether the skill `codealta-factory` is there.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="img/factory-settings-light.webp">
+  <img alt="The Factory page of the settings of CodeAlta: the service with its version, address and data, Restart, Stop, Open log and Open folder, and the samples to install" src="img/factory-settings-dark.webp">
+</picture>
+
+`/factory-status` in a session says whether the plugin is connected to the service.
+
+## The service
+
+The Factory runs one service per computer, on `127.0.0.1:5187`. When the plugin loads and finds none running (`service.json` is missing, or the process it names is gone), it starts it as a process of its own, detached, so that it goes on through plugin reloads and when CodeAlta closes.
+
+It starts the first of:
+
+1. `FACTORY_SERVICE_COMMAND`, when set (run with `/bin/sh -c`, or `cmd.exe /c`);
+2. `dotnet ~/.alta/factory/bin/Factory.Service.dll`, what the install script publishes;
+3. the executable `~/.alta/factory/bin/Factory.Service` (`.exe` on Windows);
+4. `dotnet run --project service/Factory.Service/Factory.Service.csproj`, when the plugin is loaded from a checkout.
+
+`service.lock` keeps two CodeAlta from starting it at once, and the plugin waits 15 seconds between two attempts. On macOS and Linux its output goes to `service.log`; on Windows it has no log file.
+
+To run it yourself while developing, turn the start off and run it from the checkout:
 
 ```sh
-./scripts/install-plugin.sh
+export FACTORY_AUTOSTART=0
+dotnet run --project service/Factory.Service
 ```
 
-The script performs two steps:
+### Files
 
-1. Syncs `plugin/factory/` to `~/.alta/plugins/factory/` (excluding `tests/`; override destination with `ALTA_PLUGINS`).
-2. Publishes `service/Factory.Service` in Release mode to `~/.alta/factory/bin/` (override base directory with `FACTORY_HOME`). Pass `--plugin-only` to copy only the plugin.
-
-Then reload the plugin in a CodeAlta session:
-
-```sh
-alta plugin reload factory
-```
-
-Check connection status anytime with the `/factory-status` prompt command in CodeAlta.
-
-## Service Auto-Start
-
-Factory runs **one** local service per machine (`127.0.0.1:5187`). Whenever the plugin loads and cannot reach a running service (`service.json` is missing or its recorded `processId` is dead), it launches the service as a detached background process (`nohup` on macOS/Linux, windowless on Windows). The service survives plugin reloads and CodeAlta restarts.
-
-### Auto-Start Resolution Order
-
-1. `FACTORY_SERVICE_COMMAND` (if set — executed via `/bin/sh -c` or `cmd.exe /c`)
-2. `dotnet ~/.alta/factory/bin/Factory.Service.dll` (default after `./scripts/install-plugin.sh`)
-3. Native executable `~/.alta/factory/bin/Factory.Service` (or `.exe` on Windows)
-4. Development fallback `dotnet run --project service/Factory.Service/Factory.Service.csproj` when loaded directly from a checkout
-
-### Restarting the Service
-
-**Settings › Extensions › Factory** shows whether the service runs, its version against the plugin's, since when, what it is doing and where its data is, with **Restart**, **Stop** and **Start**, **Open log** and **Open folder**. A service whose version differs from the plugin's is one from before an update: **Restart** starts the one installed with the plugin. **Stop** holds until **Start**: the plugin does not start the service again by itself meanwhile. Runs go on after a restart as described under [Restart & Recovery Behavior](#restart--recovery-behavior).
-
-### Locking & Restart Throttling
-
-- `~/.alta/factory/service.lock` prevents multiple CodeAlta instances from racing to start the service simultaneously.
-- A **15-second cooldown** applies between auto-start attempts.
-- On macOS and Linux, standard output and errors go to `~/.alta/factory/service.log`; on Windows the service starts without a log file.
-- Set `FACTORY_AUTOSTART=0` to disable auto-start and run the service manually while developing:
-  ```sh
-  FACTORY_AUTOSTART=0
-  dotnet run --project service/Factory.Service
-  ```
-
-## Files Under `~/.alta/factory/`
+Under `~/.alta/factory/` (`FACTORY_HOME`):
 
 | Path | Contents |
 | --- | --- |
-| `bin/` | Published `Factory.Service` binaries used by auto-start. |
-| `factory.db` | SQLite database storing runs, block states, outputs, recorded calls, model profiles, and `trigger_events`. Schema upgrades run automatically on startup. |
-| `service.json` | Local `url`, random 32-byte bearer `token`, and `processId`, written with mode `0600` on Unix. Requests carrying a browser `Origin` header are rejected. |
-| `service.lock` | Inter-process lock held during auto-start. |
-| `service.log` | Combined stdout/stderr log of the auto-started service. |
-| `workflows/<name>/` | Cross-project shared workflows (`shared/<name>`). |
-| `agents/<name>.md` | Cross-project [agent presets](../README.md#agent-presets) (`"use": "<name>"` or `"shared/<name>"`). |
+| `bin/` | The published service. |
+| `factory.db` | The runs, their blocks, outputs and recorded calls, and the model profiles (SQLite). It is upgraded when the service starts. |
+| `service.json` | The address of the service, a random bearer token and its process id, readable only by your user (`0600` on Unix). Requests without the token, or with the `Origin` header of a browser, are refused. |
+| `service.lock` | Held while the service is being started. |
+| `service.log` | The output of the service. |
+| `workflows/<name>/` | Shared workflows (`shared/<name>`), with `modules.d.ts` and `tsconfig.json` for their scripts. |
+| `agents/<name>.md` | Shared [agent presets](workflow-reference.md#agent-presets). |
 
-## Environment Variables
+### Environment variables
 
-| Variable | Default | Applies to | Description |
+| Variable | Default | For | Meaning |
 | --- | --- | --- | --- |
-| `FACTORY_HOME` | `~/.alta/factory` | Service & plugin | Base folder for `factory.db`, `service.json`, `bin/`, `workflows/`, and `agents/`. |
-| `FACTORY_PORT` | `5187` | Service | Local port on `127.0.0.1` (`0` picks an ephemeral OS port). |
-| `FACTORY_AUTOSTART` | enabled (`1`) | Plugin | Set to `0` to disable automatic service launch. |
-| `FACTORY_SERVICE_COMMAND` | — | Plugin | Custom command to start the service (overrides default lookup). |
-| `Factory__QuestionPoll` | `00:03:00` | Service | Polling interval for open questions on GitHub issues and pull requests. |
-| `Factory__TriggerPoll` | `00:02:00` | Service | Polling interval for tag triggers and schedules. |
-| `ALTA_PLUGINS` | `~/.alta/plugins` | `install-plugin.sh` | Target plugin installation folder. |
-| `CodeAltaHome` | global `codealta` tool | `Factory.Plugin.Tests` | Custom path to a local CodeAlta installation when running plugin tests. |
+| `FACTORY_HOME` | `~/.alta/factory` | service, plugin, install scripts | The folder of the service and its data. |
+| `FACTORY_PORT` | `5187` | service | The port on `127.0.0.1` (`0`: one the system chooses). |
+| `FACTORY_AUTOSTART` | on | plugin | `0`: the plugin does not start the service. |
+| `FACTORY_SERVICE_COMMAND` | — | plugin | The command that starts the service. |
+| `Factory__QuestionPoll` | `00:03:00` | service | How often the service looks for answers on GitHub. |
+| `ALTA_PLUGINS` | `~/.alta/plugins` | install scripts | The folder of the plugins of CodeAlta. |
+| `CodeAltaHome` | the `codealta` tool | `Factory.Plugin.Tests` | Another CodeAlta to test the plugin against. |
 
-## Day-to-Day Management
+## The life of a run
 
-### Renaming, Duplicating & Deleting Workflows
+```mermaid
+stateDiagram-v2
+  [*] --> running
+  running --> blocked: a block failed or reached its round limit
+  blocked --> running: Retry
+  running --> finished
+  running --> cancelled: Cancel
+  blocked --> cancelled: Cancel
+  finished --> [*]: after keepRuns days, or Clean up
+  cancelled --> [*]: after keepRuns days, or Clean up
+```
 
-- The **⋯** menu beside the workflow in the bar of the **Factory** Editor has **Rename or move…**, **Duplicate**, and **Delete workflow…**; save or discard the changes first.
-- **Rename** can also move a workflow between project-local (`my-flow`) and cross-project (`shared/my-flow`).
-- **Duplicate** copies the folder of the workflow, scripts included, to the first free name of `<name>-copy`, `<name>-copy-2`, ….
-- Active runs store their expanded definition in `factory.db` and continue unaffected if a workflow is renamed or deleted.
+- **Running:** a run waits in `running` while an agent asks or a decision waits; the Runs view counts it under **Need you**.
+- **When it finishes,** its worktree goes at once, unless the workflow keeps it (`keepWorktree`) or the worktree has changes not committed. Its branch goes with it once the target branch on `origin` has its work, merged in any way, a squash merge too: merging the branch there would change nothing. A branch with more work stays. The sessions of its agents are archived with their history, unless the workflow keeps them (`keepSessions`); **Open session** in the run brings one back to read it.
+- **When it fails or is cancelled,** it keeps its worktree and sessions, to retry and to see what happened. **Cancel** (`alta factory cancel <run-id>`) stops its commands and starts nothing more.
+- **After `keepRuns` days** (30 unless the workflow says otherwise, `0` for good), a finished or cancelled run goes, with its worktree and its branch as above. The service checks when it starts and then every hour, with what the workflow file says now. A run whose worktree has changes not committed stays.
+- **By hand:** **Clean up…** in the Runs view (for the project) or on the settings page (for every project) removes the finished and cancelled runs that ended more than a number of days ago, by the same rules. In a run, **Remove worktree** (`alta factory cleanup <run-id>`) removes its worktree, only when clean and with `git worktree remove` without `--force`; **Delete run** removes the run and its history.
 
-### Runs That Need You
+Renaming or deleting a workflow does not touch its runs: each keeps the definition it started with.
 
-The **Runs** view of the canvas puts the runs that wait for a person first, under **Needs you**: an agent that asks a question, a `wait` block that waits for a decision, or a failed block. Its tile counts them, and the **Runs** tab of the header shows the count as a badge. Each row offers the action it needs: **Answer** and **Decide…** open the step in a large dialog over the list, with the answer field or the decision at its foot, and a failed block offers **Retry**.
+## The CLI
 
-![A run of a release workflow that waits at its approval block: the block is highlighted in the graph, and the Steps tab offers a note for the blocks that follow and the buttons approve and reject](img/factory-run-waiting-dark.webp)
+From a session of a project, with the alta tool of the session:
 
-In the run itself, the step cards of the **Steps** tab open the same view with **Answer…** and **Decide…**. A decision shows the `prompt` of the block (what to decide, as Markdown), what it is about, a note for the blocks that follow, and one button per port. With `"summarize": true` (the switch **An agent sums up what the decision is about**, on for new wait blocks) an agent writes what it is about from the task, the source and the results so far while the block waits, and the outputs of the blocks that lead to it stay one click away; without it, those outputs are shown as the basis. The person can decide before the summary is there, and a summary that fails leaves a note on the block. An answer goes to the agent's session as its next prompt; for a run from an issue or pull request it is also posted there and the `questionTag` label is removed. From the CLI: `alta factory answer <run-id> --block <id> --stdin`, `alta factory decide <run-id> --block <id> --port <port> --note "…"`, and `alta factory retry <run-id> --block <id>`.
+```text
+alta factory start --workflow feature-plan --stdin                          The task from standard input
+alta factory start --workflow issue-to-merge --issue 12 --target-branch develop
+alta factory start --workflow pr-review --pr 42                             From a pull request
+alta factory start --workflow bugfix --work-item h474                       From a work item of CodeAlta
+alta factory start --workflow shared/feature-plan --issue 1 --project my-app
+alta factory list [--project my-app]                                        The runs, newest first
+alta factory show <run-id>                                                  Where it stands, the output of every block
+alta factory answer <run-id> --block <id> --stdin                           Answer the question of a block
+alta factory decide <run-id> --block approval --port merge --note "…"       Decide at a wait block
+alta factory retry <run-id> --block gates.build                             Run a block again
+alta factory cancel <run-id>
+alta factory cleanup <run-id>                                               Remove the worktree of a finished run
+alta factory report <run-id>                                                The completion report as Markdown
+alta factory check issue-to-merge                                           The faults of a workflow
+alta factory samples list | install [--presets] [--workflows] [--automation] [--project …] [--label …]
+```
 
-### Cancelling Runs, Cleaning Up Worktrees & Deleting Runs
+- `--workflow` takes a name, `projects/<project>/<name>` or `shared/<name>`.
+- `start` and `list` work on the project of the session; `--project` (id, slug or path) names another, with its workflows, its `origin` and its issues.
+- An issue, a pull request or a work item is read when the run starts and kept with it. `--stdin` gives a task instead of the default line ("Work on GitHub issue #…"); the source stays attached.
+- The target branch is the default branch of the project for an issue, and the base branch for a pull request. The Factory fetches it from `origin` and pins its commit for the run.
+- `--concurrency-key` gives a run another [concurrency key](automations.md#concurrency-keys).
 
-- **Cancel a run:** `alta factory cancel <run-id>` (or **Cancel run** in the canvas). Running shell commands are terminated and no further blocks start. Existing agent sessions and the git worktree are preserved so work in progress is not lost.
-- **Clean up a worktree:** `alta factory cleanup <run-id>` (or **Remove worktree** on the **Details** tab of the run). Runs `git worktree remove` deliberately **without** `--force`. Succeeds only when the run is `finished` or `cancelled` **and** the worktree has no uncommitted changes.
-- **Delete a run:** Click **Delete run** on the **Details** tab of a finished or cancelled run. Removes the run, its block history, recorded calls, and trigger events from `factory.db` (active runs must be cancelled first).
+## Restart and recovery
 
-## Restart & Recovery Behavior
-
-| Event | Behavior |
+| What happens | What the Factory does |
 | --- | --- |
-| **Plugin reload / CodeAlta restart** | The service keeps running. On reconnect, the plugin rediscovers active agent sessions by title and never duplicates prompts. |
-| **Service restart** | Active runs resume automatically (`ResumeAll`). Completed `agent.Work`, `agent.Ask`, `cli.Run`, `source.Comment`, and `source.UpdateTags` calls return their recorded results immediately; active or asking agents continue being watched. |
-| **Interrupted `cli.Run` on restart** | Not blindly re-run: the block pauses, and `alta factory retry <run-id> --block <id>` (or **Retry** in the canvas) re-executes only that call. |
-| **Triggers & open questions** | A tag rule starts no second run for a source while one is active for its concurrency key, and `onStart` removes the trigger tag; `trigger_events` records each firing for the timing of schedules. Open `factory:question` comments are not re-posted after a restart. |
+| The plugin reloads, or CodeAlta restarts | The service goes on with the runs. When the plugin connects again, it finds the agent sessions at work by their title, and sends nothing twice. |
+| The service restarts | The runs go on where they were. A call that finished returns what it returned, and an agent that works or asks is followed on. A command, comment or label change that was under way pauses its block until **Retry**, which repeats only that call. |
+| A script fails | **Retry** starts it over. |
 
-## Development, Tests & CI
+Open questions on GitHub are not posted again, and the service goes on looking for their answers.
 
-Run the full local verification suite:
+## Tests
 
 ```sh
 ./scripts/verify.sh
 ```
 
-This checks:
+1. `node --check` on every script of the canvas (`plugin/factory/ui/*.js`).
+2. The unit tests of the canvas (`plugin/factory/tests/*.mjs`): the graph, the Runs view, the outputs, and the texts in both languages.
+3. `dotnet test service/Factory.slnx`:
+   - `Factory.Tests` tests the service over a transport in memory: the engine, the blocks, agents, questions, decisions, subflows, shared workflows, the clean-up of runs, the samples, and restarts.
+   - `Factory.Plugin.Tests` loads the real plugin from the source and connects it over SignalR to the real service: the CLI, starting the service, the sessions of agents, reloads, and the channel to GitHub. It builds against the installed `codealta` tool (`CodeAltaHome` names another).
 
-1. Syntax of all canvas scripts (`node --check plugin/factory/ui/*.js`)
-2. Canvas unit tests (`plugin/factory/tests/*.mjs`: the workflow graph, the Runs view, the trigger form, and the texts in both languages)
-3. Service and plugin integration tests (`dotnet test service/Factory.slnx`: `Factory.Tests` + `Factory.Plugin.Tests`)
-
-GitHub Actions runs [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) on pushes to `main` and pull requests (canvas checks, `Factory.Tests` in Release configuration, and `install-plugin.sh` into temporary folders). `Factory.Plugin.Tests` requires the installed `codealta` tool and runs locally (or with `CodeAltaHome`).
+GitHub Actions runs [`ci.yml`](../.github/workflows/ci.yml) on pushes to `main` and on pull requests: the canvas checks, `Factory.Tests` in Release, and the install script into temporary folders. `Factory.Plugin.Tests` needs CodeAlta and runs locally.
 
 Before a release, run the smoke test of the canvas in a real CodeAlta Desktop:
 
 ```sh
-./scripts/canvas-smoke.py            # --alta <path> for another build, --keep to keep its folders, --agent (see below)
+./scripts/canvas-smoke.py            # --alta <path> for another build, --keep to keep its folders, --agent for a real agent
 ```
 
-It installs this checkout into a throwaway CodeAlta profile with a service of its own (nothing of `~/.alta` is used), starts CodeAlta Desktop beside the normal instance, and drives the canvas through the MCP server of its window: open and connect, start a run in the dialog, decide at the wait block, read the report, save a trigger rule in the panel, and move the canvas to a window of its own and back. With `--agent`, a real agent (Claude Code, through the signed-in `claude` CLI; the profile holds no credential) also asks a question, which is answered in the **Steps** tab; that costs a few cents. It prints one line per step and exits with 1 when a step fails.
+It installs this checkout into a throwaway CodeAlta profile with a service of its own (nothing of `~/.alta` is used), starts CodeAlta Desktop beside the one you use, and drives the canvas through the MCP server of its window: it opens and connects, starts a run, decides at a wait block, reads the report and an output, adds blocks from presets, Git and GitHub, duplicates and deletes a workflow, creates an automation, moves the canvas to a window of its own and back, cleans up runs, and opens the settings page. With `--agent`, a real agent (Claude Code, through the signed-in `claude` CLI) asks a question that is answered in the **Steps** tab, and its archived session is opened again; that costs a few cents. It prints a line per step and exits with 1 when a step fails.
 
 ## Troubleshooting
 
-| Symptom | Cause & Fix |
+| Symptom | Cause and fix |
 | --- | --- |
-| `/factory-status` shows "not connected" | Inspect `~/.alta/factory/service.log`. Verify `dotnet` is on `PATH` and `./scripts/install-plugin.sh` (without `--plugin-only`) has been run. If `FACTORY_AUTOSTART=0`, start the service manually. |
-| `service.json` points to a dead process | Auto-start automatically removes a stale `service.json` after checking `processId`. If running manually without auto-start, delete `~/.alta/factory/service.json`. |
-| Port `5187` already in use | Another instance is running or the port is occupied: choose another port via `FACTORY_PORT` or stop the PID listed in `service.json`. |
-| GitHub questions or triggers do not work | Run `gh auth status` — the plugin uses `gh` for issues, PRs, comments, and labels. Also verify `git remote get-url origin` points to a GitHub repository. |
-| Triggers do not fire even though `triggers.json` exists | Run `alta factory triggers` or open the **Triggers** panel in the canvas to check for validation errors (missing workflow, unknown `kind`, `questionTag` used as trigger tag, invalid cron syntax): a rule with an error does not fire, and an error of the file pauses every rule. Also check whether an active run already exists for that source or `questionTag` is set. |
-| `alta factory cleanup` refuses | The run is still active (cancel or finish it first) or the worktree contains uncommitted changes. Commit or discard changes in the worktree, then retry. |
-| `Factory.Plugin.Tests` cannot find CodeAlta | Install the global `codealta` dotnet tool, or run `CodeAltaHome=/path/to/codealta dotnet test service/Factory.slnx`. |
+| `/factory-status` says not connected | Read `~/.alta/factory/service.log` (**Open log** on the settings page). Check that `dotnet` is on the `PATH` and that the install script ran without `--plugin-only`. With `FACTORY_AUTOSTART=0`, start the service yourself; after **Stop**, click **Start**. |
+| `service.json` names a process that is gone | The plugin removes it before it starts the service. Without the start of the plugin, delete `~/.alta/factory/service.json`. |
+| Port `5187` is taken | Another service runs, or another program has the port: choose one with `FACTORY_PORT`, or stop the process `service.json` names. |
+| Questions, labels or comments on GitHub do nothing | `gh auth status`: the plugin uses `gh` for issues, pull requests, comments and labels. `git remote get-url origin` must be a GitHub repository. |
+| An automation does not start the workflow | In the **Automations** tab of CodeAlta: is it on, and what does its last run say? The Factory refuses a start while another run holds the [concurrency key](automations.md#concurrency-keys). A label starts it again only after it was seen absent. |
+| `alta factory check` names faults | Each names its block and how to fix it; the canvas shows the same in its list of problems. A missing preset, subflow or model profile is a fault on this computer only. |
+| A worktree or branch stays after a run | The run failed or was cancelled, the workflow keeps it (`keepWorktree`), the worktree has changes not committed, or the target branch on `origin` does not have the work of the branch yet. |
+| `alta factory cleanup` refuses | The run is still active (cancel it or let it finish), or its worktree has changes not committed: commit or drop them, then try again. |
+| `Factory.Plugin.Tests` does not find CodeAlta | Install the `codealta` dotnet tool, or run `CodeAltaHome=/path/to/codealta dotnet test service/Factory.slnx`. |
