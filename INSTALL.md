@@ -50,7 +50,7 @@ The answer says `"state":"running"` and `"succeeded":true` for its build. When t
 alta factory samples install
 ```
 
-This copies the agent presets and the workflows to `~/.alta/factory/` for every project, and adds the automation `Factory: issue-triage on the label factory` to the project of the session, made off. Install into one project with `--project <project>`. What exists is kept. The person switches the automation on in the **Automations** tab of CodeAlta.
+This copies the agent presets and the workflows to `~/.alta/factory/` for every project, and adds the automation `Factory: shared/issue-triage on the label factory` to the project of the session, made off. Install into one project with `--project <project>`. What exists is kept. The person switches the automation on in the **Automations** tab of CodeAlta.
 
 Then open the **Factory** canvas of a project, choose `issue-triage`, and start a run from an issue with **Start run…**.
 

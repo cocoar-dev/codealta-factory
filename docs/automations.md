@@ -20,13 +20,13 @@ The same from a session of the project:
 alta automation create --name "Factory: issue-to-merge on the label factory-implement" --project my-app \
   --trigger issue@labeled:factory-implement --script factory/start --script-args '{"workflow":"issue-to-merge"}' \
   --script-mode direct --disabled
-alta automation create --name "Factory: dependency-check on a schedule" --project my-app \
+alta automation create --name "Factory: shared/dependency-check on a schedule" --project my-app \
   --trigger 'type = "cron", expression = "0 3 * * 1-5"' --script factory/start \
   --script-args '{"workflow":"shared/dependency-check","task":"Check pending security updates and sum them up."}' \
   --script-mode direct --disabled
 ```
 
-The canvas finds an automation of a workflow by its script, `factory/start`, and by its name, `Factory: <workflow> …`, since CodeAlta does not show the arguments of a script; keep that start when you rename one.
+The canvas finds an automation of a workflow by its script, `factory/start`, and by its name, `Factory: <workflow> …` with the workflow written as in its arguments (`shared/<name>` for a shared one), since CodeAlta does not show the arguments of a script; keep that start when you rename one.
 
 ### What the script does
 
