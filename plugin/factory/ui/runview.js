@@ -6,7 +6,7 @@ import {Callout, InputGroup, NonIdealState, Spinner, TextArea} from "@blueprintj
 import {Code, Markdown, html} from "codealta";
 import {sectionsOf} from "./outputs.js";
 import {actionOf, at, countsOf, displayOf, flowOf, groupRuns, headline, kindOfSource, runState} from "./runs.js";
-import {Action, Chip, Field, Segmented, Select, Text, icon, rich} from "./controls.js";
+import {Action, Chip, Field, Segmented, Select, Text, arrowTo, icon, rich, useDialog} from "./controls.js";
 import {intents, StateTag, live, span} from "./catalog.js";
 
 export function reportMarkdown(report) {
@@ -267,6 +267,8 @@ export function ChecksResult({text, run, block, definition}) {
     </div>`;
 }
 export function StepView({run, block, definition, invoke, busy, failure, close, go, openSession, openLink}) {
+    const box = useRef(null);
+    useDialog(box);
     const [output, setOutput] = useState(null);
     const spec = definition?.blocks.find(b => b.id === block.block);
     // A Quality gates block keeps what its checks found also when its fail leads nowhere and it failed.
@@ -282,7 +284,7 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
     const place = order.findIndex(b => b.block === block.block && b.round === block.round);
     const neighbour = delta => order[place + delta] && go(order[place + delta]);
     return html`<div className="ff-backdrop" onClick=${close}></div>
-        <section className="ff-dialog ff-stepview" role="dialog" aria-label=${block.block} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
+        <section ref=${box} className="ff-dialog ff-stepview" role="dialog" aria-label=${block.block} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
         <header className="ff-stepview-head">
             <div className="ff-stepview-title"><h2>${block.block}</h2><${StateTag} status=${block.status}>${block.port ? " → " + block.port : ""}<//>
                 ${spec?.use && html`<${Chip} symbol="bot" title=${t("The version of the preset this run started with")}>${t("Preset {name}", {name: spec.use})}${spec.useVersion ? " · " + spec.useVersion : ""}<//>`}
@@ -401,8 +403,9 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
 
     return html`<aside className="ff-panel ff-run-panel">
         <div className="ff-tabs" role="tablist">${[["steps", t("Steps")], ["details", t("Details")], ["report", t("Report")]].map(([key, label]) => html`<button type="button"
-            role="tab" key=${key} aria-selected=${tab === key} onClick=${() => setTab(key)}>${label}</button>`)}</div>
-        ${tab === "steps" ? steps : tab === "details" ? details : reportView}
+            role="tab" key=${key} id=${"ff-tab-" + key} data-value=${key} aria-selected=${tab === key} aria-controls="ff-tab-panel" tabIndex=${tab === key ? 0 : -1}
+            onKeyDown=${e => arrowTo(e, ["steps", "details", "report"], tab, setTab)} onClick=${() => setTab(key)}>${label}</button>`)}</div>
+        <div id="ff-tab-panel" role="tabpanel" aria-labelledby=${"ff-tab-" + tab}>${tab === "steps" ? steps : tab === "details" ? details : reportView}</div>
     </aside>`;
 }
 

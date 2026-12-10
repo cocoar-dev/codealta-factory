@@ -44,12 +44,20 @@ function WorkflowMenu({name, popup, setPopup, ready, busy, rename, duplicate, re
     return html`<span className="ff-pop-anchor">
         <${Action} variant="minimal" symbol="ellipsis" className="ff-pop-button" aria-label=${t("Workflow actions")} title=${t("Workflow actions")} aria-expanded=${popup != null}
             onClick=${() => setPopup(popup ? null : "menu")}/>
-        ${popup === "menu" && html`<div className="ff-popover ff-menu" role="menu">
-            <${Action} variant="minimal" role="menuitem" symbol="pencil" disabled=${!ready || busy} title=${why} onClick=${() => setPopup("rename")} text=${t("Rename or move…")}/>
+        ${popup === "menu" && html`<div className="ff-popover ff-menu" role="menu" onKeyDown=${e => {
+                // Up and down move along the items, Escape closes the menu.
+                if (e.key === "Escape") { setPopup(null); return; }
+                if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+                e.preventDefault();
+                const items = [...e.currentTarget.querySelectorAll("[role=menuitem]:not([disabled])")];
+                const at = items.indexOf(globalThis.document.activeElement);
+                items[(at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+            }}>
+            <${Action} variant="minimal" role="menuitem" symbol="pencil" autoFocus=${ready && !busy} disabled=${!ready || busy} title=${why} onClick=${() => setPopup("rename")} text=${t("Rename or move…")}/>
             <${Action} variant="minimal" role="menuitem" symbol="copy" disabled=${!ready || busy} title=${why} onClick=${() => { setPopup(null); duplicate(); }} text=${t("Duplicate")}/>
             <${Action} variant="minimal" role="menuitem" symbol="trash-2" intent="danger" disabled=${!ready || busy} title=${why} onClick=${() => setPopup("delete")} text=${t("Delete workflow…")}/>
             <div className="ff-menu-sep"></div>
-            <${Action} variant="minimal" role="menuitem" symbol="settings" onClick=${() => { setPopup(null); settings(); }} text=${t("Factory settings…")}/></div>`}
+            <${Action} variant="minimal" role="menuitem" symbol="settings" autoFocus=${!ready || busy} onClick=${() => { setPopup(null); settings(); }} text=${t("Factory settings…")}/></div>`}
         ${popup === "rename" && html`<div className="ff-popover ff-menu-form" role="dialog" aria-label=${t("Rename or move…")}>
             <${Field} label=${t("Name of the workflow")}><${Text} autoFocus value=${renaming} change=${setRenaming} spellCheck=${false}
                 onKeyDown=${e => { if (e.key === "Enter" && workflowName.test(renaming.trim()) && renaming.trim() !== name) rename(renaming.trim()); if (e.key === "Escape") setPopup(null); }}/><//>
@@ -492,6 +500,8 @@ export default function FactoryFlow() {
         if (e.key === "Escape" && pending) { setPending(null); return; }
         if (!editing || !(e.metaKey || e.ctrlKey) || e.altKey || e.target.closest?.("input, textarea, select, [contenteditable=true]")) return;
         if (!app.current || !(app.current.contains(e.target) || e.target.contains?.(app.current))) return;
+        // A dialog over the canvas keeps the keys of the graph to itself.
+        if (app.current.hasAttribute("data-dialog")) return;
         const key = e.key.toLowerCase();
         if (key === "c" && copy()) e.preventDefault();
         else if (key === "x" && markedBlocks.length > 0) { e.preventDefault(); cutOut(); }

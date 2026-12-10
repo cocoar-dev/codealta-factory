@@ -1,13 +1,15 @@
 // The dialogs over the canvas: start a run, clean up runs.
 import {language, t} from "./i18n.js";
-import {useEffect, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, TextArea} from "@blueprintjs/core";
 import {html} from "codealta";
 import {at, displayOf} from "./runs.js";
-import {Action, Field, Segmented, Select, Text} from "./controls.js";
+import {Action, Field, Segmented, Select, Text, useDialog} from "./controls.js";
 
 // The form that starts a run, over the canvas: of the workflow in the editor, or of one to choose.
 export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, busy, failure, started, close}) {
+    const box = useRef(null);
+    useDialog(box);
     const [flow, setFlow] = useState(name ?? workflows[0]?.name ?? "");
     const [source, setSource] = useState("text");
     const [sourceId, setSourceId] = useState("");
@@ -33,7 +35,7 @@ export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, bus
     };
     // Not aria-modal: the dialog covers only this canvas, and CodeAlta holds every tab of the window while a modal dialog is open.
     return html`<div className="ff-backdrop" onClick=${close}></div>
-        <section className="ff-dialog" role="dialog" aria-label=${t("Start a run")} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
+        <section ref=${box} className="ff-dialog" role="dialog" aria-label=${t("Start a run")} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
             <header className="ff-dialog-head"><h2>${t("Start a run")}</h2>
                 <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></header>
             <div className="ff-dialog-body">
@@ -65,6 +67,8 @@ export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, bus
 }
 // Removes the finished and cancelled runs of the project that ended more than so many days ago, with their worktrees.
 export function CleanupDialog({runs, invoke, busy, failure, done, close}) {
+    const box = useRef(null);
+    useDialog(box);
     const [days, setDays] = useState("30");
     // Days are a whole number of 0 or more; anything else removes nothing.
     const count = /^\d+$/.test(days.trim()) ? Number(days.trim()) : null;
@@ -72,7 +76,7 @@ export function CleanupDialog({runs, invoke, busy, failure, done, close}) {
         && Date.now() - at(run.endedAt ?? run.createdAt) > count * 86400000);
     const clean = async () => { const outcome = await invoke("runs.clean", {days: count}); if (outcome) done(outcome); };
     return html`<div className="ff-backdrop" onClick=${close}></div>
-        <section className="ff-dialog" role="dialog" aria-label=${t("Clean up runs")} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
+        <section ref=${box} className="ff-dialog" role="dialog" aria-label=${t("Clean up runs")} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
             <header className="ff-dialog-head"><h2>${t("Clean up runs")}</h2>
                 <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></header>
             <div className="ff-dialog-body">

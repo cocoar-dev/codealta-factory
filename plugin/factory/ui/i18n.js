@@ -236,6 +236,7 @@ export const german = {
     "Keep it": "Behalten",
     "Time limit (optional)": "Zeitlimit (optional)",
     "The decision is being read…": "Die Entscheidung wird geladen …",
+    "Move {name}: arrow up or down": "{name} verschieben: Pfeil hoch oder runter",
     "The runs could not be read.": "Die Läufe ließen sich nicht lesen.",
     "The Factory service is not running.": "Der Factory-Service läuft nicht.",
     "The workflow could not be read: {reason}": "Der Workflow ließ sich nicht lesen: {reason}",
