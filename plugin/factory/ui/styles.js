@@ -259,7 +259,7 @@ export const styles = `
 .ff-seg {display:inline-flex;gap:2px;padding:2px;border-radius:6px;background:var(--panel3)}
 .ff-seg button {display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:22px;padding:2px 10px;border:0;border-radius:4px;background:transparent;color:var(--sub);font:inherit;cursor:pointer;white-space:nowrap}
 .ff-seg button:hover {color:var(--ink)}
-.ff-seg button[aria-selected=true] {background:var(--sheet);color:var(--ink);font-weight:550;box-shadow:0 1px 2px rgba(0,0,0,.18)}
+.ff-seg button[aria-checked=true] {background:var(--sheet);color:var(--ink);font-weight:550;box-shadow:0 1px 2px rgba(0,0,0,.18)}
 .ff-seg-fill {display:flex}.ff-seg-fill button {flex:1}
 .ff-chip {display:inline-flex;align-items:center;gap:4px;padding:0 7px;border:1px solid var(--line);border-radius:999px;color:var(--sub);font-size:11.5px;line-height:18px;white-space:nowrap}
 .ff-chip b {color:var(--ink);font-weight:550}
