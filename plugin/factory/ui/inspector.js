@@ -148,7 +148,7 @@ export function WorkflowSettings({name, definition, edit, models, manageModels, 
                 <small>${t("Agents, scripts and commands of a run share it.")}</small></div>
             ${definition.worktree === true && html`<div className="ff-switch"><${Switch} checked=${definition.keepWorktree === true} label=${t("Keep the worktree when a run finishes")}
                 onChange=${e => change({keepWorktree: e.target.checked})}/>
-                <small>${t("Off: it goes as soon as the run finishes, unless it has changes not committed; its branch stays. A run that failed or was cancelled keeps it.")}</small></div>`}
+                <small>${t("Off: it goes as soon as the run finishes, unless it has changes not committed; its branch goes with it once the target branch on origin has its work. A run that failed or was cancelled keeps it.")}</small></div>`}
             <div className="ff-switch"><${Switch} checked=${definition.keepSessions === true} label=${t("Keep the sessions in the list when a run finishes")}
                 onChange=${e => change({keepSessions: e.target.checked})}/>
                 <small>${t("Off: the sessions of its agents are archived, with their history; Open session in the run brings one back to read it. A run that failed or was cancelled keeps them in the list.")}</small></div>

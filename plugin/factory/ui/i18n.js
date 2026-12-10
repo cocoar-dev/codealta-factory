@@ -566,7 +566,7 @@ export const german = {
     "Copy the example": "Beispiel kopieren",
     "Keep finished runs (days)": "Fertige Läufe behalten (Tage)",
     "Keep the worktree when a run finishes": "Worktree behalten, wenn ein Lauf fertig ist",
-    "Off: it goes as soon as the run finishes, unless it has changes not committed; its branch stays. A run that failed or was cancelled keeps it.": "Aus: Er wird entfernt, sobald der Lauf fertig ist, außer er hat nicht committete Änderungen; sein Branch bleibt. Ein fehlgeschlagener oder abgebrochener Lauf behält ihn.",
+    "Off: it goes as soon as the run finishes, unless it has changes not committed; its branch goes with it once the target branch on origin has its work. A run that failed or was cancelled keeps it.": "Aus: Er wird entfernt, sobald der Lauf fertig ist, außer er hat nicht committete Änderungen; sein Branch geht mit, sobald der Zielbranch auf origin seine Arbeit hat. Ein fehlgeschlagener oder abgebrochener Lauf behält ihn.",
     "Keep the sessions in the list when a run finishes": "Sessions in der Liste behalten, wenn ein Lauf fertig ist",
     "Off: the sessions of its agents are archived, with their history; Open session in the run brings one back to read it. A run that failed or was cancelled keeps them in the list.": "Aus: Die Sessions seiner Agenten werden archiviert, mit ihrem Verlauf; Open session im Lauf holt eine zum Lesen zurück. Ein fehlgeschlagener oder abgebrochener Lauf behält sie in der Liste.",
     "Then a finished or cancelled run goes, with its worktree; one whose worktree has changes not committed stays. 0: for good.": "Danach wird ein fertiger oder abgebrochener Lauf mit seinem Worktree entfernt; einer, dessen Worktree nicht committete Änderungen hat, bleibt. 0: für immer.",
