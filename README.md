@@ -4,7 +4,15 @@
 
 The Factory builds and runs workflows of agents, checks and decisions in CodeAlta: from an issue to a merged pull request, a review of a pull request, or any other work that breaks down into repeatable steps. You draw a workflow on a canvas, start it on an issue, a pull request, a work item or a task of text, and follow each run as it goes; a person answers the questions of its agents and decides where the workflow asks.
 
-![The Runs view of the Factory canvas: tiles count the runs that need you, run, failed and finished; two runs of issue-to-merge wait for a decision, one runs, and two finished runs are listed below](docs/img/factory-runs-waiting-dark.webp)
+![The Runs view of the Factory canvas: tiles count the runs that need you, run, failed and finished; two runs of issue-to-merge wait for a decision, one runs its checks, and three finished runs are listed below](docs/img/factory-runs-waiting-dark.webp)
+
+## Why workflows, not only prompts
+
+A factory made of agent prompts alone asks the agent to run the tests, to stay in scope and to open the pull request, and trusts it to. An agent can skip a step, report the tests as passed without running them, or spend a model's tokens on `git push`. The Factory puts what must happen into the workflow:
+
+- **Checks that always run.** A Quality gates block runs the build, lint and tests of the project after the agent, in the worktree of the run, every time. The agent cannot skip it or report it done: the run goes on only through `pass`, and on `fail` the agent gets the output of the check that failed.
+- **No tokens for plumbing.** Commands, `git` and `gh` steps, labels, comments and merging a pull request run as they are, without a model. Agents do what needs judgement (implementing, reviewing, writing for people), each on the tier its work needs.
+- **A person decides where it matters.** A wait block holds the run until someone chooses, and the workflow, not the agent, says what comes next.
 
 ## How it works
 

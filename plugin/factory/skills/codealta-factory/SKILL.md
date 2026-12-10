@@ -1,6 +1,6 @@
 ---
 name: codealta-factory
-description: Use this skill to build, change, check and run workflows of the CodeAlta Factory - workflow.json with agent, script, command, Quality gates, wait, git, GitHub, labels, comment and subflow blocks; agent presets; automations that start a workflow when an issue or pull request gets a label, or on a schedule; samples to start from - and to start, follow, answer, decide and retry runs with `alta factory`.
+description: Use this skill to build, change, check and run workflows of the CodeAlta Factory - workflow.json with agent, script, command, Quality gates, wait, git, GitHub, merge, labels, comment and subflow blocks; agent presets; automations that start a workflow when an issue or pull request gets a label, or on a schedule; samples to start from - and to start, follow, answer, decide and retry runs with `alta factory`.
 ---
 
 # CodeAlta Factory
