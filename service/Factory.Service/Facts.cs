@@ -50,7 +50,8 @@ public static class Facts
         var inputs = RunEngine.InputsOf(run);
         var groups = (definition?.Inputs ?? []).Where(input => input.Choices is { Length: > 0 } && inputs.TryGetValue(input.Name, out var value) && value.Length > 0)
             .ToDictionary(input => input.Name, input => inputs[input.Name]);
-        var blocks = rows.OrderBy(row => row.Id).Select(row => Of(row, definition?.Blocks.FirstOrDefault(b => b.Id == row.BlockId))).ToArray();
+        var blocks = rows.OrderBy(row => row.Id).Select(row => Of(row, definition?.Blocks.FirstOrDefault(b => b.Id == row.BlockId),
+            Cause(row) ?? (row.Round > 0 ? Inferred(row, rows, definition) : null))).ToArray();
         var given = run.Verdict == null ? null : JsonSerializer.Deserialize<RunVerdict>(run.Verdict, WorkflowDefinition.Json);
         var judged = blocks.LastOrDefault(b => b.Verdict != null);
         return new RunFact(run.Id, run.Project, run.Space, run.Workflow, definition == null ? "" : Fingerprint(definition), source?.Kind ?? "text", run.SourceKey,
@@ -66,7 +67,14 @@ public static class Facts
         catch (JsonException) { return null; }
     }
 
-    private static BlockFact Of(BlockRow row, BlockDefinition? block)
+    // What led to a later round that was kept before rounds said so: the last result before it whose port leads to the
+    // block. Where branches ran side by side this is a guess, which is why a round now records it when it starts.
+    private static BlockCause? Inferred(BlockRow row, IReadOnlyList<BlockRow> rows, WorkflowDefinition? definition) =>
+        definition == null ? null : rows.Where(r => r.Status == BlockStatus.Done && r.Port != null && r.EndedAt != null && r.EndedAt <= row.StartedAt.AddSeconds(1)
+                && definition.Connections.Any(c => c.From == r.BlockId && c.Port == r.Port && c.To == row.BlockId))
+            .OrderBy(r => r.EndedAt).ThenBy(r => r.Id).Select(r => new BlockCause(r.BlockId, r.Port!, r.Round)).LastOrDefault();
+
+    private static BlockFact Of(BlockRow row, BlockDefinition? block, BlockCause? cause)
     {
         string? fault = null, verdict = null, decidedBy = null;
         var hadNote = false;
@@ -102,7 +110,7 @@ public static class Facts
         var whole = row.EndedAt is { } ended ? Math.Max(0, (ended - row.StartedAt).TotalSeconds) : (double?)null;
         // A wait block does nothing but wait for a person.
         var waited = block?.Type == "wait" ? whole ?? 0 : asked;
-        return new BlockFact(row.BlockId, block?.Type ?? "", block?.Use, block?.UseVersion, row.Round, row.Status, row.Port, Cause(row)?.Block, Cause(row)?.Port,
+        return new BlockFact(row.BlockId, block?.Type ?? "", block?.Use, block?.UseVersion, row.Round, row.Status, row.Port, cause?.Block, cause?.Port,
             row.StartedAt, row.EndedAt, whole is { } all ? Math.Round(Math.Max(0, all - waited), 1) : null, Math.Round(waited, 1), dialog.Count,
             dialog.Where(d => d.AnsweredIn != null).Select(d => d.AnsweredIn!).Distinct().ToArray(), decidedBy, hadNote, fault, verdict, metrics, checks,
             row.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(row.Usage, WorkflowDefinition.Json), row.NotRun);
