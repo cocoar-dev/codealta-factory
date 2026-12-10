@@ -374,6 +374,8 @@ public class CommandTests
         Assert.Equal(0, report.ExitCode);
         Assert.StartsWith("# ", report.Stdout);
         Assert.Contains("Passt so.", report.Stdout);
+        // The report says where the decision was made.
+        Assert.Contains("alta factory decide", report.Stdout);
     }
 
     [Fact]
