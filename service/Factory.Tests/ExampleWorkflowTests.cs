@@ -18,7 +18,7 @@ public class ExampleWorkflowTests
     // .alta/factory/agents. Its shared root is empty, so only the project counts.
     private sealed class ExampleProject : IDisposable
     {
-        public readonly string Directory = Path.Combine(Path.GetTempPath(), "factory-examples-" + Guid.NewGuid().ToString("N"));
+        public readonly string Directory = TestFolders.New("examples");
         public string Workflows => Path.Combine(Directory, ".alta", "factory", "workflows");
         public string Shared => Path.Combine(Directory, "shared", "workflows");
 

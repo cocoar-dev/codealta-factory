@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CodeAlta.Plugins.Abstractions;
+using Factory.Tests;
 
 namespace Factory.Plugin.Tests;
 
@@ -118,7 +119,7 @@ internal sealed class FakeCodeAlta : IPluginAltaService
                 return Sessions.Where(s => s.Project == listed).Select(s => Row("alta.session.item", new { sessionId = s.Id, title = s.Title }));
 
             case ["session", "create", ..]:
-                var worktree = args.Contains("--worktree") ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "factory-worktree-" + Guid.NewGuid().ToString("N"))
+                var worktree = args.Contains("--worktree") ? TestFolders.New("worktree")
                     : Option(args, "--worktree-path");
                 if (worktree != null) Directory.CreateDirectory(worktree);
                 var created = new Session("session-" + (Sessions.Count + 1), Option(args, "--project")!, Option(args, "--title")!, worktree, args);

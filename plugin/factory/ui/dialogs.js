@@ -51,7 +51,7 @@ export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, bus
                 ${fixed ? html`<p className="ff-hint">${t("Workflow")} <b>${displayOf(flow, workflows)}</b> · ${t("saved version")}</p>`
                     : html`<${Field} label=${t("Workflow")}><${Select} value=${flow} change=${setFlow}
                         options=${workflows.map(w => ({value: w.name, label: displayOf(w.name, workflows) + (w.displayName ? " (" + w.name + ")" : "")}))}/><//>`}
-                <${Field} label=${t("Task source")}><${Segmented} fill label=${t("Task source")} value=${source} change=${choose}
+                <${Field} group label=${t("Task source")}><${Segmented} fill label=${t("Task source")} value=${source} change=${choose}
                     options=${[{value: "text", label: t("Free text")}, {value: "issue", label: t("GitHub issue")}, {value: "pr", label: t("Pull request")}, {value: "workItem", label: t("Work item")}]
                         .filter(o => !allowed?.length || allowed.includes(o.value))}/><//>
                 ${source === "workItem" && html`<${Field} label=${t("Work item")}><${Select} value=${sourceId} change=${setSourceId}

@@ -1,5 +1,6 @@
 using Factory.Service;
 using Microsoft.AspNetCore.Builder;
+using Factory.Tests;
 
 namespace Factory.Plugin.Tests;
 
@@ -9,7 +10,7 @@ public class AutoStartTests
     [Fact]
     public void The_service_starts_from_the_command_then_the_published_dll_then_the_native_program_then_the_checkout()
     {
-        var root = Path.Combine(Path.GetTempPath(), "factory-command-" + Guid.NewGuid().ToString("N"));
+        var root = TestFolders.New("command");
         var home = Path.Combine(root, "home");
         var bin = Directory.CreateDirectory(Path.Combine(home, "bin")).FullName;
         // The plugin was installed from a checkout: plugin/factory beside service/Factory.Service.
@@ -41,7 +42,7 @@ public class AutoStartTests
     private static async Task<(string Home, TestServices Services, FactoryPlugin Plugin, FakeCodeAlta.Project Project)> Setup(
         Func<string, CancellationToken, Task<bool>> launcher, bool autoStart = true)
     {
-        var home = Path.Combine(Path.GetTempPath(), "factory-autostart-" + Guid.NewGuid().ToString("N"));
+        var home = TestFolders.New("autostart");
         Directory.CreateDirectory(home);
         Environment.SetEnvironmentVariable("FACTORY_HOME", home);
         var alta = new FakeCodeAlta();
@@ -103,7 +104,7 @@ public class AutoStartTests
     {
         WebApplication? app = null;
         var launches = 0;
-        var home = Path.Combine(Path.GetTempPath(), "factory-stale-" + Guid.NewGuid().ToString("N"));
+        var home = TestFolders.New("stale");
         Directory.CreateDirectory(home);
         // Write a stale service.json pointing at an unreachable port and an invalid PID.
         ServiceFile.Write(home, new ServiceFile.Content("http://127.0.0.1:1", "dead-token", 99999999));
@@ -170,7 +171,7 @@ public class AutoStartTests
     [Fact]
     public async Task The_plugin_trusts_only_a_service_on_this_computer_that_proves_it_wrote_service_json()
     {
-        var home = Path.Combine(Path.GetTempPath(), "factory-proof-" + Guid.NewGuid().ToString("N"));
+        var home = TestFolders.New("proof");
         await using var app = Factory.Service.FactoryApp.Create(home, 0);
         await app.StartAsync();
         using var impostor = new System.Net.HttpListener();

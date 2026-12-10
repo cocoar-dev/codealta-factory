@@ -10,7 +10,7 @@ namespace Factory.Tests;
 // is stopped first, and the data of the Factory stays.
 public sealed class InstallerTests : IDisposable
 {
-    private readonly string root = Directory.CreateTempSubdirectory("factory-installer-").FullName;
+    private readonly string root = Directory.CreateDirectory(TestFolders.New("installer")).FullName;
     private readonly List<string> said = [];
     private string Payload => Path.Combine(root, "payload");
     private Places Places => new(Path.Combine(root, "plugins"), Path.Combine(root, "home"));

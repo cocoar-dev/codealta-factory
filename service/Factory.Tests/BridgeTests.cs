@@ -14,7 +14,7 @@ public class BridgeTests
     [Fact]
     public void The_service_file_is_the_users_alone_and_written_in_one_piece()
     {
-        var home = Path.Combine(Path.GetTempPath(), "factory-home-" + Guid.NewGuid().ToString("N"));
+        var home = TestFolders.New("home");
         try
         {
             ServiceFile.Write(home, new ServiceFile.Content("http://127.0.0.1:1", "first", 1));
@@ -85,7 +85,7 @@ public class BridgeTests
     [Fact]
     public async Task A_call_without_the_token_is_refused()
     {
-        var home = Path.Combine(Path.GetTempPath(), "factory-app-" + Guid.NewGuid().ToString("N"));
+        var home = TestFolders.New("app");
         await using var app = FactoryApp.Create(home, 0);
         await app.StartAsync();
         try

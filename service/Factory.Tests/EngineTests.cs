@@ -89,7 +89,7 @@ public class EngineTests
     [Fact]
     public async Task A_database_of_a_newer_service_is_left_as_it_is()
     {
-        var path = Path.Combine(Path.GetTempPath(), "factory-" + Guid.NewGuid().ToString("N") + ".db");
+        var path = TestFolders.New("store") + ".db";
         await using (var db = new FactoryStore(path).Open())
             await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 999");
 

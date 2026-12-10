@@ -50,7 +50,11 @@ export function useDialog(box) {
     }, []);
 }
 
-export const Field = ({label, children}) => html`<label className="ff-field"><span>${label}</span>${children}</label>`;
+// A labelled field. A control that names itself, such as Segmented, gets a field that is no <label> (group): a <label>
+// around its buttons would give each of them the label as a second name.
+export const Field = ({label, group, children}) => group
+    ? html`<div className="ff-field"><span aria-hidden="true">${label}</span>${children}</div>`
+    : html`<label className="ff-field"><span>${label}</span>${children}</label>`;
 
 // A text field of the window; change gets the text.
 export const Text = ({value, change, ...rest}) => html`<${InputGroup} value=${value ?? ""} onChange=${e => change(e.target.value)} ...${rest}/>`;

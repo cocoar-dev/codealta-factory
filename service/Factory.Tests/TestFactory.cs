@@ -27,7 +27,7 @@ internal sealed class FakeCodeAlta : IClientTransport
     // What the agent answers to a prompt, or to a reply (request.Reply). null: it is still working, and a test lets it speak with Say.
     public Func<AgentRequest, string?>? Answer;
     public AgentGateway Gateway = null!;
-    public string WorktreeRoot = Path.GetTempPath();
+    public string WorktreeRoot = TestFolders.New("worktrees");
     private readonly Dictionary<string, Session> sessions = new();
     private readonly Dictionary<string, AgentRequest> requests = new();
     private int counter, created;
@@ -223,7 +223,7 @@ internal sealed class FakeCodeAlta : IClientTransport
 
 internal sealed class TestFactory : IAsyncDisposable
 {
-    private readonly string folder = Path.Combine(Path.GetTempPath(), "factory-tests-" + Guid.NewGuid().ToString("N"));
+    private readonly string folder = TestFolders.New("tests");
     public readonly FakeCodeAlta Alta = new();
     public FactoryCore Core { get; private set; }
     public string Project => Path.Combine(folder, "project");
