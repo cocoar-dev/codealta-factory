@@ -139,6 +139,7 @@ public static class Subflows
             Id = prefix + b.Id,
             // A comment names the outputs of the subflow's blocks by their ids in the subflow.
             Body = b.Body == null ? null : Placeholders.Rebase(b.Body, prefix, ids),
+            Args = b.Args == null ? null : Placeholders.Rebase(b.Args, prefix, ids),
             // What the subflow tells its agents, and the model it gives them, stay with its agents.
             Prompt = b.Type == "agent" && !string.IsNullOrWhiteSpace(inner.Context) ? inner.Context + "\n\n" + b.Prompt : b.Prompt,
             ModelProfile = b.Type == "agent" && b.ModelProfile == null && b.Model == null && b.Tier == null ? inner.DefaultModelProfile : b.ModelProfile,

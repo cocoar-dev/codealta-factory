@@ -313,7 +313,8 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             case "github":
                 // git and gh run without a shell, with the values of the run in their words: a branch name cannot run anything.
                 var program = block.Type == "git" ? "git" : "gh";
-                var arguments = Placeholders.Arguments(block.Args!, name => Placeholders.OfRunValue(name, context.Source, context.TargetCommit, context.TargetBranch));
+                var arguments = Placeholders.Arguments(block.Args!, name => name.Contains('.') ? Placeholders.OfOutput(name, context.Outputs)
+                    : Placeholders.OfRunValue(name, context.Source, context.TargetCommit, context.TargetBranch));
                 var ran = await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend(program)),
                     async _ => await Cli.RunProgramAsync(await context.WorkDirectory(), program, arguments, context.Cancellation, block.TimeLimit));
                 await results.Completed(execution, ran.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(ran, WorkflowDefinition.Json));

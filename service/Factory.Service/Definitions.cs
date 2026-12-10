@@ -36,6 +36,9 @@ public sealed record BlockDefinition
     // An agent block made from a preset (Presets.cs): its name, and in a run the version of the preset it started with.
     public string? Use { get; init; }
     public string? UseVersion { get; init; }
+    // The fields the result of a block from a preset has besides its summary, as the preset declares them. Taken from
+    // the preset when the workflow is read, never from the file.
+    public string[]? Outputs { get; init; }
     // A labels block: the labels it adds to and removes from the issue or pull request of the run.
     public string[]? Add { get; init; }
     public string[]? Remove { get; init; }
@@ -138,10 +141,20 @@ public sealed partial record WorkflowDefinition
     [JsonIgnore]
     public int RoundLimit => MaxRounds ?? DefaultMaxRounds;
 
-    // What a block names in braces that it cannot have.
-    private IEnumerable<Message> Unknown(BlockDefinition block, string? text, bool comment) =>
-        Placeholders.Unknown(text, comment, Blocks.Select(b => b.Id).ToHashSet()).Select(name =>
-            M($"{block.Id}: {{{name}}} ist kein Platzhalter.", $"{block.Id}: {{{name}}} is not a placeholder."));
+    // What a block names in braces that it cannot have: a name that is no placeholder, or a field that the output of a
+    // block does not have, as far as its type or its preset says which fields it has.
+    private IEnumerable<Message> Unknown(BlockDefinition block, string? text, bool comment)
+    {
+        foreach (var name in Placeholders.Unknown(text, comment, Blocks.Select(b => b.Id).ToHashSet()))
+            yield return M($"{block.Id}: {{{name}}} ist kein Platzhalter.", $"{block.Id}: {{{name}}} is not a placeholder.");
+        foreach (var name in Placeholders.Names(text).Where(n => n.Contains('.')).Distinct())
+        {
+            var parts = name.Split('.');
+            if (Blocks.FirstOrDefault(b => b.Id == parts[0]) is not { } source || Placeholders.FieldsOf(source) is not { } fields || fields.Contains(parts[1])) continue;
+            yield return M($"{block.Id}: {{{name}}}: Das Ergebnis von '{source.Id}' hat kein Feld '{parts[1]}' (es hat {string.Join(", ", fields)}).",
+                $"{block.Id}: {{{name}}}: the result of '{source.Id}' has no field '{parts[1]}' (it has {string.Join(", ", fields)}).");
+        }
+    }
 
     public string[] PortsOf(BlockDefinition block) => block.Type switch
     {
@@ -445,7 +458,7 @@ public static partial class WorkflowFiles
             Subflows = null,
             Blocks = definition.Blocks.Select(block =>
             {
-                block = block with { UseVersion = null };
+                block = block with { UseVersion = null, Outputs = null };
                 if (block.Type != "script" || block.File == null || !WorkflowDefinition.ScriptFile().IsMatch(block.File)) return block with { Script = null };
                 var script = Path.Combine(folder, block.File);
                 if (File.Exists(script)) NotLinked(script, 1);
@@ -473,7 +486,7 @@ public static partial class WorkflowFiles
         WorkflowDefinition definition;
         try { definition = JsonSerializer.Deserialize<WorkflowDefinition>(definitionJson, WorkflowDefinition.Json) ?? new(); }
         catch (JsonException error) { throw new WorkflowException([Message.Same("workflow.json: " + error.Message)]); }
-        definition = definition with { Subflows = null, Blocks = definition.Blocks.Select(b => b with { Script = null, UseVersion = null }).ToArray() };
+        definition = definition with { Subflows = null, Blocks = definition.Blocks.Select(b => b with { Script = null, UseVersion = null, Outputs = null }).ToArray() };
 
         // A save whose answer was lost is sent again: a file that already says the same is not a conflict.
         var text = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(definition, WorkflowDefinition.FileJson) + "\n");
