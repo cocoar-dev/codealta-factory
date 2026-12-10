@@ -35,13 +35,17 @@
       "ports": ["merge", "rework", "stop"],
       "prompt": "Review the pull request of `publish` at the commit `head` it returned. **merge** lands exactly that commit into the target branch; **rework** sends it back to `implement` with your note, and the checks, the review and this decision come again; **stop** leaves it open.",
       "summarize": true,
-      "tier": "quick"
+      "tier": "quick",
+      "source": "summary",
+      "reads": ["gates", "review", "publish"]
     },
     {
       "id": "merge",
       "type": "agent",
       "prompt": "Land the commit `head` that `publish` returned, which the person approved, into the target branch on origin; never a later one. With a pull request: wait for its checks and merge only once all checks are green, with `gh pr merge --match-head-commit <head>`. Without a pull request: verify a clean merge of that commit into the target branch and push. If the branch has moved past `head`, ask instead of merging. Once merged, delete the branch of the run on origin; the local one goes with the worktree. If checks fail, conflicts arise, or approval is required, ask instead of bypassing them. Report the resulting target branch commit in `summary`.",
-      "tier": "quick"
+      "tier": "quick",
+      "source": "summary",
+      "reads": ["publish", "approval"]
     },
     {
       "id": "summarize",

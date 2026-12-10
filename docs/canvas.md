@@ -26,6 +26,7 @@ Each line is named after its port beside the handle it leaves, when its block ha
 
 The panel on the right edits the selected block: its id (click to rename), what it does, its preset with the start of its task, its ports, outputs and version, the task or the instructions it adds, **Ports & connections**, its model, and rarer switches under **More**. An agent block shows what the Factory tells it before its task (see [Agents](workflow-reference.md#agents)).
 
+- **What it reads** of an agent, and of a wait block with a summary, chooses the source in its prompt, whole or as a summary, and the blocks whose results it reads (see [What an agent reads](workflow-reference.md#what-an-agent-reads)).
 - **error** in **Ports & connections** of a block that can fail chooses where the run goes when it fails; empty, the run stops there (see [Ports and connections](workflow-reference.md#ports-and-connections)).
 - An **end** block chooses its **Outcome**: success, stopped or failed (see [How a run ends](workflow-reference.md#how-a-run-ends)).
 - **Environment** of a command, Quality gates, git, gh or script block lists the variables of its commands. Reference a secret as `${secret:NAME}`, never write its value: CodeAlta keeps the secrets under **Settings > Secrets and environment** (see [Environment and secrets](workflow-reference.md#environment-and-secrets)).

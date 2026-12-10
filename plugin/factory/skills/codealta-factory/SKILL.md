@@ -80,7 +80,7 @@ Ask the person before you: install samples, create an automation, change a share
 
 | Type | Fields | Ports |
 | --- | --- | --- |
-| `agent` | `prompt` (the task; with `use` it is added under the preset's task), `use`, `ports`, `profile`, `modelProfile` or `model` (`provider:model`) or `tier` (`quick`, `standard`, `complex`), `reasoning`, `report`, `subSessions` | `ports`, or the preset's, else `next`; the agent chooses |
+| `agent` | `prompt` (the task; with `use` it is added under the preset's task), `use`, `ports`, `profile`, `modelProfile` or `model` (`provider:model`) or `tier` (`quick`, `standard`, `complex`), `reasoning`, `report`, `subSessions`; `source: "summary"` for a role that needs only what the source is (publish, merge, a decision); `reads: ["<block>", …]` for the results it needs (all by default) | `ports`, or the preset's, else `next`; the agent chooses |
 | `checks` | **Quality gates**: `checks` `[{ "name", "command" }]`, any command lines, in order; `runAll: true` runs all after a failure | `pass`, `fail`; the block `fail` leads to gets the output of the check that failed |
 | `command` | `command`: a command line, in the worktree or the project; `timeout` (also on `checks`, `git`, `github`, and on `agent` for each turn): seconds or `hh:mm:ss`, then it ends with 124 | `pass` on exit code 0, else `fail` |
 | `script` | `file`: a `.ts` or `.js` file in the workflow folder; `ports` | as the script names them |
@@ -127,7 +127,7 @@ outputs: findings
 Review the diff in the worktree: … Choose `pass` if nothing essential is missing, otherwise `rework` with concrete `findings`.
 ```
 
-Front matter: `displayName`, `description`, `ports`, `outputs`, `profile`, `modelProfile` / `model` / `tier`, `reasoning`, `report`, `subSessions`; lists separated by commas. A block with `"use"` gets the preset's ports and task; its own `prompt` is added for this workflow. Say in the task when to choose which port, and name the fields of `outputs`.
+Front matter: `displayName`, `description`, `ports`, `outputs`, `profile`, `modelProfile` / `model` / `tier`, `reasoning`, `report`, `subSessions`, `source`; lists separated by commas. A block with `"use"` gets the preset's ports and task; its own `prompt` is added for this workflow. Say in the task when to choose which port and what goes into each field of `outputs`; the Factory puts the fields into the example of the JSON block itself, and tells the agent the language of the run.
 
 ## Starting a workflow by itself
 

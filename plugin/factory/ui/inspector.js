@@ -84,6 +84,26 @@ export function ProblemCallouts({problems, type, removable, removePort}) {
         : html`<b>${said(problem.message)}</b>`}</div>`);
 }
 // Switches a block rarely needs, folded, each with what it does.
+// What an agent, or the summary of a wait block, reads of the run: the source whole or as a summary (what it is and
+// where), and the results of the blocks it names, all of them when it names none.
+export function Reads({definition, id, block, preset, change}) {
+    const others = definition.blocks.filter(b => b.id !== id && b.type !== "exit" && b.type !== "end").map(b => b.id);
+    const reads = block.reads ?? [];
+    const toggle = other => {
+        const next = reads.includes(other) ? reads.filter(r => r !== other) : [...reads, other];
+        change({reads: next.length > 0 ? next : null});
+    };
+    const inherited = preset?.source;
+    return html`<section className="ff-sec"><h3 className="ff-sec-title">${t("What it reads")}</h3>
+        <${Field} label=${t("Source in the prompt")}><${Segmented} fill label=${t("Source in the prompt")} value=${block.source ?? inherited ?? "full"}
+            change=${value => change({source: value === (inherited ?? "full") ? null : value})}
+            options=${[{value: "full", label: t("Whole")}, {value: "summary", label: t("Summary")}]}/><//>
+        <p className="ff-hint">${t("Summary: what the source is and where (number, title, address, labels), without its text and comments. Enough to publish, merge or decide.")}</p>
+        ${others.length > 0 && html`<div className="ff-field"><span>${t("Results it reads")}</span>
+            <div className="ff-chips" role="group" aria-label=${t("Results it reads")}>${others.map(other => html`<button type="button" key=${other}
+                className=${"ff-lbl ff-lbl-big ff-read" + (reads.includes(other) ? " ff-read-on" : "")} aria-pressed=${reads.includes(other)} onClick=${() => toggle(other)}>${other}</button>`)}</div></div>
+            <p className="ff-hint">${reads.length === 0 ? t("None chosen: the latest result of every block that is done.") : t("Only these; a subflow with all of its blocks.")}</p>`}</section>`;
+}
 export function More({rows}) {
     const on = rows.filter(row => row.checked).length;
     return html`<details className="ff-more"><summary>${t("More")} <span className="ff-hint">· ${on === 0 ? t("{count} switches, all off", {count: rows.length}) : t("{count} of {total} on", {count: on, total: rows.length})}</span></summary>
@@ -528,7 +548,8 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
                 value=${block.tier ? "tier:" + block.tier : block.modelProfile ? "profile:" + block.modelProfile : ""}
                 none=${t("As the workflow ({value})", {value: definition.defaultModelProfile ?? t("The model of CodeAlta")})}
                 options=${[...tiers.map(tier => ({value: "tier:" + tier, label: t("Tier {tier}", {tier})})), ...modelChoices(models).map(o => ({...o, value: "profile:" + o.value}))]}
-                change=${value => change({tier: value?.startsWith("tier:") ? value.slice(5) : null, modelProfile: value?.startsWith("profile:") ? value.slice(8) : null, model: null})}/>`}`}
+                change=${value => change({tier: value?.startsWith("tier:") ? value.slice(5) : null, modelProfile: value?.startsWith("profile:") ? value.slice(8) : null, model: null})}/>`}
+            ${block.summarize === true && html`<${Reads} definition=${definition} id=${id} block=${block} change=${change}/>`}`}
         ${block.type === "flow" && html`<${Field} label=${t("Workflow")}>
             <${Select} value=${block.flow} change=${value => change({flow: value || null, ports: workflows.find(w => w.name === value)?.exits ?? []})}
                 options=${[{value: "", label: t("Choose a workflow")}, ...workflows.filter(w => w.name !== current).map(w => ({value: w.name, disabled: !(w.exits?.length),
@@ -546,6 +567,7 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
                 none=${modelOf(preset) ? t("As the preset ({value})", {value: modelOf(preset)}) : t("As the workflow ({value})", {value: definition.defaultModelProfile ?? t("The model of CodeAlta")})}
                 change=${value => change(value ? {modelProfile: value, model: null, tier: null, reasoning: null} : {modelProfile: null})}/>
             ${(block.model || block.tier) && html`<p className="ff-hint">${t("workflow.json names the model directly: {model}", {model: [block.model ?? block.tier, block.reasoning].filter(Boolean).join(" · ")})}</p>`}</section>
+            <${Reads} definition=${definition} id=${id} block=${block} preset=${preset} change=${change}/>
             <${More} rows=${[
                 {label: t("Reports for the completion report"), hint: t("Asks for root cause, changed files, checks… and adds them to the report of the run."),
                     checked: (block.report ?? preset?.report) === true, change: on => change({report: preset ? on : on || null})},

@@ -57,7 +57,7 @@ What `keepRuns`, `keepWorktree` and `keepSessions` do is described in [The life 
 
 | Type | Fields | Ports |
 | --- | --- | --- |
-| `agent` | `prompt`: the task; `use`: an [agent preset](#agent-presets), whose task `prompt` adds to; `ports`; `profile`: an agent prompt of CodeAlta; `modelProfile`, or `model` (`provider:model`), or `tier` (`quick`, `standard`, `complex`), each with an optional `reasoning`; `report`; `subSessions` | `ports`, or the preset's, else `next`. The agent chooses |
+| `agent` | `prompt`: the task; `use`: an [agent preset](#agent-presets), whose task `prompt` adds to; `ports`; `profile`: an agent prompt of CodeAlta; `modelProfile`, or `model` (`provider:model`), or `tier` (`quick`, `standard`, `complex`), each with an optional `reasoning`; `report`; `subSessions`; `source` and `reads` (see [What an agent reads](#what-an-agent-reads)) | `ports`, or the preset's, else `next`. The agent chooses |
 | `checks` | **Quality gates.** `checks`: `[{ "name", "command" }]`, any command lines, run in order in the worktree of the run (or the project); `runAll: true` runs all of them after one failed | `pass` when every check passes, else `fail`; the block `fail` leads to gets the output of the check that failed |
 | `command` | `command`: a command line, run in the worktree of the run (or the project) | `pass` on exit code 0, else `fail` |
 | `script` | `file`: a `.ts` or `.js` file in the folder of the workflow; `ports` | As the script names them (see [Scripts](#scripts)) |
@@ -155,7 +155,18 @@ An agent block sends its prompt to a CodeAlta session: first a paragraph of the 
 
 **Why it runs.** Before the results of the run, the prompt says why the agent runs: when the port a person chose at a `wait` block leads to it, the note the person wrote ("A person chose 'rework' at the block 'approval', which leads to you, and wrote: …"); when the [error port](#ports-and-connections) of a block leads to it, that the block failed and why; in a later round, which block sent the work back with which port and what it gave, such as the findings of a review or the output of a check that failed. Only the last block that led to the agent counts; older notes and findings are in the results as history.
 
-**The result.** The agent ends its turn with a fenced JSON block whose `port` chooses the way on; the other fields are the output of the block:
+### What an agent reads
+
+What a role needs differs: an implementer needs the acceptance criteria, the plan and the answers in the comments; a block that publishes, merges or sums up a decision needs to know what the source is, not its whole discussion.
+
+- **`source`:** `full` (the default) gives the source with its text, labels and comments; `summary` only what it is and where: its kind, number, title, address, labels and branches. A preset can set it too (the sample `publish` does).
+- **`reads`:** the blocks whose latest result the agent reads, such as `["publish", "approval"]`; the id of a `flow` block stands for all of its blocks. Without it the agent reads the latest result of every block that is done.
+- **The results** come as one line each, the newest last, with the block, its round and the port it chose: `- review (round 2, rework): {…}`. A long text in a result keeps its end (8 KiB); all results together keep about 24 KiB, and what does not fit is left out from the oldest on and named. The result that is the reason the agent runs is in that reason and not repeated.
+- `reads` and `source` also hold for the summary of a `wait` block, which the samples give only the results the person decides on.
+
+### The result
+
+The agent ends its turn with a fenced JSON block whose `port` chooses the way on; the other fields are the output of the block:
 
 ````text
 The test reproduces the issue and the fix is minimal.
@@ -164,6 +175,7 @@ The test reproduces the issue and the fix is minimal.
 ```
 ````
 
+- **The example** in the prompt is one valid object with the fields the preset declares (`outputs`), and the prompt says in which language to write what people read (`summary`, questions, text for comments): the language of the run, German or English; JSON keys and ports stay as they are.
 - **A question:** an answer without a valid JSON block is a question for the person; the block waits in `asking` until a later turn ends with the JSON block (see [Questions](#questions)).
 - **One session per block:** when a loop comes back to the same agent block, its next prompt goes to the session it has.
 - **Worktree:** with `"worktree": true`, the run works in a worktree of its own, at its pinned commit. The first block that needs it makes it: an agent through its session (branch `alta/…`), any other block through the Factory (branch `factory/<run-id>`, under `~/.alta/factory/worktrees/`). Later sessions and commands work in it. Its clean-up deletes a `factory/` branch that has no commit of its own.
@@ -171,7 +183,7 @@ The test reproduces the issue and the fix is minimal.
 
 ## Agent presets
 
-An agent block used in many workflows, such as **Triage** or **Review**, is kept once as a preset and used with `"use"`. A preset is a Markdown file: simple front matter (`displayName`, `description`, `ports`, `outputs`, `profile`, `modelProfile` / `model` / `tier`, `reasoning`, `report`, `subSessions`; lists separated by commas) and the task of the agent as its text.
+An agent block used in many workflows, such as **Triage** or **Review**, is kept once as a preset and used with `"use"`. A preset is a Markdown file: simple front matter (`displayName`, `description`, `ports`, `outputs`, `profile`, `modelProfile` / `model` / `tier`, `reasoning`, `report`, `subSessions`, `source`; lists separated by commas) and the task of the agent as its text.
 
 ```markdown
 ---
@@ -189,7 +201,7 @@ Review the diff in the worktree: is the behavior correct, do the tests prove it 
 ```
 
 - **Where presets lie:** `<project>/.alta/factory/agents/<name>.md`, or shared in `~/.alta/factory/agents/<name>.md`. `"use": "review"` looks in the project first, then in the shared ones; `"use": "shared/review"` only in the shared ones. A shared workflow finds its presets in the project that runs it.
-- **What the block adds:** its `prompt` comes under the task of the preset ("Additionally for this workflow"); the fields of `outputs` are named as fields of the JSON block. What the block sets itself (`ports`, model, profile, `report` …) replaces the preset's.
+- **What the block adds:** its `prompt` comes under the task of the preset ("Additionally for this workflow"); the fields of `outputs` are named once, in the example of the JSON block. What the block sets itself (`ports`, model, profile, `report` …) replaces the preset's.
 - **Versions:** a run keeps every preset at the version it started with (`useVersion`); a change reaches new runs, in every workflow that uses the preset.
 - **In the canvas:** the palette lists the presets beside the general **Agent** block. A block from a preset shows **PRESET** and its name, with **+** when the workflow adds instructions; its inspector opens the file of the preset or its whole task, and **Detach** makes the block an agent of its own with the task copied in. A missing or broken preset is a fault of the workflow.
 

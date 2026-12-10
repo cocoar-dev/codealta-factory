@@ -73,7 +73,7 @@ public class PresetTests
         var definition = factory.Load("fix");
         var triage = definition.Block("triage");
         Assert.Equal("agent", triage.Type);
-        Assert.Equal("Reproduce the reported problem in the code.\n\nBesides the summary, your result block has the fields: criteria, affected.\n\nAdditionally for this workflow:\nAlso look at the iOS app.", triage.Prompt);
+        Assert.Equal("Reproduce the reported problem in the code.\n\nAdditionally for this workflow:\nAlso look at the iOS app.", triage.Prompt);
         Assert.Equal(["next", "unclear"], triage.Ports!);
         Assert.Equal(("standard", true, "triage"), (triage.Tier, triage.Report, triage.Use));
         Assert.Matches("^[0-9a-f]{12}$", triage.UseVersion);

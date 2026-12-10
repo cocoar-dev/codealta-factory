@@ -142,7 +142,7 @@ public sealed record WorkflowSummary(string Name, string? DisplayName, int Error
 // An agent preset the editor offers: its name as a block uses it, where it lies (project or shared) and its file, the
 // version of its file, and what it sets. Prompt is its task.
 public sealed record PresetSummary(string Name, string Origin, string Path, string Version, string Prompt, string? DisplayName, string? Description,
-    string[]? Ports, string[]? Outputs, string? Profile, string? ModelProfile, string? Model, string? Tier, string? Reasoning, bool? Report);
+    string[]? Ports, string[]? Outputs, string? Profile, string? ModelProfile, string? Model, string? Tier, string? Reasoning, bool? Report, string? Source = null);
 
 // Definition is the JSON of workflow.json. Version changes whenever the file does. Modules are the type declarations of what scripts import.
 // Folder is the full path of the workflow's folder: a shared workflow is not in the project.
