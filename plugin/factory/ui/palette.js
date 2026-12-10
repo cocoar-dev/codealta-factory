@@ -19,7 +19,7 @@ export const templates = {
     comment: [["Post the plan", "factory:plan", {body: "## Plan\n\n{plan.summary}", marker: "plan"}], ["Post the pull request", "Ready for review: {publish.pullRequest}", {body: "Ready for review: {publish.pullRequest}", marker: "review-ready"}]],
     git: [["Own arguments", "git …", {}], ["Diff against the base", "diff {base}", {args: "diff {base}"}], ["Log since the base", "log --oneline {base}..HEAD", {args: "log --oneline {base}..HEAD"}],
         ["Status", "status --short", {args: "status --short"}]],
-    github: [["Diff of the pull request", "pr diff {number}", {args: "pr diff {number}"}], ["Wait for the checks", "pr checks {number} --watch", {args: "pr checks {number} --watch"}]],
+    github: [["Diff of the pull request", "pr diff {number}", {args: "pr diff {number}"}], ["Wait for the checks", "pr checks {number} --watch", {args: "pr checks {number} --watch", timeout: "1800"}]],
 };
 // Which groups of the palette are open, kept for the editor on this computer.
 export const paletteKey = "factory.palette.open";

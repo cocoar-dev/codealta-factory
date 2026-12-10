@@ -57,6 +57,9 @@ public class AgentSessionTests
         Assert.Equal("The block 'fix' does not wait for an answer.", wrong.Error);
         var empty = await bridge.Session(bridge.Here.Id, "  ", null, "answer", run, "--block", "triage", "--stdin");
         Assert.Equal("Enter an answer.", empty.Error);
+        // An answer the canvas wrote for another round of the block goes nowhere.
+        var stale = await Assert.ThrowsAsync<InvalidOperationException>(() => bridge.Plugin.AnswerQuestion(run, "triage", "iOS 17", CancellationToken.None, round: 3));
+        Assert.Contains("The question of round 4 of 'triage' is no longer open", stale.Message);
 
         var answered = await bridge.Session(bridge.Here.Id, "iOS 18, auf dem iPhone 15\n", null, "answer", run, "--block", "triage", "--stdin");
         Assert.Equal(0, answered.ExitCode);

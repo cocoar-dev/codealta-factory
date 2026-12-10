@@ -269,7 +269,8 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         var profiles = await core.Models.Names();
         return WorkflowFiles.AllNames(projectDirectory, core.SharedWorkflowsRoot).Select(name =>
         {
-            var (definition, errors, _, _) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name, core.SharedWorkflowsRoot), profiles, core.SharedWorkflowsRoot);
+            var (definition, errors, _, _) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name, core.SharedWorkflowsRoot), profiles, core.SharedWorkflowsRoot,
+                WorkflowFiles.Root(projectDirectory));
             return new WorkflowSummary(name, definition.DisplayName, errors.Length, Subflows.ExitsOf(definition));
         }).ToArray();
     });
@@ -277,7 +278,8 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name) => Answer(async () =>
     {
         var folder = WorkflowFiles.FolderOf(projectDirectory, name, core.SharedWorkflowsRoot);
-        var (_, errors, version, text) = WorkflowFiles.Read(folder, await core.Models.Names(), core.SharedWorkflowsRoot);
+        // Checked as a run of this project would start it: a shared workflow takes the project's presets and subflows first.
+        var (_, errors, version, text) = WorkflowFiles.Read(folder, await core.Models.Names(), core.SharedWorkflowsRoot, WorkflowFiles.Root(projectDirectory));
         return new WorkflowDocument(name, version, text, errors, ModuleTypes.Declarations, Path.GetFullPath(folder));
     });
 
@@ -306,7 +308,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<ModelProfile[]> SaveModelProfile(ModelProfile profile, string? previous) => Answer(() => core.Models.Save(profile, previous));
     public Task<ModelProfile[]> DeleteModelProfile(string name) => Answer(() => core.Models.Delete(name));
     public Task<RunReport> GetReport(string runId) => Answer(() => core.Engine.Report(runId));
-    public Task<RunInfo> Decide(string runId, string block, string port, string? note) => Answer(() => core.Engine.Decide(runId, block, port, note));
+    public Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null) => Answer(() => core.Engine.Decide(runId, block, port, note, round));
     public Task<RunInfo> Retry(string runId, string block) => Answer(() => core.Engine.Retry(runId, block));
     public Task<RunInfo> Cancel(string runId) => Answer(() => core.Engine.Cancel(runId));
     public Task<RunInfo> CleanupWorktree(string runId) => Answer(() => core.Engine.CleanupWorktree(runId));

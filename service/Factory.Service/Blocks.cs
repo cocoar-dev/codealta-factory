@@ -205,7 +205,14 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         var work = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // Ends with the service, or when the run of the block is cancelled.
         var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
-        if (!active.TryAdd(execution.Key, (work.Task, stop))) return;
+        if (!active.TryAdd(execution.Key, (work.Task, stop)))
+        {
+            // The block's last work is still ending, as after a quick Retry of a failure: this start follows it, and
+            // the work checks then whether its block is still to be done.
+            stop.Dispose();
+            if (active.TryGetValue(execution.Key, out var ending)) _ = ending.Work.ContinueWith(_ => Start(execution), TaskScheduler.Default);
+            return;
+        }
         _ = Task.Run(async () =>
         {
             try { await Run(execution, stop.Token); }
@@ -224,9 +231,11 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         });
     }
 
-    public void Stop(string runId)
+    public Task Stop(string runId)
     {
-        foreach (var entry in active.Where(a => a.Key.StartsWith(runId + "/", StringComparison.Ordinal))) entry.Value.Stop.Cancel();
+        var ending = active.Where(a => a.Key.StartsWith(runId + "/", StringComparison.Ordinal)).Select(a => a.Value).ToList();
+        foreach (var entry in ending) entry.Stop.Cancel();
+        return Task.WhenAll(ending.Select(e => e.Work));
     }
 
     private async Task Run(BlockExecution execution, CancellationToken cancellation)
@@ -236,6 +245,10 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         await using (var db = store.Open())
         {
             run = await db.Runs.AsNoTracking().SingleAsync(r => r.Id == execution.RunId);
+            // A run cancelled, or a block ended, before this work came to it: there is nothing to do. The work is in the
+            // list of active work by now, so a cancel that comes later stops it.
+            var row = await db.Blocks.AsNoTracking().SingleOrDefaultAsync(b => b.RunId == execution.RunId && b.BlockId == execution.BlockId && b.Round == execution.Round);
+            if (run.Status is RunStatus.Cancelled or RunStatus.Finished || row?.Status is not (BlockStatus.Running or BlockStatus.Waiting or BlockStatus.Asking)) return;
             outputs = (await db.Blocks.AsNoTracking().Where(b => b.RunId == execution.RunId && b.Status == BlockStatus.Done && b.Output != null).OrderBy(b => b.Id).ToListAsync())
                 .GroupBy(b => b.BlockId).ToDictionary(g => g.Key, g => g.Last().Output!);
         }
@@ -260,15 +273,16 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                 await results.Completed(execution, "next", JsonSerializer.SerializeToElement(new { exit = block.Id }, WorkflowDefinition.Json));
                 return;
             case "command":
-                var tool = await context.Recorded("cli.run", block.Command!, async _ => await Cli.RunAsync(await context.WorkDirectory(), block.Command!, context.Cancellation));
+                var tool = await context.Recorded("cli.run", block.Command!, async _ => await Cli.RunAsync(await context.WorkDirectory(), block.Command!, context.Cancellation, block.TimeLimit));
                 await results.Completed(execution, tool.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(tool, WorkflowDefinition.Json));
                 return;
             case "git":
             case "github":
-                // The values of the run are quoted for the shell: a branch name cannot run anything.
-                var line = (block.Type == "git" ? "git " : "gh ") + Placeholders.Fill(block.Args!,
-                    name => Placeholders.OfRunValue(name, context.Source, context.TargetCommit, context.TargetBranch), quote: true);
-                var ran = await context.Recorded("cli.run", line, async _ => await Cli.RunAsync(await context.WorkDirectory(), line, context.Cancellation));
+                // git and gh run without a shell, with the values of the run in their words: a branch name cannot run anything.
+                var program = block.Type == "git" ? "git" : "gh";
+                var arguments = Placeholders.Arguments(block.Args!, name => Placeholders.OfRunValue(name, context.Source, context.TargetCommit, context.TargetBranch));
+                var ran = await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend(program)),
+                    async _ => await Cli.RunProgramAsync(await context.WorkDirectory(), program, arguments, context.Cancellation, block.TimeLimit));
                 await results.Completed(execution, ran.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(ran, WorkflowDefinition.Json));
                 return;
             case "labels":
@@ -324,7 +338,8 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             var run = await context.Recorded("cli.run", check.Command, async _ =>
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                var result = await Cli.RunAsync(directory, check.Command, context.Cancellation);
+                // The time limit of the block holds for each of its checks.
+                var result = await Cli.RunAsync(directory, check.Command, context.Cancellation, block.TimeLimit);
                 var output = (result.Stdout + (result.Stderr.Length > 0 ? "\n" + result.Stderr : "")).TrimEnd();
                 return new CheckRun(result.ExitCode, Math.Round(clock.Elapsed.TotalSeconds, 1), output.Length > FailedOutput ? output[^FailedOutput..] : output);
             });
@@ -370,7 +385,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         var report = block.Body!.Contains("{" + Placeholders.Report + "}") ? await context.ReportMarkdown() : null;
         var body = Placeholders.Fill(block.Body!, name => name == Placeholders.Report ? report
             : name.Contains('.') ? Placeholders.OfOutput(name, context.Outputs)
-            : Placeholders.OfRunValue(name, source, context.TargetCommit, context.TargetBranch), quote: false);
+            : Placeholders.OfRunValue(name, source, context.TargetCommit, context.TargetBranch));
         var marker = string.IsNullOrWhiteSpace(block.Marker) ? null : $"{block.Marker.Trim()} run={context.Execution.RunId}";
         var url = await context.Recorded("source.comment", JsonSerializer.Serialize(new { marker, body }),
             async _ => await context.Agents.PostSourceComment(context.Connection, source, marker, body, context.Cancellation));

@@ -224,6 +224,47 @@ public class CommandTests
         Assert.Equal(0, bad.ExitCode);
         Assert.False(bad.Result["ok"]!.GetValue<bool>());
         Assert.Contains("go", bad.Result["faults"]!.AsArray().Select(f => f!.GetValue<string>()).Single());
+
+        // A bare name is the project's workflow when it has one, else the shared one, as for presets and subflows.
+        bridge.SharedWorkflow("everywhere", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        var shared = await bridge.Flow(bridge.Here.Id, "check", "everywhere");
+        Assert.Equal("shared/everywhere", shared.Result["name"]!.GetValue<string>());
+        Assert.True(shared.Result["ok"]!.GetValue<bool>());
+        var started = await bridge.Session(bridge.Here.Id, "Hold it", null, "start", "--workflow", "everywhere", "--stdin");
+        Assert.Equal("shared/everywhere", started.Result["workflow"]!.GetValue<string>());
+
+        // A shared workflow is checked as a run of this project starts it: with the project's presets.
+        var agents = Path.Combine(bridge.Here.Path, ".alta", "factory", "agents");
+        Directory.CreateDirectory(agents);
+        File.WriteAllText(Path.Combine(agents, "local.md"), "---\nports: next\n---\nDo it here.\n");
+        bridge.SharedWorkflow("uses-local", [new { id = "work", type = "agent", use = "local" }], ["start.next -> work", "work.next -> end"]);
+        var local = await bridge.Flow(bridge.Here.Id, "check", "shared/uses-local");
+        Assert.True(local.Result["ok"]!.GetValue<bool>(), local.Result.ToJsonString());
+    }
+
+    [Fact]
+    public async Task Installing_samples_installs_the_ones_chosen_and_keeps_what_exists()
+    {
+        await using var bridge = await Start();
+        var home = Path.GetDirectoryName(Path.GetDirectoryName(bridge.Here.Path))!;
+        var samples = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!Directory.Exists(Path.Combine(samples.FullName, "plugin", "factory", "samples"))) samples = samples.Parent!;
+        CopyFolder(Path.Combine(samples.FullName, "plugin", "factory", "samples"), Path.Combine(home, "samples"));
+
+        var outcome = await bridge.Plugin.InstallSamples(bridge.Here.Path, ["preset", "workflow"], null, "factory", CancellationToken.None,
+            ["workflow/pr-review", "preset/review"]);
+
+        Assert.Equal(["preset/review", "workflow/pr-review"], outcome.Installed.Select(i => i.Kind + "/" + i.Name).Order());
+        var factory = Path.Combine(bridge.Here.Path, ".alta", "factory");
+        Assert.Equal(["review.md"], Directory.GetFiles(Path.Combine(factory, "agents")).Select(Path.GetFileName));
+        Assert.Equal(["pr-review"], Directory.GetDirectories(Path.Combine(factory, "workflows")).Select(Path.GetFileName));
+
+        static void CopyFolder(string from, string to)
+        {
+            Directory.CreateDirectory(to);
+            foreach (var file in Directory.GetFiles(from)) File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
+            foreach (var folder in Directory.GetDirectories(from)) CopyFolder(folder, Path.Combine(to, Path.GetFileName(folder)));
+        }
     }
 
     [Fact]

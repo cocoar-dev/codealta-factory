@@ -8,10 +8,11 @@ export const at = text => new Date(text.endsWith("Z") ? text : text + "Z").getTi
 
 export const kindOfSource = run => !run.source || run.source.kind === "text" ? "text" : run.source.kind;
 
-// The state a run is shown in: a run stopped by a failed block failed, and one whose blocks only ask or wait asks or waits.
+// The state a run is shown in: a run stopped by a failed block failed, and one with a block that asks or waits asks or
+// waits, also while another branch of it still works: what needs a person comes first.
 export function runState(run) {
     if (run.status === "blocked" || run.status === "running" && run.blocks.some(b => b.status === "failed")) return "failed";
-    if (run.status !== "running" || run.blocks.some(b => b.status === "running")) return run.status;
+    if (run.status !== "running") return run.status;
     return run.blocks.some(b => b.status === "asking") ? "asking" : run.blocks.some(b => b.status === "waiting") ? "waiting" : run.status;
 }
 

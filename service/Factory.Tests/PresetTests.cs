@@ -33,6 +33,22 @@ public class PresetTests
         more == null ? new { id, type = "agent", use, prompt } : more;
 
     [Fact]
+    public async Task A_workflow_and_a_preset_with_a_byte_order_mark_are_read_as_without()
+    {
+        await using var factory = new TestFactory();
+        var bom = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+        Directory.CreateDirectory(Local(factory));
+        File.WriteAllText(Path.Combine(Local(factory), "triage.md"), Triage.Replace("\n", "\r\n"), bom);
+        factory.Workflow("fix", [Uses("triage", "triage")], ["start.next -> triage", "triage.next -> end", "triage.unclear -> end"]);
+        var file = Path.Combine(factory.Project, ".alta", "factory", "workflows", "fix", "workflow.json");
+        File.WriteAllText(file, File.ReadAllText(file), bom);
+
+        var triage = factory.Load("fix").Block("triage");
+        Assert.Equal("standard", triage.Tier);
+        Assert.Equal(["next", "unclear"], triage.Ports!);
+    }
+
+    [Fact]
     public async Task A_block_that_uses_a_preset_is_made_whole_from_it_and_keeps_what_it_sets_itself()
     {
         await using var factory = new TestFactory();
@@ -44,12 +60,12 @@ public class PresetTests
         var triage = definition.Block("triage");
         Assert.Equal("agent", triage.Type);
         Assert.Equal("Reproduce the reported problem in the code.\n\nBesides the summary, your result block has the fields: criteria, affected.\n\nAdditionally for this workflow:\nAlso look at the iOS app.", triage.Prompt);
-        Assert.Equal(["next", "unclear"], triage.Ports);
+        Assert.Equal(["next", "unclear"], triage.Ports!);
         Assert.Equal(("standard", true, "triage"), (triage.Tier, triage.Report, triage.Use));
         Assert.Matches("^[0-9a-f]{12}$", triage.UseVersion);
         // What the block sets itself goes before the preset.
         var review = definition.Block("review");
-        Assert.Equal(["next"], review.Ports);
+        Assert.Equal(["next"], review.Ports!);
         Assert.Equal("complex", review.Tier);
     }
 

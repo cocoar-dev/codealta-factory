@@ -30,4 +30,4 @@ Start it from a session of a project:
 alta factory start --workflow issue-to-merge --issue 12 --target-branch develop
 ```
 
-`publish` opens a pull request when `origin` is a GitHub repository, and pushes the branch otherwise; `merge` lands it after **approval**, only when its checks are green, and deletes the branch on `origin`; `post` tells the people on the issue in a few sentences what was done.
+`publish` opens a pull request when `origin` is a GitHub repository, and pushes the branch otherwise; `merge` lands it after **approval**, only the commit that was approved (`head` of `publish`) and only when its checks are green, and deletes the branch on `origin`; `post` tells the people on the issue in a few sentences what was done.

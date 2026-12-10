@@ -47,6 +47,13 @@ public sealed record BlockDefinition
     // A checks block (Quality gates): its checks in order, and whether all run after one has failed.
     public CheckDefinition[]? Checks { get; init; }
     public bool? RunAll { get; init; }
+    // How long a command, a check, git or gh may run before it is ended and the block fails: seconds, or hh:mm:ss.
+    public string? Timeout { get; init; }
+
+    // The time limit of the block, or null for none or a text that is no time.
+    public TimeSpan? TimeLimit => Timeout is not { Length: > 0 } text ? null
+        : int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seconds) && seconds > 0 ? TimeSpan.FromSeconds(seconds)
+        : TimeSpan.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out var span) && span > TimeSpan.Zero ? span : null;
 }
 
 // A check of a Quality gates block: a name and a command line, as a command block has one.
@@ -248,6 +255,12 @@ public sealed partial record WorkflowDefinition
                     if (string.IsNullOrWhiteSpace(block.Args)) errors.Add(M($"{block.Id}: Die Argumente von {tool} eingeben.", $"{block.Id}: enter the arguments of {tool}."));
                     else if (block.Args.TrimStart().StartsWith(tool + " ", StringComparison.Ordinal))
                         errors.Add(M($"{block.Id}: Nur die Argumente eingeben, ohne '{tool}' davor.", $"{block.Id}: enter only the arguments, without '{tool}' in front."));
+                    else
+                    {
+                        // The arguments go to the program without a shell: they must split into words.
+                        try { Placeholders.Words(block.Args); }
+                        catch (FactoryException quote) { errors.Add(M($"{block.Id}: {quote.Text.De}", $"{block.Id}: {quote.Text.En}")); }
+                    }
                     errors.AddRange(Unknown(block, block.Args, comment: false));
                     break;
                 case "checks":
@@ -271,7 +284,14 @@ public sealed partial record WorkflowDefinition
                     errors.Add(M($"{block.Id}: unbekannter Typ '{block.Type}'.", $"{block.Id}: unknown type '{block.Type}'."));
                     break;
             }
+            if (block.Timeout != null && (block.Type is not ("command" or "checks" or "git" or "github") || block.TimeLimit == null))
+                errors.Add(M($"{block.Id}: 'timeout' gibt es für Befehle, Prüfungen, git und gh, in Sekunden oder hh:mm:ss.",
+                    $"{block.Id}: 'timeout' is for commands, checks, git and gh, in seconds or hh:mm:ss."));
             if (block.Join is not (null or "all")) errors.Add(M($"{block.Id}: 'join' kann nur \"all\" sein.", $"{block.Id}: 'join' can only be \"all\"."));
+            // A subflow is put in place of its block when a run starts, so the block is not there to wait for its branches.
+            else if (block.Join != null && block.Type == "flow")
+                errors.Add(M($"{block.Id}: Ein Subflow kann nicht auf alle eingehenden Zweige warten. Einen Baustein davor warten lassen.",
+                    $"{block.Id}: a subflow cannot wait for all incoming branches. Let a block before it wait."));
         }
         errors = errors.Distinct().ToList();
         if (errors.Count > 0) return errors.ToArray();
@@ -287,6 +307,10 @@ public sealed partial record WorkflowDefinition
             if (string.IsNullOrWhiteSpace(connection.Port) || ports != null && !ports.Contains(connection.Port))
                 errors.Add(M($"{name}: '{connection.From}' hat keinen Port '{connection.Port}'.", $"{name}: '{connection.From}' has no port '{connection.Port}'."));
             if (Connections.Count(c => c == connection) > 1) errors.Add(M($"{name}: Die Verbindung kommt mehrfach vor.", $"{name}: the connection is there more than once."));
+            // A subflow is put in place of its block when a run starts: a line from it back to itself would lead nowhere.
+            if (connection.From == connection.To && source?.Type == "flow")
+                errors.Add(M($"{name}: Ein Subflow kann nicht direkt zu sich selbst zurückführen. Über einen Baustein davor führen.",
+                    $"{name}: a subflow cannot lead straight back to itself. Lead through a block before it."));
         }
         if (!Connects(Start, "next")) errors.Add(M("'start' mit einem Baustein verbinden.", "Connect 'start' to a block."));
         foreach (var block in Blocks)
@@ -389,7 +413,8 @@ public static partial class WorkflowFiles
         var file = Path.Combine(folder, "workflow.json");
         if (!File.Exists(file)) throw new WorkflowException([M($"Unter {file} liegt kein Workflow.", $"There is no workflow at {file}.")]);
         var content = File.ReadAllBytes(file);
-        var text = Encoding.UTF8.GetString(content);
+        // An editor of Windows may write a byte order mark first; it is not part of the JSON.
+        var text = Encoding.UTF8.GetString(content).TrimStart('\uFEFF');
         WorkflowDefinition definition;
         try { definition = JsonSerializer.Deserialize<WorkflowDefinition>(text, WorkflowDefinition.Json) ?? new(); }
         catch (JsonException error) { return (new(), [Message.Same("workflow.json: " + error.Message)], VersionOf(content), text); }
@@ -443,7 +468,7 @@ public static partial class WorkflowFiles
             if (!File.Exists(script)) File.WriteAllText(script, ScriptTemplate(block, definition));
         }
         ModuleTypes.Write(Path.GetDirectoryName(Path.GetFullPath(folder))!);
-        var (_, errors, version, _) = Read(folder, modelProfiles, sharedRoot);
+        var (_, errors, version, _) = Read(folder, modelProfiles, sharedRoot, Root(projectDirectory));
         return new SaveResult(version, errors, false);
     }
 

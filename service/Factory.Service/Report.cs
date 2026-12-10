@@ -20,8 +20,8 @@ public static class CompletionReport
     ];
 
     public static readonly Message Instructions = M(
-        "Für den Abschlussbericht ergänze im JSON-Block, was zutrifft: rootCause, fixLocation (Repository oder Komponente, lokaler Workaround oder Upstream-Fix), upstreamFollowUp, changedFiles, checks (beobachtet oder simuliert) und missingPrerequisites, je als Text oder Liste von Texten. Gib committed und pushed nur bei bekanntem Stand als Boolean an.",
-        "For the completion report, add to the JSON block what applies: rootCause, fixLocation (repository or component, local workaround or upstream fix), upstreamFollowUp, changedFiles, checks (observed or simulated) and missingPrerequisites, each as a text or a list of texts. Give committed and pushed as booleans only when you know them.");
+        "Für den Abschlussbericht ergänze im JSON-Block, was zutrifft: rootCause, fixLocation (Repository oder Komponente, lokaler Workaround oder Upstream-Fix), upstreamFollowUp, changedFiles, checks (nur was du ausgeführt hast: Befehl und Ergebnis) und missingPrerequisites (was nicht geprüft werden konnte), je als Text oder Liste von Texten. Gib committed und pushed nur bei bekanntem Stand als Boolean an. Der Bericht kann auf GitHub erscheinen: keine Secrets, keine absoluten Pfade dieses Rechners, keine langen Logs.",
+        "For the completion report, add to the JSON block what applies: rootCause, fixLocation (repository or component, local workaround or upstream fix), upstreamFollowUp, changedFiles, checks (only what you ran: the command and its outcome) and missingPrerequisites (what could not be checked), each as a text or a list of texts. Give committed and pushed as booleans only when you know them. The report can appear on GitHub: no secrets, no absolute paths of this computer, no long logs.");
 
     private static string[] Lines(JsonElement value) => (value.ValueKind switch
     {

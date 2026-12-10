@@ -77,7 +77,8 @@ public static class Presets
         if (!File.Exists(file)) return (null, M($"Die Vorlage {file} gibt es nicht.", $"There is no preset {file}."));
         var content = File.ReadAllBytes(file);
         var version = Convert.ToHexString(SHA256.HashData(content))[..12].ToLowerInvariant();
-        var lines = Encoding.UTF8.GetString(content).Replace("\r\n", "\n").Split('\n');
+        // An editor of Windows may write a byte order mark first, before the front matter.
+        var lines = Encoding.UTF8.GetString(content).TrimStart('\uFEFF').Replace("\r\n", "\n").Split('\n');
         var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         var body = 0;
         if (lines.Length > 0 && lines[0].Trim() == "---")

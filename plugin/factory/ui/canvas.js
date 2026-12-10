@@ -390,7 +390,7 @@ export default function FactoryFlow() {
             const color = taken ? "var(--accent)" : route.back ? "var(--orange)" : "var(--sub)";
             return {id: key, source: c.from, sourceHandle: c.port, target: c.to, targetHandle: route.target, type: "line", data: {route, tag},
                 deletable: editable, reconnectable: editable, markerEnd: {type: MarkerType.ArrowClosed, color, width: 15, height: 15},
-                style: {stroke: color, strokeWidth: taken ? 2.4 : 1.6, strokeDasharray: route.back ? "5 4" : undefined, opacity: shown && !taken ? .28 : undefined},
+                style: {stroke: color, strokeWidth: taken ? 2.4 : 1.6, strokeDasharray: route.back ? "5 4" : undefined, opacity: shown && !taken ? .45 : undefined},
                 animated: current};
         }).filter(Boolean);
         return {nodes, edges};

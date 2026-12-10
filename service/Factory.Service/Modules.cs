@@ -16,24 +16,49 @@ public static class Cli
     private const int Limit = 256 * 1024;
 
     // Runs a command line through the shell of the system, in the given folder.
-    public static async Task<CliResult> RunAsync(string directory, string command, CancellationToken cancellation)
+    public static Task<CliResult> RunAsync(string directory, string command, CancellationToken cancellation, TimeSpan? timeout = null)
     {
         var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe") : new ProcessStartInfo("/bin/sh");
         start.ArgumentList.Add(OperatingSystem.IsWindows() ? "/c" : "-c");
         start.ArgumentList.Add(command);
+        return Run(start, directory, cancellation, timeout);
+    }
+
+    // Runs a program with its arguments as they are, without a shell: no value can be read as shell syntax. A program
+    // that is not there ends as the shell would, with 127.
+    public static async Task<CliResult> RunProgramAsync(string directory, string program, IEnumerable<string> arguments, CancellationToken cancellation, TimeSpan? timeout = null)
+    {
+        var start = new ProcessStartInfo(program);
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        try { return await Run(start, directory, cancellation, timeout); }
+        catch (System.ComponentModel.Win32Exception error) { return new CliResult(127, "", $"{program}: {error.Message}"); }
+    }
+
+    // The exit code of a command that ran out of its time, as timeout(1) gives it.
+    public const int TimedOut = 124;
+
+    // timeout: past it, the command and what it started are ended, and it ends with 124 and the reason on stderr.
+    private static async Task<CliResult> Run(ProcessStartInfo start, string directory, CancellationToken cancellation, TimeSpan? timeout = null)
+    {
         start.WorkingDirectory = directory;
         start.RedirectStandardOutput = true;
         start.RedirectStandardError = true;
         start.RedirectStandardInput = true;
         using var process = Process.Start(start) ?? throw new InvalidOperationException("The shell did not start.");
         process.StandardInput.Close();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        if (timeout is { } span) limit.CancelAfter(span);
+        // The streams end when the process ends, also when it is ended: they read on until then.
         var stdout = Tail(process.StandardOutput, cancellation);
         var stderr = Tail(process.StandardError, cancellation);
-        try { await process.WaitForExitAsync(cancellation); }
+        try { await process.WaitForExitAsync(limit.Token); }
         catch (OperationCanceledException)
         {
             try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-            throw;
+            if (cancellation.IsCancellationRequested) throw;
+            // Out of its time: what it printed so far, and why it ended.
+            static async Task<string> So(Task<string> read) { try { return await read; } catch (OperationCanceledException) { return ""; } }
+            return new CliResult(TimedOut, await So(stdout), ((await So(stderr)).TrimEnd() + $"\nEnded after {timeout:g}: the time limit of the block.").TrimStart());
         }
         return new CliResult(process.ExitCode, await stdout, await stderr);
     }
@@ -201,16 +226,18 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
                 }
                 // No result: the agent asks the person, and the turn after this one is read.
                 var question = text.Trim() is { Length: > QuestionLength } longer ? longer[..(QuestionLength - 1)] + "…" : text.Trim();
-                state = await Ask(block, call, new WorkState(turn.Turn, question), hint, turn.Session);
+                state = await Ask(block, call, new WorkState(turn.Turn, question), hint, turn.Session, toSource: hint == null);
             }
         }, resumable: true);
 
     // The agent asked something. The question waits in its session, and for a run from an issue also there: the
     // person answers in either place. session: the session to name in a notice; null for a question that was told already.
-    private static async Task<WorkState> Ask(BlockContext block, Call call, WorkState state, Message? hint, string? session)
+    // toSource: false for an answer that tried a result block that does not fit; it is for the person to correct in the
+    // canvas or the session, not a question for the people of the issue.
+    private static async Task<WorkState> Ask(BlockContext block, Call call, WorkState state, Message? hint, string? session, bool toSource = true)
     {
         if (state.Question == null) return state;
-        if (block.Source is { Kind: "issue" or "pr" } source)
+        if (toSource && block.Source is { Kind: "issue" or "pr" } source)
         {
             var posted = await block.Agents.PostQuestion(block.Connection, source, block.Execution.RunId, block.Execution.BlockId, state.Question, block.Language, block.QuestionTag, block.Cancellation);
             state = state with { Posted = posted };
@@ -284,11 +311,16 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
 
     // The result of an agent is the last JSON block of its answer that names one of the ports.
     // Output is that object without the port. Without such a block the answer is a question to the person.
+    // Hint: when the answer tried a result block that does not fit, what is wrong with it; then the answer is not a
+    // question for the people of an issue, but one for the person in the canvas or the session to correct.
     internal static (string? Port, string Output, Message? Hint) Read(string text, string[] ports)
     {
         Message? hint = null;
         var candidates = Fenced().Matches(text).Select(match => match.Groups[1].Value).Reverse().ToList();
         if (text.TrimStart().StartsWith('{')) candidates.Add(text);
+        if (candidates.Any(c => c.Contains("\"port\"", StringComparison.Ordinal)))
+            hint = M($"Der Ergebnisblock ließ sich nicht lesen. Ein gültiges JSON-Objekt mit \"port\": {string.Join(", ", ports)}.",
+                $"The result block could not be read. One valid JSON object with \"port\": {string.Join(", ", ports)}.");
         foreach (var candidate in candidates)
         {
             try
@@ -296,7 +328,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
                 if (JsonNode.Parse(candidate) is not JsonObject result || result["port"] is not JsonValue named || !named.TryGetValue<string>(out var port)) continue;
                 if (!ports.Contains(port))
                 {
-                    hint ??= M($"Der Ergebnisblock nennt den Port '{port}'. Möglich: {string.Join(", ", ports)}.", $"The result block names the port '{port}'. Possible: {string.Join(", ", ports)}.");
+                    hint = M($"Der Ergebnisblock nennt den Port '{port}'. Möglich: {string.Join(", ", ports)}.", $"The result block names the port '{port}'. Possible: {string.Join(", ", ports)}.");
                     continue;
                 }
                 result.Remove("port");
@@ -376,9 +408,10 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
                 ? $"Eine Person hat am Baustein '{wait}' „{port}“ gewählt, das zu dir führt, und dazu geschrieben: {note}\n"
                 : $"A person chose '{port}' at the block '{wait}', which leads to you, and wrote: {note}\n");
         if (!ending) return text.ToString();
-        var choice = string.Join(german ? " oder " : " or ", settings.Ports.Select(port => "\"" + port + "\""));
-        text.Append('\n').Append(german ? "Wenn du fertig bist, beende deine Antwort mit einem JSON-Block:" : "When you are done, end your answer with a JSON block:")
-            .Append("\n```json\n{\"port\": ").Append(choice).Append(", \"summary\": \"…\"}\n```\n");
+        // One valid object, with the ports beside it: an example an agent copies must parse.
+        var choice = string.Join(german ? " oder " : " or ", settings.Ports.Select(port => "`" + port + "`"));
+        text.Append('\n').Append(german ? $"Wenn du fertig bist, beende deine Antwort mit einem JSON-Block; `port` ist {choice}:" : $"When you are done, end your answer with a JSON block whose `port` is {choice}:")
+            .Append("\n```json\n{\"port\": \"").Append(settings.Ports[0]).Append("\", \"summary\": \"…\"}\n```\n");
         if (settings.Report) text.Append(CompletionReport.Instructions.In(block.Language)).Append('\n');
         text.Append(german
             ? "Brauchst du vorher eine Antwort der Person, stelle deine Frage und lass den Block weg."

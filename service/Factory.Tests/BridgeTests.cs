@@ -12,6 +12,27 @@ public class BridgeTests
         new(id, "project-1", null, "Factory " + id, $"Factory {id}\nprompt", null, null, null, null, "", null, false, after);
 
     [Fact]
+    public void The_service_file_is_the_users_alone_and_written_in_one_piece()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "factory-home-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            ServiceFile.Write(home, new ServiceFile.Content("http://127.0.0.1:1", "first", 1));
+            ServiceFile.Write(home, new ServiceFile.Content("http://127.0.0.1:2", "second", 2));
+
+            var path = ServiceFile.PathIn(home);
+            Assert.Contains("\"second\"", File.ReadAllText(path));
+            Assert.Equal([path], Directory.GetFiles(home));
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(home));
+            }
+        }
+        finally { Directory.Delete(home, true); }
+    }
+
+    [Fact]
     public void A_request_goes_only_to_the_connection_of_its_run()
     {
         var alta = new FakeCodeAlta();
@@ -77,6 +98,14 @@ public class BridgeTests
 
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/health")).StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync("/hub/negotiate?negotiateVersion=1", null)).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync("/stop", null)).StatusCode);
+
+            // Without the token, the service only proves who it is: the answer to a challenge needs the proof of service.json.
+            var challenge = new string('7', 48);
+            var hello = JsonSerializer.Deserialize<JsonElement>(await http.GetStringAsync("/hello?challenge=" + challenge));
+            Assert.Equal(ServiceProof.Answer(service.Proof!, challenge), hello.GetProperty("answer").GetString());
+            Assert.NotEqual(ServiceProof.Answer("not the proof", challenge), hello.GetProperty("answer").GetString());
+            Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/hello?challenge=short")).StatusCode);
 
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", service.Token);
             Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/health")).StatusCode);
@@ -84,6 +113,12 @@ public class BridgeTests
             using var fromBrowser = new HttpRequestMessage(HttpMethod.Get, "/health");
             fromBrowser.Headers.Add("Origin", "https://example.org");
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(fromBrowser)).StatusCode);
+
+            // With the token, /stop ends the service.
+            Assert.Equal(HttpStatusCode.Accepted, (await http.PostAsync("/stop", null)).StatusCode);
+            var stopping = app.Lifetime.ApplicationStopping;
+            await Task.Delay(Timeout.Infinite, stopping).ContinueWith(_ => { }).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(stopping.IsCancellationRequested);
         }
         finally
         {

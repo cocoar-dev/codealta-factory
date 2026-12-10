@@ -26,7 +26,7 @@ public class AgentTests
         // First the Factory says where the agent works, then the context of the workflow, the task of the block and of the run.
         Assert.StartsWith($"Factory {request.Id}\nYou work in a workflow of the CodeAlta Factory: “review” (review), run {run.Id}, block review, round 1. "
             + "The workflow decides what happens before and after you: do your part, no more.\n\nZiel ist develop.\n\nPrüfe den Arbeitsstand.\n\nTask: Tooltip bleibt offen\n", request.Prompt);
-        Assert.Contains("""{"port": "pass" or "rework", "summary": "…"}""", request.Prompt);
+        Assert.Contains("When you are done, end your answer with a JSON block whose `port` is `pass` or `rework`:\n```json\n{\"port\": \"pass\", \"summary\": \"…\"}\n```", request.Prompt);
         Assert.Equal("Tooltip bleibt offen · review · " + run.Id, request.Title);
         Assert.Equal([request.Id], factory.Alta.Stopped);
     }
@@ -57,6 +57,62 @@ public class AgentTests
         Assert.Equal("""{"summary":"iOS 18, Touch-Handler"}""", run.Blocks.Single().Output);
         Assert.Null(run.Blocks.Single().Question);
         Assert.Equal(1, factory.Alta.SessionCount);
+    }
+
+    [Fact]
+    public async Task A_result_block_that_does_not_fit_stays_in_the_canvas_and_is_not_posted_on_the_issue()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => "Fertig.\n```json\n{\"port\": \"done\", \"summary\": \"x\"}\n```";
+        factory.Workflow("fix", [Agent("fix", "Behebe es.", "pass", "rework")], ["start.next -> fix", "fix.pass -> end", "fix.rework -> end"]);
+        var run = await factory.Core.Engine.Start(factory.Load("fix"), factory.Request("fix") with { Source = Issue }, "alta-1");
+
+        run = await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the block waits for a correction");
+        Assert.Contains("'done'", run.Blocks.Single().Reason!.En);
+        await Task.Delay(200);
+        Assert.Empty(factory.Alta.Posted);
+    }
+
+    [Fact]
+    public async Task A_decision_goes_to_the_round_the_person_saw_or_is_refused()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("release", [Wait("approval", "ship", "again")], ["start.next -> approval", "approval.again -> approval", "approval.ship -> end"]);
+        var run = await factory.Start("release");
+        await factory.Core.Engine.Decide(run.Id, "approval", "again", "Add the date.", round: 0);
+
+        // A canvas that still shows round 1 decides nothing for round 2.
+        var stale = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Decide(run.Id, "approval", "ship", "Old note", round: 0));
+        Assert.Contains("Round 1 of 'approval' no longer waits", stale.Message);
+        run = await factory.Core.Engine.Decide(run.Id, "approval", "ship", null, round: 1);
+        Assert.Equal(RunStatus.Finished, run.Status);
+        Assert.DoesNotContain("Old note", string.Join("", run.Blocks.Select(b => b.Output)));
+    }
+
+    [Fact]
+    public async Task A_decision_that_waits_and_a_run_that_stops_are_told_once()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("release", [Wait("approval", "ship", "again")], ["start.next -> approval", "approval.again -> approval", "approval.ship -> end"]);
+        factory.Workflow("broken", [Command("build", "exit 3")], ["start.next -> build", "build.pass -> end"]);
+
+        var release = await factory.Start("release", task: "Release the new book list");
+        await factory.Until(() => factory.Alta.Notices.Count == 1, "the decision is told");
+        await factory.Core.Engine.Decide(release.Id, "approval", "again", null);
+        await factory.Until(() => factory.Alta.Notices.Count == 2, "the decision of the next round is told");
+        var waits = factory.Alta.Notices.ToArray();
+        Assert.All(waits, n => Assert.Null(n.Session));
+        Assert.All(waits, n => Assert.Equal("Release the new book list · approval", n.Title));
+        Assert.Equal("Waits for your decision.", waits[0].Body.En);
+
+        var broken = await factory.Start("broken", task: "Build it");
+        await factory.Until(broken.Id, r => r.Status == RunStatus.Blocked, "the run stops");
+        await factory.Until(() => factory.Alta.Notices.Count == 3, "the stop is told");
+        var stopped = factory.Alta.Notices.Last();
+        Assert.Equal("Build it", stopped.Title);
+        Assert.StartsWith("Stopped: build:", stopped.Body.En);
+        await Task.Delay(200);
+        Assert.Equal(3, factory.Alta.Notices.Count);
     }
 
     [Fact]

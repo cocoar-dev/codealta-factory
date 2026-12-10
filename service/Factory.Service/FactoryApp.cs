@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Factory.Contracts;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -9,17 +10,40 @@ namespace Factory.Service;
 // Where a CodeAlta finds the service and what lets it in. Only the user of this computer can read the file.
 public static class ServiceFile
 {
-    public sealed record Content(string Url, string Token, int ProcessId);
+    // Proof: a second secret, which the service never sends; it answers a challenge with it at /hello, so that a
+    // CodeAlta knows it reached this service, not whatever took its port, before it sends the token.
+    public sealed record Content(string Url, string Token, int ProcessId, string? Proof = null);
 
     public static string PathIn(string home) => Path.Combine(home, "service.json");
 
+    // The file is made readable by its user alone as it is created (mode 0600, or on Windows an access list with only
+    // the user), written in full under another name, then moved into place: a reader never sees half a file, and no
+    // one else ever could read the token. A folder the service makes itself is the user's alone too.
     public static void Write(string home, Content content)
     {
-        Directory.CreateDirectory(home);
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(home);
+        else Directory.CreateDirectory(home, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var path = PathIn(home);
-        File.WriteAllText(path, "");
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        File.WriteAllText(path, JsonSerializer.Serialize(content, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+        var written = path + "." + Environment.ProcessId + ".tmp";
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(content, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true });
+        try
+        {
+            using (var stream = CreatePrivate(written)) stream.Write(bytes);
+            File.Move(written, path, overwrite: true);
+        }
+        finally { File.Delete(written); }
+    }
+
+    private static FileStream CreatePrivate(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+            return new FileStream(path, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite });
+        var user = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var security = new System.Security.AccessControl.FileSecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(user, System.Security.AccessControl.FileSystemRights.FullControl,
+            System.Security.AccessControl.AccessControlType.Allow));
+        return new FileInfo(path).Create(FileMode.CreateNew, System.Security.AccessControl.FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, security);
     }
 }
 
@@ -32,6 +56,7 @@ public static class FactoryApp
     public static WebApplication Create(string home, int port)
     {
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var proof = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var builder = WebApplication.CreateBuilder();
         // The service is for this computer alone.
         builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
@@ -50,6 +75,13 @@ public static class FactoryApp
         var expected = Encoding.UTF8.GetBytes(token);
         app.Use(async (context, next) =>
         {
+            // The one request without the token: the service proves who it is, and learns nothing.
+            if (context.Request.Path == "/hello" && !context.Request.Headers.ContainsKey("Origin")
+                && context.Request.Query["challenge"].ToString() is { Length: >= 32 and <= 128 } challenge)
+            {
+                await context.Response.WriteAsJsonAsync(new { answer = ServiceProof.Answer(proof, challenge), processId = Environment.ProcessId });
+                return;
+            }
             var header = context.Request.Headers.Authorization.ToString();
             var given = header.StartsWith("Bearer ", StringComparison.Ordinal) ? header["Bearer ".Length..] : context.Request.Query["access_token"].ToString();
             // A page in a browser sends an Origin; nothing but a CodeAlta of this user is meant to call.
@@ -64,14 +96,26 @@ public static class FactoryApp
         app.MapSignalARRRHub<FactoryHub>("/hub");
         app.MapGet("/health", (FactoryCore core, ConnectionRegistry connections) =>
             new { ok = true, connections = connections.Count, openAgentRequests = core.Agents.Count });
+        // Ends the service, as a stop of the system would; only for who holds the token, so never another process by a
+        // process id that came back.
+        app.MapPost("/stop", (IHostApplicationLifetime lifetime) => { lifetime.StopApplication(); return Results.Accepted(); });
 
         app.Lifetime.ApplicationStarted.Register(() =>
         {
-            ServiceFile.Write(home, new ServiceFile.Content(Address(app), token, Environment.ProcessId));
+            ServiceFile.Write(home, new ServiceFile.Content(Address(app), token, Environment.ProcessId, proof));
             _ = Resume(app);
             _ = RemoveOldRuns(app);
         });
-        app.Lifetime.ApplicationStopped.Register(() => File.Delete(ServiceFile.PathIn(home)));
+        // The file goes only while it is still this service's: a service started meanwhile keeps its own.
+        app.Lifetime.ApplicationStopped.Register(() =>
+        {
+            try
+            {
+                var path = ServiceFile.PathIn(home);
+                if (File.Exists(path) && File.ReadAllText(path).Contains(token, StringComparison.Ordinal)) File.Delete(path);
+            }
+            catch (IOException) { }
+        });
         return app;
     }
 

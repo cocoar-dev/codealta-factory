@@ -34,30 +34,39 @@ public static partial class Git
         return CommitId().IsMatch(commit) ? commit : throw new FactoryException(Message.Same("git rev-parse: " + commit));
     }
 
-    // Removes a clean worktree created for a run; refuses when uncommitted changes remain. Its branch goes too when
-    // the target branch of origin already has its work (see DeleteLanded); a branch with more work stays.
-    public static async Task RemoveWorktree(string directory, string worktreePath, string? target)
+    // The branch a worktree has checked out, or null when it is detached or cannot be read.
+    public static async Task<string?> BranchOf(string worktreePath)
+    {
+        try { return await Run(worktreePath, "symbolic-ref", "--quiet", "--short", "HEAD"); }
+        catch (Exception error) when (error is FactoryException or System.ComponentModel.Win32Exception or IOException) { return null; }
+    }
+
+    // Removes a clean worktree created for a run; refuses when uncommitted changes remain. The branch the run's worktree
+    // was made with (branch: recorded when the worktree came, never guessed now) goes too when the target branch of
+    // origin already has its work (see DeleteLanded); a branch with more work stays.
+    public static async Task RemoveWorktree(string directory, string worktreePath, string? target, string? branch)
     {
         if (!Directory.Exists(worktreePath)) return;
-        string? branch = null;
-        try { branch = await Run(worktreePath, "symbolic-ref", "--quiet", "--short", "HEAD"); }
-        catch (FactoryException) { } // detached: no branch of its own
         await Run(directory, "worktree", "remove", worktreePath);
         if (branch != null && target != null && branch != target) await DeleteLanded(directory, branch, target);
     }
 
     // Deletes a branch whose work the target branch of origin has, merged in any way, a squash merge too: merging the
     // branch there would change nothing. Since git counts a squashed branch as not merged, the deletion is forced, but
-    // only after that check. Best effort: a branch that cannot be checked stays.
+    // only of the very commit checked: update-ref deletes the ref only while it still points there. Best effort: a
+    // branch that cannot be checked stays.
     private static async Task DeleteLanded(string directory, string branch, string target)
     {
         try
         {
+            var reference = "refs/heads/" + branch;
+            await Run(directory, "check-ref-format", reference);
+            var tip = await Run(directory, "rev-parse", "--verify", "--end-of-options", reference + "^{commit}");
             await FetchCommit(directory, target);
             var landed = "refs/remotes/origin/" + target;
-            var merged = (await Run(directory, "merge-tree", "--write-tree", landed, "refs/heads/" + branch)).Split('\n')[0];
+            var merged = (await Run(directory, "merge-tree", "--write-tree", landed, tip)).Split('\n')[0];
             if (merged != await Run(directory, "rev-parse", landed + "^{tree}")) return;
-            await Run(directory, "branch", "-D", "--end-of-options", branch);
+            await Run(directory, "update-ref", "-d", reference, tip);
         }
         catch (FactoryException) { }
     }

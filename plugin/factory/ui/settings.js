@@ -8,7 +8,6 @@ import {styles, themeVars} from "./styles.js";
 import {Action, Field, ModelProfilesEditor, Select, icon, rich} from "./controls.js";
 
 const attempts = 4;
-const example = "Build a Factory workflow for this project: triage an issue, implement it in a worktree, run our build and tests as quality gates, and open a pull request.";
 
 function since(iso, now) {
     const minutes = Math.max(0, Math.floor((now - Date.parse(iso)) / 60000));
@@ -29,7 +28,7 @@ function Service({info, invoke, busy, now}) {
     const same = status?.version === info.pluginVersion;
     return html`<${Card} symbol="factory" title=${t("Service")}
         end=${html`<span className=${"ff-live" + (off ? " ff-off" : "")}></span><b>${off ? (info.stoppedByHand ? t("Stopped") : t("Not connected")) : t("Running")}</b>`}>
-        <p className="ff-hint">${t("Runs the workflows of every project on this computer. CodeAlta starts it when a canvas or a run needs it; it goes on when CodeAlta closes, so runs keep working.")}</p>
+        <p className="ff-hint">${t("Runs the workflows of every project on this computer. CodeAlta starts it when a canvas or a run needs it; it goes on when CodeAlta closes, and commands and checks go on with it, while agents and GitHub wait for CodeAlta.")}</p>
         <div className="ff-sfacts">
             <${Fact} label=${t("Version")}>${status?.version ?? "—"} ${status && html`<${Tag} minimal round intent=${same ? "success" : "warning"}>${same ? t("same as the plugin") : t("plugin {version}: restart", {version: info.pluginVersion})}<//>`}<//>
             <${Fact} label=${t("Address")}><span className="ff-mono">${off ? "—" : info.address}</span><//>
@@ -73,7 +72,7 @@ function Samples({info, invoke, busy}) {
     const picked = items.filter(i => chosen?.has(i.kind + "/" + i.name) && i.state === "new");
     const install = async () => {
         const kinds = [...new Set(picked.map(i => i.kind))];
-        const result = await invoke("samples.install", {target: into, automationProject: runsIn || null, label, kinds}, false);
+        const result = await invoke("samples.install", {target: into, automationProject: runsIn || null, label, kinds, items: picked.map(i => i.kind + "/" + i.name)}, false);
         if (result) { setOutcome(result); read(); }
     };
     const toggle = item => setChosen(current => { const next = new Set(current); const key = item.kind + "/" + item.name; next.has(key) ? next.delete(key) : next.add(key); return next; });
@@ -99,7 +98,7 @@ function Samples({info, invoke, busy}) {
         <div className="ff-target"><span className="ff-hint">${t("Install to")}</span>
             <${SegmentedControl} small aria-label=${t("Install to")} value=${target} onValueChange=${setTarget}
                 options=${[{value: "shared", label: t("Shared · every project")}, {value: "project", label: t("A project")}]}/>
-            ${target === "project" && html`<div style=${{minWidth: 200}}><${Select} value=${project} change=${setProject} options=${projects.map(p => ({value: p.id, label: p.name}))}/></div>`}
+            ${target === "project" && html`<div style=${{minWidth: 200}}><${Select} aria-label=${t("Install in project")} value=${project} change=${setProject} options=${projects.map(p => ({value: p.id, label: p.name}))}/></div>`}
             <span className="ff-grow"></span>
             <${Action} intent="primary" symbol="package" disabled=${busy || picked.length === 0} onClick=${install}
                 text=${picked.length === 1 ? t("Install 1 sample") : picked.length > 0 ? t("Install {count} samples", {count: picked.length})
@@ -115,16 +114,22 @@ function Samples({info, invoke, busy}) {
 function Runs({info, invoke, busy, openCanvas}) {
     const projects = info.service?.projects ?? [];
     const [days, setDays] = useState(null);
+    const [cleaned, setCleaned] = useState(null);
+    // Days are a whole number of 0 or more; anything else removes nothing.
+    const count = days != null && /^\d+$/.test(days.trim()) ? Number(days.trim()) : null;
     const named = id => info.projects.find(p => p.id === id)?.name;
     return html`<${Card} symbol="list" title=${t("Runs of every project")}
-        end=${html`<${Action} symbol="trash-2" disabled=${!info.connected} onClick=${() => setDays("30")} text=${t("Clean up…")}/>`}>
+        end=${html`<${Action} symbol="trash-2" disabled=${!info.connected} onClick=${() => { setCleaned(null); setDays("30"); }} text=${t("Clean up…")}/>`}>
         <p className="ff-hint">${t("A finished run goes after the days its workflow keeps runs, 30 when it says nothing; its worktree and the sessions of its agents go when it finishes.")}</p>
         ${days != null && html`<div className="ff-cleanup">${t("Remove the finished and cancelled runs of every project that ended more than")}
             <${InputGroup} type="number" min="0" className="ff-narrow" value=${days} onChange=${e => setDays(e.target.value)}/> ${t("days ago (0: all of them).")}
-            <${Action} intent="danger" symbol="trash-2" disabled=${busy || days === ""} onClick=${async () => {
-                const result = await invoke("runs.clean", {days: Math.max(0, Math.floor(Number(days)) || 0)});
-                if (result) { setDays(null); }
+            <${Action} intent="danger" symbol="trash-2" disabled=${busy || count == null} onClick=${async () => {
+                const result = await invoke("runs.clean", {days: count});
+                if (result) { setDays(null); setCleaned(result); }
             }} text=${t("Remove")}/><${Action} variant="minimal" onClick=${() => setDays(null)} text=${t("Cancel")}/></div>`}
+        ${cleaned && html`<p className="ff-hint-line" role="status">${icon("info", 14)}<span>${cleaned.kept.length > 0
+            ? t("Removed {count} runs; kept {kept}: their worktree has changes not committed.", {count: cleaned.removed.length, kept: cleaned.kept.length})
+            : t("Removed {count} runs.", {count: cleaned.removed.length})}</span></p>`}
         ${projects.length === 0 ? html`<p className="ff-hint" style=${{marginTop: 8}}>${info.connected ? t("No runs yet") : t("The service is not running.")}</p>`
         : html`<table className="ff-table"><thead><tr><th>${t("Project")}</th><th className="ff-num">${t("At work")}</th><th className="ff-num">${t("Need you")}</th>
             <th className="ff-num">${t("Finished")}</th><th className="ff-num">${t("Cancelled")}</th><th>${t("Oldest")}</th><th></th></tr></thead><tbody>
@@ -143,6 +148,8 @@ function Profiles({info, invoke, busy}) {
 }
 
 function Skill({info}) {
+    // The example is in the language of the window, shown and copied the same.
+    const example = t("Build a Factory workflow for this project: triage an issue, implement it in a worktree, run our build and tests as quality gates, and open a pull request.");
     const [copied, setCopied] = useState(false);
     const copy = async () => { try { await navigator.clipboard.writeText(example); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* no clipboard here */ } };
     return html`<${Card} symbol="book-open" title=${t("Skill for agents")}

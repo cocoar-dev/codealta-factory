@@ -5,6 +5,14 @@ namespace Factory.Contracts;
 
 // The bridge between the Factory service and CodeAlta. This file is compiled into both sides.
 
+// How the service proves who it is before a CodeAlta sends it the token: it answers a challenge at /hello with the
+// proof of service.json, which only this user can read.
+public static class ServiceProof
+{
+    public static string Answer(string proof, string challenge) => Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes(proof), System.Text.Encoding.UTF8.GetBytes(challenge)));
+}
+
 // A text of the service in both languages of the interface. What a script or a tool wrote is the same in both.
 public sealed record Message(string De, string En)
 {
@@ -48,7 +56,8 @@ public sealed record AgentSession(string Id, string Session, string? Worktree);
 // the plugin sent that answer from the Factory canvas.
 public sealed record AgentTurn(string Id, string? Session, string? Turn, bool Ok, string? Text, string? Error, string? Prompt = null, string? PromptFrom = null);
 
-public sealed record AgentNotice(string Session, string Title, Message Body);
+// Session: the session a click opens, or null to bring CodeAlta to the front.
+public sealed record AgentNotice(string? Session, string Title, Message Body);
 
 // Where the task of a run comes from: text (typed), workItem (a task of CodeAlta), issue (GitHub issue) or pr (GitHub pull request).
 // A comment reads "author, time: text".
@@ -161,7 +170,8 @@ public interface IFactoryService
     Task<RunInfo[]> ListRuns(string project);
     Task<RunInfo> GetRun(string runId, bool includeOutputs);
     Task<string?> GetBlockOutput(string runId, string block, int round);
-    Task<RunInfo> Decide(string runId, string block, string port, string? note);
+    // round: the round the person saw; null for the round that waits longest (the CLI).
+    Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null);
     Task<RunInfo> Retry(string runId, string block);
     Task<RunInfo> Cancel(string runId);
     Task<RunInfo> CleanupWorktree(string runId);

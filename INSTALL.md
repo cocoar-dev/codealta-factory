@@ -8,6 +8,8 @@ Steps for a person or an agent in a session of CodeAlta: run them in order, and 
 | --- | --- | --- |
 | CodeAlta Desktop, with `alta` | `alta --version` | Install CodeAlta first. |
 | .NET 10 SDK | `dotnet --list-sdks` lists a `10.` version | Install it from https://dotnet.microsoft.com/download. |
+| git | `git --version` | Install it: worktrees, branches and the checks of a run need it. |
+| rsync (macOS and Linux) | `rsync --version` | Install it with the package manager; the install script copies the plugin with it. |
 | GitHub CLI, signed in (for issues and pull requests) | `gh auth status` | Optional: without it, runs work from text and work items only. |
 
 In a session of CodeAlta, run `alta` through the session's alta tool, not in a shell.
@@ -41,7 +43,7 @@ The answer says `"state":"running"` and `"succeeded":true` for its build. When t
 
 ## 4. Check that it works
 
-1. `alta factory samples list` answers with the samples (`preset`, `workflow`, `automation`), not with `The Factory service is not connected`. Right after the reload the service may take a few seconds to start: try again.
+1. `alta factory samples list` answers with the samples (`preset` and `workflow` rows), not with `The Factory service is not connected`. Right after the reload the service may take a few seconds to start: try again.
 2. In CodeAlta, **Settings › Extensions › Factory** shows the service as **Running**, with the version of the plugin.
 
 ## 5. Start with the samples (ask the person first)
@@ -50,13 +52,13 @@ The answer says `"state":"running"` and `"succeeded":true` for its build. When t
 alta factory samples install
 ```
 
-This copies the agent presets and the workflows to `~/.alta/factory/` for every project, and adds the automation `Factory: issue-triage on the label factory` to the project of the session, made off. Install into one project with `--project <project>`. What exists is kept. The person switches the automation on in the **Automations** tab of CodeAlta.
+This copies the agent presets and the workflows to `~/.alta/factory/` for every project, and adds the automation `Factory: shared/issue-triage on the label factory` to the project of the session, made off. Install into one project with `--project <project>`. What exists is kept. The person switches the automation on in the **Automations** tab of CodeAlta.
 
-Then open the **Factory** canvas of a project, choose `issue-triage`, and start a run from an issue with **Start run…**.
+Then open the **Factory** canvas of a project, choose `issue-triage`, click **Start run…**, choose **Free text** and describe a small change: the run checks it against the code and changes nothing. From a GitHub issue instead, it also posts its triage as a comment on the issue and adds the label `triaged`.
 
 ## Updating
 
-Run step 2 and step 3 again: the plugin folder becomes what the repository has, and the new service starts.
+Run step 2 and step 3 again: the plugin folder becomes what the repository has, and the new service starts. The script stops the running service first; on Windows, where files in use cannot be replaced, click **Stop** on **Settings › Extensions › Factory** before, so that an open CodeAlta does not start the old service again while the new one is published.
 
 ## Removing
 

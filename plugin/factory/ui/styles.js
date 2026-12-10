@@ -161,7 +161,7 @@ export const styles = `
 .ff-outline-row .ff-bad {margin-left:auto;display:inline-flex;align-items:center;gap:3px;color:var(--red);font-size:11px;flex:none}
 .ff-panel {width:352px;flex:none;padding:12px 14px;border-left:1px solid var(--line);background:var(--sheet);overflow:auto}
 .ff-panel-head {display:flex;align-items:center;gap:8px;margin:10px 0 4px}
-.ff-board {position:relative;flex:1;min-width:0}
+.ff-board {position:relative;flex:1;min-width:0;container-type:inline-size}
 
 /* Fields: a label above its control. */
 .ff-app .ff-field {display:flex;flex-direction:column;align-items:stretch;gap:4px;margin-top:12px;color:var(--sub);font-size:12px}
@@ -370,7 +370,9 @@ export const styles = `
 .ff-tip {position:absolute;left:calc(100% + 10px);top:-8px;width:210px;padding:6px 9px;border-radius:6px;background:var(--ink);color:var(--sheet);font-size:11.5px;font-weight:400;line-height:1.35;white-space:normal;text-align:left;box-shadow:0 6px 18px -12px #000;pointer-events:none}
 .ff-tip::before {content:"";position:absolute;left:-5px;top:12px;border:5px solid transparent;border-left:0;border-right-color:var(--ink)}
 .ff-legend {position:absolute;z-index:5;right:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;max-width:calc(100% - 80px);padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);color:var(--sub);font-size:11.5px}
-.ff-legend span {display:inline-flex;align-items:center;gap:6px}
+.ff-legend span {display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+/* A board too narrow for the legend shows the graph alone; a word never breaks letter by letter. */
+@container (max-width: 460px) {.ff-legend {display:none}}
 .ff-legend svg {width:26px;height:8px}
 .ff-legend path {fill:none;stroke-width:1.6}
 .ff-l-next {stroke:var(--sub)}.ff-l-back {stroke:var(--orange);stroke-dasharray:5 4}.ff-l-open {stroke:var(--red);stroke-dasharray:3 3}
@@ -379,7 +381,7 @@ export const styles = `
 .ff-node-state .bp6-tag {max-width:100%}
 .ff-round {color:var(--sub);font-size:11px}
 .ff-node.ff-stack {box-shadow:5px 5px 0 -1px var(--sheet),5px 5px 0 0 var(--line),0 6px 18px -12px #000}
-.ff-node.ff-idle {opacity:.5;box-shadow:none}
+.ff-node.ff-idle {opacity:.72;box-shadow:none}
 .ff-running {--status:var(--blue)}.ff-waiting,.ff-asking {--status:var(--amber)}.ff-failed,.ff-blocked {--status:var(--red)}.ff-done,.ff-finished {--status:var(--green)}.ff-cancelled {--status:var(--sub)}
 .ff-node.ff-running,.ff-node.ff-waiting,.ff-node.ff-asking,.ff-node.ff-failed {border-color:var(--status);box-shadow:0 0 0 3px color-mix(in srgb,var(--status) 28%,transparent),0 6px 18px -12px #000}
 .ff-node .react-flow__handle {width:9px;height:9px}
@@ -412,9 +414,11 @@ export const styles = `
 .ff-app .ff-dialog.ff-stepview {top:28px;bottom:28px;width:min(1040px,calc(100% - 48px));max-height:none}
 .ff-tl.ff-reading-now .ff-step {border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .ff-stepview-head {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 8px 8px 16px;border-bottom:1px solid var(--line)}
-.ff-stepview-title {display:flex;align-items:center;gap:10px;min-width:0}
+.ff-stepview-title {display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+.ff-stepview-title > * {flex-shrink:0}
 .ff-stepview-title h2 {font-size:15px;white-space:nowrap}
-.ff-stepview-title .ff-hint {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ff-stepview-title .ff-hint {flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ff-stepview-head > .ff-actions {flex-shrink:0;flex-wrap:nowrap}
 .ff-stepview-body {flex:1;overflow:auto;padding:20px 24px 0}
 .ff-reading {max-width:860px;margin:0 auto;display:flex;flex-direction:column;gap:12px;padding-bottom:20px;font-size:14px;line-height:1.55}
 .ff-reading .ff-md {max-height:none;overflow:visible}

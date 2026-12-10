@@ -5,6 +5,8 @@ A workflow is a folder with a `workflow.json` and one file per script block:
 - in a project: `.alta/factory/workflows/<name>/`, named `<name>`, or `projects/<project>/<name>` from elsewhere;
 - shared by every project of the computer: `~/.alta/factory/workflows/<name>/` (`$FACTORY_HOME/workflows/`), named `shared/<name>`.
 
+A bare name is the project's workflow when it has one, else the shared one of that name. Files are UTF-8; a byte order mark at the start is ignored.
+
 The canvas writes it, an agent with the skill `codealta-factory` writes it, and it can be written by hand. `alta factory check <workflow>` names its faults, none when a run can start.
 
 ```json
@@ -65,6 +67,10 @@ What `keepRuns`, `keepWorktree` and `keepSessions` do is described in [The life 
 | `flow` | `flow`: another workflow, run as a [subflow](#subflows) (`<name>` or `shared/<name>`); `ports`: its exits | The `exit` blocks of the subflow |
 | `exit` | none; its `id` is the port of the subflow | none |
 
+The command lines of `command` and `checks` blocks and of `cli.Run` run in `/bin/sh -c` on macOS and Linux and in `cmd.exe /c` on Windows, whatever shell you work in; `git` and `github` blocks start `git` and `gh` without a shell. The programs they call (`git`, `gh`, `dotnet`, `pnpm` …) must be on the `PATH` of CodeAlta, which starts the service.
+
+A `command`, `checks`, `git` or `github` block may set `timeout`, in seconds or `hh:mm:ss`: past it the command and what it started are ended, and the block ends through `fail` with exit code 124 and the reason; in a Quality gates block it holds for each check. Without it a command may run as long as it runs, which a run that no one watches, such as `gh pr checks --watch`, should not.
+
 ### Ports and connections
 
 - Every port of a block must lead somewhere, except `fail` of a `checks`, `command`, `git` or `github` block: one that fails with no `fail` connection stops the run with the reason, and keeps what it found.
@@ -83,7 +89,7 @@ What `keepRuns`, `keepWorktree` and `keepSessions` do is described in [The life 
 | `{<block>.<field>}` | In a comment only: a field of the latest output of a block, such as `{review.findings}` or `{fetch-diff.stdout}` |
 | `{report}` | In a comment only: the completion report of the steps so far |
 
-In arguments, a value with characters other than letters, digits and `._/:@%+=,-` is quoted for the shell, so that a branch name cannot run anything. `{"id": "fetch-diff", "type": "github", "args": "pr diff {number}"}` loads the diff of the pull request; `{"id": "mark", "type": "labels", "add": ["reviewing"], "remove": ["review"]}` marks it.
+`git` and `gh` run without a shell: their arguments are split into words as a shell splits them (`'…'` and `"…"` keep a word together), and a value goes into its word as it is, so that a branch name cannot run anything; a value that starts with `-` is refused, since it would be read as an option. Pipes, `&&` and redirection are not there: use a `command` block for those. `{"id": "fetch-diff", "type": "github", "args": "pr diff {number}"}` loads the diff of the pull request; `{"id": "mark", "type": "labels", "add": ["reviewing"], "remove": ["review"]}` marks it.
 
 ## Subflows
 
@@ -164,7 +170,7 @@ An agent asks when it needs an answer before it can go on. Where the question go
 | Work item, text | In the canvas and in the session, with a notification of CodeAlta | In the canvas, or in the session |
 
 - **On GitHub:** the comment starts with an invisible marker `<!-- factory:question run=<run-id> block=<block-id> -->`; the Factory finds its comments by the marker, not by their author. GitHub makes the label when it does not exist. Without `gh`, or when it is not signed in, the question stays in the session and the block says so.
-- **The answer from GitHub:** while a block waits on a question there, the service looks every 3 minutes (`Factory__QuestionPoll`); every comment without a marker after the question is the answer. On `/factory continue`, the Factory removes the label.
+- **The answer from GitHub:** while a block waits on a question there, the service looks every 3 minutes (`Factory__QuestionPoll`). The answer is every comment after the question by who opened the issue or pull request, or by someone who may triage the repository (the people GitHub lets remove the label); comments of others do not count, and neither does their `/factory continue`. On `/factory continue`, the Factory removes the label; `/factory continue <block>` goes on with the question of that block only, when several blocks ask at once.
 - **The answer from the canvas or the session** goes to the agent's session as its next prompt (`alta factory answer <run-id> --block <id> --stdin` does the same). For a run from an issue or pull request, the label goes and the answer is copied there as a comment that says where it was given.
 - **The run goes on** in the same session and worktree. Every question of a block is kept with its answer, where and when it was given; the **Steps** tab and `alta factory show` list them.
 - **Fresh comments:** before each agent block, the service reads the issue or pull request again, so a comment written during the run reaches the next agents. They are told that answered `factory:question` threads hold and that the latest `factory:plan` comment is the plan.

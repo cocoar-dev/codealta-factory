@@ -1,3 +1,5 @@
+using Factory.Contracts;
+
 namespace Factory.Service;
 
 // How the service works, from its configuration (Factory:QuestionPoll).
@@ -34,6 +36,17 @@ public sealed class FactoryCore : IAsyncDisposable
         Engine.Runner = Runner;
         Retention = new Retention(Store, Engine, transport, SharedWorkflowsRoot, clock ?? TimeProvider.System);
         Engine.OnFinished = Retention.Finished;
+        // A decision that waits and a run that stopped come to the person as a notification, as a question does.
+        Engine.OnAttention = (run, block, body) => Agents.Notify(run.Connection, new AgentNotice(null, NoticeTitle(run.Task, block), body));
+    }
+
+    // What the run is about and the block, short enough for every notification of a system (63 characters).
+    internal static string NoticeTitle(string task, string block)
+    {
+        var what = string.Join(' ', task.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var room = 60 - (block.Length > 0 ? block.Length + 3 : 0);
+        if (what.Length > room) what = what[..Math.Max(1, room - 1)] + "…";
+        return block.Length > 0 ? $"{what} · {block}" : what;
     }
 
     public async ValueTask DisposeAsync()

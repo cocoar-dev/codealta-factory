@@ -16,14 +16,41 @@ public class BlockTypeTests
         factory.Core.Engine.Start(factory.Load(name), factory.Request(name) with { Source = source }, "alta-1");
 
     [Fact]
-    public void Placeholders_are_filled_and_quoted_for_the_shell()
+    public async Task A_command_past_its_time_limit_is_ended_and_its_block_fails()
     {
-        var values = new Dictionary<string, string?> { ["target"] = "feat/$(rm -rf ~);x", ["number"] = "42" };
-        var line = Placeholders.Fill("log {target} --grep {number}", name => values.GetValueOrDefault(name), quote: true);
-        Assert.Equal(OperatingSystem.IsWindows() ? "log \"feat/$(rm -rf ~);x\" --grep 42" : "log 'feat/$(rm -rf ~);x' --grep 42", line);
-        Assert.Equal("it's", Placeholders.Fill("{x}", _ => "it's", quote: false));
-        if (!OperatingSystem.IsWindows()) Assert.Equal("'it'\\''s'", Placeholders.Quote("it's"));
-        var missing = Assert.Throws<FactoryException>(() => Placeholders.Fill("pr view {number}", _ => null, quote: true));
+        await using var factory = new TestFactory();
+        factory.Workflow("slow", [new { id = "wait", type = "command", command = "echo started; sleep 30", timeout = "1" }],
+            ["start.next -> wait", "wait.pass -> end", "wait.fail -> end"]);
+        factory.Workflow("bad", [new { id = "wait", type = "command", command = "true", timeout = "soon" }, new { id = "hold", type = "wait", ports = new[] { "go" }, timeout = "5" }],
+            ["start.next -> wait", "wait.pass -> hold", "wait.fail -> end", "hold.go -> end"]);
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var run = await factory.Start("slow");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the command is ended");
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(15));
+        var block = run.Blocks.Single();
+        Assert.Equal("fail", block.Port);
+        Assert.Contains("\"exitCode\":124", block.Output);
+        Assert.Contains("started", block.Output);
+        Assert.Contains("the time limit of the block", block.Output);
+
+        var faults = Assert.Throws<WorkflowException>(() => factory.Load("bad")).Message;
+        Assert.Contains("wait: 'timeout' is for commands, checks, git and gh", faults);
+        Assert.Contains("hold: 'timeout' is for commands, checks, git and gh", faults);
+    }
+
+    [Fact]
+    public void Placeholders_go_into_their_own_words_without_a_shell()
+    {
+        var values = new Dictionary<string, string?> { ["target"] = "feat/$(rm -rf ~);x %PATH%", ["number"] = "42", ["bad"] = "--upload-pack=evil" };
+        Assert.Equal(["log", "feat/$(rm -rf ~);x %PATH%", "--grep", "42", "a b", "it's", "x\"y"],
+            Placeholders.Arguments("log {target} --grep {number} \"a b\" \"it's\" 'x\"y'", name => values.GetValueOrDefault(name)));
+        Assert.Equal(["--format=%h {target}"], Placeholders.Words("--format=%h\\ \\{target}"));
+        var option = Assert.Throws<FactoryException>(() => Placeholders.Arguments("fetch origin {bad}", name => values.GetValueOrDefault(name)));
+        Assert.Contains("starts with '-'", option.Message);
+        Assert.Throws<FactoryException>(() => Placeholders.Words("log 'open"));
+        Assert.Equal("it's", Placeholders.Fill("{x}", _ => "it's"));
+        var missing = Assert.Throws<FactoryException>(() => Placeholders.Fill("pr view {number}", _ => null));
         Assert.Contains("no value for {number}", missing.Message);
 
         Assert.Equal("acme/app", Placeholders.OfRunValue("repo", Pull, null, null));

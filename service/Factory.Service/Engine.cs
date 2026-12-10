@@ -16,8 +16,9 @@ public sealed record BlockExecution(string RunId, string BlockId, int Round)
 public interface IBlockRunner
 {
     void Start(BlockExecution execution);
-    // Ends the work of the blocks of a run: its commands are stopped, its agent sessions are no longer watched.
-    void Stop(string runId);
+    // Ends the work of the blocks of a run: its commands are stopped, its agent sessions are no longer watched. Ends
+    // when that work has ended.
+    Task Stop(string runId);
 }
 
 public sealed class FactoryException(Message text) : InvalidOperationException(text.En), IHasText
@@ -60,6 +61,12 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     public IBlockRunner Runner { get; set; } = null!;
     public Func<RunRow, Task>? OnFinished { get; set; }
 
+    // The runs being cancelled, until their work has ended; how long a cancel or a start waits for that at most.
+    private readonly ConcurrentDictionary<string, Task> stopping = new();
+    private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(15);
+    // A wait block starts to wait (block: its id), or the run has stopped on a failed block (block: empty).
+    public Action<RunRow, string, Message>? OnAttention { get; set; }
+
     private static Message M(string de, string en) => new(de, en);
 
     public static string? SourceKeyOf(RunSource? source)
@@ -93,6 +100,12 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         if (WorkflowDefinition.ConcurrencyKeyError(configuredKey) is { } keyError) throw new FactoryException(keyError);
         var sourceKey = SourceKeyOf(request.Source);
         var concurrencyKey = ConcurrencyKeyOf(configuredKey, sourceKey);
+        // A run being cancelled holds its key until its work has ended.
+        if (!stopping.IsEmpty)
+        {
+            try { await Task.WhenAll(stopping.Values).WaitAsync(StopWait); }
+            catch (TimeoutException) { }
+        }
         var branch = string.IsNullOrWhiteSpace(request.TargetBranch) ? null : request.TargetBranch.Trim();
         var language = request.Language == "de" ? "de" : "en";
         if (concurrencyKey != null)
@@ -106,6 +119,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         var id = Guid.NewGuid().ToString("N")[..12];
         var position = await flow.Start(id, definition);
         List<BlockExecution> started;
+        List<(RunRow, string, Message)> attention;
         await using (var db = store.Open())
         {
             // SQLite takes the write lock before reading, so the active-run check and insert are atomic
@@ -139,8 +153,10 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             await db.SaveChangesAsync();
             if (transaction != null) await transaction.CommitAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
+            attention = Attention(run, definition, started, RunStatus.Running);
         }
         foreach (var execution in started) Runner.Start(execution);
+        Tell(attention);
         return await Get(id, true);
 
         Task<RunInfo> ExistingRun(RunRow active)
@@ -202,6 +218,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     {
         var started = new List<BlockExecution>();
         RunRow? finishedRun = null;
+        List<(RunRow, string, Message)> attention = [];
         var gate = gates.GetOrAdd(execution.RunId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
         try
@@ -238,13 +255,16 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 state.State = position.State;
             }
             // The output and the new state are saved together or not at all.
+            var before = run.Status;
             started = Apply(db, run, definition, position, rows);
             if (run.Status == RunStatus.Finished) finishedRun = run;
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
+            attention = Attention(run, definition, started, before);
         }
         finally { gate.Release(); }
         foreach (var next in started) Runner.Start(next);
+        Tell(attention);
         if (finishedRun != null && OnFinished != null)
         {
             try { await OnFinished(finishedRun); }
@@ -254,6 +274,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
 
     public async Task Failed(BlockExecution execution, Message reason)
     {
+        List<(RunRow, string, Message)> attention = [];
         var gate = gates.GetOrAdd(execution.RunId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
         try
@@ -268,11 +289,37 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             row.Reason = reason.ToWire();
             row.Question = null;
             row.QuestionUrl = null;
+            var before = run.Status;
             SetStatus(run, rows, false, null);
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
+            attention = Attention(run, Definition(run), [], before);
         }
         finally { gate.Release(); }
+        Tell(attention);
+    }
+
+    // What a person is to hear of: each wait block that starts to wait, and a run that has just stopped on a failed
+    // block. Once per change, after it is saved.
+    private static List<(RunRow Run, string Block, Message Body)> Attention(RunRow run, WorkflowDefinition definition, List<BlockExecution> started, string before)
+    {
+        var told = started.Where(s => definition.Block(s.BlockId).Type == "wait")
+            .Select(s => (run, s.BlockId, M("Wartet auf deine Entscheidung.", "Waits for your decision."))).ToList();
+        if (before != RunStatus.Blocked && run.Status == RunStatus.Blocked && run.Error is { } error)
+        {
+            var said = Message.FromWire(error);
+            told.Add((run, "", M("Angehalten: " + said.De, "Stopped: " + said.En)));
+        }
+        return told;
+    }
+
+    private void Tell(List<(RunRow Run, string Block, Message Body)> attention)
+    {
+        foreach (var (run, block, body) in attention)
+        {
+            try { OnAttention?.Invoke(run, block, body); }
+            catch (Exception) { }
+        }
     }
 
     // Changes the row of a block that has not ended, and what the change means for its run.
@@ -292,11 +339,27 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         finally { gate.Release(); }
     }
 
-    public Task Session(BlockExecution execution, AgentSession session) => Change(execution, (run, row) =>
+    public async Task Session(BlockExecution execution, AgentSession session)
     {
-        row.Session = session.Session;
-        if (run.Worktree == null && run.WorktreeOwner == session.Id && !string.IsNullOrEmpty(session.Worktree)) run.Worktree = session.Worktree;
-    });
+        var made = false;
+        await Change(execution, (run, row) =>
+        {
+            row.Session = session.Session;
+            if (run.Worktree != null || run.WorktreeOwner != session.Id || string.IsNullOrEmpty(session.Worktree)) return;
+            run.Worktree = session.Worktree;
+            made = true;
+        });
+        // The branch the worktree was made with, read once now: a clean-up deletes that branch and no other.
+        if (made && await Git.BranchOf(session.Worktree!) is { } branch)
+        {
+            await using var db = store.Open();
+            if (await db.Runs.FindAsync(execution.RunId) is { } run && run.Worktree == session.Worktree)
+            {
+                run.WorktreeBranch = branch;
+                await db.SaveChangesAsync();
+            }
+        }
+    }
 
     public Task Asking(BlockExecution execution, string? question, Message? hint, string? questionUrl = null) => Change(execution, (_, row) =>
     {
@@ -382,14 +445,19 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     }
 
     // A person chooses the port of a block that waits for them.
-    public async Task<RunInfo> Decide(string runId, string block, string port, string? note)
+    // round: the round the person decides on, as they saw it; null takes the round that waits longest.
+    public async Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null)
     {
         BlockExecution execution;
         await using (var db = store.Open())
         {
             var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
-            var row = await db.Blocks.Where(b => b.RunId == runId && b.BlockId == block && b.Status == BlockStatus.Waiting).OrderBy(b => b.Round).FirstOrDefaultAsync()
-                ?? throw new FactoryException(M($"'{block}' wartet nicht auf eine Entscheidung.", $"'{block}' does not wait for a decision."));
+            var row = await db.Blocks.Where(b => b.RunId == runId && b.BlockId == block && b.Status == BlockStatus.Waiting && (round == null || b.Round == round))
+                .OrderBy(b => b.Round).FirstOrDefaultAsync()
+                ?? throw new FactoryException(round == null
+                    ? M($"'{block}' wartet nicht auf eine Entscheidung.", $"'{block}' does not wait for a decision.")
+                    : M($"Runde {round + 1} von '{block}' wartet nicht mehr auf eine Entscheidung. Den Lauf neu laden.",
+                        $"Round {round + 1} of '{block}' no longer waits for a decision. Load the run again."));
             var ports = Definition(run).Block(block).Ports!;
             if (!ports.Contains(port)) throw new FactoryException(M($"'{block}' bietet {string.Join(", ", ports)}.", $"'{block}' offers {string.Join(", ", ports)}."));
             execution = new BlockExecution(runId, block, row.Round);
@@ -457,7 +525,12 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             changed?.Invoke(run.Connection, run.Id, run.Project);
         }
         finally { gate.Release(); }
-        Runner.Stop(runId);
+        // The concurrency key is free once the work of the run has ended, not before: a run started meanwhile on it waits.
+        var stopped = Runner.Stop(runId);
+        stopping[runId] = stopped;
+        try { await stopped.WaitAsync(StopWait); }
+        catch (TimeoutException) { }
+        finally { stopping.TryRemove(runId, out _); }
         return await Get(runId, true);
     }
 
@@ -474,7 +547,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 throw new FactoryException(M("Der Worktree kann erst nach Abschluss oder Abbruch entfernt werden.", "The worktree can only be removed once the run has finished or been cancelled."));
             if (string.IsNullOrEmpty(run.Worktree))
                 throw new FactoryException(M("Dieser Lauf hat keinen Worktree.", "This run has no worktree."));
-            await Git.RemoveWorktree(run.ProjectDirectory, run.Worktree, run.TargetBranch);
+            await Git.RemoveWorktree(run.ProjectDirectory, run.Worktree, run.TargetBranch, run.WorktreeBranch);
             run.Worktree = null;
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);

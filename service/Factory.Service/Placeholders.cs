@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Factory.Contracts;
@@ -38,14 +39,16 @@ public static partial class Placeholders
     };
 
     // A field of the latest output of a block, as text: a text without the line break that ends it (what a command
-    // printed), anything else as JSON; null when the block has no output or no such field.
+    // printed), anything else as JSON; null when the block has no output or no such field. The block is the longest
+    // start of the name that is one, so that a block inside a subflow (gates.plan) is found too.
     public static string? OfOutput(string name, IReadOnlyDictionary<string, string> outputs)
     {
         var parts = name.Split('.');
-        if (!outputs.TryGetValue(parts[0], out var json)) return null;
+        var length = Enumerable.Range(1, parts.Length - 1).Reverse().FirstOrDefault(n => outputs.ContainsKey(string.Join('.', parts[..n])));
+        if (length == 0 || !outputs.TryGetValue(string.Join('.', parts[..length]), out var json)) return null;
         using var document = JsonDocument.Parse(json);
         var value = document.RootElement;
-        foreach (var part in parts.Skip(1))
+        foreach (var part in parts.Skip(length))
         {
             if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(part, out var next)) return null;
             value = next;
@@ -58,20 +61,59 @@ public static partial class Placeholders
         };
     }
 
-    // Puts the values in. quote: each value is quoted for the shell, so that a value cannot run anything. A name
-    // without a value stops the block: what it would run or post would be wrong.
-    public static string Fill(string text, Func<string, string?> value, bool quote) => Token().Replace(text, match =>
+    // The text of a block inside a subflow, as it reads once the subflow is put in place: a field of one of its blocks
+    // ({plan.plan}) names that block with the id of the flow block in front ({gates.plan.plan}).
+    public static string Rebase(string text, string prefix, IReadOnlyCollection<string> blocks) => Token().Replace(text, match =>
     {
         var name = match.Groups[1].Value;
-        var found = value(name) ?? throw new FactoryException(new($"Für {{{name}}} hat dieser Lauf keinen Wert.", $"This run has no value for {{{name}}}."));
-        return quote ? Quote(found) : found;
+        return blocks.Any(block => name.StartsWith(block + ".", StringComparison.Ordinal)) ? "{" + prefix + name + "}" : match.Value;
     });
 
-    [GeneratedRegex(@"^[A-Za-z0-9._/:@%+=,-]+$")]
-    private static partial Regex Plain();
+    // Puts the values in. A name without a value stops the block: what it would run or post would be wrong.
+    public static string Fill(string text, Func<string, string?> value) => Token().Replace(text, match =>
+    {
+        var name = match.Groups[1].Value;
+        return value(name) ?? throw new FactoryException(new($"Für {{{name}}} hat dieser Lauf keinen Wert.", $"This run has no value for {{{name}}}."));
+    });
 
-    // A value of only plain characters, such as a number, a commit or a branch name without specials, goes in as it is.
-    public static string Quote(string value) => Plain().IsMatch(value) ? value : OperatingSystem.IsWindows()
-        ? "\"" + value.Replace("\"", "\\\"") + "\""
-        : "'" + value.Replace("'", "'\\''") + "'";
+    // The arguments of a git or gh block, as the program gets them: the text split into words as a shell splits it
+    // (spaces part them, '…' and "…" keep them together, \ takes the next character as it is), each value put into
+    // its word as it is. No shell runs, so no value can run anything; a value that starts with '-' is refused, since
+    // the program would read it as an option.
+    public static string[] Arguments(string text, Func<string, string?> value) => Words(text).Select(word => Token().Replace(word, match =>
+    {
+        var filled = Fill(match.Value, value);
+        return filled.StartsWith('-')
+            ? throw new FactoryException(new($"Der Wert von {match.Value} beginnt mit '-'.", $"The value of {match.Value} starts with '-'."))
+            : filled;
+    })).ToArray();
+
+    // The words of the arguments; an open quote is a fault of the workflow.
+    public static string[] Words(string text)
+    {
+        var words = new List<string>();
+        var word = new StringBuilder();
+        var inWord = false;
+        char? quote = null;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (quote == '\'') { if (c == '\'') quote = null; else word.Append(c); continue; }
+            if (c == '\\' && i + 1 < text.Length) { word.Append(text[++i]); inWord = true; continue; }
+            if (quote == '"') { if (c == '"') quote = null; else word.Append(c); continue; }
+            if (c is '\'' or '"') { quote = c; inWord = true; continue; }
+            if (char.IsWhiteSpace(c))
+            {
+                if (inWord) words.Add(word.ToString());
+                word.Clear();
+                inWord = false;
+                continue;
+            }
+            word.Append(c);
+            inWord = true;
+        }
+        if (quote != null) throw new FactoryException(new("Ein Anführungszeichen ist nicht geschlossen.", "A quote is not closed."));
+        if (inWord) words.Add(word.ToString());
+        return words.ToArray();
+    }
 }

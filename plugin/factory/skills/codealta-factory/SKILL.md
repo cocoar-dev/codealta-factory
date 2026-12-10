@@ -18,8 +18,8 @@ The Factory runs **workflows** of a project: blocks joined by ports, from `start
 
 ## Work in this order
 
-1. **Look first.** `alta factory samples list` shows the samples and whether they are installed; read the workflows and presets the project has before you add one. Reuse a preset instead of writing the same task into a block.
-2. **No samples yet, and the person agrees:** `alta factory samples install` (shared) or `--project <project>`. It copies presets, workflows and, with `--automation`, an automation that is made off. What exists is kept.
+1. **Look first.** `alta factory samples list` shows the presets and workflows of the samples and whether they are installed (`--automation` adds the automation); read the workflows and presets the project has before you add one. Reuse a preset instead of writing the same task into a block.
+2. **No samples yet, and the person agrees:** `alta factory samples install` copies the presets, the workflows (shared, for every project; `--project <project>` for one) and an automation that is made off. `--presets`, `--workflows` and `--automation` choose some of them; with none of them, all three. What exists is kept.
 3. **Write or change** `workflow.json` (format below). Keep ids short, lowercase, unique.
 4. **Check** with `alta factory check <workflow>`: `ok: true` or the faults, as the canvas shows them. Fix every fault and check again. A run cannot start with faults.
 5. **Run** only when the person asks: `alta factory start --workflow <name> --issue 12` (or `--pr`, `--work-item`, `--stdin` for a task of text). Follow it with `alta factory show <run-id>`.
@@ -65,7 +65,7 @@ Ask the person before you: install samples, create an automation, change a share
 | Field | Meaning |
 | --- | --- |
 | `displayName`, `context` | The title; what every agent is told before its task. |
-| `worktree` | `true`: each run works in a git worktree of its own. Needed for agents that change code. |
+| `worktree` | `true`: each run works in a git worktree of its own. Needed for agents that change code. The first agent block makes it: a `command`, `checks`, `git` block or script before it fails, so put an agent first, or use `false` for a workflow without agents. |
 | `runsChecks` | `true`: the workflow runs the checks itself (its Quality gates blocks); every agent is told their commands and not to run them. Set it when the workflow has Quality gates. |
 | `maxRounds` | How often one block may run in a run (default 3, 0 no limit). |
 | `keepRuns` | Days a finished run is kept (default 30, 0 for good). |
@@ -78,7 +78,7 @@ Ask the person before you: install samples, create an automation, change a share
 | --- | --- | --- |
 | `agent` | `prompt` (the task; with `use` it is added under the preset's task), `use`, `ports`, `profile`, `modelProfile` or `model` (`provider:model`) or `tier` (`quick`, `standard`, `complex`), `reasoning`, `report`, `subSessions` | `ports`, or the preset's, else `next`; the agent chooses |
 | `checks` | **Quality gates**: `checks` `[{ "name", "command" }]`, any command lines, in order; `runAll: true` runs all after a failure | `pass`, `fail`; the block `fail` leads to gets the output of the check that failed |
-| `command` | `command`: a command line, in the worktree or the project | `pass` on exit code 0, else `fail` |
+| `command` | `command`: a command line, in the worktree or the project; `timeout` (also on `checks`, `git`, `github`): seconds or `hh:mm:ss`, then it ends with 124 | `pass` on exit code 0, else `fail` |
 | `script` | `file`: a `.ts` or `.js` file in the workflow folder; `ports` | as the script names them |
 | `wait` | `ports`: what a person chooses; `prompt`: what they decide; `summarize: true` has an agent sum up the run for the decision, on `tier`, `model` or `modelProfile` | `ports`; the agent a port leads to gets the person's note, as for a `rework` |
 | `git`, `github` | `args`: arguments of `git` or `gh`, with placeholders | `pass`, `fail` |
@@ -126,7 +126,7 @@ Front matter: `displayName`, `description`, `ports`, `outputs`, `profile`, `mode
 
 An **automation of CodeAlta** starts a workflow by itself, with the script `factory/start` that comes with the plugin, run without a model. The person also creates one under **Automations** in the workflow settings of the canvas.
 
-- **On a label:** `alta automation create --name "Factory: issue-triage on the label factory" --project <project> --trigger issue@labeled:factory --script factory/start --script-args '{"workflow":"issue-triage"}' --script-mode direct --disabled`; `pull_request@labeled:<label>` for pull requests.
+- **On a label:** `alta automation create --name "Factory: issue-triage on the label factory" --project <project> --trigger issue@labeled:factory --script factory/start --script-args '{"workflow":"issue-triage"}' --script-mode direct --disabled`; `pull_request@labeled:<label>` for pull requests. Write the workflow in the name as in `--script-args` (`Factory: shared/<name> …` for a shared one): the canvas finds the automations of a workflow by that name.
 - **On a schedule:** `--trigger ' type = "cron", expression = "0 9 * * 1-5" '` and `--script-args '{"workflow":"<name>","task":"What the run is to do"}'`.
 - Name it `Factory: <workflow> …`: the canvas finds the automations of a workflow by that name. `--store project` writes it to the `.alta/config.toml` of the project, for everyone of its repository. A shared workflow is `shared/<name>` in `--script-args`.
 - An automation an agent creates is off: tell the person to switch it on in the Automations tab.

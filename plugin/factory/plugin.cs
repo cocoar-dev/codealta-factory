@@ -33,7 +33,28 @@ public sealed partial class FactoryPlugin : PluginBase
     private volatile IFactoryService? service;
     private volatile string state = "not connected";
 
-    private sealed record ServiceFile(string Url, string Token, int ProcessId = 0);
+    internal sealed record ServiceFile(string Url, string Token, int ProcessId = 0, string? Proof = null);
+
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
+
+    // Whether the address of service.json is this computer and answers there as the service that wrote the file: the
+    // token and the callbacks of CodeAlta go to nothing else, such as a process that took the port of a service that died.
+    internal static async Task<bool> Genuine(ServiceFile file, CancellationToken token)
+    {
+        if (file.Proof is not { Length: > 0 } proof || !Uri.TryCreate(file.Url, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttp
+            || !(url.IsLoopback || System.Net.IPAddress.TryParse(url.Host, out var ip) && System.Net.IPAddress.IsLoopback(ip))) return false;
+        var challenge = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+        try
+        {
+            using var answer = await Http.GetAsync(new Uri(url, "/hello?challenge=" + challenge), token);
+            if (!answer.IsSuccessStatusCode) return false;
+            var said = JsonSerializer.Deserialize<JsonElement>(await answer.Content.ReadAsStringAsync(token));
+            return said.TryGetProperty("answer", out var given) && given.GetString() is { } text
+                && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(text),
+                    System.Text.Encoding.ASCII.GetBytes(ServiceProof.Answer(proof, challenge)));
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException) { return false; }
+    }
 
     // Overrideable in tests; null uses the default detached launcher.
     internal Func<string, CancellationToken, Task<bool>>? LaunchService { get; set; }
@@ -87,6 +108,8 @@ public sealed partial class FactoryPlugin : PluginBase
                     throw new IOException("the service is not running (no " + path + ")");
                 }
                 file = JsonSerializer.Deserialize<ServiceFile>(await File.ReadAllTextAsync(path, token), Web)!;
+                if (!await Genuine(file, token))
+                    throw new IOException("the service at " + file.Url + " did not prove that it is the Factory service of service.json; restart it on the settings page");
                 await using var connection = HARRRConnection.Create(builder => builder.WithUrl(file.Url + "/hub",
                     options => options.AccessTokenProvider = () => Task.FromResult<string?>(file.Token)));
                 var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -139,8 +162,22 @@ public sealed partial class FactoryPlugin : PluginBase
     {
         stoppedByHand = true;
         if (await ReadServiceFile(token) is not { ProcessId: > 0 } file || !IsProcessAlive(file.ProcessId)) return;
-        if (OperatingSystem.IsWindows()) { using var process = Process.GetProcessById(file.ProcessId); process.Kill(); }
-        else using (Process.Start("kill", ["-TERM", file.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture)])) { }
+        // The service that proves itself is asked to end; a process id alone is killed only when it is a .NET process of
+        // the service, never another program that came by the same number.
+        var asked = false;
+        if (await Genuine(file, token))
+        {
+            using var stop = new HttpRequestMessage(HttpMethod.Post, file.Url + "/stop");
+            stop.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", file.Token);
+            try { asked = (await Http.SendAsync(stop, token)).IsSuccessStatusCode; }
+            catch (Exception error) when (error is HttpRequestException or TaskCanceledException) { }
+        }
+        if (!asked)
+        {
+            if (!IsServiceProcess(file.ProcessId)) return;
+            if (OperatingSystem.IsWindows()) { using var process = Process.GetProcessById(file.ProcessId); process.Kill(); }
+            else using (Process.Start("kill", ["-TERM", file.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture)])) { }
+        }
         var deadline = DateTime.UtcNow.AddSeconds(15);
         while (IsProcessAlive(file.ProcessId) && DateTime.UtcNow < deadline) await Task.Delay(200, token);
     }
@@ -160,6 +197,16 @@ public sealed partial class FactoryPlugin : PluginBase
     {
         await StopService(token);
         await StartService(token);
+    }
+
+    private static bool IsServiceProcess(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return process.ProcessName is "dotnet" or "Factory.Service" or "dotnet.exe" or "Factory.Service.exe";
+        }
+        catch (Exception) { return false; }
     }
 
     private static bool IsProcessAlive(int pid)
@@ -580,7 +627,8 @@ public sealed partial class FactoryPlugin : PluginBase
     // Answers the question a block of a run asks: the text goes to the agent's session as its next prompt, as if the
     // person wrote it there, and the run goes on as after an answer in the session (a run from an issue or pull request
     // gets the answer there too).
-    internal async Task<RunInfo> AnswerQuestion(string runId, string block, string text, CancellationToken token)
+    // round: the round the person saw the question of; null for the block's latest (the CLI).
+    internal async Task<RunInfo> AnswerQuestion(string runId, string block, string text, CancellationToken token, int? round = null)
     {
         var factory = service ?? throw Refused("Der Factory-Service ist nicht verbunden.", "The Factory service is not connected.");
         if (string.IsNullOrWhiteSpace(text)) throw Refused("Eine Antwort eingeben.", "Enter an answer.");
@@ -588,6 +636,9 @@ public sealed partial class FactoryPlugin : PluginBase
         var asking = run.Blocks.LastOrDefault(b => b.Block == block);
         if (asking is not { Status: "asking" })
             throw Refused($"Der Baustein '{block}' wartet auf keine Antwort.", $"The block '{block}' does not wait for an answer.");
+        if (round != null && asking.Round != round)
+            throw Refused($"Die Frage von Runde {round + 1} von '{block}' ist nicht mehr offen. Den Lauf neu laden.",
+                $"The question of round {round + 1} of '{block}' is no longer open. Load the run again.");
         if (asking.Session is not { } session)
             throw Refused($"Der Baustein '{block}' hat keine Session für die Antwort.", $"The block '{block}' has no session for the answer.");
         canvasAnswers[session] = text.Trim();
@@ -678,6 +729,13 @@ public sealed partial class FactoryPlugin : PluginBase
         return (task, null, targetBranch);
     }
 
+    // A bare name is the project's workflow when it has one, else the shared one of that name, as for presets and
+    // subflows; when neither is there it stays the project's, so the fault names the project.
+    private static string WorkflowName(string projectDirectory, string workflow) =>
+        workflow.Contains('/') || File.Exists(Path.Combine(projectDirectory, ".alta", "factory", "workflows", workflow, "workflow.json"))
+            || !File.Exists(Path.Combine(Home, "workflows", workflow, "workflow.json"))
+            ? workflow : "shared/" + workflow;
+
     private async Task<RunInfo> StartRun(IFactoryService factory, string project, string? space, string language, string workflow,
         string? kind, string? id, string? task, string? targetBranch, string? concurrencyKey, RunOrigin origin, CancellationToken token)
     {
@@ -687,7 +745,8 @@ public sealed partial class FactoryPlugin : PluginBase
             throw Refused($"Der Workflow {workflow} gehört nicht zum Projekt {name}. Das Projekt mit --project wählen.",
                 $"The workflow {workflow} does not belong to the project {name}. Choose the project with --project.");
         var source = await Source(project, kind, id, task, targetBranch, language, token);
-        var address = workflow.Contains('/') ? workflow : $"projects/{name}/{workflow}";
+        var named = WorkflowName(directory, workflow);
+        var address = named.Contains('/') ? named : $"projects/{name}/{named}";
         return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch, concurrencyKey, origin));
     }
 
@@ -840,7 +899,8 @@ public sealed partial class FactoryPlugin : PluginBase
         check.Add("project=", "The project of the workflow: its id, slug or path. Defaults to the project of the calling session.", value => checkProject = value);
         check.Add((_, _) => Run(context, "check", async (factory, project, token) =>
         {
-            var document = await factory.ReadWorkflow(await ProjectDirectory(project, token), Required(checkedName, "the workflow"));
+            var directory = await ProjectDirectory(project, token);
+            var document = await factory.ReadWorkflow(directory, WorkflowName(directory, Required(checkedName, "the workflow")));
             return new { document.Name, Ok = document.Errors.Length == 0, Faults = document.Errors.Select(e => e.In(HostLanguage)).ToArray(), document.Folder };
         }, checkProject));
         root.Add(check);

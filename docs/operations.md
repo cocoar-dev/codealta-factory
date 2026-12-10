@@ -18,7 +18,7 @@ Installing is in [INSTALL.md](../INSTALL.md). This page covers what comes after:
 
 ## The service
 
-The Factory runs one service per computer, on `127.0.0.1:5187`. When the plugin loads and finds none running (`service.json` is missing, or the process it names is gone), it starts it as a process of its own, detached, so that it goes on through plugin reloads and when CodeAlta closes.
+The Factory runs one service per computer, on `127.0.0.1:5187`. When the plugin loads and finds none running (`service.json` is missing, or the process it names is gone), it starts it as a process of its own, detached, so that it goes on through plugin reloads and when CodeAlta closes. While CodeAlta is closed, commands, checks and scripts go on; agents, questions, and the steps that read or write issues and pull requests wait until CodeAlta connects again.
 
 It starts the first of:
 
@@ -27,7 +27,7 @@ It starts the first of:
 3. the executable `~/.alta/factory/bin/Factory.Service` (`.exe` on Windows);
 4. `dotnet run --project service/Factory.Service/Factory.Service.csproj`, when the plugin is loaded from a checkout.
 
-`service.lock` keeps two CodeAlta from starting it at once, and the plugin waits 15 seconds between two attempts. On macOS and Linux its output goes to `service.log`; on Windows it has no log file.
+`service.lock` keeps two CodeAlta from starting it at once, and the plugin waits 15 seconds between two attempts. On macOS and Linux its output goes to `service.log`; on Windows it has no log file yet: to see why it does not start, run `dotnet %USERPROFILE%\.alta\factory\bin\Factory.Service.dll` in a PowerShell terminal.
 
 To run it yourself while developing, turn the start off and run it from the checkout:
 
@@ -44,9 +44,9 @@ Under `~/.alta/factory/` (`FACTORY_HOME`):
 | --- | --- |
 | `bin/` | The published service. |
 | `factory.db` | The runs, their blocks, outputs and recorded calls, and the model profiles (SQLite). It is upgraded when the service starts. |
-| `service.json` | The address of the service, a random bearer token and its process id, readable only by your user (`0600` on Unix). Requests without the token, or with the `Origin` header of a browser, are refused. |
+| `service.json` | The address of the service, a random bearer token, a second secret with which the service proves who it is, and its process id, readable only by your user (mode `0600`, or on Windows an access list of the user alone), written in one piece. Before CodeAlta sends the token, the service answers a challenge at `/hello` with that secret, so a process that took its port gets nothing; requests without the token, or with the `Origin` header of a browser, are refused. **Stop**, **Restart** and the install scripts end the service with its token; a process id alone is ended only when it is the Factory service. |
 | `service.lock` | Held while the service is being started. |
-| `service.log` | The output of the service. |
+| `service.log` | The output of the service, on macOS and Linux. |
 | `workflows/<name>/` | Shared workflows (`shared/<name>`), with `modules.d.ts` and `tsconfig.json` for their scripts. |
 | `agents/<name>.md` | Shared [agent presets](workflow-reference.md#agent-presets). |
 
@@ -98,19 +98,20 @@ alta factory list [--project my-app]                                        The 
 alta factory show <run-id>                                                  Where it stands, the output of every block
 alta factory answer <run-id> --block <id> --stdin                           Answer the question of a block
 alta factory decide <run-id> --block approval --port merge --note "…"       Decide at a wait block
-alta factory retry <run-id> --block gates.build                             Run a block again
+alta factory retry <run-id> --block gates.checks                            Run a failed block again
 alta factory cancel <run-id>
 alta factory cleanup <run-id>                                               Remove the worktree of a finished run
 alta factory report <run-id>                                                The completion report as Markdown
-alta factory check issue-to-merge                                           The faults of a workflow
+alta factory check issue-to-merge                                           The faults of a workflow: ok and faults
 alta factory samples list | install [--presets] [--workflows] [--automation] [--project …] [--label …]
 ```
 
-- `--workflow` takes a name, `projects/<project>/<name>` or `shared/<name>`.
+- `--workflow` takes a name, `projects/<project>/<name>` or `shared/<name>`. A bare name is the project's workflow when it has one, else the shared one.
 - `start` and `list` work on the project of the session; `--project` (id, slug or path) names another, with its workflows, its `origin` and its issues.
 - An issue, a pull request or a work item is read when the run starts and kept with it. `--stdin` gives a task instead of the default line ("Work on GitHub issue #…"); the source stays attached.
 - The target branch is the default branch of the project for an issue, and the base branch for a pull request. The Factory fetches it from `origin` and pins its commit for the run.
 - `--concurrency-key` gives a run another [concurrency key](automations.md#concurrency-keys).
+- `check` prints the name of the workflow, `ok` and its `faults`, and ends with 0 also when there are faults: read `ok`. `retry` takes the id of a block that failed, such as `gates.checks` for the Quality gates block inside the subflow `gates`.
 
 ## Restart and recovery
 
@@ -142,13 +143,13 @@ Before a release, run the smoke test of the canvas in a real CodeAlta Desktop:
 ./scripts/canvas-smoke.py            # --alta <path> for another build, --keep to keep its folders, --agent for a real agent
 ```
 
-It installs this checkout into a throwaway CodeAlta profile with a service of its own (nothing of `~/.alta` is used), starts CodeAlta Desktop beside the one you use, and drives the canvas through the MCP server of its window: it opens and connects, starts a run, decides at a wait block, reads the report and an output, adds blocks from presets, Git and GitHub, duplicates and deletes a workflow, creates an automation, moves the canvas to a window of its own and back, cleans up runs, and opens the settings page. With `--agent`, a real agent (Claude Code, through the signed-in `claude` CLI) asks a question that is answered in the **Steps** tab, and its archived session is opened again; that costs a few cents. It prints a line per step and exits with 1 when a step fails.
+It installs this checkout into a throwaway CodeAlta profile with a service of its own (nothing of `~/.alta` is used), starts CodeAlta Desktop beside the one you use (the `alta` on the `PATH`; give `--alta` the one you use when that is another build, since an older CodeAlta checks automations differently), and drives the canvas through the MCP server of its window: it opens and connects, starts a run, decides at a wait block, reads the report and an output, adds blocks from presets, Git and GitHub, duplicates and deletes a workflow, creates an automation, moves the canvas to a window of its own and back, cleans up runs, and opens the settings page. With `--agent`, a real agent (Claude Code, through the signed-in `claude` CLI) asks a question that is answered in the **Steps** tab, and its archived session is opened again; that costs a few cents. It prints a line per step and exits with 1 when a step fails.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `/factory-status` says not connected | Read `~/.alta/factory/service.log` (**Open log** on the settings page). Check that `dotnet` is on the `PATH` and that the install script ran without `--plugin-only`. With `FACTORY_AUTOSTART=0`, start the service yourself; after **Stop**, click **Start**. |
+| `/factory-status` says not connected | Read `~/.alta/factory/service.log` (**Open log** on the settings page; on Windows, start the service in a terminal as under [The service](#the-service)). Check that `dotnet` is on the `PATH` and that the install script ran without `--plugin-only`. With `FACTORY_AUTOSTART=0`, start the service yourself; after **Stop**, click **Start**. |
 | `service.json` names a process that is gone | The plugin removes it before it starts the service. Without the start of the plugin, delete `~/.alta/factory/service.json`. |
 | Port `5187` is taken | Another service runs, or another program has the port: choose one with `FACTORY_PORT`, or stop the process `service.json` names. |
 | Questions, labels or comments on GitHub do nothing | `gh auth status`: the plugin uses `gh` for issues, pull requests, comments and labels. `git remote get-url origin` must be a GitHub repository. |

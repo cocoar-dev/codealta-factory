@@ -166,4 +166,47 @@ public class AutoStartTests
             try { Directory.Delete(home, true); } catch (IOException) { }
         }
     }
+
+    [Fact]
+    public async Task The_plugin_trusts_only_a_service_on_this_computer_that_proves_it_wrote_service_json()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "factory-proof-" + Guid.NewGuid().ToString("N"));
+        await using var app = Factory.Service.FactoryApp.Create(home, 0);
+        await app.StartAsync();
+        using var impostor = new System.Net.HttpListener();
+        var port = System.Net.Sockets.TcpListener.Create(0) is var probe ? Port(probe) : 0;
+        impostor.Prefixes.Add($"http://127.0.0.1:{port}/");
+        impostor.Start();
+        var answering = Task.Run(async () =>
+        {
+            var context = await impostor.GetContextAsync();
+            var body = System.Text.Encoding.UTF8.GetBytes("{\"answer\":\"00\"}");
+            context.Response.OutputStream.Write(body);
+            context.Response.Close();
+        });
+        try
+        {
+            var real = System.Text.Json.JsonSerializer.Deserialize<Factory.Service.ServiceFile.Content>(File.ReadAllText(Factory.Service.ServiceFile.PathIn(home)),
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+            Assert.True(await FactoryPlugin.Genuine(new FactoryPlugin.ServiceFile(real.Url, real.Token, real.ProcessId, real.Proof), CancellationToken.None));
+            Assert.False(await FactoryPlugin.Genuine(new FactoryPlugin.ServiceFile($"http://127.0.0.1:{port}", real.Token, 1, real.Proof), CancellationToken.None));
+            Assert.False(await FactoryPlugin.Genuine(new FactoryPlugin.ServiceFile("http://example.org:5187", real.Token, 1, real.Proof), CancellationToken.None));
+            Assert.False(await FactoryPlugin.Genuine(new FactoryPlugin.ServiceFile(real.Url, real.Token, real.ProcessId), CancellationToken.None));
+            await answering;
+        }
+        finally
+        {
+            impostor.Stop();
+            await app.StopAsync();
+            try { Directory.Delete(home, true); } catch (IOException) { }
+        }
+
+        static int Port(System.Net.Sockets.TcpListener listener)
+        {
+            listener.Start();
+            var free = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            return free;
+        }
+    }
 }

@@ -62,7 +62,8 @@ export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, bus
 // Removes the finished and cancelled runs of the project that ended more than so many days ago, with their worktrees.
 export function CleanupDialog({runs, invoke, busy, failure, done, close}) {
     const [days, setDays] = useState("30");
-    const count = Number.isFinite(Number(days)) && days !== "" ? Math.max(0, Math.floor(Number(days))) : null;
+    // Days are a whole number of 0 or more; anything else removes nothing.
+    const count = /^\d+$/.test(days.trim()) ? Number(days.trim()) : null;
     const over = count == null ? [] : runs.filter(run => (run.status === "finished" || run.status === "cancelled")
         && Date.now() - at(run.endedAt ?? run.createdAt) > count * 86400000);
     const clean = async () => { const outcome = await invoke("runs.clean", {days: count}); if (outcome) done(outcome); };

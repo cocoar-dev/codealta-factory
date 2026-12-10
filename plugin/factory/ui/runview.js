@@ -194,10 +194,10 @@ export function Dialog({run, block, source, invoke, busy, sent}) {
     // A run of a service before the dialog was kept has only the open question.
     const entries = block.dialog?.length ? block.dialog : block.question ? [{question: block.question}] : [];
     if (entries.length === 0) return null;
-    const send = async () => { if (await invoke("runs.answer", {runId: run.id, block: block.block, answer})) { setAnswer(""); sent?.(); } };
+    const send = async () => { if (await invoke("runs.answer", {runId: run.id, block: block.block, round: block.round, answer})) { setAnswer(""); sent?.(); } };
     return html`<div className="ff-qa-list">${entries.map((entry, index) => html`<div key=${index} className="ff-qa">
             <div className="ff-q"><span className="ff-label">${t("Question")}</span><div className="ff-md"><${Markdown} source=${entry.question}/></div></div>
-            ${entry.answer != null && html`<div className="ff-a"><span className="ff-label">${t(answeredIn[entry.answeredIn] ?? "Answer in the session")}</span>
+            ${entry.answer != null && html`<div className="ff-a"><span className="ff-label">${t(entry.answeredIn === "source" && source?.kind === "pr" ? "Answer in the pull request" : answeredIn[entry.answeredIn] ?? "Answer in the session")}</span>
                 ${entry.answer ? html`<div className="ff-md"><${Markdown} source=${entry.answer}/></div>` : html`<p className="ff-hint">${t("Marked as answered without a comment.")}</p>`}</div>`}
         </div>`)}
         ${block.status === "asking" && html`<div className="ff-answer ff-foot">
@@ -225,7 +225,7 @@ export function Decision({run, block, definition, invoke, busy, decided}) {
         });
     }, [run.id, read]);
     const ports = definition ? portsOf(block.block, definition) : [];
-    const decide = async port => { if (await invoke("runs.decide", {runId: run.id, block: block.block, port, note: note || null})) decided?.(); };
+    const decide = async port => { if (await invoke("runs.decide", {runId: run.id, block: block.block, round: block.round, port, note: note || null})) decided?.(); };
     // With a brief, the outputs it was written from are folded; without one they are what the person decides on.
     const summing = spec?.summarize === true;
     const folded = summing && !showBasis;
@@ -289,7 +289,7 @@ export function StepView({run, block, definition, invoke, busy, close, go, openS
                 <span className="ff-hint">${headline(run)}${block.round > 0 ? " · " + t("Round {round}", {round: block.round + 1}) : ""}</span></div>
             <div className="ff-actions">
                 ${block.questionUrl && html`<${Action} variant="minimal" symbol="external-link" iconSize=${13} title=${block.questionUrl} onClick=${() => openLink(block.questionUrl)}
-                    text=${t("Question in issue #{number}", {number: source?.id ?? ""})}/>`}
+                    text=${t(source?.kind === "pr" ? "Question in pull request #{number}" : "Question in issue #{number}", {number: source?.id ?? ""})}/>`}
                 ${block.session && html`<${Action} variant="minimal" symbol="message-square" iconSize=${13} title=${t("The whole conversation of the agent")}
                     onClick=${() => openSession(block.session)} text=${t("View in session")}/>`}
                 <${Action} variant="minimal" symbol="chevron-up" disabled=${place <= 0} title=${t("Newer step")} aria-label=${t("Newer step")} onClick=${() => neighbour(-1)}/>
@@ -298,8 +298,8 @@ export function StepView({run, block, definition, invoke, busy, close, go, openS
         </header>
         <div className="ff-stepview-body"><div className="ff-reading">
             ${block.reason && html`<p className="ff-reason">${said(block.reason)}</p>`}
-            <${Dialog} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy} sent=${close}/>
-            ${block.status === "waiting" && html`<${Decision} run=${run} block=${block} definition=${definition} invoke=${invoke} busy=${busy} decided=${close}/>`}
+            <${Dialog} key=${"q/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy} sent=${close}/>
+            ${block.status === "waiting" && html`<${Decision} key=${"d/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} definition=${definition} invoke=${invoke} busy=${busy} decided=${close}/>`}
             ${gates && (block.status === "done" || block.status === "failed") && output?.text ? html`<${ChecksResult} text=${output.text} run=${run} block=${block} definition=${definition}/>`
                 : block.status === "done" && (output ? html`<${Output} text=${output.text} shortened=${output.shortened}/>` : html`<${Spinner} size=${20}/>`)}
             ${block.status === "failed" && html`<div className="ff-foot"><div className="ff-actions"><${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
@@ -320,8 +320,9 @@ export function stepLine(block, type) {
 export function RunPanel({run, definition, workflows, invoke, busy, back, view, reading, now, highlight, openSession}) {
     const [tab, setTab] = useState("steps");
     const [report, setReport] = useState(null);
+    const [deleting, setDeleting] = useState(false);
     const list = useRef(null);
-    useEffect(() => { setReport(null); setTab("steps"); }, [run.id]);
+    useEffect(() => { setReport(null); setTab("steps"); setDeleting(false); }, [run.id]);
     useEffect(() => { if (highlight) setTab("steps"); }, [highlight]);
     useEffect(() => {
         if (tab === "report" && run.status === "finished" && !report) invoke("runs.report", {runId: run.id}, false).then(result => setReport(result));
@@ -381,7 +382,11 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
         ${fact(t("Run"), html`<span className="ff-mono">${run.id}</span>`)}
         ${(run.status === "finished" || run.status === "cancelled") && html`<div className="ff-actions" style=${{marginTop: 16}}>
             ${run.worktree && html`<${Action} symbol="folder-minus" disabled=${busy} onClick=${() => invoke("runs.cleanup", {runId: run.id})} text=${t("Remove worktree")}/>`}
-            <${Action} symbol="trash-2" variant="minimal" intent="danger" disabled=${busy} onClick=${async () => { if (await invoke("runs.delete", {runId: run.id})) back(); }} text=${t("Delete run")}/>
+            ${deleting
+                ? html`<${Action} symbol="trash-2" intent="danger" disabled=${busy} title=${t("The run and its history go; its worktree, its sessions and its branch stay.")}
+                        onClick=${async () => { if (await invoke("runs.delete", {runId: run.id})) back(); }} text=${t("Delete the run and its history")}/>
+                    <${Action} variant="minimal" symbol="x" title=${t("Keep it")} aria-label=${t("Keep it")} onClick=${() => setDeleting(false)}/>`
+                : html`<${Action} symbol="trash-2" variant="minimal" intent="danger" disabled=${busy} onClick=${() => setDeleting(true)} text=${t("Delete run")}/>`}
         </div>`}`;
 
     const reportView = run.status !== "finished" ? html`<p className="ff-hint">${t("The report is written when the run is finished.")}</p>`
