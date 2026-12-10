@@ -320,8 +320,9 @@ export function stepLine(block, type) {
 export function RunPanel({run, definition, workflows, invoke, busy, back, view, reading, now, highlight, openSession}) {
     const [tab, setTab] = useState("steps");
     const [report, setReport] = useState(null);
+    const [deleting, setDeleting] = useState(false);
     const list = useRef(null);
-    useEffect(() => { setReport(null); setTab("steps"); }, [run.id]);
+    useEffect(() => { setReport(null); setTab("steps"); setDeleting(false); }, [run.id]);
     useEffect(() => { if (highlight) setTab("steps"); }, [highlight]);
     useEffect(() => {
         if (tab === "report" && run.status === "finished" && !report) invoke("runs.report", {runId: run.id}, false).then(result => setReport(result));
@@ -381,7 +382,11 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
         ${fact(t("Run"), html`<span className="ff-mono">${run.id}</span>`)}
         ${(run.status === "finished" || run.status === "cancelled") && html`<div className="ff-actions" style=${{marginTop: 16}}>
             ${run.worktree && html`<${Action} symbol="folder-minus" disabled=${busy} onClick=${() => invoke("runs.cleanup", {runId: run.id})} text=${t("Remove worktree")}/>`}
-            <${Action} symbol="trash-2" variant="minimal" intent="danger" disabled=${busy} onClick=${async () => { if (await invoke("runs.delete", {runId: run.id})) back(); }} text=${t("Delete run")}/>
+            ${deleting
+                ? html`<${Action} symbol="trash-2" intent="danger" disabled=${busy} title=${t("The run and its history go; its worktree, its sessions and its branch stay.")}
+                        onClick=${async () => { if (await invoke("runs.delete", {runId: run.id})) back(); }} text=${t("Delete the run and its history")}/>
+                    <${Action} variant="minimal" symbol="x" title=${t("Keep it")} aria-label=${t("Keep it")} onClick=${() => setDeleting(false)}/>`
+                : html`<${Action} symbol="trash-2" variant="minimal" intent="danger" disabled=${busy} onClick=${() => setDeleting(true)} text=${t("Delete run")}/>`}
         </div>`}`;
 
     const reportView = run.status !== "finished" ? html`<p className="ff-hint">${t("The report is written when the run is finished.")}</p>`
