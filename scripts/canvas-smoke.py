@@ -68,6 +68,8 @@ class Window:
         raise AssertionError("waited in vain: " + what)
 
 
+CLOSE_SETTINGS = """() => { const close = [...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.title) === 'Close settings');
+    close?.click(); return !!close; }"""
 CONNECTED = "() => (document.querySelector('.ff-app')?.innerText ?? '').split('\\n').includes('connected')"
 
 # Page helpers: the canvas is plain DOM; React needs the native value setter and an input event to see typed text.
@@ -79,14 +81,47 @@ def click(window, selector, text, what=None):
     window.until(f"() => ({CLICK})({json.dumps(selector)}, {json.dumps(text)})", what or f"{text} in {selector}", 20)
 
 
-def to_page(window, which):
-    """Shows the page of a window (0 the first, -1 the newest). A profile without a model provider opens Settings in
-    a new window, over its tabs: it is closed, so the canvas shows."""
-    pages = [line.split(":")[0].strip() for line in window.call("list_pages").splitlines() if line[:1].isdigit()]
-    window.call("select_page", {"pageId": int(pages[which])})
-    time.sleep(1)
-    window.eval("""() => { const close = [...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.title) === 'Close settings');
-        close?.click(); return !!close; }""")
+def canvas_moved(window, to, what, seconds=30):
+    """After a move of the tab of the canvas: waits until CodeAlta has it in the window `to` ("main", or "new" for
+    another one), then shows the page on which the canvas is connected. A fixed wait and a page chosen by its place
+    failed now and then: the move takes its time, and the order of the pages is not that of the windows."""
+    deadline = time.time() + seconds
+    while True:
+        tabs = [r for r in window.alta("window", "list", "--tabs") if r.get("type") == "alta.window.tab" and "plugin:factory" in r["tab"]]
+        if tabs and (tabs[0].get("windowId") == "main") == (to == "main"):
+            break
+        if time.time() > deadline:
+            raise AssertionError(f"waited in vain: the tab of the canvas in the {to} window")
+        time.sleep(0.5)
+    while time.time() < deadline:
+        pages = [line.split(":")[0].strip() for line in window.call("list_pages").splitlines() if line[:1].isdigit()]
+        for page in pages:
+            try:
+                window.call("select_page", {"pageId": int(page)})
+                # A profile without a model provider opens Settings in a new window, over its tabs: it is closed.
+                window.eval(CLOSE_SETTINGS)
+                time.sleep(0.5)
+                if window.eval(CONNECTED):
+                    return
+            except (RuntimeError, OSError, ValueError):
+                pass
+        time.sleep(0.5)
+    raise AssertionError("waited in vain: " + what)
+
+
+def remove(folder, seconds=20):
+    deadline = time.time() + seconds
+    while True:
+        try:
+            shutil.rmtree(folder)
+            return
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            if time.time() > deadline:
+                print(f"Could not remove {folder}: {error}", file=sys.stderr)
+                return
+            time.sleep(1)
 
 
 def check(name, step):
@@ -149,6 +184,7 @@ def main():
     mcp_port, service_port = free_port(), free_port()
     env = {**os.environ, "FACTORY_HOME": home, "FACTORY_PORT": str(service_port), "FACTORY_AUTOSTART": "1"}
     window = Window(mcp_port)
+    desktop = log = None
     # Everything from here on is undone at the end, also after a failure before CodeAlta Desktop runs.
     try:
         project = prepare(base, args.agent)
@@ -161,8 +197,8 @@ def main():
         subprocess.run(["dotnet", "run", "--project", os.path.join(ROOT, "service", "Factory.Installer"), "-c", "Release", "-v", "q", "--", "install"],
                        env={**env, "ALTA_PLUGINS": os.path.join(profile, "plugins")}, check=True, stdout=subprocess.DEVNULL)
         log = open(os.path.join(base, "alta.log"), "w")
-        subprocess.Popen([args.alta, "--profile", profile, "--automated", "--mcp-port", str(mcp_port), project],
-                         env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        desktop = subprocess.Popen([args.alta, "--profile", profile, "--automated", "--mcp-port", str(mcp_port), project],
+                                   env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         deadline = time.time() + 90
         while True:
             try:
@@ -192,8 +228,17 @@ def main():
                 os.kill(json.load(f)["processId"], signal.SIGTERM)
         except (OSError, ValueError, KeyError):
             pass
+        # CodeAlta Desktop and its web view hold files of the profile for a while after --exit, on Windows: the
+        # folder goes once they are closed, and a folder that stays is said.
+        if desktop is not None:
+            try:
+                desktop.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                pass
+        if log is not None:
+            log.close()
         if not args.keep:
-            shutil.rmtree(base, ignore_errors=True)
+            remove(base)
 
     for status, name, detail in results:
         print(f"{status:5}  {name}" + (f"  — {detail}" if detail else ""))
@@ -334,17 +379,13 @@ def run_steps(window, project, agent):
         click(window, ".ff-seg button", "Runs")
         tab = next(r["tab"] for r in window.alta("window", "list", "--tabs") if r.get("type") == "alta.window.tab" and "plugin:factory" in r["tab"])
         window.alta("window", "tab", "move", tab, "--to", "new")
-        time.sleep(3)
-        to_page(window, -1)
-        window.until(CONNECTED, "the canvas connects in its own window", 20)
+        canvas_moved(window, "new", "the canvas connects in its own window")
         window.until("() => document.querySelector('.ff-app')?.innerText.includes('New run')", "the runs it showed before")
 
     def moves_back():
         tab = next(r["tab"] for r in window.alta("window", "list", "--tabs") if r.get("type") == "alta.window.tab" and "plugin:factory" in r["tab"])
         window.alta("window", "tab", "move", tab, "--to", "main")
-        time.sleep(3)
-        to_page(window, 0)
-        window.until(CONNECTED, "the canvas connects again in the main window", 20)
+        canvas_moved(window, "main", "the canvas connects again in the main window")
 
     check("The canvas opens, connects and shows the workflow", opens)
     check("A run starts from the dialog, which does not hold the window", starts_a_run)
