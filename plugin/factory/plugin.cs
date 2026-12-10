@@ -678,6 +678,13 @@ public sealed partial class FactoryPlugin : PluginBase
         return (task, null, targetBranch);
     }
 
+    // A bare name is the project's workflow when it has one, else the shared one of that name, as for presets and
+    // subflows; when neither is there it stays the project's, so the fault names the project.
+    private static string WorkflowName(string projectDirectory, string workflow) =>
+        workflow.Contains('/') || File.Exists(Path.Combine(projectDirectory, ".alta", "factory", "workflows", workflow, "workflow.json"))
+            || !File.Exists(Path.Combine(Home, "workflows", workflow, "workflow.json"))
+            ? workflow : "shared/" + workflow;
+
     private async Task<RunInfo> StartRun(IFactoryService factory, string project, string? space, string language, string workflow,
         string? kind, string? id, string? task, string? targetBranch, string? concurrencyKey, RunOrigin origin, CancellationToken token)
     {
@@ -687,7 +694,8 @@ public sealed partial class FactoryPlugin : PluginBase
             throw Refused($"Der Workflow {workflow} gehört nicht zum Projekt {name}. Das Projekt mit --project wählen.",
                 $"The workflow {workflow} does not belong to the project {name}. Choose the project with --project.");
         var source = await Source(project, kind, id, task, targetBranch, language, token);
-        var address = workflow.Contains('/') ? workflow : $"projects/{name}/{workflow}";
+        var named = WorkflowName(directory, workflow);
+        var address = named.Contains('/') ? named : $"projects/{name}/{named}";
         return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch, concurrencyKey, origin));
     }
 
@@ -840,7 +848,8 @@ public sealed partial class FactoryPlugin : PluginBase
         check.Add("project=", "The project of the workflow: its id, slug or path. Defaults to the project of the calling session.", value => checkProject = value);
         check.Add((_, _) => Run(context, "check", async (factory, project, token) =>
         {
-            var document = await factory.ReadWorkflow(await ProjectDirectory(project, token), Required(checkedName, "the workflow"));
+            var directory = await ProjectDirectory(project, token);
+            var document = await factory.ReadWorkflow(directory, WorkflowName(directory, Required(checkedName, "the workflow")));
             return new { document.Name, Ok = document.Errors.Length == 0, Faults = document.Errors.Select(e => e.In(HostLanguage)).ToArray(), document.Folder };
         }, checkProject));
         root.Add(check);

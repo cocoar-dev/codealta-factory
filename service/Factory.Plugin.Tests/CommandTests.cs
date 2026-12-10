@@ -224,6 +224,14 @@ public class CommandTests
         Assert.Equal(0, bad.ExitCode);
         Assert.False(bad.Result["ok"]!.GetValue<bool>());
         Assert.Contains("go", bad.Result["faults"]!.AsArray().Select(f => f!.GetValue<string>()).Single());
+
+        // A bare name is the project's workflow when it has one, else the shared one, as for presets and subflows.
+        bridge.SharedWorkflow("everywhere", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        var shared = await bridge.Flow(bridge.Here.Id, "check", "everywhere");
+        Assert.Equal("shared/everywhere", shared.Result["name"]!.GetValue<string>());
+        Assert.True(shared.Result["ok"]!.GetValue<bool>());
+        var started = await bridge.Session(bridge.Here.Id, "Hold it", null, "start", "--workflow", "everywhere", "--stdin");
+        Assert.Equal("shared/everywhere", started.Result["workflow"]!.GetValue<string>());
     }
 
     [Fact]

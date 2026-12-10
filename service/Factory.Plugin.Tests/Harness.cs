@@ -188,9 +188,14 @@ internal sealed class Bridge : IAsyncDisposable
     public void Workflow(FakeCodeAlta.Project project, string name, object[] blocks, string[] connections) => Workflow(project, name, null, blocks, connections);
 
     // worktree: the run works in a worktree of its own.
-    public void Workflow(FakeCodeAlta.Project project, string name, bool? worktree, object[] blocks, string[] connections)
+    public void Workflow(FakeCodeAlta.Project project, string name, bool? worktree, object[] blocks, string[] connections) =>
+        Write(Path.Combine(project.Path, ".alta", "factory", "workflows", name), worktree, blocks, connections);
+
+    // A shared workflow, for every project: shared/<name>.
+    public void SharedWorkflow(string name, object[] blocks, string[] connections) => Write(Path.Combine(home, "workflows", name), null, blocks, connections);
+
+    private static void Write(string folder, bool? worktree, object[] blocks, string[] connections)
     {
-        var folder = Path.Combine(project.Path, ".alta", "factory", "workflows", name);
         Directory.CreateDirectory(folder);
         var definition = new
         {
