@@ -7,7 +7,7 @@ Steps for a person or an agent in a session of CodeAlta: run them in order, and 
 | Needs | Check | When it is missing |
 | --- | --- | --- |
 | CodeAlta Desktop, with `alta` | `alta --version` | Install CodeAlta first. |
-| .NET 10 SDK | `dotnet --list-sdks` lists a `10.` version | Install it from https://dotnet.microsoft.com/download. |
+| .NET 11 SDK | `dotnet --list-sdks` lists an `11.` version | The installer of CodeAlta sets it up; otherwise install it from https://dotnet.microsoft.com/download. |
 | git | `git --version` | Install it: worktrees, branches and the checks of a run need it. |
 | rsync (macOS and Linux) | `rsync --version` | Install it with the package manager; the install script copies the plugin with it. |
 | GitHub CLI, signed in (for issues and pull requests) | `gh auth status` | Optional: without it, runs work from text and work items only. |

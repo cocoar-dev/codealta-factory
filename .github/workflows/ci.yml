@@ -15,7 +15,7 @@ jobs:
           node-version: "22"
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "10.0.x"
+          dotnet-version: "11.0.x"
       - name: Check canvas scripts and tests
         run: |
           for module in plugin/factory/ui/*.js; do node --check "$module"; done
@@ -32,3 +32,14 @@ jobs:
           test -f "$ALTA_PLUGINS/factory/ui/canvas.js"
           test ! -e "$ALTA_PLUGINS/factory/tests"
           test -f "$FACTORY_HOME/bin/Factory.Service.dll"
+      # Only .NET 11 is installed, as the installer of CodeAlta does: the service must start on it.
+      - name: Start the installed service and ask it how it is
+        env:
+          FACTORY_HOME: ${{ runner.temp }}/factory
+          FACTORY_PORT: "5199"
+        run: |
+          dotnet "$FACTORY_HOME/bin/Factory.Service.dll" > "$RUNNER_TEMP/service.log" 2>&1 &
+          for _ in $(seq 60); do test -f "$FACTORY_HOME/service.json" && break; sleep 1; done
+          token=$(sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' "$FACTORY_HOME/service.json")
+          curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:5199/health || { cat "$RUNNER_TEMP/service.log"; exit 1; }
+          curl -fsS -X POST -H "Authorization: Bearer $token" http://127.0.0.1:5199/stop
