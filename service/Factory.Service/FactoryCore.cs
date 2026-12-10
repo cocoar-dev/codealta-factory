@@ -78,5 +78,6 @@ public sealed class FactoryCore : IAsyncDisposable
         await Runner.DisposeAsync();
         await Scripts.DisposeAsync();
         await Flow.DisposeAsync();
+        Store.Release();
     }
 }
