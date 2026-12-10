@@ -9,7 +9,7 @@ A bare name is the project's workflow when it has one, else the shared one of th
 
 The canvas writes it, an agent with the skill `codealta-factory` writes it, and it can be written by hand. `alta factory check <workflow>` names its faults, none when a run can start.
 
-A run keeps the workflow as it was when the run started: its blocks and connections, its subflows, the presets its agents use, its scripts and the commands of its checks. A change to them holds for the runs that start afterwards; a run on its way, and a **Retry** in it, go on with what it started with. To try a changed workflow on the same issue, cancel the run and start a new one. Only the [model profiles](#model-profiles) are read when a block runs.
+A run keeps the workflow as it was when the run started: its blocks and connections, its subflows, the presets its agents use, its scripts and the commands of its checks. A change to them holds for the runs that start afterwards; a run on its way, and a **Retry** in it, go on with what it started with. The run view of the canvas and `alta factory show` (`workflowChanged`) say when the workflow of a run on its way has changed; **Start again with the new version…**, or `alta factory restart <run-id>`, cancels the run and starts the workflow as it is now, from the same source with the same task and inputs. Only the [model profiles](#model-profiles) are read when a block runs.
 
 ```json
 {

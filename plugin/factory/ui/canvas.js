@@ -678,7 +678,8 @@ export default function FactoryFlow() {
             : html`<${RunsOverview} runs=${runs.data} workflows=${workflows} plans=${plans} listing=${listing} change=${setListing}
             open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${readStep} decide=${readStep}/>`}</main>`
         : html`${shown && html`<${RunHead} run=${shown} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
-            back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now}/>`}
+            back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now}
+            restart=${async () => { const next = await invoke("runs.restart", {runId: shown.id, language: language()}); if (next) openRun(next.id); }}/>`}
         <div className="ff-work">
             ${editing && sides.palette && html`<${Palette} presets=${presets.data ?? []} add=${addAfterSelected} selected=${selected} problems=${problems}
                 outline=${[{id: START, type: START}, ...definition.blocks, {id: END, type: END}]}

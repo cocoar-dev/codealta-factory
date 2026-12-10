@@ -243,6 +243,8 @@ public sealed partial class FactoryPlugin
                 Handle("runs.retry", (factory, _, request, _) => factory.Retry(request.RunId ?? "", request.Block ?? "", request.FromStart));
                 Handle("runs.answer", (_, _, request, token) => AnswerQuestion(request.RunId ?? "", request.Block ?? "", request.Answer ?? "", token, request.Round));
                 Handle("runs.cancel", (factory, _, request, _) => factory.Cancel(request.RunId ?? ""));
+                Handle("runs.restart", (factory, _, request, token) => Restart(factory, project, canvas.SpaceId, request.Language == "de" ? "de" : "en",
+                    request.RunId ?? "", new RunOrigin("canvas"), token));
                 Handle("runs.cleanup", (factory, _, request, _) => factory.CleanupWorktree(request.RunId ?? ""));
                 Handle("runs.delete", async (factory, _, request, _) => { await factory.DeleteRun(request.RunId ?? ""); return true; });
                 Handle("runs.clean", (factory, _, request, _) => factory.CleanupRuns(project, request.Days));

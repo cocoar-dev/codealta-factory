@@ -265,10 +265,11 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     }
 
     public Task<RunInfo> StartRun(StartRunRequest request) => Answer(async () =>
-        await core.Engine.Start(WorkflowFiles.Load(WorkflowFiles.Folder(request.Workflow, request.ProjectDirectory, core.SharedWorkflowsRoot), await core.Models.Names(), core.SharedWorkflowsRoot, WorkflowFiles.Root(request.ProjectDirectory)), request, Instance));
+        await core.Engine.Start(await core.LoadWorkflow(request.Workflow, request.ProjectDirectory), request, Instance));
 
     public Task<RunInfo[]> ListRuns(string project) => Answer(() => core.Engine.List(project));
-    public Task<RunInfo> GetRun(string runId, bool includeOutputs) => Answer(() => core.Engine.Get(runId, includeOutputs));
+    public Task<RunInfo> GetRun(string runId, bool includeOutputs) => Answer(async () =>
+        await core.Engine.Get(runId, includeOutputs) with { WorkflowChanged = await core.WorkflowChanged(runId) });
     public Task<string?> GetBlockOutput(string runId, string block, int round) => Answer(() => core.Engine.GetBlockOutput(runId, block, round));
 
     public Task<PresetSummary[]> ListAgentPresets(string projectDirectory) => Answer(() => Task.FromResult(

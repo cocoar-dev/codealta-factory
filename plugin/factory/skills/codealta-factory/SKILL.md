@@ -143,7 +143,7 @@ An **automation of CodeAlta** starts a workflow by itself, with the script `fact
 
 ## Runs
 
-A run keeps the workflow it started with: blocks, subflows, presets, scripts and the commands of its checks. When you change a workflow because a run of it fails, such as the command of a check, tell the person that the change holds only for a new run, and offer to cancel this run (`alta factory cancel <run-id>`) and start a new one; a Retry repeats what the run started with. Model profiles are the exception: a block reads them when it runs.
+A run keeps the workflow it started with: blocks, subflows, presets, scripts and the commands of its checks. When you change a workflow because a run of it fails, such as the command of a check, tell the person that the change holds only for a new run, and offer `alta factory restart <run-id>`: it cancels the run and starts the workflow as it is now, from the same source with the same task and inputs. A Retry repeats what the run started with; `alta factory show` says `workflowChanged: true` for a run whose workflow changed since it started. Model profiles are the exception: a block reads them when it runs.
 
 | Command | Does |
 | --- | --- |
@@ -152,6 +152,7 @@ A run keeps the workflow it started with: blocks, subflows, presets, scripts and
 | `alta factory answer <run-id> --block <id> --stdin` | answers the question of an agent |
 | `alta factory decide <run-id> --block <id> --port <port> [--note]` | decides at a `wait` block |
 | `alta factory retry <run-id> --block <id> [--from-start]` | runs a failed block again from where it failed (calls that succeeded keep their result), or every call with `--from-start`; or a block at its round limit once more |
+| `alta factory restart <run-id>` | cancels a run and starts its workflow as it is now, same source, task and inputs |
 | `alta factory cancel <run-id>` / `cleanup <run-id>` | ends a run / removes the worktree of a finished one, and its branch once landed |
 | `alta factory report <run-id>` | the completion report as Markdown |
 | `alta factory models list` / `set <name> --model <provider:model> \| --tier <tier> [--reasoning <effort>] [--rename-from <old>]` / `delete <name>` | the model profiles of this computer; ask the person before `set` and `delete`: every project uses them |

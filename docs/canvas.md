@@ -71,7 +71,7 @@ The dialog takes the source of the task (text, a GitHub issue, a pull request, o
 
 ### Following a run
 
-Click a run to open it. Its graph changes as each block runs, and the side panel has three tabs:
+Click a run to open it. Its graph changes as each block runs, and the side panel has three tabs. When the workflow of a run on its way has changed since the run started, the head of the run says so: the run goes on with the workflow it started with, and **Start again with the new version…** cancels it and starts the workflow as it is now, from the same source with the same task and inputs (see [A run keeps its workflow](workflow-reference.md#workflow-reference)).
 
 - **Steps** lists the steps, newest first, as short cards; a click on a block of the graph goes to its step. **Answer…**, **Decide…**, **Read** or **Show output** opens the step in a large dialog over the canvas, whose arrows go to the step before or after: the questions of its agent with their answers, its result as Markdown, the output of its command, or the decision. **Open session** on the card, or **View in session** in the dialog, opens the whole conversation of an agent; a session that was archived when the run finished comes back to be read.
 - **Details** holds the task, the source, the outcome and the inputs, the base commit, the worktree and the concurrency key, and, once the run finished or was cancelled, **Remove worktree** (only when clean) and **Delete run**.
