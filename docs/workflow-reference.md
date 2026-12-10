@@ -5,6 +5,8 @@ A workflow is a folder with a `workflow.json` and one file per script block:
 - in a project: `.alta/factory/workflows/<name>/`, named `<name>`, or `projects/<project>/<name>` from elsewhere;
 - shared by every project of the computer: `~/.alta/factory/workflows/<name>/` (`$FACTORY_HOME/workflows/`), named `shared/<name>`.
 
+A bare name is the project's workflow when it has one, else the shared one of that name. Files are UTF-8; a byte order mark at the start is ignored.
+
 The canvas writes it, an agent with the skill `codealta-factory` writes it, and it can be written by hand. `alta factory check <workflow>` names its faults, none when a run can start.
 
 ```json
@@ -64,6 +66,8 @@ What `keepRuns`, `keepWorktree` and `keepSessions` do is described in [The life 
 | `comment` | `body`: Markdown posted on the issue or pull request of the run, with placeholders; `marker`: optional, writes `<!-- factory:<marker> run=<id> -->` at its top, so that a later run finds it | `next`, as for `labels` |
 | `flow` | `flow`: another workflow, run as a [subflow](#subflows) (`<name>` or `shared/<name>`); `ports`: its exits | The `exit` blocks of the subflow |
 | `exit` | none; its `id` is the port of the subflow | none |
+
+The command lines of `command` and `checks` blocks, of `git` and `github` blocks and of `cli.Run` run in `/bin/sh -c` on macOS and Linux and in `cmd.exe /c` on Windows, whatever shell you work in. The programs they call (`git`, `gh`, `dotnet`, `pnpm` …) must be on the `PATH` of CodeAlta, which starts the service.
 
 ### Ports and connections
 

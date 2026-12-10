@@ -11,7 +11,7 @@ The Factory builds and runs workflows of agents, checks and decisions in CodeAlt
 Two parts work together:
 
 - The **`factory` plugin** (`plugin/factory`) adds the **Factory** canvas, its page in the settings, the `alta factory` commands, a skill for agents and the script `factory/start` for automations. It supplies what belongs to CodeAlta: agent sessions with their git worktrees, work items, issues and pull requests, agent profiles and models.
-- The **Factory service** (`service/Factory.Service`) runs the workflows, on Elsa with SQLite. It is one local process per computer, started by the plugin when it is needed, and goes on when CodeAlta closes.
+- The **Factory service** (`service/Factory.Service`) runs the workflows, on Elsa with SQLite. It is one local process per computer, started by the plugin when it is needed, and goes on when CodeAlta closes; steps that need CodeAlta (agents, issues and pull requests) wait until it is back.
 
 ```mermaid
 flowchart LR
@@ -28,7 +28,7 @@ A workflow is a folder with a `workflow.json` and a file per script block, in a 
 1. **Install** the plugin and the service: [INSTALL.md](INSTALL.md) has the steps, for a person or for an agent to follow.
 2. **Install the samples** on **Settings › Extensions › Factory** under **Samples**, or with `alta factory samples install`: agent presets and five workflows to start from (see [Samples](docs/samples.md)).
 3. **Adapt the checks:** open the **Factory** canvas of a project (`Ctrl+P` → "Open canvas: Factory"), choose `quality-gates` and put in the commands of your stack.
-4. **Start a run:** choose `issue-triage`, click **Start run…** and pick an issue. The run opens in the **Runs** view.
+4. **Start a run:** choose `issue-triage`, click **Start run…**, choose **Free text** and describe a small change; it checks the change against the code and changes nothing. The run opens in the **Runs** view. From a GitHub issue it also posts a comment and adds a label.
 5. **Let it start by itself:** in the settings of a workflow, **New automation…** makes a CodeAlta automation that starts it when an issue gets a label, or on a schedule (see [Automations](docs/automations.md)).
 
 Or ask an agent: the plugin brings the skill `codealta-factory`, with which an agent in a session of a project builds and checks workflows, writes presets, adds automations, and starts and follows runs.

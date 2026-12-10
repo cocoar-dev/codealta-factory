@@ -18,8 +18,8 @@ The Factory runs **workflows** of a project: blocks joined by ports, from `start
 
 ## Work in this order
 
-1. **Look first.** `alta factory samples list` shows the samples and whether they are installed; read the workflows and presets the project has before you add one. Reuse a preset instead of writing the same task into a block.
-2. **No samples yet, and the person agrees:** `alta factory samples install` (shared) or `--project <project>`. It copies presets, workflows and, with `--automation`, an automation that is made off. What exists is kept.
+1. **Look first.** `alta factory samples list` shows the presets and workflows of the samples and whether they are installed (`--automation` adds the automation); read the workflows and presets the project has before you add one. Reuse a preset instead of writing the same task into a block.
+2. **No samples yet, and the person agrees:** `alta factory samples install` copies the presets, the workflows (shared, for every project; `--project <project>` for one) and an automation that is made off. `--presets`, `--workflows` and `--automation` choose some of them; with none of them, all three. What exists is kept.
 3. **Write or change** `workflow.json` (format below). Keep ids short, lowercase, unique.
 4. **Check** with `alta factory check <workflow>`: `ok: true` or the faults, as the canvas shows them. Fix every fault and check again. A run cannot start with faults.
 5. **Run** only when the person asks: `alta factory start --workflow <name> --issue 12` (or `--pr`, `--work-item`, `--stdin` for a task of text). Follow it with `alta factory show <run-id>`.
@@ -65,7 +65,7 @@ Ask the person before you: install samples, create an automation, change a share
 | Field | Meaning |
 | --- | --- |
 | `displayName`, `context` | The title; what every agent is told before its task. |
-| `worktree` | `true`: each run works in a git worktree of its own. Needed for agents that change code. |
+| `worktree` | `true`: each run works in a git worktree of its own. Needed for agents that change code. The first agent block makes it: a `command`, `checks`, `git` block or script before it fails, so put an agent first, or use `false` for a workflow without agents. |
 | `runsChecks` | `true`: the workflow runs the checks itself (its Quality gates blocks); every agent is told their commands and not to run them. Set it when the workflow has Quality gates. |
 | `maxRounds` | How often one block may run in a run (default 3, 0 no limit). |
 | `keepRuns` | Days a finished run is kept (default 30, 0 for good). |
