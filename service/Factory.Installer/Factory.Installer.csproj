@@ -19,10 +19,12 @@
     <PackageLicenseExpression>BSD-2-Clause</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <Payload>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)payload/</Payload>
+    <PackageReadme>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)README.md</PackageReadme>
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <!-- The README of the repository, with its relative links made absolute: nuget.org shows it without the repository. -->
+    <None Include="$(PackageReadme)" Pack="true" PackagePath="/README.md" />
     <!-- The plugin, as CodeAlta loads it: without its tests. -->
     <None Include="../../plugin/factory/**" Exclude="../../plugin/factory/tests/**;../../plugin/factory/bin/**;../../plugin/factory/obj/**"
           Link="payload/plugin/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
@@ -39,5 +41,14 @@
       <None Include="@(_ServicePayload)" Link="payload/service/%(_ServicePayload.RecursiveDir)%(_ServicePayload.Filename)%(_ServicePayload.Extension)"
             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
+  </Target>
+  <!-- Links of the README point into the repository at the tag of this version: pictures to their raw file, the rest to its page. -->
+  <Target Name="WritePackageReadme" BeforeTargets="_GetPackageFiles;GenerateNuspec">
+    <PropertyGroup>
+      <_Readme>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../../README.md'))</_Readme>
+      <_Readme>$([System.Text.RegularExpressions.Regex]::Replace($(_Readme), '(!\[[^\]]*\]\()(?!https?:|#)([^)\s]+)\)', '$1https://raw.githubusercontent.com/cocoar-dev/codealta-factory/v$(Version)/$2)'))</_Readme>
+      <_Readme>$([System.Text.RegularExpressions.Regex]::Replace($(_Readme), '(\]\()(?!https?:|#|mailto:)([^)\s]+)\)', '$1https://github.com/cocoar-dev/codealta-factory/blob/v$(Version)/$2)'))</_Readme>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(PackageReadme)" Lines="$([MSBuild]::Escape($(_Readme)))" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
 </Project>
