@@ -1,4 +1,4 @@
-#:package Cocoar.SignalARRR.Client@6.0.0-beta.3
+#:package Cocoar.SignalARRR.Client@6.0.0-beta.4
 #:include "Contracts.cs"
 #:include "Canvas.cs"
 #:include "Issues.cs"
