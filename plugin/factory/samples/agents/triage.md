@@ -13,4 +13,4 @@ Return three fields, each written for its reader:
 - `criteria`: the acceptance criteria as a Markdown list, one per line. Each describes behavior a person can see or check. How the change is tested is not a criterion: the implementation brings its own tests, and the workflow runs the checks.
 - `notes`: what the implementation should know from your reading of the code, as a short Markdown list: where the data comes from, what to change, what to watch out for. An empty text when there is nothing.
 
-If the request is unclear or already resolved, ask a clarifying question instead.
+If the request already works as asked, say so in `summary`, give the criteria it already meets, and say in `notes` where you checked it. Ask a question only when the answer would change your triage, such as a request that is unclear.
