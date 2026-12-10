@@ -345,6 +345,50 @@ public class CommandTests
     }
 
     [Fact]
+    public async Task A_copy_that_differs_from_its_sample_is_outdated_and_an_update_replaces_it_after_a_backup()
+    {
+        await using var bridge = await Start();
+        var home = Path.GetDirectoryName(Path.GetDirectoryName(bridge.Here.Path))!;
+        var samples = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!Directory.Exists(Path.Combine(samples.FullName, "plugin", "factory", "samples"))) samples = samples.Parent!;
+        var bundled = Path.Combine(samples.FullName, "plugin", "factory", "samples");
+        CopySamples(bundled, Path.Combine(home, "samples"));
+        await bridge.Plugin.InstallSamples(bridge.Here.Path, ["preset", "workflow"], null, "factory", CancellationToken.None, ["preset/publish", "workflow/issue-to-merge"]);
+        var factory = Path.Combine(bridge.Here.Path, ".alta", "factory");
+        string State(FactoryPlugin.SampleList list, string key) => list.Items.Single(i => i.Kind + "/" + i.Name == key).State;
+
+        var listed = await bridge.Plugin.ListSamples(bridge.Here.Path, null, "factory", CancellationToken.None);
+        Assert.Equal("current", State(listed, "preset/publish"));
+        Assert.Equal("current", State(listed, "workflow/issue-to-merge"));
+        Assert.Equal("new", State(listed, "preset/review"));
+
+        // An older copy, as an earlier version of the plugin installed it; a file of its own beside a workflow does not count.
+        File.WriteAllText(Path.Combine(factory, "agents", "publish.md"), "---\noutputs: pullRequest\n---\nAn older publish.\n");
+        File.WriteAllText(Path.Combine(factory, "workflows", "issue-to-merge", "notes.md"), "mine");
+        listed = await bridge.Plugin.ListSamples(bridge.Here.Path, null, "factory", CancellationToken.None);
+        Assert.Equal("outdated", State(listed, "preset/publish"));
+        Assert.Equal("current", State(listed, "workflow/issue-to-merge"));
+
+        var kept = await bridge.Plugin.InstallSamples(bridge.Here.Path, ["preset"], null, "factory", CancellationToken.None, ["preset/publish"]);
+        Assert.Equal(["publish"], kept.Kept.Select(i => i.Name));
+        Assert.Null(kept.Backup);
+        Assert.Contains("An older publish.", File.ReadAllText(Path.Combine(factory, "agents", "publish.md")));
+
+        var updated = await bridge.Plugin.InstallSamples(bridge.Here.Path, ["preset"], null, "factory", CancellationToken.None, ["preset/publish"], update: true);
+        Assert.Equal([("publish", "updated")], updated.Installed.Select(i => (i.Name, i.State)));
+        Assert.Equal(File.ReadAllText(Path.Combine(bundled, "agents", "publish.md")), File.ReadAllText(Path.Combine(factory, "agents", "publish.md")));
+        Assert.Contains("An older publish.", File.ReadAllText(Path.Combine(updated.Backup!, "agents", "publish.md")));
+        Assert.Equal("current", State(await bridge.Plugin.ListSamples(bridge.Here.Path, null, "factory", CancellationToken.None), "preset/publish"));
+    }
+
+    private static void CopySamples(string from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (var file in Directory.GetFiles(from)) File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
+        foreach (var folder in Directory.GetDirectories(from)) CopySamples(folder, Path.Combine(to, Path.GetFileName(folder)));
+    }
+
+    [Fact]
     public async Task Installing_samples_installs_the_ones_chosen_and_keeps_what_exists()
     {
         await using var bridge = await Start();

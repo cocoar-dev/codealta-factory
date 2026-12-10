@@ -69,24 +69,28 @@ function Samples({info, invoke, busy}) {
     };
     useEffect(() => { setOutcome(null); read(); }, [into, runsIn, label]);
     const items = list?.items ?? [];
-    const picked = items.filter(i => chosen?.has(i.kind + "/" + i.name) && i.state === "new");
+    // A new sample is installed; an outdated copy, one that differs from its sample, is replaced after a backup.
+    const choosable = item => item.state === "new" || item.state === "outdated";
+    const picked = items.filter(i => chosen?.has(i.kind + "/" + i.name) && choosable(i));
     const install = async () => {
         const kinds = [...new Set(picked.map(i => i.kind))];
-        const result = await invoke("samples.install", {target: into, automationProject: runsIn || null, label, kinds, items: picked.map(i => i.kind + "/" + i.name)}, false);
+        const result = await invoke("samples.install", {target: into, automationProject: runsIn || null, label, kinds, items: picked.map(i => i.kind + "/" + i.name),
+            update: picked.some(i => i.state === "outdated")}, false);
         if (result) { setOutcome(result); read(); }
     };
     const toggle = item => setChosen(current => { const next = new Set(current); const key = item.kind + "/" + item.name; next.has(key) ? next.delete(key) : next.add(key); return next; });
     const row = item => html`<label key=${item.name} className="ff-srow">
-        <input type="checkbox" checked=${item.state === "new" && chosen?.has(item.kind + "/" + item.name)} disabled=${item.state !== "new"} onChange=${() => toggle(item)}/>
+        <input type="checkbox" checked=${choosable(item) && chosen?.has(item.kind + "/" + item.name)} disabled=${!choosable(item)} onChange=${() => toggle(item)}/>
         <span className="ff-mono">${item.name}</span>${item.note && html`<span className="ff-chip">${t(item.note)}</span>`}
-        <span className=${"ff-state ff-" + item.state}>${item.state === "new" ? t("new") : t("exists")}</span></label>`;
+        <span className=${"ff-state ff-" + item.state} title=${item.state === "outdated" ? t("Differs from the sample of this version. Choose it to replace it; your copy is backed up first.") : undefined}>
+            ${item.state === "new" ? t("new") : item.state === "current" ? t("current") : item.state === "outdated" ? t("outdated") : t("exists")}</span></label>`;
     const group = (kind, symbol, title, text, extra) => {
         const own = items.filter(i => i.kind === kind);
         return html`<div className="ff-sgroup"><div className="ff-sgroup-head">${icon(symbol, 14)}<b>${title}</b><span className="ff-chip ff-n">${own.length}</span></div>
             <p>${text}</p>${own.map(row)}${extra}</div>`;
     };
     return html`<${Card} symbol="package" title=${t("Samples")} end=${html`<span className="ff-chip">${t("for a first start")}</span>`}>
-        <p className="ff-hint">${t("Copies to start from: they are yours afterwards, to change. What exists is kept as it is, never overwritten.")}</p>
+        <p className="ff-hint">${t("Copies to start from: they are yours afterwards, to change. A copy that differs from the sample of this version says outdated: it is replaced only when you choose it, after a backup.")}</p>
         <div className="ff-samples">
             ${group("preset", "bot", t("Agent presets"), t("Triage, plan, implement, review, publish and summarize, as the workflows use them."))}
             ${group("workflow", "workflow", t("Workflows"), t("Triage an issue, plan it, carry it out up to a merged pull request, review a pull request; the checks as a subflow."))}
@@ -102,11 +106,12 @@ function Samples({info, invoke, busy}) {
             <span className="ff-grow"></span>
             <${Action} intent="primary" symbol="package" disabled=${busy || picked.length === 0} onClick=${install}
                 text=${picked.length === 1 ? t("Install 1 sample") : picked.length > 0 ? t("Install {count} samples", {count: picked.length})
-                    : items.some(i => i.state === "new") ? t("Choose samples") : t("All samples are there")}/></div>
+                    : items.some(choosable) ? t("Choose samples") : t("All samples are there")}/></div>
         <p className="ff-cli">${icon("terminal", 13)}${rich("Also with {command}, or {project}", {command: html`<code>alta factory samples install</code>`, project: html`<code>${"--project <project>"}</code>`})}</p>
         ${outcome && html`<div className="ff-result">
             <b>${t("Installed {count} samples", {count: outcome.installed.length})}</b> · <span className="ff-mono">${outcome.target.replace(/^\/(Users|home)\/[^/]+/, "~")}</span>
             ${outcome.kept.length > 0 && html`<p>${t("Kept as they are, since they exist: {names}.", {names: outcome.kept.map(i => i.name).join(", ")})}</p>`}
+            ${outcome.backup && html`<p>${t("The copies it replaced are backed up in {folder}.", {folder: outcome.backup.replace(/^\/(Users|home)\/[^/]+/, "~")})}</p>`}
             ${outcome.automation && html`<p className="ff-warnline">${icon("info", 14)}${t("The automation is off: only you can switch it on, in the Automations tab of CodeAlta.")}</p>`}
         </div>`}<//>`;
 }

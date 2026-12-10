@@ -105,7 +105,7 @@ alta factory restart <run-id>                                               Canc
 alta factory cleanup <run-id>                                               Remove the worktree of a finished run
 alta factory report <run-id>                                                The completion report as Markdown
 alta factory check issue-to-merge                                           The faults of a workflow: ok and faults
-alta factory samples list | install [--presets] [--workflows] [--automation] [--project …] [--label …]
+alta factory samples list | install [--presets] [--workflows] [--automation] [--update] [--project …] [--label …]
 alta factory models list                                                    The model profiles of this computer
 alta factory models set fast --tier quick --reasoning low                   Make or change one: --model provider:model or --tier
 alta factory models set quick-low --tier quick --rename-from fast           Under a new name

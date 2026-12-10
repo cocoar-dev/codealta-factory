@@ -36,12 +36,13 @@ To move every `quick` block at once, make a local model the first of the `quick`
 On **Settings › Extensions › Factory**, under **Samples**: choose the presets, the workflows and the automation, and where they go, **Shared · every project** (`~/.alta/factory/`) or **A project** (its `.alta/factory/`), then install. Or from a session of a project:
 
 ```sh
-alta factory samples list                                  # what there is, and what exists already
+alta factory samples list                                  # what there is: new, current, or outdated
 alta factory samples install                               # presets and workflows shared, the automation in this project
 alta factory samples install --project my-app --presets    # only the presets, into a project
+alta factory samples install --update                      # also replace the outdated copies, after a backup
 ```
 
-A sample that exists is kept as it is, never overwritten. The automation starts `issue-triage` when an issue of the project gets the label `factory` (`--label` for another one); it is made off, to switch on in the **Automations** tab of CodeAlta (see [Automations](automations.md)).
+A sample that exists is kept as it is. `list` and the settings page call a copy that differs from the sample of the installed version of the plugin **outdated**, such as a preset from an earlier version, or one you changed: `--update`, or choosing it on the settings page, replaces it, after a backup of it in `~/.alta/factory/backups/<time>/`. Files of your own beside a workflow do not count. The automation starts `issue-triage` when an issue of the project gets the label `factory` (`--label` for another one); it is made off, to switch on in the **Automations** tab of CodeAlta (see [Automations](automations.md)).
 
 Then, in the **Factory** canvas:
 
