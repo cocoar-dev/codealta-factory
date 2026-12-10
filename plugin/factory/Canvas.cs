@@ -15,15 +15,17 @@ public sealed partial class FactoryPlugin
 
     // The window can drop the connection to a canvas before the answer of a call arrived. The script then sends
     // the call again with the same request id, and gets the answer of the first one: nothing is done twice.
-    private readonly ConcurrentDictionary<string, (Task Answer, DateTime At)> answers = new();
+    // scope: the canvas, its project and the call, so that the same id of another canvas or call is another call. The
+    // call is lazy: of two that come at once with one id, only the one that wins runs.
+    private readonly ConcurrentDictionary<string, (Lazy<Task> Answer, DateTime At)> answers = new();
 
-    private Task<T> Once<T>(string? requestId, Func<CancellationToken, Task<T>> call, CancellationToken token)
+    private Task<T> Once<T>(string scope, string? requestId, Func<CancellationToken, Task<T>> call, CancellationToken token)
     {
         if (string.IsNullOrEmpty(requestId)) return call(token);
         var now = DateTime.UtcNow;
         foreach (var old in answers.Where(a => now - a.Value.At > AnswerKept)) answers.TryRemove(old.Key, out _);
         // The first call goes on when its connection is gone, so it does not take the token of that connection.
-        return (Task<T>)answers.GetOrAdd(requestId, _ => (call(CancellationToken.None), now)).Answer;
+        return (Task<T>)answers.GetOrAdd(scope + "/" + requestId, _ => (new Lazy<Task>(() => call(CancellationToken.None)), now)).Answer.Value;
     }
 
     private sealed record FlowRequest(string? Name = null, string? NewName = null, string? Definition = null, string? ExpectedVersion = null, bool Force = false,
@@ -177,7 +179,7 @@ public sealed partial class FactoryPlugin
                     {
                         var factory = service ?? throw new PluginRpcException("not_connected",
                             new Message("Der Factory-Service ist nicht verbunden.", "The Factory service is not connected.").ToWire(), true);
-                        return Once(request.RequestId, async once => await call(factory, await ProjectDirectory(project, once), request, once), token);
+                        return Once($"factory/{project}/{name}", request.RequestId, async once => await call(factory, await ProjectDirectory(project, once), request, once), token);
                     });
 
                 canvas.Rpc.Handle<FlowRequest, FlowState>("state", async (_, token) =>

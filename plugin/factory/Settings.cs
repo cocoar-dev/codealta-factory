@@ -65,7 +65,7 @@ public sealed partial class FactoryPlugin
             void Local<T>(string name, Func<SettingsRequest, CancellationToken, Task<T>> call) =>
                 canvas.Rpc.Handle<SettingsRequest, T>(name, async (request, token) =>
                 {
-                    try { return await Once((request ?? new SettingsRequest()).RequestId, once => call(request ?? new SettingsRequest(), once), token); }
+                    try { return await Once("settings/" + name, (request ?? new SettingsRequest()).RequestId, once => call(request ?? new SettingsRequest(), once), token); }
                     catch (Exception error) when (error is not (OperationCanceledException or PluginRpcException))
                     {
                         throw new PluginRpcException("refused", error.Message);
