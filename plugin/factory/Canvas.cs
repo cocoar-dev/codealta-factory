@@ -179,7 +179,13 @@ public sealed partial class FactoryPlugin
                     {
                         var factory = service ?? throw new PluginRpcException("not_connected",
                             new Message("Der Factory-Service ist nicht verbunden.", "The Factory service is not connected.").ToWire(), true);
-                        return Once($"factory/{project}/{name}", request.RequestId, async once => await call(factory, await ProjectDirectory(project, once), request, once), token);
+                        return Once($"factory/{project}/{name}", request.RequestId, async once =>
+                        {
+                            // A run named by its id must be one of this canvas's project: an id does not reach another project's runs.
+                            if (!string.IsNullOrEmpty(request.RunId) && (await factory.GetRun(request.RunId, false)).Project != project)
+                                throw new PluginRpcException("not_found", new Message("Diesen Lauf gibt es in diesem Projekt nicht.", "There is no such run in this project.").ToWire());
+                            return await call(factory, await ProjectDirectory(project, once), request, once);
+                        }, token);
                     });
 
                 canvas.Rpc.Handle<FlowRequest, FlowState>("state", async (_, token) =>
@@ -193,7 +199,11 @@ public sealed partial class FactoryPlugin
                 // to be read. A session that is not archived stays as it is.
                 Local("session.restore", async (request, token) =>
                 {
-                    try { await Alta(project, "alta.session.restored", ["session", "restore", request.Session ?? ""], null, token); }
+                    // Only a session of a run of this project.
+                    if (service is not { } factory || string.IsNullOrEmpty(request.Session)) return false;
+                    var runs = await factory.ListRuns(project);
+                    if (!runs.Any(run => run.Blocks.Any(block => block.Session == request.Session) || run.Origin?.Id == request.Session)) return false;
+                    try { await Alta(project, "alta.session.restored", ["session", "restore", request.Session], null, token); }
                     catch (IOException) { }
                     return true;
                 });
