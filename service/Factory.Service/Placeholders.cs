@@ -39,14 +39,16 @@ public static partial class Placeholders
     };
 
     // A field of the latest output of a block, as text: a text without the line break that ends it (what a command
-    // printed), anything else as JSON; null when the block has no output or no such field.
+    // printed), anything else as JSON; null when the block has no output or no such field. The block is the longest
+    // start of the name that is one, so that a block inside a subflow (gates.plan) is found too.
     public static string? OfOutput(string name, IReadOnlyDictionary<string, string> outputs)
     {
         var parts = name.Split('.');
-        if (!outputs.TryGetValue(parts[0], out var json)) return null;
+        var length = Enumerable.Range(1, parts.Length - 1).Reverse().FirstOrDefault(n => outputs.ContainsKey(string.Join('.', parts[..n])));
+        if (length == 0 || !outputs.TryGetValue(string.Join('.', parts[..length]), out var json)) return null;
         using var document = JsonDocument.Parse(json);
         var value = document.RootElement;
-        foreach (var part in parts.Skip(1))
+        foreach (var part in parts.Skip(length))
         {
             if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(part, out var next)) return null;
             value = next;
@@ -58,6 +60,14 @@ public static partial class Placeholders
             _ => value.GetRawText(),
         };
     }
+
+    // The text of a block inside a subflow, as it reads once the subflow is put in place: a field of one of its blocks
+    // ({plan.plan}) names that block with the id of the flow block in front ({gates.plan.plan}).
+    public static string Rebase(string text, string prefix, IReadOnlyCollection<string> blocks) => Token().Replace(text, match =>
+    {
+        var name = match.Groups[1].Value;
+        return blocks.Any(block => name.StartsWith(block + ".", StringComparison.Ordinal)) ? "{" + prefix + name + "}" : match.Value;
+    });
 
     // Puts the values in. A name without a value stops the block: what it would run or post would be wrong.
     public static string Fill(string text, Func<string, string?> value) => Token().Replace(text, match =>

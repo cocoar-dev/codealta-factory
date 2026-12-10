@@ -45,6 +45,28 @@ public class SubflowTests
     }
 
     [Fact]
+    public void A_comment_inside_a_subflow_names_the_outputs_of_its_own_blocks()
+    {
+        Assert.Equal("{child.plan.stdout} {url} {report} {other.x}", Placeholders.Rebase("{plan.stdout} {url} {report} {other.x}", "child.", ["plan", "post"]));
+        var outputs = new Dictionary<string, string> { ["child.plan"] = """{"stdout":"inner"}""", ["plan"] = """{"stdout":"outer"}""" };
+        Assert.Equal("inner", Placeholders.OfOutput("child.plan.stdout", outputs));
+        Assert.Equal("outer", Placeholders.OfOutput("plan.stdout", outputs));
+        Assert.Null(Placeholders.OfOutput("child.nothing.stdout", outputs));
+    }
+
+    [Fact]
+    public async Task A_subflow_put_in_place_keeps_its_comments_on_its_own_blocks()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("inner", [Command("plan", "echo inner"), new { id = "post", type = "comment", body = "{plan.stdout}" }, Exit("done")],
+            ["start.next -> plan", "plan.pass -> post", "post.next -> done"]);
+        factory.Workflow("outer", [Command("plan", "echo outer"), Flow("child", "inner", "done")], ["start.next -> plan", "plan.pass -> child", "child.done -> end"]);
+
+        var expanded = factory.Load("outer");
+        Assert.Equal("{child.plan.stdout}", expanded.Block("child.post").Body);
+    }
+
+    [Fact]
     public async Task A_subflow_is_put_in_where_its_block_stands()
     {
         await using var factory = new TestFactory();
