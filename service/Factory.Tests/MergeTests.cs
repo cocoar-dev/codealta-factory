@@ -1,0 +1,160 @@
+using System.Text.Json;
+using Factory.Contracts;
+using Factory.Service;
+
+namespace Factory.Tests;
+
+// The merge block: it waits for the checks of the pull request and merges exactly the approved commit, with gh
+// answered here instead of by GitHub.
+public class MergeTests
+{
+    private sealed class Gh
+    {
+        public readonly List<string> Calls = [];
+        public readonly Queue<CliResult> Checks = new();
+        public CliResult Merge = new(0, "", "");
+        public CliResult List = new(1, "[]", "");
+        public CliResult View = new(0, """{"mergeCommit":{"oid":"m3rg3"},"headRefName":"factory/run-1"}""", "");
+        public int Waits;
+
+        public Task<CliResult> Run(string[] arguments)
+        {
+            var line = string.Join(" ", arguments);
+            Calls.Add(line);
+            return Task.FromResult(arguments switch
+            {
+                ["pr", "checks", _, "--watch", ..] => Checks.Count > 0 ? Checks.Dequeue() : new CliResult(0, "", ""),
+                ["pr", "checks", _, "--json", ..] => List,
+                ["pr", "merge", ..] => Merge,
+                ["pr", "view", ..] => View,
+                _ => new CliResult(0, "", ""),
+            });
+        }
+
+        public Task Wait(TimeSpan _) { Waits++; return Task.CompletedTask; }
+    }
+
+    private static readonly CliResult NoChecks = new(1, "", "no checks reported on the 'factory/run-1' branch");
+
+    private static async Task<(string Port, JsonElement Output)> Land(Gh gh, string? head = "abc123", string method = "merge", bool deleteBranch = true, TimeSpan? grace = null)
+    {
+        var (port, output) = await MergeModule.Land("42", head, method, deleteBranch, gh.Run, gh.Wait, grace);
+        return (port, JsonSerializer.SerializeToElement(output, output.GetType(), WorkflowDefinition.Json));
+    }
+
+    [Fact]
+    public async Task Green_checks_merge_exactly_the_approved_commit_and_delete_the_branch_on_GitHub()
+    {
+        var gh = new Gh();
+        var (port, output) = await Land(gh);
+
+        Assert.Equal("merged", port);
+        Assert.Equal(["pr checks 42 --watch --fail-fast", "pr merge 42 --merge --match-head-commit abc123", "pr view 42 --json mergeCommit,headRefName",
+            "api -X DELETE repos/{owner}/{repo}/git/refs/heads/factory/run-1"], gh.Calls);
+        Assert.Equal("m3rg3", output.GetProperty("mergeCommit").GetString());
+        Assert.Equal("passed", output.GetProperty("checks").GetString());
+        Assert.True(output.GetProperty("branchDeleted").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Squash_without_a_head_and_keeping_the_branch_is_what_the_block_says()
+    {
+        var gh = new Gh();
+        var (port, output) = await Land(gh, head: null, method: "squash", deleteBranch: false);
+
+        Assert.Equal("merged", port);
+        Assert.Contains("pr merge 42 --squash", gh.Calls);
+        Assert.DoesNotContain(gh.Calls, c => c.StartsWith("api", StringComparison.Ordinal));
+        Assert.False(output.GetProperty("branchDeleted").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Checks_that_GitHub_has_not_made_yet_are_looked_for_again()
+    {
+        var gh = new Gh();
+        gh.Checks.Enqueue(NoChecks);
+        gh.Checks.Enqueue(NoChecks);
+        var (port, output) = await Land(gh);
+
+        Assert.Equal("merged", port);
+        Assert.Equal(2, gh.Waits);
+        Assert.Equal(3, gh.Calls.Count(c => c.Contains("--watch")));
+        Assert.Equal("passed", output.GetProperty("checks").GetString());
+    }
+
+    [Fact]
+    public async Task A_pull_request_that_gets_no_checks_merges_once_the_wait_for_them_is_over()
+    {
+        var gh = new Gh();
+        for (var i = 0; i < 20; i++) gh.Checks.Enqueue(NoChecks);
+        var (port, output) = await Land(gh, grace: TimeSpan.FromSeconds(30));
+
+        Assert.Equal("merged", port);
+        Assert.Equal(2, gh.Waits);
+        Assert.Equal("none", output.GetProperty("checks").GetString());
+    }
+
+    [Fact]
+    public async Task Red_checks_name_what_failed_and_merge_nothing()
+    {
+        var gh = new Gh();
+        gh.Checks.Enqueue(new CliResult(1, "", "some checks failed"));
+        gh.List = new CliResult(1, """[{"name":"build","bucket":"fail","state":"FAILURE","link":"https://ci/1"},{"name":"lint","bucket":"pass","state":"SUCCESS","link":"https://ci/2"},{"name":"tests","bucket":"cancel","state":"CANCELLED","link":"https://ci/3"}]""", "");
+        var (port, output) = await Land(gh);
+
+        Assert.Equal("checks-failed", port);
+        Assert.DoesNotContain(gh.Calls, c => c.StartsWith("pr merge", StringComparison.Ordinal));
+        Assert.Equal(["build", "tests"], output.GetProperty("failed").EnumerateArray().Select(c => c.GetProperty("name").GetString()));
+        Assert.Equal("https://ci/1", output.GetProperty("failed")[0].GetProperty("link").GetString());
+        Assert.Equal("2 checks failed: build, tests", output.GetProperty("summary").GetString());
+    }
+
+    [Fact]
+    public async Task Checks_past_the_time_limit_count_as_failed()
+    {
+        var gh = new Gh();
+        gh.Checks.Enqueue(new CliResult(Cli.TimedOut, "", "Ended after 01:00:00: the time limit of the block."));
+        var (port, output) = await Land(gh);
+
+        Assert.Equal("checks-failed", port);
+        Assert.Contains("time limit", output.GetProperty("summary").GetString());
+    }
+
+    [Fact]
+    public async Task A_merge_GitHub_refuses_says_why()
+    {
+        var gh = new Gh { Merge = new CliResult(1, "", "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)") };
+        var (port, output) = await Land(gh);
+
+        Assert.Equal("refused", port);
+        Assert.Contains("Head branch was modified", output.GetProperty("reason").GetString());
+        Assert.DoesNotContain(gh.Calls, c => c.StartsWith("pr view", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_merge_block_names_its_pull_request_and_its_method_and_connects_merged()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("ok", [new { id = "land", type = "merge", pullRequest = "{number}", head = "abc123", method = "squash", timeout = "00:30:00" }],
+            ["start.next -> land", "land.merged -> end"]);
+        factory.Workflow("bad", [new { id = "land", type = "merge", method = "fast-forward" }], ["start.next -> land", "land.merged -> end"]);
+        factory.Workflow("open", [new { id = "land", type = "merge", pullRequest = "{number}" }], ["start.next -> land"]);
+        string[] Faults(string name) => WorkflowFiles.Read(WorkflowFiles.Folder("projects/test/" + name, factory.Project), null).Errors.Select(e => e.En).ToArray();
+
+        Assert.Empty(Faults("ok"));
+        Assert.Equal(["land: name the pull request, such as {publish.pullRequest} or {number}.", "land: 'method' is merge, squash or rebase."], Faults("bad"));
+        // Only merged must lead somewhere: checks that fail and a refused merge stop the run with the reason.
+        Assert.Equal(["land.merged: connect the port."], Faults("open"));
+    }
+
+    [Fact]
+    public async Task A_run_without_a_pull_request_fails_the_block_before_gh_is_called()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("land", [new { id = "land", type = "merge", pullRequest = "{number}" }], ["start.next -> land", "land.merged -> end"]);
+        var run = await factory.Start("land");
+        run = await factory.Until(run.Id, r => r.Blocks.Any(b => b.Block == "land" && b.Status == BlockStatus.Failed), "the merge block fails");
+
+        Assert.Contains("no value for {number}", run.Blocks.Single(b => b.Block == "land").Reason!.En);
+    }
+}

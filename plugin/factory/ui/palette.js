@@ -12,7 +12,7 @@ export const paletteGroups = [
     {id: "agents", name: "Agents", symbol: "bot", tone: "rose"},
     {id: "steps", name: "Steps", symbol: "terminal", tone: "blue", types: ["script", "command", "checks", "wait", "flow", "exit", "end"]},
     {id: "git", name: "Git", symbol: "git-compare", tone: "git", note: "The repository in the worktree of the run, whatever hosts it.", types: ["git"]},
-    {id: "github", name: "GitHub", symbol: "github", tone: "hub", note: "The issue or pull request the run comes from.", types: ["labels", "comment", "github"]},
+    {id: "github", name: "GitHub", symbol: "github", tone: "hub", note: "The issue or pull request the run comes from.", types: ["labels", "comment", "github", "merge"]},
 ];
 export const templates = {
     labels: [["Set a label", "+ label", {add: ["label"]}], ["Remove a label", "− label", {remove: ["label"]}], ["Replace a label", "− old + new", {add: ["new"], remove: ["old"]}]],

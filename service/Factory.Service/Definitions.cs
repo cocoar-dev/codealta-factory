@@ -53,6 +53,12 @@ public sealed record BlockDefinition
     public string? Marker { get; init; }
     // A git or github block: the arguments of git or gh, with placeholders.
     public string? Args { get; init; }
+    // A merge block: the pull request (a number or an address, with placeholders), the commit a person approved,
+    // how it merges (merge, squash or rebase; merge by default), and whether the branch goes on GitHub (it does).
+    public string? PullRequest { get; init; }
+    public string? Head { get; init; }
+    public string? Method { get; init; }
+    public bool? DeleteBranch { get; init; }
     // An end block: how a run that reaches it ended, success (the default), stopped or failed.
     public string? Outcome { get; init; }
     // A checks block (Quality gates): its checks in order, and whether all run after one has failed.
@@ -178,9 +184,12 @@ public sealed partial record WorkflowDefinition
         }
     }
 
+    public static readonly string[] MergePorts = ["merged", "checks-failed", "refused"];
+
     public string[] PortsOf(BlockDefinition block) => block.Type switch
     {
         "command" or "git" or "github" or "checks" => ["pass", "fail"],
+        "merge" => MergePorts,
         "labels" or "comment" => ["next"],
         "wait" => block.Ports ?? [],
         "agent" => block.Ports ?? ["next"],
@@ -364,6 +373,23 @@ public sealed partial record WorkflowDefinition
                         errors.Add(M($"{block.Id}: Die Marke besteht aus Buchstaben, Ziffern, '-' und '_' und beginnt mit einem Buchstaben.", $"{block.Id}: the marker is letters, digits, '-' and '_', starting with a letter."));
                     errors.AddRange(Unknown(block, block.Body, comment: true));
                     break;
+                case "merge":
+                    if (string.IsNullOrWhiteSpace(block.PullRequest))
+                        errors.Add(M($"{block.Id}: Den Pull Request nennen, etwa {{publish.pullRequest}} oder {{number}}.", $"{block.Id}: name the pull request, such as {{publish.pullRequest}} or {{number}}."));
+                    foreach (var (field, text) in new[] { ("pullRequest", block.PullRequest), ("head", block.Head) })
+                    {
+                        if (string.IsNullOrWhiteSpace(text)) continue;
+                        try
+                        {
+                            if (Placeholders.Words(text).Count() != 1)
+                                errors.Add(M($"{block.Id}: '{field}' ist ein Wert, kein Satz.", $"{block.Id}: '{field}' is one value, not several words."));
+                        }
+                        catch (FactoryException quote) { errors.Add(M($"{block.Id}: {quote.Text.De}", $"{block.Id}: {quote.Text.En}")); }
+                        errors.AddRange(Unknown(block, text, comment: false));
+                    }
+                    if (block.Method is { } method && method is not ("merge" or "squash" or "rebase"))
+                        errors.Add(M($"{block.Id}: 'method' ist merge, squash oder rebase.", $"{block.Id}: 'method' is merge, squash or rebase."));
+                    break;
                 case "git":
                 case "github":
                     var tool = block.Type == "git" ? "git" : "gh";
@@ -403,9 +429,9 @@ public sealed partial record WorkflowDefinition
                     errors.Add(M($"{block.Id}: unbekannter Typ '{block.Type}'.", $"{block.Id}: unknown type '{block.Type}'."));
                     break;
             }
-            if (block.Timeout != null && (block.Type is not ("agent" or "command" or "checks" or "git" or "github") || block.TimeLimit == null))
-                errors.Add(M($"{block.Id}: 'timeout' gibt es für Agenten, Befehle, Prüfungen, git und gh, in Sekunden oder hh:mm:ss.",
-                    $"{block.Id}: 'timeout' is for agents, commands, checks, git and gh, in seconds or hh:mm:ss."));
+            if (block.Timeout != null && (block.Type is not ("agent" or "command" or "checks" or "git" or "github" or "merge") || block.TimeLimit == null))
+                errors.Add(M($"{block.Id}: 'timeout' gibt es für Agenten, Befehle, Prüfungen, git, gh und Merge, in Sekunden oder hh:mm:ss.",
+                    $"{block.Id}: 'timeout' is for agents, commands, checks, git, gh and merge, in seconds or hh:mm:ss."));
             if (block.Env is { } env)
             {
                 if (block.Type is not ("command" or "checks" or "git" or "github" or "script"))
@@ -461,8 +487,9 @@ public sealed partial record WorkflowDefinition
             errors.Add(M($"'sources' nennt, wovon ein Lauf startet: {string.Join(", ", SourceKinds)}.", $"'sources' names what a run starts from: {string.Join(", ", SourceKinds)}."));
         foreach (var block in Blocks)
         {
-            // A command, git, gh or Quality gates block that fails without a connection stops the run with the reason.
-            var required = block.Type is "command" or "git" or "github" or "checks" ? ["pass"] : PortsOf(block);
+            // A command, git, gh or Quality gates block that fails without a connection stops the run with the reason;
+            // so does a merge block whose checks fail or that GitHub refuses.
+            var required = block.Type is "command" or "git" or "github" or "checks" ? ["pass"] : block.Type == "merge" ? ["merged"] : PortsOf(block);
             foreach (var port in required.Where(p => !Connects(block.Id, p)))
                 errors.Add(M($"{block.Id}.{port}: Den Port verbinden.", $"{block.Id}.{port}: connect the port."));
             if (block.Type == "script" && required.Length == 0)

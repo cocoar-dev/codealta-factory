@@ -32,8 +32,8 @@
     {
       "id": "approval",
       "type": "wait",
-      "ports": ["merge", "rework", "stop"],
-      "prompt": "Review the pull request of `publish` at the commit `head` it returned. **merge** lands exactly that commit into the target branch; **rework** sends it back to `implement` with your note, and the checks, the review and this decision come again; **stop** leaves it open.",
+      "ports": ["approve", "rework", "stop"],
+      "prompt": "Review the pull request of `publish` at the commit `head` it returned. **approve** merges exactly that commit once the checks of the pull request are green; **rework** sends it back to `implement` with your note, and the checks, the review and this decision come again; **stop** leaves it open.",
       "summarize": true,
       "tier": "quick",
       "source": "summary",
@@ -41,11 +41,9 @@
     },
     {
       "id": "merge",
-      "type": "agent",
-      "prompt": "Land the commit `head` that `publish` returned, which the person approved, into the target branch on origin; never a later one. With a pull request: wait for its checks and merge only once all checks are green, with `gh pr merge --match-head-commit <head>`. Without a pull request: verify a clean merge of that commit into the target branch and push. If the branch has moved past `head`, ask instead of merging. Once merged, delete the branch of the run on origin; the local one goes with the worktree. If checks fail, conflicts arise, or approval is required, ask instead of bypassing them. Report the resulting target branch commit in `summary`.",
-      "tier": "quick",
-      "source": "summary",
-      "reads": ["publish", "approval"]
+      "type": "merge",
+      "pullRequest": "{publish.pullRequest}",
+      "head": "{publish.head}"
     },
     {
       "id": "summarize",
@@ -68,10 +66,11 @@
     { "from": "review", "port": "pass", "to": "publish" },
     { "from": "review", "port": "rework", "to": "implement" },
     { "from": "publish", "port": "next", "to": "approval" },
-    { "from": "approval", "port": "merge", "to": "merge" },
+    { "from": "approval", "port": "approve", "to": "merge" },
     { "from": "approval", "port": "rework", "to": "implement" },
     { "from": "approval", "port": "stop", "to": "end" },
-    { "from": "merge", "port": "next", "to": "summarize" },
+    { "from": "merge", "port": "merged", "to": "summarize" },
+    { "from": "merge", "port": "checks-failed", "to": "implement" },
     { "from": "summarize", "port": "next", "to": "post" },
     { "from": "post", "port": "next", "to": "end" }
   ]

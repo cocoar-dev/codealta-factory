@@ -1,0 +1,93 @@
+using System.Text.Json;
+using Factory.Contracts;
+
+namespace Factory.Service;
+
+// The merge block: it waits for the checks of a pull request and merges exactly the commit a person approved.
+// gh runs the GitHub CLI and wait waits between looks, so the block is tested without GitHub.
+public static class MergeModule
+{
+    public sealed record FailedCheck(string Name, string? State, string? Link);
+
+    public sealed record Merged(string PullRequest, string? Head, string? MergeCommit, string Checks, bool BranchDeleted);
+    public sealed record ChecksFailed(string PullRequest, FailedCheck[] Failed, string Summary);
+    public sealed record Refused(string PullRequest, string Reason);
+
+    // How long a pull request without checks is looked at again before it counts as one without CI, and how often.
+    public static readonly TimeSpan NoChecksGrace = TimeSpan.FromMinutes(2), LookAgain = TimeSpan.FromSeconds(15);
+
+    // method: merge, squash or rebase. head: the commit that may be merged; GitHub refuses when the branch has
+    // moved past it. deleteBranch: the branch of the pull request on GitHub; the local one goes with the worktree.
+    public static async Task<(string Port, object Output)> Land(string pullRequest, string? head, string method, bool deleteBranch,
+        Func<string[], Task<CliResult>> gh, Func<TimeSpan, Task> wait, TimeSpan? grace = null)
+    {
+        var checks = "passed";
+        var waited = TimeSpan.Zero;
+        while (true)
+        {
+            var watched = await gh(["pr", "checks", pullRequest, "--watch", "--fail-fast"]);
+            if (watched.ExitCode == 0) break;
+            if (NoChecks(watched))
+            {
+                // GitHub makes the checks a little after a push: a pull request without any is looked at again for a while.
+                if (waited >= (grace ?? NoChecksGrace)) { checks = "none"; break; }
+                await wait(LookAgain);
+                waited += LookAgain;
+                continue;
+            }
+            if (watched.ExitCode == Cli.TimedOut)
+                return ("checks-failed", new ChecksFailed(pullRequest, [], "The checks did not finish within the time limit of the block."));
+            var failed = await FailedChecks(pullRequest, gh);
+            var summary = failed.Length == 0 ? Said(watched)
+                : $"{failed.Length} check{(failed.Length == 1 ? "" : "s")} failed: " + string.Join(", ", failed.Select(c => c.Name));
+            return ("checks-failed", new ChecksFailed(pullRequest, failed, summary));
+        }
+
+        List<string> merge = ["pr", "merge", pullRequest, "--" + method];
+        if (!string.IsNullOrWhiteSpace(head)) merge.AddRange(["--match-head-commit", head]);
+        var merged = await gh([.. merge]);
+        if (merged.ExitCode != 0) return ("refused", new Refused(pullRequest, Said(merged)));
+
+        string? mergeCommit = null, branch = null;
+        var view = await gh(["pr", "view", pullRequest, "--json", "mergeCommit,headRefName"]);
+        if (view.ExitCode == 0)
+        {
+            try
+            {
+                using var json = JsonDocument.Parse(view.Stdout);
+                if (json.RootElement.TryGetProperty("mergeCommit", out var commit) && commit.ValueKind == JsonValueKind.Object && commit.TryGetProperty("oid", out var oid))
+                    mergeCommit = oid.GetString();
+                if (json.RootElement.TryGetProperty("headRefName", out var name)) branch = name.GetString();
+            }
+            catch (JsonException) { }
+        }
+        var deleted = deleteBranch && branch != null
+            && (await gh(["api", "-X", "DELETE", "repos/{owner}/{repo}/git/refs/heads/" + branch])).ExitCode == 0;
+        return ("merged", new Merged(pullRequest, head, mergeCommit, checks, deleted));
+    }
+
+    private static bool NoChecks(CliResult result) =>
+        (result.Stderr + result.Stdout).Contains("no checks reported", StringComparison.OrdinalIgnoreCase);
+
+    private static async Task<FailedCheck[]> FailedChecks(string pullRequest, Func<string[], Task<CliResult>> gh)
+    {
+        // gh ends with 1 when a check failed and with 8 while some are pending; the list is in its output either way.
+        var listed = await gh(["pr", "checks", pullRequest, "--json", "name,bucket,state,link"]);
+        try
+        {
+            using var json = JsonDocument.Parse(listed.Stdout);
+            return json.RootElement.EnumerateArray()
+                .Where(c => c.TryGetProperty("bucket", out var bucket) && bucket.GetString() is "fail" or "cancel")
+                .Select(c => new FailedCheck(c.GetProperty("name").GetString() ?? "",
+                    c.TryGetProperty("state", out var state) ? state.GetString() : null, c.TryGetProperty("link", out var link) ? link.GetString() : null))
+                .ToArray();
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException) { return []; }
+    }
+
+    private static string Said(CliResult result)
+    {
+        var text = (result.Stderr.Trim().Length > 0 ? result.Stderr : result.Stdout).Trim();
+        return text.Length > 0 ? text : $"gh ended with exit code {result.ExitCode}.";
+    }
+}

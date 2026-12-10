@@ -384,6 +384,22 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                     async _ => await context.RunProgram(await context.WorkDirectory(), program, arguments, block.TimeLimit));
                 await results.Completed(execution, ran.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(ran, WorkflowDefinition.Json));
                 return;
+            case "merge":
+                // gh runs without a shell, each call recorded; the checks are waited for up to the time limit, an hour by default.
+                string? Value(string? text)
+                {
+                    if (string.IsNullOrWhiteSpace(text)) return null;
+                    var words = Placeholders.Arguments(text, name => Placeholders.Of(name, context.Inputs, context.Outputs, context.Source, context.TargetCommit, context.TargetBranch)).ToList();
+                    return words.Count == 1 ? words[0] : throw new FactoryException(new($"'{text}' ist kein einzelner Wert.", $"'{text}' is not one value."));
+                }
+                var directory = await context.WorkDirectory();
+                var limit = block.TimeLimit ?? TimeSpan.FromHours(1);
+                var (mergePort, landed) = await MergeModule.Land(Value(block.PullRequest)!, Value(block.Head), block.Method ?? "merge", block.DeleteBranch ?? true,
+                    async arguments => await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend("gh")),
+                        async _ => await context.RunProgram(directory, "gh", arguments, arguments is ["pr", "checks", _, "--watch", ..] ? limit : null)),
+                    span => Task.Delay(span, context.Cancellation));
+                await results.Completed(execution, mergePort, JsonSerializer.SerializeToElement(landed, landed.GetType(), WorkflowDefinition.Json));
+                return;
             case "labels":
                 await results.Completed(execution, "next", JsonSerializer.SerializeToElement(await Labels(context, block), WorkflowDefinition.Json));
                 return;

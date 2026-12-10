@@ -442,7 +442,7 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
     const rename = next => { if (validId(next) && !definition.blocks.some(b => b.id === next)) { edit(d => renameBlock(d, id, next)); select(next); } };
     const change = patch => edit(d => updateBlock(d, id, patch));
     const preset = block.use ? block.preset : undefined;
-    const fixed = ["command", "flow", "git", "github", "labels", "comment", "checks"].includes(block.type);
+    const fixed = ["command", "flow", "git", "github", "merge", "labels", "comment", "checks"].includes(block.type);
     const briefing = block.type === "agent" ? briefingOf(definition, current, id) : null;
     const body = useRef(null);
     // Puts a placeholder where the cursor is in the text of a comment, or at the end.
@@ -465,6 +465,8 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
     const note = block.type === "command" ? rich("Fixed ports: {pass} on exit code 0, else {fail}. An unconnected {fail} stops the run with the reason.", {pass: html`<code>pass</code>`, fail: html`<code>fail</code>`})
         : block.type === "git" || block.type === "github" ? rich("Fixed ports: {pass} on exit code 0, else {fail}. An unconnected {fail} stops the run with the reason. Later blocks read what it printed: {stdout}.",
             {pass: html`<code>pass</code>`, fail: html`<code>fail</code>`, stdout: html`<code>{${id}.stdout}</code>`})
+        : block.type === "merge" ? rich("Fixed ports: {merged}; {failed} with the checks that failed and their links, for the block that fixes them; {refused} with the reason GitHub gave, such as a branch that moved past the approved commit. Unconnected, the last two stop the run with the reason.",
+            {merged: html`<code>merged</code>`, failed: html`<code>checks-failed</code>`, refused: html`<code>refused</code>`})
         : block.type === "checks" ? rich("Fixed ports: {pass} when every check passes, else {fail}. The block that {fail} leads to gets the output of the check that failed.",
             {pass: html`<code>pass</code>`, fail: html`<code>fail</code>`})
         : block.type === "labels" || block.type === "comment" ? rich("One port: {next}. When GitHub cannot be reached, the step fails with the reason and can be retried.", {next: html`<code>next</code>`})
@@ -512,6 +514,17 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
             ${block.type === "github" && html`<p className="ff-hint-line">${icon("info", 14)}<span>${t("Values are quoted for the shell. A placeholder the run has no value for (a run without a pull request) fails the step with the reason.")}</span></p>`}
             ${block.type === "git" && html`<div className="ff-info">${icon("info", 14)}<span>${rich("Commands that change the repository ({commit}, {push}) work with arguments of your own; the palette offers only ones that read. Publishing stays with the {publish} preset and its checks.",
                 {commit: html`<code>commit</code>`, push: html`<code>push</code>`, publish: html`<b>Publish</b>`})}</span></div>`}`}
+        ${block.type === "merge" && html`<${Field} label=${t("Pull request")}><${Text} className="ff-mono" value=${block.pullRequest} spellCheck=${false}
+                placeholder="{publish.pullRequest}" change=${pullRequest => change({pullRequest: pullRequest.trim() || null})}/>
+                <span className="ff-hint">${rich("Its number or address: {publish} from an agent that opened it, {number} in a run from a pull request.",
+                    {publish: html`<code>{publish.pullRequest}</code>`, number: html`<code>{number}</code>`})}</span><//>
+            <${Field} label=${t("Approved commit (optional)")}><${Text} className="ff-mono" value=${block.head} spellCheck=${false}
+                placeholder="{publish.head}" change=${head => change({head: head.trim() || null})}/>
+                <span className="ff-hint">${t("Only this commit is merged: GitHub refuses when the branch has moved past it. Empty: whatever the branch holds.")}</span><//>
+            <${Field} label=${t("How it merges")}><${Segmented} fill label=${t("How it merges")} value=${block.method ?? "merge"} change=${method => change({method: method === "merge" ? null : method})}
+                options=${[{value: "merge", label: t("Merge commit")}, {value: "squash", label: t("Squash")}, {value: "rebase", label: t("Rebase")}]}/><//>
+            <div className="ff-switch"><${Switch} checked=${block.deleteBranch !== false} label=${t("Delete the branch on GitHub")} onChange=${e => change({deleteBranch: e.target.checked ? null : false})}/>
+                <small>${t("After the merge. The local branch goes with the worktree of the run when it is cleaned up.")}</small></div>`}
         ${block.type === "checks" && html`<${ChecksList} checks=${block.checks ?? []} change=${checks => change({checks})}
                 takeFromAgents=${async () => { const taken = await gatesOfAgents(); if (taken) change({checks: taken}); }}/>
             <div className="ff-switch"><${Switch} checked=${block.runAll !== true} label=${t("Stop at the first failure")} onChange=${e => change({runAll: e.target.checked ? null : true})}/>
@@ -530,9 +543,10 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
             <p className="ff-hint">${t("Success: the run did what it is for. Stopped: it ended on purpose before that, as when there is nothing to do. Failed: it did not get there; you are told as of a run that stopped.")}</p>`}
         ${block.type === "command" && html`<${Field} label=${t("Command")}>
             <${TextArea} fill className="ff-mono" value=${block.command ?? ""} onChange=${e => change({command: e.target.value})} spellCheck=${false}/><//>`}
-        ${["agent", "command", "checks", "git", "github"].includes(block.type) && html`<${Field} label=${t("Time limit (optional)")}>
-            <${Text} className="ff-mono ff-narrow-wide" value=${block.timeout} placeholder="600" spellCheck=${false} change=${value => change({timeout: value.trim() ? value.trim() : null})}/>
+        ${["agent", "command", "checks", "git", "github", "merge"].includes(block.type) && html`<${Field} label=${t("Time limit (optional)")}>
+            <${Text} className="ff-mono ff-narrow-wide" value=${block.timeout} placeholder=${block.type === "merge" ? "01:00:00" : "600"} spellCheck=${false} change=${value => change({timeout: value.trim() ? value.trim() : null})}/>
             <span className="ff-hint">${t(block.type === "agent" ? "Seconds, or hh:mm:ss. When a turn of the agent takes longer, the block fails; the time a person takes to answer does not count."
+                : block.type === "merge" ? "Seconds, or hh:mm:ss: how long it waits for the checks, an hour when empty. Past it the checks count as failed."
                 : "Seconds, or hh:mm:ss. Past it the command is ended and the block fails; a check of a Quality gates block gets it each.")}</span><//>`}
         ${block.type === "script" && html`<${Field} label=${t("Script file")}>
             <${Text} value=${block.file} change=${value => change({file: value})} spellCheck=${false}/><//>

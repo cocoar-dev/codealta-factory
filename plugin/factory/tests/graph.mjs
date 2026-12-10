@@ -322,3 +322,14 @@ assert.deepEqual(automationWorkflows("Factory: shared/dependency-check on a sche
 assert.deepEqual(automationWorkflows("Nightly cleanup"), []);
 assert.equal(automationText("Factory: release on the label ship", "release"), "on the label ship");
 assert.equal(automationText("Factory: bugfix, feature on the label factory-implement", "bugfix"), "feature · on the label factory-implement");
+
+// A merge block has its three ports; only merged must lead somewhere, and a new one names the pull request and the
+// commit of publish.
+{
+    const merging = {blocks: [{id: "land", type: "merge", pullRequest: "{publish.pullRequest}"}], connections: [{from: "land", port: "merged", to: "end"}]};
+    assert.deepEqual(portsOf("land", merging), ["merged", "checks-failed", "refused"]);
+    assert.deepEqual(openPorts(merging, "land"), []);
+    assert.deepEqual(openPorts({...merging, connections: []}, "land"), ["merged"]);
+    const added = addBlock(emptyWorkflow(), "merge");
+    assert.deepEqual(added.definition.blocks.find(b => b.id === added.id), {id: added.id, type: "merge", pullRequest: "{publish.pullRequest}", head: "{publish.head}"});
+}
