@@ -60,6 +60,32 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task A_decision_that_waits_and_a_run_that_stops_are_told_once()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("release", [Wait("approval", "ship", "again")], ["start.next -> approval", "approval.again -> approval", "approval.ship -> end"]);
+        factory.Workflow("broken", [Command("build", "exit 3")], ["start.next -> build", "build.pass -> end"]);
+
+        var release = await factory.Start("release", task: "Release the new book list");
+        await factory.Until(() => factory.Alta.Notices.Count == 1, "the decision is told");
+        await factory.Core.Engine.Decide(release.Id, "approval", "again", null);
+        await factory.Until(() => factory.Alta.Notices.Count == 2, "the decision of the next round is told");
+        var waits = factory.Alta.Notices.ToArray();
+        Assert.All(waits, n => Assert.Null(n.Session));
+        Assert.All(waits, n => Assert.Equal("Release the new book list · approval", n.Title));
+        Assert.Equal("Waits for your decision.", waits[0].Body.En);
+
+        var broken = await factory.Start("broken", task: "Build it");
+        await factory.Until(broken.Id, r => r.Status == RunStatus.Blocked, "the run stops");
+        await factory.Until(() => factory.Alta.Notices.Count == 3, "the stop is told");
+        var stopped = factory.Alta.Notices.Last();
+        Assert.Equal("Build it", stopped.Title);
+        Assert.StartsWith("Stopped: build:", stopped.Body.En);
+        await Task.Delay(200);
+        Assert.Equal(3, factory.Alta.Notices.Count);
+    }
+
+    [Fact]
     public async Task A_wait_block_that_sums_up_gets_a_brief_from_an_agent_while_the_person_can_already_decide()
     {
         await using var factory = new TestFactory();

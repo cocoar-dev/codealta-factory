@@ -59,6 +59,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     private readonly ConcurrentDictionary<string, SemaphoreSlim> gates = new();
     public IBlockRunner Runner { get; set; } = null!;
     public Func<RunRow, Task>? OnFinished { get; set; }
+    // A wait block starts to wait (block: its id), or the run has stopped on a failed block (block: empty).
+    public Action<RunRow, string, Message>? OnAttention { get; set; }
 
     private static Message M(string de, string en) => new(de, en);
 
@@ -106,6 +108,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         var id = Guid.NewGuid().ToString("N")[..12];
         var position = await flow.Start(id, definition);
         List<BlockExecution> started;
+        List<(RunRow, string, Message)> attention;
         await using (var db = store.Open())
         {
             // SQLite takes the write lock before reading, so the active-run check and insert are atomic
@@ -139,8 +142,10 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             await db.SaveChangesAsync();
             if (transaction != null) await transaction.CommitAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
+            attention = Attention(run, definition, started, RunStatus.Running);
         }
         foreach (var execution in started) Runner.Start(execution);
+        Tell(attention);
         return await Get(id, true);
 
         Task<RunInfo> ExistingRun(RunRow active)
@@ -202,6 +207,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     {
         var started = new List<BlockExecution>();
         RunRow? finishedRun = null;
+        List<(RunRow, string, Message)> attention = [];
         var gate = gates.GetOrAdd(execution.RunId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
         try
@@ -238,13 +244,16 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 state.State = position.State;
             }
             // The output and the new state are saved together or not at all.
+            var before = run.Status;
             started = Apply(db, run, definition, position, rows);
             if (run.Status == RunStatus.Finished) finishedRun = run;
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
+            attention = Attention(run, definition, started, before);
         }
         finally { gate.Release(); }
         foreach (var next in started) Runner.Start(next);
+        Tell(attention);
         if (finishedRun != null && OnFinished != null)
         {
             try { await OnFinished(finishedRun); }
@@ -254,6 +263,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
 
     public async Task Failed(BlockExecution execution, Message reason)
     {
+        List<(RunRow, string, Message)> attention = [];
         var gate = gates.GetOrAdd(execution.RunId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
         try
@@ -268,11 +278,37 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             row.Reason = reason.ToWire();
             row.Question = null;
             row.QuestionUrl = null;
+            var before = run.Status;
             SetStatus(run, rows, false, null);
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
+            attention = Attention(run, Definition(run), [], before);
         }
         finally { gate.Release(); }
+        Tell(attention);
+    }
+
+    // What a person is to hear of: each wait block that starts to wait, and a run that has just stopped on a failed
+    // block. Once per change, after it is saved.
+    private static List<(RunRow Run, string Block, Message Body)> Attention(RunRow run, WorkflowDefinition definition, List<BlockExecution> started, string before)
+    {
+        var told = started.Where(s => definition.Block(s.BlockId).Type == "wait")
+            .Select(s => (run, s.BlockId, M("Wartet auf deine Entscheidung.", "Waits for your decision."))).ToList();
+        if (before != RunStatus.Blocked && run.Status == RunStatus.Blocked && run.Error is { } error)
+        {
+            var said = Message.FromWire(error);
+            told.Add((run, "", M("Angehalten: " + said.De, "Stopped: " + said.En)));
+        }
+        return told;
+    }
+
+    private void Tell(List<(RunRow Run, string Block, Message Body)> attention)
+    {
+        foreach (var (run, block, body) in attention)
+        {
+            try { OnAttention?.Invoke(run, block, body); }
+            catch (Exception) { }
+        }
     }
 
     // Changes the row of a block that has not ended, and what the change means for its run.

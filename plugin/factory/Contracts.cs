@@ -48,7 +48,8 @@ public sealed record AgentSession(string Id, string Session, string? Worktree);
 // the plugin sent that answer from the Factory canvas.
 public sealed record AgentTurn(string Id, string? Session, string? Turn, bool Ok, string? Text, string? Error, string? Prompt = null, string? PromptFrom = null);
 
-public sealed record AgentNotice(string Session, string Title, Message Body);
+// Session: the session a click opens, or null to bring CodeAlta to the front.
+public sealed record AgentNotice(string? Session, string Title, Message Body);
 
 // Where the task of a run comes from: text (typed), workItem (a task of CodeAlta), issue (GitHub issue) or pr (GitHub pull request).
 // A comment reads "author, time: text".
