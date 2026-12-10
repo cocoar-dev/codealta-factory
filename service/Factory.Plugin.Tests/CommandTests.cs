@@ -84,6 +84,26 @@ public class CommandTests
     }
 
     [Fact]
+    public async Task A_run_whose_workflow_changed_says_so_and_restart_starts_the_new_version_with_the_same_task()
+    {
+        await using var bridge = await WithWorkflow();
+        var first = (await bridge.Session(bridge.Here.Id, "Release vorbereiten", null, "start", "--workflow", "hold", "--stdin")).Result["id"]!.GetValue<string>();
+        Assert.False((await bridge.Show(first))["workflowChanged"]!.GetValue<bool>());
+
+        // The workflow changes while the run waits at its decision.
+        bridge.Workflow(bridge.Here, "hold", [Wait("hold", "go", "stop")], ["start.next -> hold", "hold.go -> end", "hold.stop -> end"]);
+        Assert.True((await bridge.Show(first))["workflowChanged"]!.GetValue<bool>());
+
+        var restarted = await bridge.Flow(bridge.Here.Id, "restart", first);
+        Assert.Equal(0, restarted.ExitCode);
+        var second = restarted.Result;
+        Assert.NotEqual(first, second["id"]!.GetValue<string>());
+        Assert.Equal("Release vorbereiten", second["task"]!.GetValue<string>());
+        Assert.False(second["workflowChanged"]!.GetValue<bool>());
+        Assert.Equal("cancelled", (await bridge.Show(first))["status"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task A_start_passes_the_concurrency_key_to_the_service()
     {
         await using var bridge = await WithWorkflow();

@@ -821,6 +821,19 @@ public sealed partial class FactoryPlugin : PluginBase
         return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch, concurrencyKey, origin, inputs));
     }
 
+    // Cancels a run on its way and starts its workflow again, as the workflow is now, from the same source, with the
+    // same task and inputs: a run keeps the workflow it started with, so a change to the workflow needs a new run.
+    // The target branch of an issue or pull request is read again, as at any start; a run of text keeps its own.
+    private async Task<RunInfo> Restart(IFactoryService factory, string project, string? space, string language, string runId, RunOrigin origin, CancellationToken token)
+    {
+        var run = await factory.GetRun(runId, false);
+        if (run.Project != project) throw Refused("Der Lauf gehört zu einem anderen Projekt.", "The run belongs to another project.");
+        if (run.Status is "running" or "blocked") await factory.Cancel(runId);
+        var kind = run.Source?.Kind ?? "text";
+        return await StartRun(factory, project, space, language, run.Workflow, kind, run.Source?.Id, run.Task,
+            kind is "issue" or "pr" ? null : run.TargetBranch, null, origin, token, run.Inputs is { Count: > 0 } inputs ? inputs : null);
+    }
+
     private static string Markdown(RunReport report, string language)
     {
         var text = new StringBuilder("# " + report.Title + "\n");
@@ -878,27 +891,23 @@ public sealed partial class FactoryPlugin : PluginBase
             var sources = new[] { issue, pr, workItem }.Count(v => v != null);
             if (sources > 1) throw new InvalidOperationException("Give one source: --issue, --pr or --work-item.");
             if (sources == 0 && !stdin) throw new InvalidOperationException("Give the task with --stdin, or a source with --issue, --pr or --work-item.");
-            // A run starts sessions of its own: a caller that may not do that itself must not do it this way.
-            if (context.HasSourceToolGuardAsync != null && await context.HasSourceToolGuardAsync(token))
-                throw new InvalidOperationException("The tool permissions of this automated run cannot be passed on to the sessions of a workflow.");
-            if (context.ResolveSourceCommandRefusalAsync != null && await context.ResolveSourceCommandRefusalAsync("start a Factory workflow", token) is { } refusal)
-                throw new InvalidOperationException(refusal);
-            if (context.SourceSessionId is { } caller)
-            {
-                var status = (await Alta(project, "alta.session.status", ["session", "status", caller], null, token)).Single();
-                if (status.TryGetProperty("options", out var options) && options.ValueKind == JsonValueKind.Object &&
-                    options.TryGetProperty("subSessions", out var sub) && sub.ValueKind == JsonValueKind.False)
-                    throw new InvalidOperationException("This session may not start further sessions, so it cannot start a workflow.");
-            }
-            var space = context.ResolveSourceSpaceIdAsync == null ? null : await context.ResolveSourceSpaceIdAsync(token);
+            var (space, origin) = await MayStart(context, project, token);
             var task = stdin ? await context.Stdin.ReadToEndAsync(token) : null;
             var sourceKind = issue != null ? "issue" : pr != null ? "pr" : workItem != null ? "workItem" : "text";
-            // A call from a session is an agent's; without one it comes from a terminal or from a script of an automation.
-            var origin = context.SourceSessionId is { } session ? new RunOrigin("agent", session) : new RunOrigin("alta");
             return Shown(await StartRun(factory, project, space, HostLanguage, workflow, sourceKind, issue ?? pr ?? workItem, task, target, concurrencyKey, origin, token,
                 inputs.Count == 0 ? null : inputs));
         }, projectRef));
         root.Add(start);
+
+        string? restarted = null;
+        var restart = new AltaCommand("restart", "Cancel a run on its way and start its workflow again as it is now, from the same source, with the same task and inputs: a run keeps the workflow it started with, so a changed workflow needs a new run.") { new CommandUsage(), new HelpOption() };
+        restart.Add("<run-id>", "The id of the run.", value => restarted = value);
+        restart.Add((_, _) => Run(context, "restart", async (factory, project, token) =>
+        {
+            var (space, origin) = await MayStart(context, project, token);
+            return Shown(await Restart(factory, project, space, HostLanguage, Required(restarted, "the id of the run"), origin, token));
+        }));
+        root.Add(restart);
 
         string? stopped = null;
         var cancel = new AltaCommand("cancel", "End a run that is on its way: its commands are stopped and nothing more starts. The sessions of its agents and its worktree stay.") { new CommandUsage(), new HelpOption() };
@@ -1024,6 +1033,26 @@ public sealed partial class FactoryPlugin : PluginBase
         return root;
     }
 
+    // A run starts sessions of its own: a caller that may not do that itself must not do it this way. The space of the
+    // caller's session holds the sessions of the run; a call from a session is an agent's, without one it comes from
+    // a terminal or from a script of an automation.
+    private async Task<(string? Space, RunOrigin Origin)> MayStart(PluginAltaCommandContext context, string project, CancellationToken token)
+    {
+        if (context.HasSourceToolGuardAsync != null && await context.HasSourceToolGuardAsync(token))
+            throw new InvalidOperationException("The tool permissions of this automated run cannot be passed on to the sessions of a workflow.");
+        if (context.ResolveSourceCommandRefusalAsync != null && await context.ResolveSourceCommandRefusalAsync("start a Factory workflow", token) is { } refusal)
+            throw new InvalidOperationException(refusal);
+        if (context.SourceSessionId is { } caller)
+        {
+            var status = (await Alta(project, "alta.session.status", ["session", "status", caller], null, token)).Single();
+            if (status.TryGetProperty("options", out var options) && options.ValueKind == JsonValueKind.Object &&
+                options.TryGetProperty("subSessions", out var sub) && sub.ValueKind == JsonValueKind.False)
+                throw new InvalidOperationException("This session may not start further sessions, so it cannot start a workflow.");
+        }
+        var space = context.ResolveSourceSpaceIdAsync == null ? null : await context.ResolveSourceSpaceIdAsync(token);
+        return (space, context.SourceSessionId is { } session ? new RunOrigin("agent", session) : new RunOrigin("alta"));
+    }
+
     private static string Required(string? value, string what) =>
         string.IsNullOrWhiteSpace(value) ? throw new InvalidOperationException("Give " + what + ".") : value;
 
@@ -1034,7 +1063,7 @@ public sealed partial class FactoryPlugin : PluginBase
 
     private static object Shown(RunInfo run) => new
     {
-        run.Id, run.Workflow, run.Project, run.Status, run.Outcome, Error = run.Error?.In(HostLanguage), run.Waiting, run.Task, run.Inputs, run.CreatedAt, run.ConcurrencyKey, run.Origin,
+        run.Id, run.Workflow, run.Project, run.Status, run.Outcome, Error = run.Error?.In(HostLanguage), run.WorkflowChanged, run.Waiting, run.Task, run.Inputs, run.CreatedAt, run.ConcurrencyKey, run.Origin,
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree,
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief })
     };

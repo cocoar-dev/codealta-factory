@@ -185,6 +185,10 @@ export const german = {
     "Cancelled after {time}": "Abgebrochen nach {time}",
     "Cancel the run": "Lauf abbrechen",
     "Let it run": "Weiterlaufen lassen",
+    "The workflow has changed since this run started. This run, and a retry in it, go on with what it started with; only a new run has the change.":
+        "Der Workflow wurde seit dem Start dieses Laufs geändert. Dieser Lauf und ein Retry darin machen mit dem Stand vom Start weiter; nur ein neuer Lauf hat die Änderung.",
+    "Start again with the new version…": "Mit der neuen Version neu starten…",
+    "Cancel this run and start a new one": "Diesen Lauf abbrechen und neu starten",
     "Cancel this run? Its commands are stopped. The sessions of its agents and its worktree stay.": "Diesen Lauf abbrechen? Seine Kommandos werden gestoppt. Die Sessions seiner Agenten und sein Worktree bleiben.",
     "Not reached yet": "Noch nicht erreicht",
     "Now": "Jetzt",

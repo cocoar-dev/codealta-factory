@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Factory.Contracts;
 
 namespace Factory.Service;
@@ -42,6 +43,20 @@ public sealed class FactoryCore : IAsyncDisposable
         Engine.OnFinished = Retention.Finished;
         // A decision that waits and a run that stopped come to the person as a notification, as a question does.
         Engine.OnAttention = (run, block, body) => Agents.Notify(run.Connection, new AgentNotice(null, NoticeTitle(run.Task, block), body));
+    }
+
+    // A workflow as a run of it starts: read from its files, with its subflows, presets and scripts.
+    public async Task<WorkflowDefinition> LoadWorkflow(string address, string projectDirectory) =>
+        WorkflowFiles.Load(WorkflowFiles.Folder(address, projectDirectory, SharedWorkflowsRoot), await Models.Names(), SharedWorkflowsRoot,
+            WorkflowFiles.Root(projectDirectory));
+
+    // Whether the workflow of a run on its way reads otherwise now than when the run started: the run keeps what it
+    // started with, so only a new run has the change. A workflow that no longer loads has changed too.
+    public async Task<bool> WorkflowChanged(string runId)
+    {
+        if (await Engine.StartedWith(runId) is not { } started) return false;
+        try { return JsonSerializer.Serialize(await LoadWorkflow(started.Workflow, started.ProjectDirectory), WorkflowDefinition.Json) != started.Definition; }
+        catch (Exception error) when (error is WorkflowException or IOException or JsonException) { return true; }
     }
 
     // What the run is about and the block, short enough for every notification of a system (63 characters).

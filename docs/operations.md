@@ -101,6 +101,7 @@ alta factory decide <run-id> --block approval --port merge --note "…"       De
 alta factory start --workflow release --input version=1.2.0 --stdin        With the inputs of the workflow
 alta factory retry <run-id> --block gates.checks [--from-start]             Run a failed block again, from the failure or the start
 alta factory cancel <run-id>
+alta factory restart <run-id>                                               Cancel it and start the workflow as it is now, same source, task and inputs
 alta factory cleanup <run-id>                                               Remove the worktree of a finished run
 alta factory report <run-id>                                                The completion report as Markdown
 alta factory check issue-to-merge                                           The faults of a workflow: ok and faults

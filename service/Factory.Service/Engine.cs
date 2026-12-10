@@ -681,6 +681,14 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         return Describe(run, await db.Blocks.AsNoTracking().Where(b => b.RunId == runId).ToListAsync(), includeOutputs, shown);
     }
 
+    // What a run on its way started with, to compare with its workflow now; null for a run that has ended.
+    public async Task<(string Workflow, string ProjectDirectory, string Definition)?> StartedWith(string runId)
+    {
+        await using var db = store.Open();
+        var run = await db.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == runId) ?? throw NoRun(runId);
+        return run.Status is RunStatus.Running or RunStatus.Blocked ? (run.Workflow, run.ProjectDirectory, run.Definition) : null;
+    }
+
     public async Task<string?> GetBlockOutput(string runId, string block, int round)
     {
         await using var db = store.Open();

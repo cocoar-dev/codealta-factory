@@ -140,9 +140,11 @@ export function RunsOverview({runs, workflows, plans, listing, change, open, now
     </div>`;
 }
 // The head of a run on its board: back to all runs, the run and its state, the way to the runs beside it, and what it comes from.
-export function RunHead({run, workflows, position, count, step, back, toEditor, openLink, invoke, busy, now}) {
+export function RunHead({run, workflows, position, count, step, back, toEditor, openLink, invoke, busy, now, restart}) {
     const [stopping, setStopping] = useState(false);
-    useEffect(() => { setStopping(false); }, [run.id]);
+    const [restarting, setRestarting] = useState(false);
+    useEffect(() => { setStopping(false); setRestarting(false); }, [run.id]);
+    const active = run.status === "running" || run.status === "blocked";
     const flow = flowOf(run, workflows);
     const kind = kindOfSource(run);
     return html`<div className="ff-detail-head">
@@ -173,7 +175,14 @@ export function RunHead({run, workflows, position, count, step, back, toEditor, 
             ${run.concurrencyKey && html`<${Chip} symbol="key-round" title=${t("Concurrency key")}>${run.concurrencyKey}<//>`}
             ${Object.entries(run.inputs ?? {}).filter(([, value]) => value).map(([name, value]) => html`<${Chip} key=${"input/" + name} symbol="text-cursor-input" mono
                 title=${t("Input {name} of the run", {name})}>${name} = ${value}<//>`)}
-        </div>`;
+        </div>
+        ${run.workflowChanged && active && html`<div className="ff-notices"><${Callout} compact intent="warning"><div className="ff-notice-row">
+            ${t("The workflow has changed since this run started. This run, and a retry in it, go on with what it started with; only a new run has the change.")}
+            ${restarting
+                ? html`<${Action} intent="warning" disabled=${busy} onClick=${async () => { setRestarting(false); await restart(); }} text=${t("Cancel this run and start a new one")}/>
+                    <${Action} variant="minimal" onClick=${() => setRestarting(false)} text=${t("Let it run")}/>`
+                : html`<${Action} symbol="rotate-ccw" iconSize=${12} disabled=${busy} onClick=${() => setRestarting(true)} text=${t("Start again with the new version…")}/>`}
+        </div><//></div>`}`;
 }
 // The output of a block to read: its text as Markdown, the output of a command as text, and the JSON on request.
 export function Output({text, shortened}) {
