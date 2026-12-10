@@ -139,6 +139,7 @@ export const styles = `
 .ff-check-row {display:grid;grid-template-columns:16px 16px minmax(0,1fr) 26px;gap:4px 6px;align-items:center;margin-top:8px;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--panel2)}
 .ff-check-row.ff-dragging {opacity:.5}
 .ff-drag-h {display:grid;place-items:center;color:var(--sub);cursor:grab}
+.ff-drag-h:focus-visible {outline:2px solid var(--accent);outline-offset:1px;border-radius:4px}
 .ff-check-n {color:var(--sub);font-size:11px;text-align:center}
 .ff-app .ff-check-name .bp6-input {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;font-size:12.5px}
 .ff-app .ff-check-cmd {grid-column:2/5}

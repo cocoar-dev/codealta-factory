@@ -1,6 +1,6 @@
 // The controls the canvas and the settings page of the Factory share, in the manner of the window.
 import {t} from "./i18n.js";
-import {Fragment, useState} from "react";
+import {Fragment, useEffect, useState} from "react";
 import {Button, HTMLSelect, InputGroup} from "@blueprintjs/core";
 import {Icon, html} from "codealta";
 
@@ -18,6 +18,38 @@ export function rich(message, parts) {
 }
 
 // A label above its control.
+// A dialog over the canvas: it takes the focus when it opens (its autofocus field, else its first control), keeps Tab
+// inside it, makes the rest of the canvas inert, and gives the focus back when it closes. The canvas's own shortcuts
+// see a dialog open by the attribute data-dialog on the canvas.
+export function useDialog(box) {
+    useEffect(() => {
+        const section = box.current;
+        if (!section) return;
+        const before = globalThis.document.activeElement;
+        const app = section.closest(".ff-app");
+        const others = app ? [...app.children].filter(child => child !== section && !child.contains(section) && !child.classList.contains("ff-backdrop") && child.tagName !== "STYLE") : [];
+        others.forEach(child => child.setAttribute("inert", ""));
+        app?.setAttribute("data-dialog", "");
+        const focusable = () => [...section.querySelectorAll("button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])")];
+        if (!section.contains(globalThis.document.activeElement)) (section.querySelector("[autofocus]") ?? focusable()[0] ?? section).focus?.();
+        const trap = e => {
+            if (e.key !== "Tab") return;
+            const items = focusable();
+            if (items.length === 0) return;
+            const [first, last] = [items[0], items[items.length - 1]];
+            if (e.shiftKey && globalThis.document.activeElement === first) { e.preventDefault(); last.focus(); }
+            else if (!e.shiftKey && globalThis.document.activeElement === last) { e.preventDefault(); first.focus(); }
+        };
+        section.addEventListener("keydown", trap);
+        return () => {
+            section.removeEventListener("keydown", trap);
+            others.forEach(child => child.removeAttribute("inert"));
+            app?.removeAttribute("data-dialog");
+            before?.focus?.();
+        };
+    }, []);
+}
+
 export const Field = ({label, children}) => html`<label className="ff-field"><span>${label}</span>${children}</label>`;
 
 // A text field of the window; change gets the text.
@@ -34,9 +66,23 @@ export const Action = ({symbol, iconSize = 14, ...rest}) => html`<${Button} size
 export const describeModel = profile => [profile.tier ?? profile.model, profile.reasoning].filter(Boolean).join(" · ");
 
 // Buttons of which one is chosen, in the manner of the window.
+// The arrow keys move along a row of choices, as in a group of radio buttons: the chosen one is the stop of Tab.
+export function arrowTo(e, values, current, choose) {
+    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (step === 0) return;
+    e.preventDefault();
+    const next = values[(values.indexOf(current) + step + values.length) % values.length];
+    choose(next);
+    const row = e.currentTarget.parentElement;
+    requestAnimationFrame(() => row?.querySelector(`[data-value="${next}"]`)?.focus());
+}
+
+// A choice of one among a few, such as the view or the source of a run: a group of radio buttons to assistive technology.
 export function Segmented({value, change, options, fill, label}) {
-    return html`<div className=${"ff-seg" + (fill ? " ff-seg-fill" : "")} role="tablist" aria-label=${label}>
-        ${options.map(option => html`<button type="button" key=${option.value} role="tab" aria-selected=${option.value === value}
+    const values = options.map(o => o.value);
+    return html`<div className=${"ff-seg" + (fill ? " ff-seg-fill" : "")} role="radiogroup" aria-label=${label}>
+        ${options.map(option => html`<button type="button" key=${option.value} role="radio" data-value=${option.value} aria-checked=${option.value === value}
+            tabIndex=${option.value === value ? 0 : -1} onKeyDown=${e => arrowTo(e, values, value, change)}
             onClick=${() => change(option.value)}>${option.icon && icon(option.icon, 14)}${option.label}${option.end}</button>`)}</div>`;
 }
 

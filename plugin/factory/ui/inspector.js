@@ -273,7 +273,18 @@ export function ChecksList({checks, change, takeFromAgents}) {
             <span className="ff-chip"><b>${checks.length}</b> ${t("in order")}</span></h3>
         ${checks.map((check, index) => html`<div key=${index} className=${"ff-check-row" + (dragged === index ? " ff-dragging" : "")}
             onDragOver=${e => { if (dragged != null) e.preventDefault(); }} onDrop=${e => { e.preventDefault(); move(dragged, index); setDragged(null); }}>
-            <span className="ff-drag-h" draggable="true" title=${t("Drag to change the order")} onDragStart=${e => { setDragged(index); e.dataTransfer.effectAllowed = "move"; }}
+            <span className="ff-drag-h" draggable="true" role="button" tabIndex="0" data-handle=${index} title=${t("Drag to change the order")}
+                aria-label=${t("Move {name}: arrow up or down", {name: check.name})}
+                onKeyDown=${e => {
+                    // The order also by keyboard: the check moves, and the focus goes with it.
+                    const to = e.key === "ArrowUp" ? index - 1 : e.key === "ArrowDown" ? index + 1 : null;
+                    if (to == null || to < 0 || to >= checks.length) return;
+                    e.preventDefault();
+                    move(index, to);
+                    const list = e.currentTarget.closest(".ff-sec");
+                    requestAnimationFrame(() => list?.querySelector(`[data-handle="${to}"]`)?.focus());
+                }}
+                onDragStart=${e => { setDragged(index); e.dataTransfer.effectAllowed = "move"; }}
                 onDragEnd=${() => setDragged(null)}>${icon("grip-vertical", 13)}</span>
             <span className="ff-check-n">${index + 1}</span>
             <${InputGroup} className="ff-check-name" value=${check.name} spellCheck=${false} aria-label=${t("Name of check {n}", {n: index + 1})}

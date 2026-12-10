@@ -44,12 +44,20 @@ function WorkflowMenu({name, popup, setPopup, ready, busy, rename, duplicate, re
     return html`<span className="ff-pop-anchor">
         <${Action} variant="minimal" symbol="ellipsis" className="ff-pop-button" aria-label=${t("Workflow actions")} title=${t("Workflow actions")} aria-expanded=${popup != null}
             onClick=${() => setPopup(popup ? null : "menu")}/>
-        ${popup === "menu" && html`<div className="ff-popover ff-menu" role="menu">
-            <${Action} variant="minimal" role="menuitem" symbol="pencil" disabled=${!ready || busy} title=${why} onClick=${() => setPopup("rename")} text=${t("Rename or move…")}/>
+        ${popup === "menu" && html`<div className="ff-popover ff-menu" role="menu" onKeyDown=${e => {
+                // Up and down move along the items, Escape closes the menu.
+                if (e.key === "Escape") { setPopup(null); return; }
+                if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+                e.preventDefault();
+                const items = [...e.currentTarget.querySelectorAll("[role=menuitem]:not([disabled])")];
+                const at = items.indexOf(globalThis.document.activeElement);
+                items[(at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+            }}>
+            <${Action} variant="minimal" role="menuitem" symbol="pencil" autoFocus=${ready && !busy} disabled=${!ready || busy} title=${why} onClick=${() => setPopup("rename")} text=${t("Rename or move…")}/>
             <${Action} variant="minimal" role="menuitem" symbol="copy" disabled=${!ready || busy} title=${why} onClick=${() => { setPopup(null); duplicate(); }} text=${t("Duplicate")}/>
             <${Action} variant="minimal" role="menuitem" symbol="trash-2" intent="danger" disabled=${!ready || busy} title=${why} onClick=${() => setPopup("delete")} text=${t("Delete workflow…")}/>
             <div className="ff-menu-sep"></div>
-            <${Action} variant="minimal" role="menuitem" symbol="settings" onClick=${() => { setPopup(null); settings(); }} text=${t("Factory settings…")}/></div>`}
+            <${Action} variant="minimal" role="menuitem" symbol="settings" autoFocus=${!ready || busy} onClick=${() => { setPopup(null); settings(); }} text=${t("Factory settings…")}/></div>`}
         ${popup === "rename" && html`<div className="ff-popover ff-menu-form" role="dialog" aria-label=${t("Rename or move…")}>
             <${Field} label=${t("Name of the workflow")}><${Text} autoFocus value=${renaming} change=${setRenaming} spellCheck=${false}
                 onKeyDown=${e => { if (e.key === "Enter" && workflowName.test(renaming.trim()) && renaming.trim() !== name) rename(renaming.trim()); if (e.key === "Escape") setPopup(null); }}/><//>
@@ -125,6 +133,8 @@ export default function FactoryFlow() {
     const [viewing, setViewing] = useState(null);
     // The definitions of the runs the overview shows that are not over, read once each: a run keeps its definition.
     const [plans, setPlans] = useState({});
+    // The palette and the inspector of the editor can make room for the graph, as the panes of an artifact.
+    const [sides, setSides] = useState({palette: true, panel: true});
     const [now, setNow] = useState(Date.now());
 
     const workflows = state.data?.workflows ?? [];
@@ -492,6 +502,8 @@ export default function FactoryFlow() {
         if (e.key === "Escape" && pending) { setPending(null); return; }
         if (!editing || !(e.metaKey || e.ctrlKey) || e.altKey || e.target.closest?.("input, textarea, select, [contenteditable=true]")) return;
         if (!app.current || !(app.current.contains(e.target) || e.target.contains?.(app.current))) return;
+        // A dialog over the canvas keeps the keys of the graph to itself.
+        if (app.current.hasAttribute("data-dialog")) return;
         const key = e.key.toLowerCase();
         if (key === "c" && copy()) e.preventDefault();
         else if (key === "x" && markedBlocks.length > 0) { e.preventDefault(); cutOut(); }
@@ -544,11 +556,22 @@ export default function FactoryFlow() {
             for (const id of unread.split(",")) {
                 const read = await alta.rpc.invoke("runs.get", {runId: id}).catch(() => null);
                 if (gone) return;
-                setPlans(current => ({...current, [id]: read?.definition ? parse(read.definition) : null}));
+                // A read that failed is not kept: the definition is read again when it is needed.
+                if (read?.definition) setPlans(current => ({...current, [id]: parse(read.definition)}));
             }
         })();
         return () => { gone = true; };
     }, [unread, view]);
+    // A step opened from the list of runs whose run's definition is not read yet: it is read now, for the decision.
+    const missing = viewing && viewing.id !== shown?.id && !plans[viewing.id] ? viewing.id : null;
+    useEffect(() => {
+        if (!missing) return;
+        let gone = false;
+        alta.rpc.invoke("runs.get", {runId: missing}).then(read => {
+            if (!gone && read?.definition) setPlans(current => ({...current, [missing]: parse(read.definition)}));
+        }).catch(() => {});
+        return () => { gone = true; };
+    }, [missing]);
     const files = read && read.name === name ? parse(read.definition).blocks.map(b => b.file) : [];
     const connected = state.data?.connected === true;
     // What was read while the service was away is read again once it is there.
@@ -567,7 +590,8 @@ export default function FactoryFlow() {
     const startRun = () => { setFailure(null); setStarting(true); };
 
     const notices = [
-        !connected && state.data && html`<${Callout} key="service" compact intent="warning">${t("Start the Factory service: dotnet run --project service/Factory.Service")}<//>`,
+        !connected && state.data && html`<${Callout} key="service" compact intent="warning"><div className="ff-notice-row">${t("The Factory service is not running.")}
+            <${Action} symbol="settings" onClick=${openSettings} text=${t("Factory settings…")}/></div><//>`,
         conflict && html`<${Callout} key="conflict" compact intent="warning" role="alert"><div className="ff-notice-row">${t("The file changed since it was read.")}
             <${Action} onClick=${discard} text=${t("Reload")}/><${Action} intent="warning" onClick=${() => save(true)} text=${t("Overwrite")}/></div><//>`,
         failure && html`<${Callout} key="failure" compact intent="danger" role="alert">${failure}<//>`,
@@ -604,8 +628,14 @@ export default function FactoryFlow() {
             <${Action} symbol="clipboard-paste" variant="minimal" title=${clipboard ? t("Paste {count} blocks (Cmd+V)", {count: clipboard.blocks.length}) : t("Paste (Cmd+V)")} aria-label=${t("Paste (Cmd+V)")}
                 disabled=${!clipboard} onClick=${pasteIn}/>
             <${Action} symbol="layout-grid" variant="minimal" title=${t("Arrange blocks")} aria-label=${t("Arrange blocks")} onClick=${() => { edit(d => ({...d, layout: arrange(d)})); fit(); }}/>
+            <${Action} symbol="panel-left" variant="minimal" active=${sides.palette} aria-pressed=${sides.palette} title=${sides.palette ? t("Hide the palette") : t("Show the palette")}
+                aria-label=${t("Palette")} onClick=${() => setSides({...sides, palette: !sides.palette})}/>
+            <${Action} symbol="panel-right" variant="minimal" active=${sides.panel} aria-pressed=${sides.panel} title=${sides.panel ? t("Hide the inspector") : t("Show the inspector")}
+                aria-label=${t("Inspector")} onClick=${() => setSides({...sides, panel: !sides.panel})}/>
             <span className="ff-divider"></span>
-            <${Action} symbol="play" disabled=${draft.fresh} onClick=${startRun} text=${t("Start run…")}/>
+            <${Action} symbol="play" disabled=${draft.fresh} onClick=${startRun} text=${t("Start run…")}
+                title=${!connected ? t("The Factory service is not running.") : draft.fresh || draft.dirty ? t("Save the workflow first: a run starts the saved version.")
+                    : (draft.errors ?? []).length > 0 ? t("Fix the problems of the workflow first.") : undefined}/>
             <${Action} symbol="save" intent=${draft.dirty ? "primary" : "none"} disabled=${!draft.dirty || busy || !connected} onClick=${() => save(false)} text=${t("Save")}/>`}`;
 
     const runBar = html`${runId ? html`<span className="ff-hint">${t("Runs")} ›</span><span className="ff-mono">${runId}</span>`
@@ -618,6 +648,8 @@ export default function FactoryFlow() {
     const empty = view === "runs"
         ? run.error ? html`<${NonIdealState} icon=${icon("circle-x", 40)} description=${t("The run could not be read.")}/>` : html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
         : !state.data || name && !document.error && !read ? html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
+        : name && document.error ? html`<${NonIdealState} icon=${icon("circle-x", 40)} description=${t("The workflow could not be read: {reason}", {reason: said(document.error.message)})}
+            action=${html`<${Action} symbol="rotate-cw" onClick=${() => document.reload()} text=${t("Retry")}/>`}/>`
         : html`<${NonIdealState} icon=${icon("workflow", 40)} description=${t("Create the first workflow of this project.")}
             action=${connected && creating == null ? html`<div className="ff-actions" style=${{justifyContent: "center"}}><${Action} symbol="plus" intent="primary" onClick=${() => setCreating("")} text=${t("New workflow")}/>
                 <${Action} variant="minimal" symbol="package" onClick=${openSettings} text=${t("Install samples…")}/></div>` : undefined}/>`;
@@ -632,12 +664,15 @@ export default function FactoryFlow() {
             <${Tag} minimal round intent=${connected ? "success" : "danger"} title=${state.data?.state ?? ""} icon=${icon(connected ? "plug-zap" : "unplug", 12)}>${connected ? t("connected") : t("not connected")}<//>
         </header>
         ${notices.length > 0 && html`<div className="ff-notices">${notices}</div>`}
-        ${view === "runs" && !runId ? html`<main className="ff-work ff-runs-main"><${RunsOverview} runs=${runs.data ?? []} workflows=${workflows} plans=${plans} listing=${listing} change=${setListing}
-            open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${readStep} decide=${readStep}/></main>`
+        ${view === "runs" && !runId ? html`<main className="ff-work ff-runs-main">${runs.data === undefined
+            ? runs.error ? html`<${NonIdealState} icon=${icon("circle-x", 40)} description=${t("The runs could not be read.")} action=${html`<${Action} symbol="rotate-cw" onClick=${() => runs.reload()} text=${t("Retry")}/>`}/>`
+                : html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
+            : html`<${RunsOverview} runs=${runs.data} workflows=${workflows} plans=${plans} listing=${listing} change=${setListing}
+            open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${readStep} decide=${readStep}/>`}</main>`
         : html`${shown && html`<${RunHead} run=${shown} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
             back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now}/>`}
         <div className="ff-work">
-            ${editing && html`<${Palette} presets=${presets.data ?? []} add=${addAfterSelected} selected=${selected} problems=${problems}
+            ${editing && sides.palette && html`<${Palette} presets=${presets.data ?? []} add=${addAfterSelected} selected=${selected} problems=${problems}
                 outline=${[{id: START, type: START}, ...definition.blocks, {id: END, type: END}]}
                 choose=${id => { select(id); setManaging(false); board.current?.fitView({nodes: [{id}], maxZoom: 1, padding: .4, duration: 200}); }}/>`}
             <main className="ff-board" ref=${boardElement}
@@ -682,7 +717,7 @@ export default function FactoryFlow() {
             </main>
             ${shown ? html`<${RunPanel} run=${shown} definition=${definition} workflows=${workflows} highlight=${selected} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} view=${block => setViewing({id: shown.id, block: block.block, round: block.round})}
                 reading=${step ? step.block + "#" + step.round : null} now=${now} openSession=${openSession}/>`
-                : !editing ? null
+                : !editing || !sides.panel ? null
                 : managing === "models" ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
                     changed=${() => { models.reload(); state.reload(); document.reload(); }}/>`
                 : markedBlocks.length > 1 ? html`<${SubflowMaker} count=${markedBlocks.length} workflows=${workflows} make=${moveOut}/>`
@@ -703,7 +738,7 @@ export default function FactoryFlow() {
                     allRuns=${() => { setListing({...listing, filter: "all", query: "", workflow: name}); setRunId(null); setView("runs"); select(null); }}
                     modules=${read?.modules}/>`}
         </div>`}
-        ${step && html`<${StepView} run=${viewed} block=${step} definition=${viewed === shown ? definition : plans[viewed.id]} invoke=${invoke} busy=${busy}
+        ${step && html`<${StepView} run=${viewed} block=${step} definition=${viewed === shown ? definition : plans[viewed.id]} invoke=${invoke} busy=${busy} failure=${failure}
             close=${() => setViewing(null)} go=${b => setViewing({id: viewed.id, block: b.block, round: b.round})}
             openSession=${openSession} openLink=${url => alta.host.openLink(url)}/>`}
         ${starting && (editing || view === "runs") && html`<${StartDialog} workflows=${workflows} name=${view === "editor" ? name : shown ? flowOf(shown, workflows) : listing.workflow || name}
