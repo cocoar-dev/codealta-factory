@@ -11,7 +11,7 @@ With --agent, a real agent (Claude Code, through the signed-in claude CLI) also 
 the Steps tab of its run; that costs a few cents and up to a few minutes.
 
 Usage: scripts/canvas-smoke.py [--alta <path of alta>] [--keep] [--agent]
-Needs CodeAlta Desktop (alta on PATH, or --alta), the .NET SDK, git, rsync and python3. Takes about a minute.
+Needs CodeAlta Desktop (alta on PATH, or --alta), the .NET SDK, git and python3. Takes about a minute.
 """
 import argparse, json, os, shutil, signal, socket, subprocess, sys, tempfile, time, urllib.request
 
