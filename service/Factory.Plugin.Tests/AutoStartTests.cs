@@ -30,7 +30,7 @@ public class AutoStartTests
             Is("/bin/sh", ["-c", "make serve"], FactoryPlugin.ServiceCommand(home, "make serve", package, windows: false));
             Is("cmd.exe", ["/d /s /c \"make serve \"quoted\"\""], FactoryPlugin.ServiceCommand(home, "make serve \"quoted\"", package, windows: true));
         }
-        finally { Directory.Delete(root, true); }
+        finally { TestFolders.Delete(root); }
 
         static void Is(string fileName, string[] args, (string FileName, string[] Args)? command)
         {
@@ -95,7 +95,7 @@ public class AutoStartTests
         {
             await services.TaskService.Unload();
             if (app != null) { await app.StopAsync(); await app.DisposeAsync(); }
-            try { Directory.Delete(home, true); } catch (IOException) { }
+            TestFolders.Delete(home);
         }
     }
 
@@ -142,7 +142,7 @@ public class AutoStartTests
         {
             await services.TaskService.Unload();
             if (app != null) { await app.StopAsync(); await app.DisposeAsync(); }
-            try { Directory.Delete(home, true); } catch (IOException) { }
+            TestFolders.Delete(home);
         }
     }
 
@@ -164,7 +164,7 @@ public class AutoStartTests
         finally
         {
             await services.TaskService.Unload();
-            try { Directory.Delete(home, true); } catch (IOException) { }
+            TestFolders.Delete(home);
         }
     }
 
@@ -199,7 +199,7 @@ public class AutoStartTests
         {
             impostor.Stop();
             await app.StopAsync();
-            try { Directory.Delete(home, true); } catch (IOException) { }
+            TestFolders.Delete(home);
         }
 
         static int Port(System.Net.Sockets.TcpListener listener)

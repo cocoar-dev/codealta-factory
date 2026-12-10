@@ -317,6 +317,6 @@ internal sealed class TestFactory : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await Core.DisposeAsync();
-        try { Directory.Delete(folder, true); } catch (IOException) { }
+        TestFolders.Delete(folder);
     }
 }

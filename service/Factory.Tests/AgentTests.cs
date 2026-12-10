@@ -951,7 +951,7 @@ public class AgentTests
         finally
         {
             SqliteConnection.ClearAllPools();
-            try { Directory.Delete(folder, true); } catch (IOException) { }
+            TestFolders.Delete(folder);
         }
     }
 }

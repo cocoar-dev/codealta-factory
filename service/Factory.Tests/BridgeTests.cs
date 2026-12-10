@@ -29,7 +29,7 @@ public class BridgeTests
                 Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(home));
             }
         }
-        finally { Directory.Delete(home, true); }
+        finally { TestFolders.Delete(home); }
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public class BridgeTests
         finally
         {
             await app.StopAsync();
-            try { Directory.Delete(home, true); } catch (IOException) { }
+            TestFolders.Delete(home);
         }
         Assert.False(File.Exists(ServiceFile.PathIn(home)));
     }
