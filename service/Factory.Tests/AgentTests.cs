@@ -60,6 +60,31 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task A_block_that_runs_again_is_told_first_why()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => Result("next", "done");
+        factory.Workflow("ship", [Agent("work", "Build it.", "next"), Command("gate", "test -f ok || { touch ok; echo boom-in-the-gate; exit 1; }"), Wait("approval", "merge", "rework")],
+            ["start.next -> work", "work.next -> gate", "gate.pass -> approval", "gate.fail -> work", "approval.rework -> work", "approval.merge -> end"]);
+        var run = await factory.Start("ship");
+        await factory.Until(run.Id, r => r.Waiting.SequenceEqual(["approval"]), "the run comes to the approval");
+
+        var prompts = factory.Alta.Sent.Select(s => s.Request.Prompt).ToArray();
+        Assert.DoesNotContain("You run in round", prompts[0]);
+        var again = prompts[1];
+        Assert.Contains("You run in round 2 because 'gate' chose 'fail'. What it found is your task now:", again);
+        Assert.Contains("boom-in-the-gate", again);
+        // Why comes before the results of the run.
+        Assert.True(again.IndexOf("You run in round 2") < again.IndexOf("Results of the blocks so far"));
+
+        await factory.Core.Engine.Decide(run.Id, "approval", "rework", "Name the gate.");
+        await factory.Until(() => factory.Alta.Sent.Count == 3, "the work comes back");
+        var reworked = factory.Alta.Sent.ToArray()[2].Request.Prompt;
+        Assert.Contains("A person chose 'rework' at the block 'approval', which leads to you, and wrote: Name the gate.", reworked);
+        Assert.DoesNotContain("because 'gate' chose 'fail'", reworked);
+    }
+
+    [Fact]
     public async Task A_result_block_that_does_not_fit_stays_in_the_canvas_and_is_not_posted_on_the_issue()
     {
         await using var factory = new TestFactory();

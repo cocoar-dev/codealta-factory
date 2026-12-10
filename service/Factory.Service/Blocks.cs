@@ -19,9 +19,14 @@ public sealed class InterruptedException(Message text) : Exception(text.En), IHa
 public sealed record Call(string Key, string Id);
 
 // What a block works with: its run, the outputs so far, and the record of the calls its modules make.
+// The block whose port led here last, with what it gave: why a block runs, and in a later round why it runs again.
+public sealed record BlockTrigger(string Block, string Port, int Round, string Output);
+
 public sealed partial class BlockContext(FactoryStore store, AgentGateway agents, IBlockResults results, ModelProfiles models, FactoryOptions options,
-    BlockExecution execution, RunRow run, WorkflowDefinition definition, IReadOnlyDictionary<string, string> outputs, CancellationToken cancellation)
+    BlockExecution execution, RunRow run, WorkflowDefinition definition, IReadOnlyDictionary<string, string> outputs, CancellationToken cancellation,
+    BlockTrigger? trigger = null)
 {
+    public BlockTrigger? Trigger => trigger;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private int calls;
 
@@ -242,6 +247,8 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
     {
         RunRow run;
         Dictionary<string, string> outputs;
+        WorkflowDefinition definition;
+        BlockTrigger? trigger;
         await using (var db = store.Open())
         {
             run = await db.Runs.AsNoTracking().SingleAsync(r => r.Id == execution.RunId);
@@ -249,12 +256,14 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             // list of active work by now, so a cancel that comes later stops it.
             var row = await db.Blocks.AsNoTracking().SingleOrDefaultAsync(b => b.RunId == execution.RunId && b.BlockId == execution.BlockId && b.Round == execution.Round);
             if (run.Status is RunStatus.Cancelled or RunStatus.Finished || row?.Status is not (BlockStatus.Running or BlockStatus.Waiting or BlockStatus.Asking)) return;
-            outputs = (await db.Blocks.AsNoTracking().Where(b => b.RunId == execution.RunId && b.Status == BlockStatus.Done && b.Output != null).OrderBy(b => b.Id).ToListAsync())
-                .GroupBy(b => b.BlockId).ToDictionary(g => g.Key, g => g.Last().Output!);
+            var done = await db.Blocks.AsNoTracking().Where(b => b.RunId == execution.RunId && b.Status == BlockStatus.Done && b.Output != null).OrderBy(b => b.Id).ToListAsync();
+            outputs = done.GroupBy(b => b.BlockId).ToDictionary(g => g.Key, g => g.Last().Output!);
+            definition = JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
+            trigger = done.LastOrDefault(b => definition.Connections.Any(c => c.From == b.BlockId && c.Port == b.Port && c.To == execution.BlockId)) is { } last
+                ? new BlockTrigger(last.BlockId, last.Port!, last.Round, last.Output!) : null;
         }
-        var definition = JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
         var block = definition.Block(execution.BlockId);
-        var context = new BlockContext(store, agents, results, models, options, execution, run, definition, outputs, cancellation);
+        var context = new BlockContext(store, agents, results, models, options, execution, run, definition, outputs, cancellation, trigger);
         switch (block.Type)
         {
             case "wait":
