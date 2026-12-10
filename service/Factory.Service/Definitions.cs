@@ -52,6 +52,10 @@ public sealed record BlockDefinition
     // A checks block (Quality gates): its checks in order, and whether all run after one has failed.
     public CheckDefinition[]? Checks { get; init; }
     public bool? RunAll { get; init; }
+    // A command, checks, git, gh or script block: the environment of its commands besides INPUT_<NAME> of every input,
+    // each value text with references of CodeAlta (${secret:NAME}, ${var:NAME}, ${env:NAME}) that CodeAlta puts in when
+    // the block runs. A secret is never kept: what a command prints of it is blacked out.
+    public Dictionary<string, string>? Env { get; init; }
     // How long a command, a check, git or gh may run before it is ended and the block fails, or an agent may work on a
     // turn before the block fails (not while it waits for an answer of a person): seconds, or hh:mm:ss.
     public string? Timeout { get; init; }
@@ -129,6 +133,10 @@ public sealed partial record WorkflowDefinition
     public static readonly string[] SourceKinds = ["text", "issue", "pr", "workItem"];
     // The workflow runs the checks of the work itself, in its Quality gates blocks: every agent is told not to run them.
     public bool? RunsChecks { get; init; }
+    // The named values a run starts with.
+    public WorkflowInput[]? Inputs { get; init; }
+    // What {input.<name>} refers to; no block may have this id when the workflow has inputs.
+    public const string InputPrefix = "input";
     public BlockDefinition[] Blocks { get; init; } = [];
     public ConnectionDefinition[] Connections { get; init; } = [];
     // Only in the definition of a run: the subflows put in when it started.
@@ -153,7 +161,7 @@ public sealed partial record WorkflowDefinition
     // block does not have, as far as its type or its preset says which fields it has.
     private IEnumerable<Message> Unknown(BlockDefinition block, string? text, bool comment)
     {
-        foreach (var name in Placeholders.Unknown(text, comment, Blocks.Select(b => b.Id).ToHashSet()))
+        foreach (var name in Placeholders.Unknown(text, comment, Blocks.Select(b => b.Id).ToHashSet(), (Inputs ?? []).Select(i => i.Name).ToHashSet()))
             yield return M($"{block.Id}: {{{name}}} ist kein Platzhalter.", $"{block.Id}: {{{name}}} is not a placeholder.");
         foreach (var name in Placeholders.Names(text).Where(n => n.Contains('.')).Distinct())
         {
@@ -181,6 +189,64 @@ public sealed partial record WorkflowDefinition
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]*\.(ts|js)$")]
     internal static partial Regex ScriptFile();
 
+    [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*$")]
+    private static partial Regex Variable();
+
+    // A reference of CodeAlta in a value of the environment.
+    [GeneratedRegex(@"\$\{(?!(?:secret|var|env):[A-Za-z0-9_.-]+\})")]
+    private static partial Regex BadReference();
+
+    // The name of the variable an input is in the environment of commands: INPUT_ and its name in capitals, '-' as '_'.
+    public static string VariableOf(WorkflowInput input) => "INPUT_" + input.Name.ToUpperInvariant().Replace('-', '_');
+
+    private static bool IsPattern(string pattern)
+    {
+        try { _ = new Regex(pattern, RegexOptions.None, TimeSpan.FromSeconds(1)); return true; }
+        catch (ArgumentException) { return false; }
+    }
+
+    // What is wrong with a value of an input, or null.
+    public static Message? InputError(WorkflowInput input, string value)
+    {
+        var label = input.Label ?? input.Name;
+        if (value.Length > 2000 || value.Any(char.IsControl))
+            return M($"'{label}': Ein Wert hat höchstens 2000 Zeichen und keinen Zeilenumbruch.", $"'{label}': a value has at most 2000 characters and no line break.");
+        if (input.Choices is { Length: > 0 } choices && !choices.Contains(value))
+            return M($"'{label}' ist eines von: {string.Join(", ", choices)}.", $"'{label}' is one of: {string.Join(", ", choices)}.");
+        if (input.Pattern is { Length: > 0 } pattern && IsPattern(pattern))
+        {
+            try
+            {
+                if (!Regex.IsMatch(value, "^(?:" + pattern + ")$", RegexOptions.None, TimeSpan.FromSeconds(1)))
+                    return M($"'{label}' hat nicht die Form {pattern}.", $"'{label}' does not have the form {pattern}.");
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return M($"'{label}': Das Muster {pattern} braucht zu lange.", $"'{label}': the pattern {pattern} takes too long.");
+            }
+        }
+        return null;
+    }
+
+    // The values of the inputs of a run: those given, else the defaults, every input of the workflow with one ("" for an
+    // optional one without a value). A name the workflow does not have, a required input without a value, or a value
+    // that does not fit, refuses the start.
+    public Dictionary<string, string> InputsOf(IReadOnlyDictionary<string, string>? given)
+    {
+        var errors = new List<Message>();
+        var values = new Dictionary<string, string>();
+        foreach (var name in (given?.Keys ?? []).Where(name => Inputs?.Any(i => i.Name == name) != true))
+            errors.Add(M($"Der Workflow hat keine Eingabe '{name}'.", $"The workflow has no input '{name}'."));
+        foreach (var input in Inputs ?? [])
+        {
+            var value = given?.GetValueOrDefault(input.Name)?.Trim() is { Length: > 0 } set ? set : input.Default ?? "";
+            if (value.Length == 0 && input.Required == true) errors.Add(M($"'{input.Label ?? input.Name}' eingeben.", $"Enter '{input.Label ?? input.Name}'."));
+            else if (value.Length > 0 && InputError(input, value) is { } error) errors.Add(error);
+            values[input.Name] = value;
+        }
+        return errors.Count == 0 ? values : throw new WorkflowException(errors);
+    }
+
     private static Message M(string de, string en) => new(de, en);
 
     internal static Message? ConcurrencyKeyError(string? value) =>
@@ -205,6 +271,24 @@ public sealed partial record WorkflowDefinition
         if (MaxRounds < 0) errors.Add(M("Das Rundenlimit ist 0 (kein Limit) oder größer.", "The round limit is 0 (no limit) or more."));
         if (QuestionTag != null && (QuestionTag.Trim().Length is 0 or > 50 || QuestionTag.Contains(',')))
             errors.Add(M("Das Label für Fragen ist 1 bis 50 Zeichen lang, ohne Komma.", "The label for questions is 1 to 50 characters, without a comma."));
+        foreach (var input in Inputs ?? [])
+        {
+            if (input.Name is not { } name || !Identifier().IsMatch(name))
+            {
+                errors.Add(M($"Eingabe '{input.Name}': Buchstaben, Ziffern, '-' und '_' verwenden, mit einem Buchstaben beginnen.",
+                    $"Input '{input.Name}': use letters, digits, '-' and '_', starting with a letter."));
+                continue;
+            }
+            if (Inputs!.Count(i => i.Name == name) > 1) errors.Add(M($"Eingabe '{name}': Der Name kommt mehrfach vor.", $"Input '{name}': the name is used more than once."));
+            if (input.Choices is { } choices && (choices.Length == 0 || choices.Any(string.IsNullOrWhiteSpace) || choices.Distinct().Count() != choices.Length))
+                errors.Add(M($"Eingabe '{name}': Jede Wahl einmal nennen.", $"Input '{name}': name every choice once."));
+            else if (input.Pattern is { Length: > 0 } pattern && !IsPattern(pattern))
+                errors.Add(M($"Eingabe '{name}': Das Muster {pattern} ist kein regulärer Ausdruck.", $"Input '{name}': the pattern {pattern} is no regular expression."));
+            else if (input.Default is { Length: > 0 } preset && InputError(input, preset) is { } wrong)
+                errors.Add(M($"Eingabe '{name}', Vorgabe: {wrong.De}", $"Input '{name}', default: {wrong.En}"));
+        }
+        if (Inputs is { Length: > 0 } && Blocks.Any(b => b.Id == InputPrefix))
+            errors.Add(M($"'{InputPrefix}' ist der Name der Eingaben des Laufs: Den Baustein anders nennen.", $"'{InputPrefix}' is the name of the inputs of the run: give the block another id."));
         if (KeepRuns < 0) errors.Add(M("Die Tage, die ein Lauf bleibt, sind 0 (für immer) oder mehr.", "The days a run is kept are 0 (for good) or more."));
         if (DefaultModelProfile is { } standard && modelProfiles?.Contains(standard) == false)
             errors.Add(M($"Das Standard-Modellprofil '{standard}' gibt es auf diesem Rechner nicht.", $"This computer has no model profile '{standard}', the default of the workflow."));
@@ -316,6 +400,20 @@ public sealed partial record WorkflowDefinition
             if (block.Timeout != null && (block.Type is not ("agent" or "command" or "checks" or "git" or "github") || block.TimeLimit == null))
                 errors.Add(M($"{block.Id}: 'timeout' gibt es für Agenten, Befehle, Prüfungen, git und gh, in Sekunden oder hh:mm:ss.",
                     $"{block.Id}: 'timeout' is for agents, commands, checks, git and gh, in seconds or hh:mm:ss."));
+            if (block.Env is { } env)
+            {
+                if (block.Type is not ("command" or "checks" or "git" or "github" or "script"))
+                    errors.Add(M($"{block.Id}: 'env' gibt es für Befehle, Prüfungen, git, gh und Skripte.", $"{block.Id}: 'env' is for commands, checks, git, gh and scripts."));
+                foreach (var (variable, value) in env)
+                {
+                    if (!Variable().IsMatch(variable) || variable.StartsWith("INPUT_", StringComparison.OrdinalIgnoreCase))
+                        errors.Add(M($"{block.Id}: '{variable}' ist kein Name einer Umgebungsvariable (Buchstaben, Ziffern, '_'; INPUT_ gehört den Eingaben).",
+                            $"{block.Id}: '{variable}' is no name of an environment variable (letters, digits, '_'; INPUT_ is for the inputs)."));
+                    else if (value == null || BadReference().IsMatch(value))
+                        errors.Add(M($"{block.Id}.{variable}: Einen Verweis als ${{secret:NAME}}, ${{var:NAME}} oder ${{env:NAME}} schreiben.",
+                            $"{block.Id}.{variable}: write a reference as ${{secret:NAME}}, ${{var:NAME}} or ${{env:NAME}}."));
+                }
+            }
             if (block.Outcome != null && block.Type != "end")
                 errors.Add(M($"{block.Id}: 'outcome' gibt es nur für einen End-Baustein.", $"{block.Id}: 'outcome' is only for an end block."));
             if (block.Join is not (null or "all")) errors.Add(M($"{block.Id}: 'join' kann nur \"all\" sein.", $"{block.Id}: 'join' can only be \"all\"."));

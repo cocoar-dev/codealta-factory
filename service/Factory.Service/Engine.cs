@@ -118,6 +118,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         }
         var branch = string.IsNullOrWhiteSpace(request.TargetBranch) ? null : request.TargetBranch.Trim();
         var language = request.Language == "de" ? "de" : "en";
+        var inputs = definition.InputsOf(request.Inputs);
+        var inputsJson = inputs.Count == 0 ? null : JsonSerializer.Serialize(inputs, WorkflowDefinition.Json);
         if (concurrencyKey != null)
         {
             await using var db = store.Open();
@@ -155,7 +157,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 Space = request.Space, Language = language, ConcurrencyKey = concurrencyKey,
                 Source = request.Source == null ? null : JsonSerializer.Serialize(request.Source, WorkflowDefinition.Json), SourceKey = sourceKey,
                 TargetBranch = branch, TargetCommit = commit, QuestionTag = definition.QuestionLabel,
-                Origin = request.Origin is { } origin ? JsonSerializer.Serialize(origin, WorkflowDefinition.Json) : null
+                Origin = request.Origin is { } origin ? JsonSerializer.Serialize(origin, WorkflowDefinition.Json) : null,
+                Inputs = inputsJson
             };
             db.Runs.Add(run);
             db.States.Add(new RunStateRow { RunId = id, State = position.State });
@@ -174,7 +177,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             // Keep the original same-workflow behavior for callers using the implicit source key.
             // On a named key, only an equivalent manual start reuses the active run.
             if (active.Workflow == request.Workflow
-                && (configuredKey == null || (active.Task, active.TargetBranch, active.Space, active.Language) == (request.Task, branch, request.Space, language)))
+                && (configuredKey == null || (active.Task, active.TargetBranch, active.Space, active.Language, active.Inputs) == (request.Task, branch, request.Space, language, inputsJson)))
                 return Get(active.Id, true);
             throw new FactoryException(M(
                 $"Den Schlüssel '{concurrencyKey}' hält bereits der Workflow '{active.Workflow}' (Lauf {active.Id}).",
@@ -700,7 +703,10 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
             b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief)).ToArray(),
         run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"), run.ConcurrencyKey, run.QuestionTag,
-        run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json), run.Outcome);
+        run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json), run.Outcome, InputsOf(run));
+
+    internal static Dictionary<string, string> InputsOf(RunRow run) =>
+        run.Inputs == null ? [] : JsonSerializer.Deserialize<Dictionary<string, string>>(run.Inputs, WorkflowDefinition.Json) ?? [];
 
     internal static RunSource? SourceOf(RunRow run) =>
         run.Source == null ? null : JsonSerializer.Deserialize<RunSource>(run.Source, WorkflowDefinition.Json);

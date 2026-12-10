@@ -71,6 +71,7 @@ public class EngineTests
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN WorktreeBranch");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN ArchivePending");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Outcome");
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Inputs");
             // A database of that version has the column of the rule of triggers.json that started a run.
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs ADD COLUMN TriggerId TEXT NULL");
             await db.Database.ExecuteSqlRawAsync("UPDATE runs SET SourceKey = 'issue:https://github.com/Acme/App/issues/42', TriggerId = 'nightly'");

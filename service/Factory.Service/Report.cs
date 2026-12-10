@@ -44,6 +44,7 @@ public static class CompletionReport
         Add(M("Workflow", "Workflow"), definition.DisplayName ?? run.Workflow);
         if (source is { Kind: not "text" }) Add(M("Quelle", "Source"), source.Url == null ? $"{source.Id} · {source.Title}" : $"{source.Title} ({source.Url})");
         Add(M("Auftrag", "Task"), run.Task);
+        Add(M("Eingaben", "Inputs"), RunEngine.InputsOf(run).Where(i => i.Value.Length > 0).Select(i => $"{i.Key} = {i.Value}").ToArray());
         if (run.Outcome is "stopped" or "failed") Add(M("Ergebnis", "Outcome"), run.Outcome == "stopped" ? M("angehalten", "stopped").In(run.Language) : M("gescheitert", "failed").In(run.Language));
         if (run.TargetCommit != null) Add(M("Basis", "Base"), $"{run.TargetBranch} · {run.TargetCommit}");
         if (run.Worktree != null) Add(WorktreeHeading, run.Worktree);

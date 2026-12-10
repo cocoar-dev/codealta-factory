@@ -32,7 +32,7 @@ public sealed partial class FactoryPlugin
         string? RunId = null, string? Block = null, int Round = 0, string? Port = null, string? Note = null, string? Task = null, string? RequestId = null,
         string? SourceKind = null, string? SourceId = null, string? TargetBranch = null, string? Language = null,
         ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null, int Days = 0, string? Session = null,
-        string? When = null, string? Label = null, string? Cron = null, bool Shared = false, bool FromStart = false);
+        string? When = null, string? Label = null, string? Cron = null, bool Shared = false, bool FromStart = false, Dictionary<string, string>? Inputs = null);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
@@ -238,7 +238,7 @@ public sealed partial class FactoryPlugin
                 Handle("runs.report", (factory, _, request, _) => factory.GetReport(request.RunId ?? ""));
                 // The sessions of the run belong to the space of this tab, and its agents are written to in the language of the window.
                 Handle("runs.start", (factory, _, request, token) => StartRun(factory, project, canvas.SpaceId, request.Language == "de" ? "de" : "en",
-                    request.Name ?? "", request.SourceKind, request.SourceId, request.Task, request.TargetBranch, request.ConcurrencyKey, new RunOrigin("canvas"), token));
+                    request.Name ?? "", request.SourceKind, request.SourceId, request.Task, request.TargetBranch, request.ConcurrencyKey, new RunOrigin("canvas"), token, request.Inputs));
                 Handle("runs.decide", (factory, _, request, _) => factory.Decide(request.RunId ?? "", request.Block ?? "", request.Port ?? "", request.Note, request.Round));
                 Handle("runs.retry", (factory, _, request, _) => factory.Retry(request.RunId ?? "", request.Block ?? "", request.FromStart));
                 Handle("runs.answer", (_, _, request, token) => AnswerQuestion(request.RunId ?? "", request.Block ?? "", request.Answer ?? "", token, request.Round));

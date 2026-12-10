@@ -27,6 +27,7 @@ public interface IClientTransport
     Task<bool> UpdateSourceTags(string connection, RunSource source, string[] add, string[] remove);
     Task<string?> PostSourceComment(string connection, RunSource source, string? marker, string body);
     Task<bool> ArchiveSessions(string connection, string project, string[] sessions);
+    Task<EnvironmentValues?> ResolveEnvironment(string connection, string project, string? space, Dictionary<string, string> environment, string use);
 }
 
 // The agent sessions the service waits for. A request goes to the CodeAlta that started its run, and to no
@@ -108,6 +109,13 @@ public sealed class AgentGateway(IClientTransport transport)
     {
         await Reachable(connection, cancellation);
         return await transport.UpdateSourceTags(connection, source, add, remove);
+    }
+
+    // Null when that CodeAlta did not answer.
+    public async Task<EnvironmentValues?> ResolveEnvironment(string connection, string project, string? space, Dictionary<string, string> environment, string use, CancellationToken cancellation)
+    {
+        await Reachable(connection, cancellation);
+        return await transport.ResolveEnvironment(connection, project, space, environment, use);
     }
 
     private async Task Reachable(string connection, CancellationToken cancellation)
@@ -194,6 +202,9 @@ public sealed class SignalRClientTransport(ClientManager clients, ConnectionRegi
             return true;
         }) != null;
 
+    public Task<EnvironmentValues?> ResolveEnvironment(string connection, string project, string? space, Dictionary<string, string> environment, string use) =>
+        Ask<EnvironmentValues>(connection, async client => await client.ResolveEnvironment(project, space, environment, use));
+
     private async Task<T?> Ask<T>(string connection, Func<IFactoryClient, Task<T?>> ask) where T : class
     {
         if (registry.ConnectionOf(connection) is not { } connectionId) return null;
@@ -272,7 +283,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         {
             var (definition, errors, _, _) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name, core.SharedWorkflowsRoot), profiles, core.SharedWorkflowsRoot,
                 WorkflowFiles.Root(projectDirectory));
-            return new WorkflowSummary(name, definition.DisplayName, errors.Length, Subflows.ExitsOf(definition), definition.Sources);
+            return new WorkflowSummary(name, definition.DisplayName, errors.Length, Subflows.ExitsOf(definition), definition.Sources, definition.Inputs);
         }).ToArray();
     });
 
