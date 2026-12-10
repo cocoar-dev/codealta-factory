@@ -2,7 +2,7 @@ import {language, said, t, watchLanguage} from "./i18n.js";
 import {END, ERROR, START, addBlock, connect, copyOf, disconnect, withPresets, edgeKey, emptyWorkflow, extract, latestBlocks, layoutOf, openPorts, paste, placeAfter, portsOf, problemsOf, removeBlock, routesOf, subflowState, viewOf, arrange} from "./graph.js";
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {Callout, NonIdealState, Spinner, Tag} from "@blueprintjs/core";
-import {Background, Controls, MarkerType, ReactFlow} from "@xyflow/react";
+import {Background, ControlButton, Controls, MarkerType, ReactFlow} from "@xyflow/react";
 import {html, useAlta, useRpc, useTheme, useVisible} from "codealta";
 import {styles, themeVars} from "./styles.js";
 import {at, countsOf, flowOf, groupRuns} from "./runs.js";
@@ -37,7 +37,7 @@ function ProblemList({problems, definition, show}) {
         <p className="ff-hint ff-pop-note">${t("Save still writes the file; runs refuse to start until the problems are fixed.")}</p></div>`;
 }
 // What can be done with the workflow chosen in the bar: rename or move it, duplicate it, delete it.
-function WorkflowMenu({name, popup, setPopup, ready, busy, rename, duplicate, remove, settings}) {
+function WorkflowMenu({name, popup, setPopup, ready, busy, create, rename, duplicate, remove, settings}) {
     const [renaming, setRenaming] = useState(name);
     useEffect(() => { setRenaming(name); }, [name, popup]);
     const why = ready ? undefined : t("Save or discard the changes first.");
@@ -53,6 +53,8 @@ function WorkflowMenu({name, popup, setPopup, ready, busy, rename, duplicate, re
                 const at = items.indexOf(globalThis.document.activeElement);
                 items[(at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
             }}>
+            <${Action} variant="minimal" role="menuitem" symbol="plus" disabled=${!ready || busy} title=${why} onClick=${() => { setPopup(null); create(); }} text=${t("New workflow")}/>
+            <div className="ff-menu-sep"></div>
             <${Action} variant="minimal" role="menuitem" symbol="pencil" autoFocus=${ready && !busy} disabled=${!ready || busy} title=${why} onClick=${() => setPopup("rename")} text=${t("Rename or move…")}/>
             <${Action} variant="minimal" role="menuitem" symbol="copy" disabled=${!ready || busy} title=${why} onClick=${() => { setPopup(null); duplicate(); }} text=${t("Duplicate")}/>
             <${Action} variant="minimal" role="menuitem" symbol="trash-2" intent="danger" disabled=${!ready || busy} title=${why} onClick=${() => setPopup("delete")} text=${t("Delete workflow…")}/>
@@ -607,12 +609,12 @@ export default function FactoryFlow() {
                 ...(draft?.fresh ? [{value: draft.name, label: draft.name}] : []),
                 ...workflows.map(w => ({value: w.name, label: w.displayName ? w.displayName + " · " + w.name : w.name}))]}/>
         ${name && !draft?.fresh && html`<${WorkflowMenu} name=${name} popup=${["menu", "rename", "delete"].includes(popup) ? popup : null} setPopup=${setPopup}
-            settings=${openSettings}
+            settings=${openSettings} create=${() => setCreating("")}
             ready=${connected && !draft?.dirty} busy=${busy}
             rename=${async newName => { if (!await invoke("workflow.rename", {name, newName}, false)) return; setPopup(null); setName(newName); setDraft(null); state.reload(); }}
             duplicate=${async () => { const copy = await invoke("workflow.duplicate", {name}, false); if (!copy) return; select(null); setName(copy); setDraft(null); state.reload(); }}
             remove=${async () => { if (!await invoke("workflow.delete", {name}, false)) return; setPopup(null); select(null); setName(null); setDraft(null); state.reload(); }}/>`}
-        ${creating == null ? html`<${Action} symbol="plus" variant="minimal" disabled=${!connected || draft?.dirty} onClick=${() => setCreating("")} text=${t("New workflow")}/>`
+        ${creating == null ? (!name || draft?.fresh) && html`<${Action} symbol="plus" variant="minimal" disabled=${!connected || draft?.dirty} onClick=${() => setCreating("")} text=${t("New workflow")}/>`
             : html`<${Text} size="small" autoFocus value=${creating} change=${setCreating} placeholder=${t("Letters, digits, - and _")} aria-label=${t("Name of the new workflow")}
                 onKeyDown=${e => { if (e.key === "Enter") create(); if (e.key === "Escape") setCreating(null); }}/>
                 <${Action} intent="primary" disabled=${!workflowName.test(creating.trim()) || workflows.some(w => w.name === creating.trim())} onClick=${create} text=${t("Create")}/>
@@ -624,14 +626,9 @@ export default function FactoryFlow() {
         ${editing && problems.length > 0 && html`<span className="ff-pop-anchor"><${Action} className="ff-warn ff-pop-button" symbol="triangle-alert" aria-expanded=${popup === "problems"}
                 onClick=${() => setPopup(popup === "problems" ? null : "problems")} text=${problems.length === 1 ? t("1 problem") : t("{count} problems", {count: problems.length})}/>
             ${popup === "problems" && html`<${ProblemList} problems=${problems} definition=${definition} show=${showBlock}/>`}</span>`}
-        ${editing && html`${draft.dirty ? html`<span className="ff-unsaved"><span className="ff-dot"></span>${t("Unsaved changes")}</span>` : html`<span className="ff-hint">${t("Saved")}</span>`}
+        ${editing && html`${draft.dirty && html`<span className="ff-unsaved"><span className="ff-dot"></span>${t("Unsaved changes")}</span>`}
             ${draft.dirty && html`<${Action} symbol="undo-2" variant="minimal" disabled=${busy} onClick=${discard} text=${t("Discard")}/>`}
             <span className="ff-divider"></span>
-            <${Action} symbol="copy" variant="minimal" title=${t("Copy (Cmd+C)")} aria-label=${t("Copy (Cmd+C)")} disabled=${markedBlocks.length === 0} onClick=${copy}/>
-            <${Action} symbol="scissors" variant="minimal" title=${t("Cut (Cmd+X)")} aria-label=${t("Cut (Cmd+X)")} disabled=${markedBlocks.length === 0} onClick=${cutOut}/>
-            <${Action} symbol="clipboard-paste" variant="minimal" title=${clipboard ? t("Paste {count} blocks (Cmd+V)", {count: clipboard.blocks.length}) : t("Paste (Cmd+V)")} aria-label=${t("Paste (Cmd+V)")}
-                disabled=${!clipboard} onClick=${pasteIn}/>
-            <${Action} symbol="layout-grid" variant="minimal" title=${t("Arrange blocks")} aria-label=${t("Arrange blocks")} onClick=${() => { edit(d => ({...d, layout: arrange(d)})); fit(); }}/>
             <${Action} symbol="panel-left" variant="minimal" active=${sides.palette} aria-pressed=${sides.palette} title=${sides.palette ? t("Hide the palette") : t("Show the palette")}
                 aria-label=${t("Palette")} onClick=${() => setSides({...sides, palette: !sides.palette})}/>
             <${Action} symbol="panel-right" variant="minimal" active=${sides.panel} aria-pressed=${sides.panel} title=${sides.panel ? t("Hide the inspector") : t("Show the inspector")}
@@ -641,6 +638,13 @@ export default function FactoryFlow() {
                 title=${!connected ? t("The Factory service is not running.") : draft.fresh || draft.dirty ? t("Save the workflow first: a run starts the saved version.")
                     : (draft.errors ?? []).length > 0 ? t("Fix the problems of the workflow first.") : undefined}/>
             <${Action} symbol="save" intent=${draft.dirty ? "primary" : "none"} disabled=${!draft.dirty || busy || !connected} onClick=${() => save(false)} text=${t("Save")}/>`}`;
+
+    // The clipboard and the arrangement act on the board: their buttons are with its zoom, not in the header.
+    const boardTools = html`<${ControlButton} title=${t("Copy (Cmd+C)")} aria-label=${t("Copy (Cmd+C)")} disabled=${markedBlocks.length === 0} onClick=${copy}>${icon("copy", 12)}<//>
+        <${ControlButton} title=${t("Cut (Cmd+X)")} aria-label=${t("Cut (Cmd+X)")} disabled=${markedBlocks.length === 0} onClick=${cutOut}>${icon("scissors", 12)}<//>
+        <${ControlButton} title=${clipboard ? t("Paste {count} blocks (Cmd+V)", {count: clipboard.blocks.length}) : t("Paste (Cmd+V)")} aria-label=${t("Paste (Cmd+V)")}
+            disabled=${!clipboard} onClick=${pasteIn}>${icon("clipboard-paste", 12)}<//>
+        <${ControlButton} title=${t("Arrange blocks")} aria-label=${t("Arrange blocks")} onClick=${() => { edit(d => ({...d, layout: arrange(d)})); fit(); }}>${icon("layout-grid", 12)}<//>`;
 
     const runBar = html`${runId ? html`<span className="ff-hint">${t("Runs")} ›</span><span className="ff-mono">${runId}</span>`
             : html`<span className="ff-hint">${t("All runs of the project")}</span>`}
@@ -700,7 +704,7 @@ export default function FactoryFlow() {
                     onReconnect=${(old, c) => edit(d => connect(disconnect(d, old.id), c.source, c.sourceHandle, c.target))}
                     onEdgesDelete=${gone => { if (editing) edit(d => gone.reduce((next, edge) => disconnect(next, edge.id), d)); }}
                     onNodesDelete=${gone => { if (editing) { edit(d => gone.reduce((next, node) => removeBlock(next, node.id), d)); select(null); } }}>
-                    <${Background}/><${Controls} showInteractive=${false}/><//>`
+                    <${Background}/><${Controls} showInteractive=${false}>${editing && !overlay && boardTools}<//><//>`
                     : html`<div className="ff-empty">${empty}</div>`}
                 ${editing && !overlay && html`<${Legend}/>`}
                 ${editing && pending && html`<div className="ff-pending" role="status">${rich("Click the block that {port} of {block} leads to. Esc cancels.",

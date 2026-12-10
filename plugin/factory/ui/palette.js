@@ -86,7 +86,7 @@ export function Palette({presets, add, outline, selected, choose, problems}) {
     }).filter(Boolean);
     const outlineOpen = open.has("outline");
     return html`<aside className="ff-side">
-        <div className="ff-search">${icon("search", 14)}<${InputGroup} type="search" value=${query} placeholder=${t("Find a block, preset or template")} aria-label=${t("Find a block, preset or template")}
+        <div className="ff-search">${icon("search", 14)}<${InputGroup} type="search" value=${query} placeholder=${t("Find blocks")} aria-label=${t("Find a block, preset or template")}
             onChange=${e => setQuery(e.target.value)}/></div>
         <p className="ff-side-hint">${t("Drag onto the board, or click to add after the selected block.")}</p>
         ${sections}

@@ -4,7 +4,7 @@ import {Spinner, Tag} from "@blueprintjs/core";
 import {html} from "codealta";
 import {icon} from "./controls.js";
 
-export const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End",flow:"Subflow",exit:"Exit",labels:"Labels",comment:"Comment",git:"Git",github:"GitHub CLI",checks:"Quality gates"};
+export const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Human decision",start:"Start",end:"End",flow:"Subflow",exit:"Exit",labels:"Labels",comment:"Comment",git:"Git",github:"GitHub CLI",checks:"Quality gates"};
 // What a block of a type is, in the palette, and what it does, under the head of the inspector.
 // The type "end" is that of an end block and of the end of the workflow: they share name, color and symbol.
 export const hints = {agent:"With a task of your own",script:"TypeScript or JavaScript",command:"Exit code 0 passes, else fail",wait:"A person chooses the port",flow:"Runs another workflow",exit:"Ends a subflow",end:"Ends the run with an outcome",
