@@ -483,17 +483,23 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             if (run.Status == RunStatus.Cancelled) throw new FactoryException(M("Der Lauf wurde abgebrochen.", "The run was cancelled."));
             if (run.Status == RunStatus.Finished) throw new FactoryException(M("Der Lauf ist schon beendet.", "The run has ended already."));
             var rows = await db.Blocks.Where(b => b.RunId == runId).ToListAsync();
+            // A block that failed, or one that asks and whose session is gone, such as one a person deleted.
             var row = rows.FirstOrDefault(r => r.BlockId == block && r.Status == BlockStatus.Failed)
+                ?? rows.Where(r => r.BlockId == block && r.Status == BlockStatus.Asking).MaxBy(r => r.Round)
                 ?? throw new FactoryException(M($"'{block}' ist nicht gescheitert.", $"'{block}' has not failed."));
+            var asking = row.Status == BlockStatus.Asking;
             execution = new BlockExecution(runId, block, row.Round);
             var prefix = execution.Key + "/";
             // After an interruption only the call that was cut off runs again. A block that failed by itself starts
-            // anew: with the results it recorded it would fail the same way.
+            // anew: with the results it recorded it would fail the same way. One that asked starts anew in a new session.
             var calls = await db.Calls.Where(c => c.RunId == runId && c.Key.StartsWith(prefix)).ToListAsync();
             var interrupted = calls.Where(c => c.Result == null).ToList();
-            db.Calls.RemoveRange(interrupted.Count > 0 ? interrupted : calls);
+            db.Calls.RemoveRange(interrupted.Count > 0 && !asking ? interrupted : calls);
             row.Status = Idle(Definition(run), block);
             row.Reason = null;
+            row.Question = null;
+            row.QuestionUrl = null;
+            if (asking) Runner.Stop(execution);
             SetStatus(run, rows, false, null);
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);

@@ -149,6 +149,23 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task A_block_that_asks_in_a_session_that_is_gone_starts_again_on_retry()
+    {
+        await using var factory = new TestFactory();
+        var asked = 0;
+        factory.Alta.Answer = _ => ++asked == 1 ? "Welche Version?" : Result("next", "Fertig.");
+        factory.Workflow("ask", [Agent("triage", "Ordne ein.")], ["start.next -> triage", "triage.next -> end"]);
+        var run = await factory.Start("ask");
+        await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the agent asks");
+
+        factory.Alta.Delete(factory.Alta.Ids.Single());
+        run = await factory.Core.Engine.Retry(run.Id, "triage");
+        Assert.Null(run.Blocks.Single().Question);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the block runs again in a new session");
+        Assert.Equal(2, factory.Alta.SessionCount);
+    }
+
+    [Fact]
     public async Task A_wait_block_that_sums_up_gets_a_brief_from_an_agent_while_the_person_can_already_decide()
     {
         await using var factory = new TestFactory();

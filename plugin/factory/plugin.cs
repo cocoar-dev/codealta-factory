@@ -646,9 +646,12 @@ public sealed partial class FactoryPlugin : PluginBase
         try { await Alta(run.Project, "alta.session.submitted", ["session", "send", session, "--stdin", "--no-wait"], text.Trim(), token); }
         catch (IOException error) when (error.Message.StartsWith("session.notFound:", StringComparison.Ordinal))
         {
+            // The session is gone, as when a person deleted it: the block starts again in a new one, and asks anew
+            // if it still needs to.
             canvasAnswers.TryRemove(session, out _);
-            throw Refused($"Die Session des Bausteins '{block}' gibt es nicht mehr. Den Baustein mit Retry neu starten.",
-                $"The session of the block '{block}' is gone. Start the block again with Retry.");
+            await factory.Retry(runId, block);
+            throw Refused($"Die Session des Bausteins '{block}' gibt es nicht mehr. Der Baustein startet in einer neuen Session und fragt, falls nötig, erneut.",
+                $"The session of the block '{block}' is gone. The block starts again in a new session and asks again if it needs to.");
         }
         return await factory.GetRun(runId, false);
     }
