@@ -89,7 +89,7 @@ Renaming or deleting a workflow does not touch its runs: each keeps the definiti
 
 Besides the results of its blocks, a run keeps what happened to it, in the order it happened: a block that failed and why, a retry and who retried, a round limit that was reached, a decision with the port and who decided, a cancel with its note, the run it restarts, and a verdict on its result. A retry clears the failure of its block; the event keeps it. `alta factory show` gives them as `events`, and for each round of a block what led to it (`cause`: the block and port whose result started it) and what its agents cost (`usage`: the turns, the models that answered, tokens, the cost when the provider reports one, tool calls, and the size of what the Factory sent).
 
-When a clean-up removes a run that is past its days, its **facts** stay for a year (`Factory__KeepFacts`): how it ended, its rounds with their ports, causes, times and costs, its checks, who decided what, its events and its verdict, and the fingerprint of its workflow. They hold names, numbers and choices from fixed lists, and nothing that an agent, an issue or a person wrote: no output, no task, no note. A run a person deletes (**Delete run**) goes with its facts.
+When a clean-up removes a run that is past its days, its **facts** stay for a year (`Factory__KeepFacts`): how it ended, its rounds with their ports, causes, times and costs, its checks, who decided what, its events and its verdict, and the fingerprint of its workflow. They hold names, numbers and choices from fixed lists, and nothing that an agent, an issue or a person wrote: no output, no task, no note. The source of a run is kept as a hash, which tells that two runs had the same source without saying which; of its labels those that read as names; of the numbers a block reports those whose names are names. A run a person deletes (**Delete run**) goes with its facts.
 
 ### Counting the runs
 
@@ -103,7 +103,7 @@ When a clean-up removes a run that is past its days, its **facts** stay for a ye
 | `checks` | Per check of a Quality gates block: how often it ran and failed, and how often in the first round. |
 | `decisions` | Per wait block: the ports chosen, how many with a note, by whom, and how often the latest choice was made in a row. |
 | `versions` | The same counts per version of the workflow. The fingerprint of a version follows what a run does (blocks, connections, subflows, presets, scripts, the commands of checks), not where the canvas draws a block or what the workflow is called. |
-| `groups` | The same counts per label of the source, per kind of source, and per value of an input that has `choices`. |
+| `groups` | The same counts per label of the source (`label:bug`), per kind of source (`source:issue`), and per value of an input that has `choices` (`input:environment=staging`). |
 
 Every number is counted over the runs named beside it. With few runs, or with runs on different kinds of task, a difference between two versions says little: compare within a group, and take a count as a place to look, not as a proof.
 

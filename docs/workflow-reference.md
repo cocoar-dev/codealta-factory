@@ -324,7 +324,7 @@ export const result = { port: checked.ok ? 'pass' : 'fail', output: { summary: `
 ```
 
 - `factory.Stats({ workflow, days })` returns the [counts of the runs](operations.md#counting-the-runs) of the project, for one workflow or all, over the runs that started in the last days (all that are kept without `days`): `{ days, runs, workflows: [{ workflow, counts, blocks, rework, checks, decisions, versions, groups, runIds }] }`.
-- `factory.Check(workflow)` checks a workflow as a run would start it, as it is in the worktree of the run (in the project, for a run without a worktree), and returns `{ ok, faults }`. A block that follows an agent which changed a workflow in the worktree checks the change this way.
+- `factory.Check(workflow)` checks a workflow as a run would start it, as it is in the worktree of the run (in the project, for a run without a worktree), and returns `{ ok, faults, found }`; `found` is false when its files are not there, as for a workflow the repository does not hold. A block that follows an agent which changed a workflow in the worktree checks the change this way.
 
 ### Calls are recorded
 

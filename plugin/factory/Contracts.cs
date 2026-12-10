@@ -69,8 +69,9 @@ public sealed record TurnUsage(string? Model, long InputTokens, long OutputToken
 
 // What the agents of one round of a block cost together, over its turns. PromptChars: the size of what the Factory
 // sent them. Models: every model that answered, such as a second one of a tier that took over.
+// LastTurn: the turn counted last, so that a turn reported again after a restart is not counted twice.
 public sealed record BlockUsage(int Turns, string[] Models, long InputTokens, long OutputTokens, long CachedInputTokens, long ReasoningTokens, double? Cost,
-    string? CostUnit, int ToolCalls, long DurationMs, long PromptChars);
+    string? CostUnit, int ToolCalls, long DurationMs, long PromptChars, string? LastTurn = null);
 
 // The block and port whose result started a round of a block: why it ran, and in a later round why it ran again.
 public sealed record BlockCause(string Block, string Port, int Round);

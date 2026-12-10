@@ -59,7 +59,8 @@ public interface IBlockResults
     Task WorktreeMade(string runId, string request, string path, string branch);
     // A turn of an agent of the block ended: what it cost, added to what the round cost so far, and the size of what
     // the Factory sent the agent for it.
-    Task Usage(BlockExecution execution, TurnUsage? usage, long promptChars);
+    // turn: the id of the turn; one that was counted last is not counted again.
+    Task Usage(BlockExecution execution, TurnUsage? usage, long promptChars, string? turn = null);
     // The counts of the runs of a project, as JSON (Stats.cs).
     Task<string> Stats(string project, string? workflow = null, int days = 0);
 }
@@ -373,7 +374,12 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         run.EndedAt = finished ? DateTime.UtcNow : null;
     }
 
-    public async Task Completed(BlockExecution execution, string port, JsonElement output)
+    public Task Completed(BlockExecution execution, string port, JsonElement output) => Completed(execution, port, output, null);
+
+    // happened: an event that belongs to this result, such as the decision of a person or the failure an error port
+    // takes up. It is saved with the result or not at all, under the lock of the run, so that two calls that race for
+    // one block leave one event.
+    private async Task Completed(BlockExecution execution, string port, JsonElement output, Action<FactoryDb>? happened)
     {
         var started = new List<BlockExecution>();
         RunRow? finishedRun = null;
@@ -425,6 +431,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 row.EndedAt = DateTime.UtcNow;
                 state.State = position.State;
             }
+            happened?.Invoke(db);
             // The output and the new state are saved together or not at all.
             var before = run.Status;
             started = Apply(db, run, definition, position, rows, row.Status == BlockStatus.Done ? new BlockCause(execution.BlockId, port, execution.Round) : null);
@@ -452,13 +459,9 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             if (await read.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == execution.RunId) is { } of
                 && Definition(of).Connects(execution.BlockId, WorkflowDefinition.ErrorPort))
             {
-                // The failure goes on through the error port; that it happened is kept.
-                if (of.Status is not (RunStatus.Finished or RunStatus.Cancelled))
-                {
-                    Record(read, execution.RunId, "failed", execution.BlockId, execution.Round, detail: reason.ToWire());
-                    await read.SaveChangesAsync();
-                }
-                await Completed(execution, WorkflowDefinition.ErrorPort, JsonSerializer.SerializeToElement(new { summary = reason.In(of.Language) }, WorkflowDefinition.Json));
+                // The failure goes on through the error port; that it happened is kept with what it led to.
+                await Completed(execution, WorkflowDefinition.ErrorPort, JsonSerializer.SerializeToElement(new { summary = reason.In(of.Language) }, WorkflowDefinition.Json),
+                    db => Record(db, execution.RunId, "failed", execution.BlockId, execution.Round, detail: reason.ToWire()));
                 return;
             }
         }
@@ -579,16 +582,18 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
 
     public Task Brief(BlockExecution execution, string brief) => Change(execution, (_, row) => row.Brief = brief);
 
-    public Task Usage(BlockExecution execution, TurnUsage? usage, long promptChars) => Change(execution, (_, row) =>
+    public Task Usage(BlockExecution execution, TurnUsage? usage, long promptChars, string? turn = null) => Change(execution, (_, row) =>
     {
         var so = row.Usage == null ? new BlockUsage(0, [], 0, 0, 0, 0, null, null, 0, 0, 0) : JsonSerializer.Deserialize<BlockUsage>(row.Usage, WorkflowDefinition.Json)!;
+        // After a restart of the service the last turn of a session is reported again: it was counted.
+        if (turn != null && turn == so.LastTurn) return;
         var models = usage?.Model is { Length: > 0 } model && !so.Models.Contains(model) ? [.. so.Models, model] : so.Models;
         // A cost in another unit than the one counted so far is left out, as CodeAlta leaves it out of its own totals.
         var sameUnit = usage?.Cost != null && (so.CostUnit == null || so.CostUnit == usage.CostUnit);
         row.Usage = JsonSerializer.Serialize(new BlockUsage(so.Turns + 1, models, so.InputTokens + (usage?.InputTokens ?? 0), so.OutputTokens + (usage?.OutputTokens ?? 0),
             so.CachedInputTokens + (usage?.CachedInputTokens ?? 0), so.ReasoningTokens + (usage?.ReasoningTokens ?? 0),
             sameUnit ? (so.Cost ?? 0) + usage!.Cost!.Value : so.Cost, sameUnit ? usage!.CostUnit : so.CostUnit,
-            so.ToolCalls + (usage?.ToolCalls ?? 0), so.DurationMs + (usage?.DurationMs ?? 0), so.PromptChars + promptChars), WorkflowDefinition.Json);
+            so.ToolCalls + (usage?.ToolCalls ?? 0), so.DurationMs + (usage?.DurationMs ?? 0), so.PromptChars + promptChars, turn ?? so.LastTurn), WorkflowDefinition.Json);
     });
 
     private static List<DialogEntry> DialogOf(BlockRow row) =>
@@ -687,10 +692,9 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             var ports = Definition(run).Block(block).Ports!;
             if (!ports.Contains(port)) throw new FactoryException(M($"'{block}' bietet {string.Join(", ", ports)}.", $"'{block}' offers {string.Join(", ", ports)}."));
             execution = new BlockExecution(runId, block, row.Round);
-            Record(db, runId, "decide", block, row.Round, by, port);
-            await db.SaveChangesAsync();
         }
-        await Completed(execution, port, JsonSerializer.SerializeToElement(new { port, note, by }, WorkflowDefinition.Json));
+        await Completed(execution, port, JsonSerializer.SerializeToElement(new { port, note, by }, WorkflowDefinition.Json),
+            db => Record(db, runId, "decide", block, execution.Round, by, port));
         // The summary has nothing more to say once the person decided.
         Runner.Stop(execution);
         return await Get(runId, true);
@@ -840,6 +844,9 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     public async Task<string> Stats(string project, string? workflow = null, int days = 0)
     {
         await using var db = store.Open();
+        // One snapshot of the database: a clean-up that removes a run meanwhile moves it from the runs to the facts, and
+        // it must be counted once, in one of them.
+        await using var snapshot = await db.Database.BeginTransactionAsync();
         var runs = await db.Runs.AsNoTracking().Where(r => r.Project == project).ToListAsync();
         var ids = runs.Select(r => r.Id).ToHashSet();
         var blocks = (await db.Blocks.AsNoTracking().Where(b => ids.Contains(b.RunId)).ToListAsync()).ToLookup(b => b.RunId);
@@ -905,6 +912,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     public async Task<RunInfo> Get(string runId, bool includeOutputs)
     {
         await using var db = store.Open();
+        // The run, its blocks and its events as they are at one moment: an event never shows without the round it belongs to.
+        await using var snapshot = await db.Database.BeginTransactionAsync();
         var run = await db.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == runId) ?? throw NoRun(runId);
         var definition = Definition(run);
         var shown = JsonSerializer.Serialize(definition with { Blocks = definition.Blocks.Select(b => b with { Script = null }).ToArray() }, WorkflowDefinition.Json);

@@ -19,7 +19,9 @@ public sealed record BlockFact(string Block, string Type, string? Preset, string
 
 public sealed record EventFact(DateTime At, string Kind, string? Block, int? Round, string? By);
 
-// Groups: what runs can be compared by besides their workflow: the values of the inputs that have fixed choices.
+// SourceKey: a hash of what the run started from, which tells that two runs had the same source without saying which.
+// Labels: the labels of the source that read as names. Groups: what runs can be compared by besides their workflow:
+// the values of the inputs that have fixed choices.
 // Verdict: how the result was judged, by a person afterwards (VerdictBy: canvas, agent or alta) or else by the last
 // block that gave one (VerdictBy: block).
 public sealed record RunFact(string Id, string Project, string? Space, string Workflow, string Fingerprint, string SourceKind, string? SourceKey, string[] Labels,
@@ -30,7 +32,16 @@ public static class Facts
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
     public static readonly string[] Faults = ["work", "check", "environment"];
-    private const int MetricsLimit = 20, MetricName = 40;
+    private const int MetricsLimit = 20, MetricName = 40, LabelsLimit = 20, LabelLength = 50;
+    private static readonly string[] Actors = ["canvas", "agent", "alta", "trigger", "block", "person"];
+    private static readonly string[] CheckStates = ["pass", "fail", "skip"];
+
+    // A label of a tracker is written by people: it is kept when it reads as a name, not as a sentence.
+    private static bool IsName(string text, int length) =>
+        text.Length > 0 && text.Length <= length && text.All(c => char.IsLetterOrDigit(c) || c is ' ' or '.' or '_' or '-' or ':' or '/') && text.Count(c => c == ' ') <= 3;
+
+    private static string? Hashed(string? key) =>
+        key == null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..12].ToLowerInvariant();
 
     // The version of a workflow as far as it changes what a run does: its blocks, connections, subflows, presets, scripts
     // and the commands of its checks. Where the canvas draws a block, what the workflow is called and how long its runs
@@ -54,8 +65,9 @@ public static class Facts
             Cause(row) ?? (row.Round > 0 ? Inferred(row, rows, definition) : null))).ToArray();
         var given = run.Verdict == null ? null : JsonSerializer.Deserialize<RunVerdict>(run.Verdict, WorkflowDefinition.Json);
         var judged = blocks.LastOrDefault(b => b.Verdict != null);
-        return new RunFact(run.Id, run.Project, run.Space, run.Workflow, definition == null ? "" : Fingerprint(definition), source?.Kind ?? "text", run.SourceKey,
-            source?.Labels ?? [], groups, OriginKind(run.Origin), run.Status, run.Outcome, run.CreatedAt, run.EndedAt, run.RestartOf,
+        return new RunFact(run.Id, run.Project, run.Space, run.Workflow, definition == null ? "" : Fingerprint(definition), source?.Kind ?? "text", Hashed(run.SourceKey),
+            (source?.Labels ?? []).Where(label => IsName(label, LabelLength)).Distinct().Take(LabelsLimit).ToArray(), groups, OriginKind(run.Origin), run.Status, run.Outcome,
+            run.CreatedAt, run.EndedAt, run.RestartOf,
             given?.Value ?? judged?.Verdict, given != null ? given.By?.Kind ?? "person" : judged != null ? "block" : null, blocks,
             events.OrderBy(e => e.Id).Select(e => new EventFact(e.At, e.Kind, e.BlockId, e.Round, OriginKind(e.By))).ToArray());
     }
@@ -63,7 +75,8 @@ public static class Facts
     private static string? OriginKind(string? origin)
     {
         if (origin == null) return null;
-        try { return JsonSerializer.Deserialize<RunOrigin>(origin, WorkflowDefinition.Json)?.Kind; }
+        // Who did something is one of a few kinds; anything else a caller said is "other".
+        try { return JsonSerializer.Deserialize<RunOrigin>(origin, WorkflowDefinition.Json)?.Kind is { } kind ? Actors.Contains(kind) ? kind : "other" : null; }
         catch (JsonException) { return null; }
     }
 
@@ -89,18 +102,21 @@ public static class Facts
                 if (Text(result, "verdict") is { } judged && RunVerdict.Values.Contains(judged)) verdict = judged;
                 if (result.TryGetProperty("metrics", out var numbers) && numbers.ValueKind == JsonValueKind.Object)
                     // A name of a number is a name: letters, digits, '.', '_' and '-'. So no sentence comes into the facts this way.
-                    metrics = numbers.EnumerateObject().Where(n => n.Value.ValueKind == JsonValueKind.Number && n.Name.Length is > 0 and <= MetricName
+                    metrics = numbers.EnumerateObject().Where(n => Finite(n.Value) != null && n.Name.Length is > 0 and <= MetricName
                             && n.Name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-'))
-                        .Take(MetricsLimit).DistinctBy(n => n.Name).ToDictionary(n => n.Name, n => n.Value.GetDouble());
+                        .DistinctBy(n => n.Name).Take(MetricsLimit).ToDictionary(n => n.Name, n => Finite(n.Value)!.Value);
                 if (metrics is { Count: 0 }) metrics = null;
-                if (result.TryGetProperty("checks", out var ran) && ran.ValueKind == JsonValueKind.Array)
-                    checks = ran.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.Object && Text(c, "name") != null)
-                        .Select(c => new CheckFact(Text(c, "name")!, Text(c, "status") ?? "", c.TryGetProperty("seconds", out var took) && took.ValueKind == JsonValueKind.Number ? took.GetDouble() : null))
+                // The checks of a Quality gates block, by the names its definition gives them: what another block calls
+                // its checks is its own output, not a fact.
+                if (block is { Type: "checks", Checks: { } defined } && result.TryGetProperty("checks", out var ran) && ran.ValueKind == JsonValueKind.Array)
+                    checks = ran.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.Object && defined.Any(d => d.Name == Text(c, "name")) && CheckStates.Contains(Text(c, "status")))
+                        .Select(c => new CheckFact(Text(c, "name")!, Text(c, "status")!, c.TryGetProperty("seconds", out var took) ? Finite(took) : null))
                         .ToArray();
                 if (block?.Type == "wait")
                 {
                     hadNote = !string.IsNullOrWhiteSpace(Text(result, "note"));
-                    if (result.TryGetProperty("by", out var who) && who.ValueKind == JsonValueKind.Object) decidedBy = Text(who, "kind");
+                    if (result.TryGetProperty("by", out var who) && who.ValueKind == JsonValueKind.Object && Text(who, "kind") is { } kind)
+                        decidedBy = Actors.Contains(kind) ? kind : "other";
                 }
             }
         }
@@ -119,6 +135,10 @@ public static class Facts
     }
 
     internal static BlockCause? Cause(BlockRow row) => row.Cause == null ? null : JsonSerializer.Deserialize<BlockCause>(row.Cause, WorkflowDefinition.Json);
+
+    // A number that can be counted and written again: not one past what a double holds.
+    private static double? Finite(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number) && double.IsFinite(number) ? number : null;
 
     private static string? Text(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
@@ -190,7 +210,8 @@ public static class Stats
             unplanned = new
             {
                 questions = ran.Sum(b => b.Questions), retries = Events("retry"), cancels = Events("cancel"), restarts = runs.Count(r => r.RestartOf != null),
-                roundLimits = runs.Sum(r => r.Blocks.Count(b => b.NotRun)), failures = Events("failed")
+                // A retry lets the block run after all, so the event counts; a run kept from before events has only the row.
+                roundLimits = runs.Sum(r => Math.Max(r.Events.Count(e => e.Kind == "round-limit"), r.Blocks.Count(b => b.NotRun))), failures = Events("failed")
             },
             medianMinutes = Median(ended.Select(r => (r.EndedAt!.Value - r.CreatedAt).TotalMinutes)),
             medianWaitedMinutes = Median(ended.Select(r => r.Blocks.Sum(b => b.WaitedSeconds) / 60)),
@@ -252,8 +273,8 @@ public static class Stats
                 };
             }).ToList();
             var versions = runs.GroupBy(r => r.Fingerprint).OrderBy(v => v.Min(r => r.CreatedAt)).Select(version => new { fingerprint = version.Key, counts = Summary(version.ToList()) }).ToList();
-            var groups = runs.SelectMany(r => r.Labels.Select(label => (Key: "label:" + label, Run: r)).Concat(r.Groups.Select(g => (Key: g.Key + ":" + g.Value, Run: r)))
-                    .Append((Key: "source:" + r.SourceKind, Run: r)))
+            var groups = runs.SelectMany(r => r.Labels.Select(label => "label:" + label).Concat(r.Groups.Select(g => "input:" + g.Key + "=" + g.Value)).Append("source:" + r.SourceKind)
+                    .Distinct().Select(key => (Key: key, Run: r)))
                 .GroupBy(x => x.Key).Where(g => g.Count() < runs.Count).OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => new { group = g.Key, counts = Summary(g.Select(x => x.Run).ToList()) }).ToList();
             return new

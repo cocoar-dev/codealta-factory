@@ -164,7 +164,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             // later round, or the whole prompt. A turn a person began in the session was sent nothing.
             if (turn.Session != null)
                 await block.Results.Usage(block.Execution, turn.Usage,
-                    request.After != null ? request.Reply?.Length ?? 0 : (request.Followup ?? request.Prompt).Length);
+                    request.After != null ? request.Reply?.Length ?? 0 : (request.Followup ?? request.Prompt).Length, turn.Session + "/" + turn.Turn);
             return turn;
         }
         catch (OperationCanceledException)
@@ -584,7 +584,8 @@ public sealed class SourceModule(BlockContext block) : IJsModule
 }
 
 // What factory.Check found: whether a run of the workflow could start, and the faults that keep it from starting.
-public sealed record WorkflowCheck(bool Ok, string[] Faults);
+// Found: false when the files of the workflow are not there, as for a shared workflow or one the repository does not hold.
+public sealed record WorkflowCheck(bool Ok, string[] Faults, bool Found = true);
 
 // import * as factory from 'factory' — what the Factory knows of the runs and workflows of the project of the run, for
 // a workflow that looks at how the others do, such as a retrospective. It reads and changes nothing.
@@ -600,27 +601,26 @@ public sealed class FactoryModule(BlockContext block, IScriptEngine engine) : IJ
         var days = int.TryParse(Setting(options, "days")?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var given) ? Math.Max(0, given)
             : double.TryParse(Setting(options, "days")?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number) ? Math.Max(0, (int)number) : 0;
         // Recorded like a call with an effect: after a restart of the service the script reads the counts it read before.
-        var json = await block.Recorded("factory.stats", JsonSerializer.Serialize(new { workflow, days }), _ => block.Results.Stats(block.Project, workflow, days));
+        var json = await block.Recorded("factory.stats", JsonSerializer.Serialize(new { workflow, days }), _ => block.Results.Stats(block.Project, workflow, days), resumable: true);
         return engine.JsonParse(json);
     }
 
-    [Description("Checks a workflow as a run would start it, as it is in the worktree of this run (or in the project, for a run without a worktree): a name, or shared/<name>. Returns { ok, faults }, with the faults as texts.")]
+    [Description("Checks a workflow as a run would start it, as it is in the worktree of this run (or in the project, for a run without a worktree): a name, or shared/<name>. Returns { ok, faults, found }: the faults as texts, and found false when the files of the workflow are not there.")]
     public async Task<object?> Check(string workflow)
     {
-        var directory = block.Definition.Worktree == true ? await block.WorkDirectory() : block.Directory;
-        var models = await block.Models.Names();
-        var result = await block.Recorded("factory.check", workflow, _ =>
+        // A read that the service ended in the middle of is made again: it changes nothing.
+        var result = await block.Recorded("factory.check", workflow, async _ =>
         {
+            var directory = block.Definition.Worktree == true ? await block.WorkDirectory() : block.Directory;
             try
             {
                 var folder = WorkflowFiles.FolderOf(directory, workflow.Trim(), block.Options.SharedWorkflowsRoot);
-                if (!File.Exists(Path.Combine(folder, "workflow.json")))
-                    return Task.FromResult(new WorkflowCheck(false, [block.Language == "de" ? $"Den Workflow '{workflow}' gibt es in {directory} nicht." : $"There is no workflow '{workflow}' in {directory}."]));
-                var errors = WorkflowFiles.Read(folder, models, block.Options.SharedWorkflowsRoot, WorkflowFiles.Root(directory)).Errors;
-                return Task.FromResult(new WorkflowCheck(errors.Length == 0, errors.Select(e => e.In(block.Language)).ToArray()));
+                if (!File.Exists(Path.Combine(folder, "workflow.json"))) return new WorkflowCheck(false, [], Found: false);
+                var errors = WorkflowFiles.Read(folder, await block.Models.Names(), block.Options.SharedWorkflowsRoot, WorkflowFiles.Root(directory)).Errors;
+                return new WorkflowCheck(errors.Length == 0, errors.Select(e => e.In(block.Language)).ToArray());
             }
-            catch (WorkflowException error) { return Task.FromResult(new WorkflowCheck(false, error.Errors.Select(e => e.In(block.Language)).ToArray())); }
-        });
-        return engine.JsonParse(JsonSerializer.Serialize(new { ok = result.Ok, faults = result.Faults }));
+            catch (WorkflowException error) { return new WorkflowCheck(false, error.Errors.Select(e => e.In(block.Language)).ToArray()); }
+        }, resumable: true);
+        return engine.JsonParse(JsonSerializer.Serialize(new { ok = result.Ok, faults = result.Faults, found = result.Found }));
     }
 }

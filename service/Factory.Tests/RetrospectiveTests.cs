@@ -26,16 +26,42 @@ public class RetrospectiveTests
         Assert.True(process.ExitCode == 0, "git " + string.Join(' ', arguments) + ": " + process.StandardError.ReadToEnd());
     }
 
-    [Fact]
-    public async Task A_retrospective_counts_the_runs_prepares_a_change_and_waits_for_a_person()
+    private static void Install(TestFactory factory)
     {
-        await using var factory = new TestFactory();
         var installed = Path.Combine(factory.Project, ".alta", "factory");
         Directory.CreateDirectory(Path.Combine(installed, "workflows", "retrospective"));
         Directory.CreateDirectory(Path.Combine(installed, "agents"));
         foreach (var file in Directory.GetFiles(Path.Combine(Samples(), "workflows", "retrospective")))
             File.Copy(file, Path.Combine(installed, "workflows", "retrospective", Path.GetFileName(file)));
         foreach (var file in Directory.GetFiles(Path.Combine(Samples(), "agents"))) File.Copy(file, Path.Combine(installed, "agents", Path.GetFileName(file)));
+    }
+
+    [Fact]
+    public async Task A_retrospective_ends_without_a_decision_when_there_is_nothing_it_can_change()
+    {
+        await using var factory = new TestFactory();
+        Install(factory);
+        factory.Workflow("work", [Command("work", "exit 0")], ["start.next -> work", "work.pass -> end"]);
+        var worked = await factory.Start("work");
+        await factory.Until(worked.Id, r => r.Status == RunStatus.Finished, "a run of the workflow finishes");
+        // The agents find something, and the files of the workflow are not in the worktree, as when the repository does not hold them.
+        factory.Alta.Answer = request => request.Title.Split(" · ")[^2] == "diagnose"
+            ? "Read.\n```json\n{\"port\": \"findings\", \"summary\": \"One finding.\", \"findings\": \"1. Something repeats.\"}\n```"
+            : "Nothing to change here.\n```json\n{\"port\": \"next\", \"summary\": \"Unchanged.\", \"changes\": \"The files are not in the worktree.\"}\n```";
+
+        var run = await factory.Core.Engine.Start(factory.Load("retrospective"), factory.Request("retrospective", "Weekly retrospective") with { Inputs = new() { ["workflow"] = "work" } }, "alta-1");
+        run = await factory.Until(run.Id, r => r.Status is RunStatus.Finished or RunStatus.Blocked, "the retrospective ends");
+        Assert.True(run.Status == RunStatus.Finished, run.Error?.En);
+        Assert.Equal("nothing", run.Blocks.Single(b => b.Block == "check").Port);
+        Assert.DoesNotContain(run.Blocks, b => b.Block is "decide" or "commit" or "publish");
+    }
+
+    [Fact]
+    public async Task A_retrospective_counts_the_runs_prepares_a_change_and_waits_for_a_person()
+    {
+        await using var factory = new TestFactory();
+        Install(factory);
+        var installed = Path.Combine(factory.Project, ".alta", "factory");
 
         // The workflow it looks at: its review sends the work back once in every run.
         factory.Workflow("work", [Agent("implement", "Do it."), Agent("review", "Check it.", "pass", "rework")],
@@ -65,6 +91,7 @@ public class RetrospectiveTests
                     if (!Directory.Exists(Path.Combine(worktree, ".git")))
                     {
                         Git(worktree, "init", "-q");
+                        foreach (var (name, value) in new[] { ("user.name", "Test"), ("user.email", "test@example.invalid"), ("commit.gpgsign", "false") }) Git(worktree, "config", name, value);
                         var copy = Path.Combine(worktree, ".alta", "factory", "workflows", "work");
                         Directory.CreateDirectory(copy);
                         File.Copy(Path.Combine(installed, "workflows", "work", "workflow.json"), Path.Combine(copy, "workflow.json"));
@@ -108,5 +135,9 @@ public class RetrospectiveTests
         await factory.Core.Engine.Decide(run.Id, "decide", "approve", null, by: new RunOrigin("canvas"));
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the change is published");
         Assert.Equal("next", run.Blocks.Single(b => b.Block == "publish").Port);
+        // What was approved is what was committed, without an agent: the index as the person saw it.
+        Assert.Equal("pass", run.Blocks.Single(b => b.Block == "commit").Port);
+        Assert.Contains("Retrospective of work", JsonNode.Parse(run.Blocks.Single(b => b.Block == "commit").Output!)!["stdout"]!.GetValue<string>());
+        Assert.Contains(run.Events!, e => e is { Kind: "decide", Detail: "approve", By.Kind: "canvas" });
     }
 }
