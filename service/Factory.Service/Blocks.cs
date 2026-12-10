@@ -255,7 +255,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             catch (Exception error) when (!stop.IsCancellationRequested)
             {
                 // What the service says itself has both languages; what a script or a tool threw is passed on as it is.
-                await results.Failed(execution, error is IHasText own ? own.Text : Message.Same(error.Message));
+                await results.Failed(execution, error is IHasText own ? own.Text : Message.Same(error.Message), orError: error is not InterruptedException);
             }
             catch (Exception) { /* What a block throws while it is being stopped says nothing about its work. */ }
             finally
@@ -311,6 +311,10 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                     await results.Note(execution, new Message("Die Zusammenfassung für die Entscheidung ist gescheitert: " + error.Message,
                         "The summary for the decision failed: " + error.Message));
                 }
+                return;
+            case "end":
+                // Elsa ends the branch; the outcome is what the run will say it ended as.
+                await results.Completed(execution, "end", JsonSerializer.SerializeToElement(new { outcome = block.Outcome ?? "success" }, WorkflowDefinition.Json));
                 return;
             case "exit":
                 // A subflow run on its own ends at its exit as at the end, and says which exit it was.

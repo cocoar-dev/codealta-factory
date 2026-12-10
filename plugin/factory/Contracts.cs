@@ -98,10 +98,11 @@ public sealed record BlockInfo(string Block, int Round, string Status, string? P
 public sealed record DialogEntry(string Question, string? QuestionUrl, string AskedAt, string? Answer = null, string? AnsweredIn = null, string? AnsweredAt = null);
 
 // Definition is the workflow as it was when the run started, without the text of its scripts; a list of runs leaves it out.
+// Outcome: how a finished run ended, success, stopped or failed, as its end blocks say.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
     string CreatedAt, string Task, string? Definition, RunSource? Source = null, string? Worktree = null,
     string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null, string? QuestionTag = null,
-    RunOrigin? Origin = null);
+    RunOrigin? Origin = null, string? Outcome = null);
 
 // The version of the plugin and of the service, which are built from one checkout: a service that says another one
 // is older or newer than the plugin, and a restart brings the one that was installed with the plugin.

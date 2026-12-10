@@ -467,6 +467,10 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
                 ? $"Eine Person hat am Baustein '{came.Block}' „{came.Port}“ gewählt, das zu dir führt, und dazu geschrieben: {note}"
                 : $"A person chose '{came.Port}' at the block '{came.Block}', which leads to you, and wrote: {note}";
         }
+        if (came.Port == WorkflowDefinition.ErrorPort)
+            return german
+                ? $"'{came.Block}' ist gescheitert, und sein Fehlerweg führt zu dir: {Shortened(came.Output)}"
+                : $"'{came.Block}' failed, and its error path leads to you: {Shortened(came.Output)}";
         if (block.Execution.Round == 0) return null;
         return german
             ? $"Du läufst in Runde {block.Execution.Round + 1}, weil '{came.Block}' „{came.Port}“ gewählt hat. Was es gefunden hat, ist deine Aufgabe jetzt: {Shortened(came.Output)}"

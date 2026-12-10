@@ -132,6 +132,10 @@ public static class Subflows
         }
         connections.AddRange(inner.Connections.Where(c => c.From != WorkflowDefinition.Start)
             .SelectMany(c => Targets(c.To).Select(to => new ConnectionDefinition(prefix + c.From, c.Port, to))));
+        // The error port of the flow block is that of every block of the subflow that can fail and has none of its own.
+        foreach (var error in outer.Connections.Where(c => c.From == flow.Id && c.Port == WorkflowDefinition.ErrorPort))
+            connections.AddRange(inner.Blocks.Where(b => WorkflowDefinition.CanFail(b) && !inner.Connects(b.Id, WorkflowDefinition.ErrorPort))
+                .Select(b => new ConnectionDefinition(prefix + b.Id, WorkflowDefinition.ErrorPort, error.To)));
 
         var ids = inner.Blocks.Where(b => b.Type != "exit").Select(b => b.Id).ToArray();
         var blocks = inner.Blocks.Where(b => b.Type != "exit").Select(b => b with

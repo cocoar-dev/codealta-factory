@@ -940,11 +940,11 @@ public sealed partial class FactoryPlugin : PluginBase
     // The commands answer in the language of the host. The canvas chooses the language of its window itself.
     private static string HostLanguage => System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de" ? "de" : "en";
 
-    private static object Summary(RunInfo run) => new { run.Id, run.Workflow, run.Status, run.Waiting, Error = run.Error?.In(HostLanguage), run.CreatedAt };
+    private static object Summary(RunInfo run) => new { run.Id, run.Workflow, run.Status, run.Outcome, run.Waiting, Error = run.Error?.In(HostLanguage), run.CreatedAt };
 
     private static object Shown(RunInfo run) => new
     {
-        run.Id, run.Workflow, run.Project, run.Status, Error = run.Error?.In(HostLanguage), run.Waiting, run.Task, run.CreatedAt, run.ConcurrencyKey, run.Origin,
+        run.Id, run.Workflow, run.Project, run.Status, run.Outcome, Error = run.Error?.In(HostLanguage), run.Waiting, run.Task, run.CreatedAt, run.ConcurrencyKey, run.Origin,
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree,
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief })
     };

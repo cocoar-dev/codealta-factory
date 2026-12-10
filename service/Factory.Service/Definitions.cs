@@ -47,6 +47,8 @@ public sealed record BlockDefinition
     public string? Marker { get; init; }
     // A git or github block: the arguments of git or gh, with placeholders.
     public string? Args { get; init; }
+    // An end block: how a run that reaches it ended, success (the default), stopped or failed.
+    public string? Outcome { get; init; }
     // A checks block (Quality gates): its checks in order, and whether all run after one has failed.
     public CheckDefinition[]? Checks { get; init; }
     public bool? RunAll { get; init; }
@@ -95,6 +97,12 @@ public sealed class WorkflowException(IReadOnlyList<Message> errors) : Exception
 public sealed partial record WorkflowDefinition
 {
     public const string Start = "start", End = "end";
+    // The port a block's failure follows when it is connected, instead of stopping the run.
+    public const string ErrorPort = "error";
+    public static readonly string[] Outcomes = ["success", "stopped", "failed"];
+
+    // Whether a block can fail and so have an error port: every block but those that only wait or end.
+    public static bool CanFail(BlockDefinition block) => block.Type is not ("wait" or "end" or "exit");
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     public static readonly JsonSerializerOptions FileJson = new(Json) { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -163,7 +171,7 @@ public sealed partial record WorkflowDefinition
         "wait" => block.Ports ?? [],
         "agent" => block.Ports ?? ["next"],
         "flow" => block.Ports ?? [],
-        "exit" => [],
+        "exit" or "end" => [],
         _ => block.Ports ?? Connections.Where(c => c.From == block.Id).Select(c => c.Port).Distinct().ToArray()
     };
 
@@ -297,6 +305,10 @@ public sealed partial record WorkflowDefinition
                     break;
                 case "exit":
                     break;
+                case "end":
+                    if (block.Outcome != null && !Outcomes.Contains(block.Outcome))
+                        errors.Add(M($"{block.Id}: Das Ergebnis ist success, stopped oder failed.", $"{block.Id}: the outcome is success, stopped or failed."));
+                    break;
                 default:
                     errors.Add(M($"{block.Id}: unbekannter Typ '{block.Type}'.", $"{block.Id}: unknown type '{block.Type}'."));
                     break;
@@ -304,6 +316,8 @@ public sealed partial record WorkflowDefinition
             if (block.Timeout != null && (block.Type is not ("agent" or "command" or "checks" or "git" or "github") || block.TimeLimit == null))
                 errors.Add(M($"{block.Id}: 'timeout' gibt es für Agenten, Befehle, Prüfungen, git und gh, in Sekunden oder hh:mm:ss.",
                     $"{block.Id}: 'timeout' is for agents, commands, checks, git and gh, in seconds or hh:mm:ss."));
+            if (block.Outcome != null && block.Type != "end")
+                errors.Add(M($"{block.Id}: 'outcome' gibt es nur für einen End-Baustein.", $"{block.Id}: 'outcome' is only for an end block."));
             if (block.Join is not (null or "all")) errors.Add(M($"{block.Id}: 'join' kann nur \"all\" sein.", $"{block.Id}: 'join' can only be \"all\"."));
             // A subflow is put in place of its block when a run starts, so the block is not there to wait for its branches.
             else if (block.Join != null && block.Type == "flow")
@@ -321,7 +335,9 @@ public sealed partial record WorkflowDefinition
             if (connection.To != End && !ids.Contains(connection.To)) { errors.Add(M($"{name}: unbekanntes Ziel.", $"{name}: unknown target.")); continue; }
             var source = connection.From == Start ? null : Block(connection.From);
             var ports = source == null ? ["next"] : source.Type == "script" && source.Ports == null ? null : PortsOf(source);
-            if (string.IsNullOrWhiteSpace(connection.Port) || ports != null && !ports.Contains(connection.Port))
+            // Any block that can fail may lead its failure on through its error port.
+            var error = connection.Port == ErrorPort && source != null && CanFail(source);
+            if (string.IsNullOrWhiteSpace(connection.Port) || ports != null && !ports.Contains(connection.Port) && !error)
                 errors.Add(M($"{name}: '{connection.From}' hat keinen Port '{connection.Port}'.", $"{name}: '{connection.From}' has no port '{connection.Port}'."));
             if (Connections.Count(c => c == connection) > 1) errors.Add(M($"{name}: Die Verbindung kommt mehrfach vor.", $"{name}: the connection is there more than once."));
             // A subflow is put in place of its block when a run starts: a line from it back to itself would lead nowhere.

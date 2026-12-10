@@ -32,7 +32,9 @@ public sealed class FactoryException(Message text) : InvalidOperationException(t
 public interface IBlockResults
 {
     Task Completed(BlockExecution execution, string port, JsonElement output);
-    Task Failed(BlockExecution execution, Message reason);
+    // orError: the failure follows the error port of the block when it has one; not so for an interruption, which a
+    // person looks at first.
+    Task Failed(BlockExecution execution, Message reason, bool orError = true);
     // An agent of the block has its session. The request that creates the worktree of the run reports it here.
     Task Session(BlockExecution execution, AgentSession session);
     // The agent of the block asks the person something in its session, or (null) works again.
@@ -205,7 +207,17 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             }
         }
         SetStatus(run, rows, position.Finished, position.Incident);
+        if (position.Finished) run.Outcome = OutcomeOf(definition, rows);
         return started;
+    }
+
+    // How a finished run ended: as its end blocks say, the worst of them when parallel branches reached several; success
+    // for the end of the workflow.
+    private static string OutcomeOf(WorkflowDefinition definition, List<BlockRow> rows)
+    {
+        var reached = rows.Where(r => r.Status == BlockStatus.Done).Select(r => definition.Blocks.FirstOrDefault(b => b.Id == r.BlockId))
+            .Where(b => b?.Type == "end").Select(b => b!.Outcome ?? "success").ToList();
+        return reached.Contains("failed") ? "failed" : reached.Contains("stopped") ? "stopped" : "success";
     }
 
     // What a block is while it has not ended: a wait block waits for a person, the others work.
@@ -240,7 +252,17 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             var definition = Definition(run);
             var state = (await db.States.FindAsync(execution.RunId))!;
             var position = new FlowPosition(state.State, rows.Where(r => r.Status != BlockStatus.Done).Select(r => r.BlockId).ToArray(), false, null);
-            if (!definition.Connects(execution.BlockId, port))
+            var type = definition.Block(execution.BlockId).Type;
+            // A port without a connection stops the run, or follows the error port when the block has one. An end block
+            // has none: Elsa ends its branch.
+            if (!definition.Connects(execution.BlockId, port) && type != "end" && port != WorkflowDefinition.ErrorPort
+                && definition.Connects(execution.BlockId, WorkflowDefinition.ErrorPort))
+            {
+                var said = M($"Der Baustein hat den Port '{port}' gewählt, der keine Verbindung hat.", $"The block chose the port '{port}', which has no connection.").In(run.Language);
+                output = JsonSerializer.SerializeToElement(new { summary = said, port, output }, WorkflowDefinition.Json);
+                port = WorkflowDefinition.ErrorPort;
+            }
+            if (!definition.Connects(execution.BlockId, port) && type != "end")
             {
                 // Elsa would end this branch without a word; a missing connection is a fault of the workflow. What the
                 // block found is kept, and its summary goes with the reason: a command or check that failed says why.
@@ -280,8 +302,18 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         }
     }
 
-    public async Task Failed(BlockExecution execution, Message reason)
+    public async Task Failed(BlockExecution execution, Message reason, bool orError = true)
     {
+        if (orError)
+        {
+            await using var read = store.Open();
+            if (await read.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == execution.RunId) is { } of
+                && Definition(of).Connects(execution.BlockId, WorkflowDefinition.ErrorPort))
+            {
+                await Completed(execution, WorkflowDefinition.ErrorPort, JsonSerializer.SerializeToElement(new { summary = reason.In(of.Language) }, WorkflowDefinition.Json));
+                return;
+            }
+        }
         List<(RunRow, string, Message)> attention = [];
         var gate = gates.GetOrAdd(execution.RunId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
@@ -318,6 +350,9 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             var said = Message.FromWire(error);
             told.Add((run, "", M("Angehalten: " + said.De, "Stopped: " + said.En)));
         }
+        // A run that ended as failed is a problem as one that stopped.
+        if (before != RunStatus.Finished && run.Status == RunStatus.Finished && run.Outcome == "failed")
+            told.Add((run, "", M("Beendet als gescheitert.", "Ended as failed.")));
         return told;
     }
 
@@ -665,7 +700,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
             b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief)).ToArray(),
         run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"), run.ConcurrencyKey, run.QuestionTag,
-        run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json));
+        run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json), run.Outcome);
 
     internal static RunSource? SourceOf(RunRow run) =>
         run.Source == null ? null : JsonSerializer.Deserialize<RunSource>(run.Source, WorkflowDefinition.Json);
