@@ -13,7 +13,10 @@ assert.equal(runState(run("a", "running", [block("approval", "waiting")])), "wai
 assert.equal(runState(run("a", "running", [block("lint", "failed")])), "failed");
 assert.equal(runState(run("a", "blocked", [block("lint", "done")])), "failed");
 // A block still at work wins over one that waits beside it.
-assert.equal(runState(run("a", "running", [block("approval", "waiting"), block("docs", "running")])), "running");
+// What needs a person comes first, also while another branch still works.
+assert.equal(runState(run("a", "running", [block("approval", "waiting"), block("docs", "running")])), "waiting");
+assert.equal(runState(run("a", "running", [block("docs", "running"), block("triage", "asking")])), "asking");
+assert.equal(actionOf(run("a", "running", [block("approval", "waiting"), block("docs", "running")]), null).kind, "decide");
 assert.equal(runState(run("a", "finished", [block("merge", "done")])), "finished");
 
 // The workflow of a run is the longest name its address ends with.
