@@ -24,7 +24,7 @@ The Factory runs **workflows** of a project: blocks joined by ports, from `start
 4. **Check** with `alta factory check <workflow>`: `ok: true` or the faults, as the canvas shows them. Fix every fault and check again. A run cannot start with faults.
 5. **Run** only when the person asks: `alta factory start --workflow <name> --issue 12` (or `--pr`, `--work-item`, `--stdin` for a task of text). Follow it with `alta factory show <run-id>`.
 
-Ask the person before you: install samples, create an automation, change a shared workflow or preset (it changes every project), delete a workflow, or start a run that pushes, comments on GitHub or opens a pull request.
+Ask the person before you: install samples, create an automation, change or delete a model profile (every project uses it), change a shared workflow or preset (it changes every project), delete a workflow, or start a run that pushes, comments on GitHub or opens a pull request.
 
 ## workflow.json
 
@@ -136,6 +136,7 @@ An **automation of CodeAlta** starts a workflow by itself, with the script `fact
 - **On a label:** `alta automation create --name "Factory: issue-triage on the label factory" --project <project> --trigger issue@labeled:factory --script factory/start --script-args '{"workflow":"issue-triage"}' --script-mode direct --disabled`; `pull_request@labeled:<label>` for pull requests. Write the workflow in the name as in `--script-args` (`Factory: shared/<name> …` for a shared one): the canvas finds the automations of a workflow by that name.
 - **On a schedule:** `--trigger ' type = "cron", expression = "0 9 * * 1-5" '` and `--script-args '{"workflow":"<name>","task":"What the run is to do"}'`.
 - **Inputs:** `"inputs": {"environment": "staging"}` in `--script-args`, as `--input environment=staging` of `alta factory start`.
+- **The labels choose the workflow:** `--script-args '{"routes":{"bug":"bugfix","enhancement":"feature"}}'` on one trigger label, such as `factory-implement`, starts the workflow of the issue's other label; with none or several of them it starts nothing and the run of the automation fails with the reason. Name it `Factory: bugfix, feature on the label …`.
 - Name it `Factory: <workflow> …`: the canvas finds the automations of a workflow by that name. `--store project` writes it to the `.alta/config.toml` of the project, for everyone of its repository. A shared workflow is `shared/<name>` in `--script-args`.
 - An automation an agent creates is off: tell the person to switch it on in the Automations tab.
 - What happens when the run starts or ends (a label, a comment) are blocks of the workflow (`labels`, `comment`), not part of the automation. The label for questions is the workflow's `questionTag` (default `needs-info`).
@@ -151,5 +152,6 @@ An **automation of CodeAlta** starts a workflow by itself, with the script `fact
 | `alta factory retry <run-id> --block <id> [--from-start]` | runs a failed block again from where it failed (calls that succeeded keep their result), or every call with `--from-start`; or a block at its round limit once more |
 | `alta factory cancel <run-id>` / `cleanup <run-id>` | ends a run / removes the worktree of a finished one, and its branch once landed |
 | `alta factory report <run-id>` | the completion report as Markdown |
+| `alta factory models list` / `set <name> --model <provider:model> \| --tier <tier> [--reasoning <effort>] [--rename-from <old>]` / `delete <name>` | the model profiles of this computer; ask the person before `set` and `delete`: every project uses them |
 
 Decide, answer and retry only as the person says: they are the person's decisions.

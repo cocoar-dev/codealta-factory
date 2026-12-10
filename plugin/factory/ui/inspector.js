@@ -1,6 +1,6 @@
 // The inspector beside the board: a block, the ends, the settings of the workflow and its automations, model profiles.
 import {language, said, t} from "./i18n.js";
-import {END, ERROR, INPUT, START, briefingOf, canFail, checksParagraph, commandOf, loopsOf, runValues, connect, detach, disconnect, edgeKey, incoming, openPorts, portsOf, removeBlock, renameBlock, updateBlock, updateWorkflow, validId} from "./graph.js";
+import {END, ERROR, INPUT, START, briefingOf, canFail, checksParagraph, commandOf, loopsOf, runValues, connect, detach, disconnect, edgeKey, incoming, openPorts, portsOf, removeBlock, renameBlock, updateBlock, updateWorkflow, validId, automationText, automationWorkflows} from "./graph.js";
 import {Fragment, useEffect, useRef, useState} from "react";
 import {InputGroup, Switch, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
@@ -131,7 +131,7 @@ export function Automations({name, list, invoke, busy, changed}) {
     const [form, setForm] = useState(null);     // {when, label, cron, task, shared}
     const [made, setMade] = useState(false);
     useEffect(() => { setForm(null); setMade(false); }, [name]);
-    const mine = (list ?? []).filter(a => a.name.startsWith("Factory: " + name + " "));
+    const mine = (list ?? []).filter(a => automationWorkflows(a.name).includes(name));
     const create = async () => {
         if (await invoke("automations.create", {name, when: form.when, label: form.label, cron: form.cron, task: form.task, shared: form.shared}, false)) {
             setForm(null); setMade(true); changed();
@@ -141,7 +141,7 @@ export function Automations({name, list, invoke, busy, changed}) {
     return html`<section className="ff-sec"><h3 className="ff-sec-title">${t("Automations")}<span className="ff-grow"></span>
             <span className="ff-chip"><b>${mine.filter(a => a.enabled).length}</b> ${t("on")}</span></h3>
         ${mine.length === 0 && !form ? html`<p className="ff-hint ff-sec-text">${t("No automation starts this workflow.")}</p>`
-            : mine.map(a => html`<div key=${a.id} className="ff-auto"><b>${a.name.replace("Factory: " + name + " ", "")}</b>
+            : mine.map(a => html`<div key=${a.id} className="ff-auto"><b>${automationText(a.name, name)}</b>
                 <${Tag} minimal round intent=${a.enabled ? "success" : "none"}>${a.enabled ? t("on") : t("off")}<//>
                 <span className="ff-hint">${a.triggers.map((trigger, i) => html`<span key=${i}>${i > 0 && ", "}${t("When")} ${automationTrigger(trigger)}</span>`)}</span></div>`)}
         ${made && html`<p className="ff-hint-line">${icon("info", 14)}<span>${t("Made off: switch it on in the Automations tab of CodeAlta.")}</span></p>`}

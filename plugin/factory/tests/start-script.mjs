@@ -1,0 +1,46 @@
+// The script factory/start, as plugin.cs ships it, run with a stand-in for alta: which workflow it starts, and why
+// it starts none.
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+
+const source = readFileSync(new URL("../plugin.cs", import.meta.url), "utf8");
+const body = source.split('private const string StartScript = """')[1].split('""";')[0]
+    .split("\n").map(line => line.replace(/^ {8}/, "")).join("\n").replace("export const meta", "const meta");
+const AsyncFunction = (async () => {}).constructor;
+const script = new AsyncFunction("args", "alta", body);
+
+async function run(args) {
+    const started = [];
+    const alta = {factory: {start: async options => { started.push(options); return {id: "run-1"}; }}};
+    return {result: await script(args, alta), started};
+}
+const issue = (labels, label = "factory-implement") => ({kind: "issue", event: "labeled", number: 7, label, labels});
+const routes = {bug: "bugfix", enhancement: "feature"};
+
+// A label of the issue chooses the workflow; matching ignores case, and labels may come as objects with a name.
+let {result, started} = await run({routes, event: issue(["factory-implement", "Bug"])});
+assert.deepEqual(started, [{workflow: "bugfix", issue: "7"}]);
+assert.equal(result.workflow, "bugfix");
+assert.equal(result.label, "bug");
+({started} = await run({routes, event: issue([{name: "enhancement"}, {name: "factory-implement"}])}));
+assert.deepEqual(started, [{workflow: "feature", issue: "7"}]);
+
+// None or several fit: nothing starts, and the automation fails with the reason.
+await assert.rejects(run({routes, event: issue(["factory-implement"])}), /issue #7 has none of the labels bug, enhancement: no workflow started/);
+await assert.rejects(run({routes, event: issue(["bug", "enhancement", "factory-implement"])}), /issue #7 has several of the labels bug, enhancement: no workflow started/);
+
+// A workflow beside routes is the one for an issue none of whose labels has a route.
+({started} = await run({routes, workflow: "triage", event: issue(["factory-implement"])}));
+assert.deepEqual(started, [{workflow: "triage", issue: "7"}]);
+
+// Without routes, as before: the workflow of the arguments, for an issue, a pull request or a schedule.
+({started} = await run({workflow: "issue-classify", event: {kind: "issue", event: "opened", number: 3, labels: []}}));
+assert.deepEqual(started, [{workflow: "issue-classify", issue: "3"}]);
+({started} = await run({workflow: "review", event: {kind: "pull_request", number: 5, labels: []}, inputs: {depth: 2}}));
+assert.deepEqual(started, [{workflow: "review", inputs: "{\"depth\":\"2\"}", pr: "5"}]);
+({started} = await run({workflow: "weekly", task: "Sum up the week."}));
+assert.deepEqual(started, [{workflow: "weekly", stdin: "Sum up the week."}]);
+await assert.rejects(run({routes, task: "Sum up the week."}), /needs a workflow for a run on a schedule/);
+await assert.rejects(run({event: issue(["bug"])}), /needs a workflow, or routes/);
+
+console.log("start-script ok");

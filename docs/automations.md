@@ -26,7 +26,7 @@ alta automation create --name "Factory: shared/dependency-check on a schedule" -
   --script-mode direct --disabled
 ```
 
-The canvas finds an automation of a workflow by its script, `factory/start`, and by its name, `Factory: <workflow> …` with the workflow written as in its arguments (`shared/<name>` for a shared one), since CodeAlta does not show the arguments of a script; keep that start when you rename one.
+The canvas finds an automation of a workflow by its script, `factory/start`, and by its name, `Factory: <workflow> …` with the workflow written as in its arguments (`shared/<name>` for a shared one), or `Factory: <workflow>, <workflow> …` with [routes](#what-the-script-does), since CodeAlta does not show the arguments of a script; keep that start when you rename one.
 
 ### What the script does
 
@@ -34,6 +34,19 @@ The canvas finds an automation of a workflow by its script, `factory/start`, and
 
 - for an issue or pull request event, it starts the workflow on that issue or pull request (`--issue` or `--pr`);
 - on a schedule, it starts the workflow with the `task` as its text.
+
+With `routes` instead of `workflow`, the labels of the issue or pull request choose the workflow: one label starts the work, another says which workflow does it.
+
+```text
+alta automation create --name "Factory: bugfix, feature on the label factory-implement" --project my-app \
+  --trigger issue@labeled:factory-implement --script factory/start \
+  --script-args '{"routes":{"bug":"bugfix","enhancement":"feature"}}' --script-mode direct --disabled
+```
+
+- An issue with `factory-implement` and `bug` starts `bugfix`; with `enhancement`, `feature`. Matching ignores case.
+- With none of the labels of the routes, or with several, it starts no workflow, and the run of the automation fails with the reason, so that CodeAlta tells you. A `workflow` beside the routes is started when none fits.
+- Name it with every workflow of its routes, `Factory: bugfix, feature …`: the canvas lists it under each of them.
+- The labels themselves are set by a person or by another workflow, such as one that an automation on `issue@opened` starts to classify new issues with a `labels` block per port.
 
 `inputs`, such as `{"workflow":"release","task":"Weekly release","inputs":{"environment":"staging"}}`, gives the [inputs](workflow-reference.md#inputs) of the workflow, as `--input` does (the script passes them as `--inputs '{…}'`).
 

@@ -58,6 +58,32 @@ public class CommandTests
     }
 
     [Fact]
+    public async Task Model_profiles_are_listed_set_renamed_and_deleted_from_the_command_line()
+    {
+        await using var bridge = await Bridge.Start();
+        string[] Names(Output output) => output.Result.AsArray().Select(p => p!["name"]!.GetValue<string>()).ToArray();
+
+        var set = await bridge.Flow(bridge.Here.Id, "models", "set", "fast", "--tier", "quick", "--reasoning", "low");
+        Assert.Equal(0, set.ExitCode);
+        var fast = set.Result.AsArray().Single()!;
+        Assert.Equal("quick", fast["tier"]!.GetValue<string>());
+        Assert.Equal("low", fast["reasoning"]!.GetValue<string>());
+
+        Assert.Equal(0, (await bridge.Flow(bridge.Here.Id, "models", "set", "deep", "--model", "claude-code:opus")).ExitCode);
+        var renamed = await bridge.Flow(bridge.Here.Id, "models", "set", "quick-low", "--tier", "quick", "--rename-from", "fast");
+        Assert.Equal(["deep", "quick-low"], Names(renamed).Order());
+        Assert.Equal(["deep", "quick-low"], Names(await bridge.Flow(bridge.Here.Id, "models", "list")).Order());
+
+        // The service says what is wrong with a profile.
+        var both = await bridge.Flow(bridge.Here.Id, "models", "set", "odd", "--tier", "quick", "--model", "claude-code:opus");
+        Assert.Equal(1, both.ExitCode);
+        Assert.Contains("exactly one model or tier", both.Error);
+
+        var deleted = await bridge.Flow(bridge.Here.Id, "models", "delete", "deep");
+        Assert.Equal(["quick-low"], Names(deleted));
+    }
+
+    [Fact]
     public async Task A_start_passes_the_concurrency_key_to_the_service()
     {
         await using var bridge = await WithWorkflow();
