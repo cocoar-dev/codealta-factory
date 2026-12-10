@@ -1,3 +1,4 @@
+using Factory.Tests;
 using static Factory.Plugin.Tests.Bridge;
 
 namespace Factory.Plugin.Tests;
@@ -51,7 +52,7 @@ public class AgentSessionTests
         var bridge = await Start();
         await using var _ = bridge;
         bridge.Alta.Answer = _ => Result("next", "done");
-        bridge.Workflow(bridge.Here, "loop", [Agent("work", "Ordne ein.", "next"), new { id = "gate", type = "command", command = "test -f ok || { touch ok; exit 1; }" }],
+        bridge.Workflow(bridge.Here, "loop", [Agent("work", "Ordne ein.", "next"), new { id = "gate", type = "command", command = TestShell.Of("test -f ok || { touch ok; exit 1; }", "if exist ok (exit 0) else (type nul > ok & exit 1)") }],
             ["start.next -> work", "work.next -> gate", "gate.pass -> end", "gate.fail -> work"]);
         var run = (await bridge.Session(bridge.Here.Id, "Tooltip", null, "start", "--workflow", "loop", "--stdin")).Result["id"]!.GetValue<string>();
         await Until(bridge, run, "finished");

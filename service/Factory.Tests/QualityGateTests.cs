@@ -46,7 +46,7 @@ public class QualityGateTests
     public async Task Faults_of_a_gates_block_are_named()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("bad", [Gates("none", null), Gates("twice", null, ("a", "true"), ("a", "true"), ("2x", ""))], ["start.next -> none", "none.pass -> twice", "twice.pass -> end"]);
+        factory.Workflow("bad", [Gates("none", null), Gates("twice", null, ("a", "exit 0"), ("a", "exit 0"), ("2x", ""))], ["start.next -> none", "none.pass -> twice", "twice.pass -> end"]);
         var errors = Assert.Throws<WorkflowException>(() => factory.Load("bad")).Message;
         Assert.Contains("none: name at least one check", errors);
         Assert.Contains("twice: name every check once", errors);
@@ -82,7 +82,7 @@ public class QualityGateTests
     public async Task Agents_are_not_told_about_checks_unless_the_workflow_says_it_runs_them()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("gated", [Agent("implement", "Implement."), Gates("gates", null, ("build", "true"))],
+        factory.Workflow("gated", [Agent("implement", "Implement."), Gates("gates", null, ("build", "exit 0"))],
             ["start.next -> implement", "implement.next -> gates", "gates.pass -> end"]);
         Assert.DoesNotContain("checks", Briefing.Of(factory.Load("gated"), "gated", "run-1", "implement", 0, "en"));
         // Checks of its own, such as a subflow's or a script's, are said in general.

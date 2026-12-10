@@ -30,15 +30,15 @@ public class RetentionTests
     public async Task A_run_goes_after_the_days_its_workflow_says_now_or_thirty()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("plain", [Command("work", "true")], ["start.next -> work", "work.pass -> end"]);
-        factory.Workflow("forever", new { keepRuns = 0 }, [Command("work", "true")], ["start.next -> work", "work.pass -> end"]);
-        factory.Workflow("week", [Command("work", "true")], ["start.next -> work", "work.pass -> end"]);
+        factory.Workflow("plain", [Command("work", "exit 0")], ["start.next -> work", "work.pass -> end"]);
+        factory.Workflow("forever", new { keepRuns = 0 }, [Command("work", "exit 0")], ["start.next -> work", "work.pass -> end"]);
+        factory.Workflow("week", [Command("work", "exit 0")], ["start.next -> work", "work.pass -> end"]);
         var old = await Finished(factory, "plain", 31);
         var recent = await Finished(factory, "plain", 10);
         var kept = await Finished(factory, "forever", 400);
         var week = await Finished(factory, "week", 8);
         // What the workflow says now counts, not what it said when the run started.
-        factory.Workflow("week", new { keepRuns = 7 }, [Command("work", "true")], ["start.next -> work", "work.pass -> end"]);
+        factory.Workflow("week", new { keepRuns = 7 }, [Command("work", "exit 0")], ["start.next -> work", "work.pass -> end"]);
 
         var outcome = await factory.Core.Retention.Sweep();
 
@@ -53,7 +53,7 @@ public class RetentionTests
         await using var factory = new TestFactory();
         Git(factory.Project, "init", "--quiet");
         Git(factory.Project, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "init");
-        factory.Workflow("plain", [Command("work", "true")], ["start.next -> work", "work.pass -> end"]);
+        factory.Workflow("plain", [Command("work", "exit 0")], ["start.next -> work", "work.pass -> end"]);
         var clean = await Finished(factory, "plain", 3);
         var busy = await Finished(factory, "plain", 3);
         var fresh = await Finished(factory, "plain", 1);
@@ -116,7 +116,7 @@ public class RetentionTests
         await using var factory = new TestFactory();
         Git(factory.Project, "init", "--quiet");
         Git(factory.Project, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "init");
-        factory.Workflow("plain", [Command("work", "true")], ["start.next -> work", "work.pass -> end"]);
+        factory.Workflow("plain", [Command("work", "exit 0")], ["start.next -> work", "work.pass -> end"]);
         var plain = await Finished(factory, "plain", 0);
         var tree = Worktree(factory, plain, "plain");
         await using (var db = factory.Core.Store.Open())
@@ -126,7 +126,7 @@ public class RetentionTests
         }
         Assert.False(Directory.Exists(tree));
 
-        factory.Workflow("keeps", new { keepWorktree = true }, [Command("work", "true")], ["start.next -> work", "work.pass -> end"]);
+        factory.Workflow("keeps", new { keepWorktree = true }, [Command("work", "exit 0")], ["start.next -> work", "work.pass -> end"]);
         var keeps = await Finished(factory, "keeps", 0);
         var kept = Worktree(factory, keeps, "keeps");
         await using (var db = factory.Core.Store.Open())
@@ -144,7 +144,7 @@ public class RetentionTests
         Commit(factory.Project, "init");
         Git(factory.Project, "remote", "add", "origin", origin);
         Git(factory.Project, "push", "--quiet", "origin", "main");
-        factory.Workflow("plain", [Command("work", "true")], ["start.next -> work", "work.pass -> end"]);
+        factory.Workflow("plain", [Command("work", "exit 0")], ["start.next -> work", "work.pass -> end"]);
         var landed = await Finished(factory, "plain", 0);
         var open = await Finished(factory, "plain", 0);
         var landedTree = Worktree(factory, landed, "landed", "alta/landed");
@@ -176,7 +176,7 @@ public class RetentionTests
         Commit(factory.Project, "init");
         Git(factory.Project, "remote", "add", "origin", origin);
         Git(factory.Project, "push", "--quiet", "origin", "main");
-        factory.Workflow("plain", [Command("work", "true")], ["start.next -> work", "work.pass -> end"]);
+        factory.Workflow("plain", [Command("work", "exit 0")], ["start.next -> work", "work.pass -> end"]);
         var run = await Finished(factory, "plain", 0);
         var tree = Worktree(factory, run, "switched", "alta/made");
         // Someone switches the worktree to a branch of their own, which has no work beyond main either.

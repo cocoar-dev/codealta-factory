@@ -65,7 +65,7 @@ public class AgentTests
         await using var factory = new TestFactory();
         factory.Alta.Answer = _ => Result("next", "done");
         factory.Alta.LoseStarted = true;
-        factory.Workflow("work", new { worktree = true }, [Agent("code", "Do it."), Command("look", "pwd")], ["start.next -> code", "code.next -> look", "look.pass -> end"]);
+        factory.Workflow("work", new { worktree = true }, [Agent("code", "Do it."), Command("look", TestShell.Folder)], ["start.next -> code", "code.next -> look", "look.pass -> end"]);
         var run = await factory.Start("work");
         run = await factory.Until(run.Id, r => r.Status != RunStatus.Running, "the run ends");
 
@@ -92,7 +92,7 @@ public class AgentTests
         await using var factory = new TestFactory();
         factory.Alta.Answer = _ => Result("next", "done");
         factory.Workflow("wide", [Agent("review-of-the-public-api-and-its-errors", "A."), Agent("review-of-the-public-api-and-its-tests", "B."),
-            new { id = "join", type = "command", command = "true", join = "all" }],
+            new { id = "join", type = "command", command = "exit 0", join = "all" }],
             ["start.next -> review-of-the-public-api-and-its-errors", "start.next -> review-of-the-public-api-and-its-tests",
              "review-of-the-public-api-and-its-errors.next -> join", "review-of-the-public-api-and-its-tests.next -> join", "join.pass -> end"]);
         var run = await factory.Start("wide");
@@ -106,7 +106,7 @@ public class AgentTests
     {
         await using var factory = new TestFactory();
         factory.Alta.Answer = _ => Result("next", "done");
-        factory.Workflow("ship", [Agent("work", "Build it.", "next"), Command("gate", "test -f ok || { touch ok; echo boom-in-the-gate; exit 1; }"), Wait("approval", "merge", "rework")],
+        factory.Workflow("ship", [Agent("work", "Build it.", "next"), Command("gate", TestShell.Of("test -f ok || { touch ok; echo boom-in-the-gate; exit 1; }", "if exist ok (exit 0) else (type nul > ok & echo boom-in-the-gate & exit 1)")), Wait("approval", "merge", "rework")],
             ["start.next -> work", "work.next -> gate", "gate.pass -> approval", "gate.fail -> work", "approval.rework -> work", "approval.merge -> end"]);
         var run = await factory.Start("ship");
         await factory.Until(run.Id, r => r.Waiting.SequenceEqual(["approval"]), "the run comes to the approval");
@@ -212,7 +212,7 @@ public class AgentTests
     {
         await using var factory = new TestFactory();
         factory.Alta.Answer = _ => "**Five commits**: sorting and a lent filter. Check the gates.";
-        factory.Workflow("release", [Command("changes", "echo 'sort books by title'"),
+        factory.Workflow("release", [Command("changes", "echo sort books by title"),
             new { id = "approval", type = "wait", ports = new[] { "approve", "reject" }, prompt = "Release them?", summarize = true, tier = "quick" }],
             ["start.next -> changes", "changes.pass -> approval", "approval.approve -> end", "approval.reject -> end"]);
         var run = await factory.Start("release");
@@ -424,7 +424,7 @@ public class AgentTests
     {
         await using var factory = new TestFactory();
         factory.Alta.Answer = _ => Result("next");
-        factory.Workflow("worktree", new { worktree = true }, [Agent("backend", "Baue."), Agent("frontend", "Baue."), Command("where", "pwd", join: "all")],
+        factory.Workflow("worktree", new { worktree = true }, [Agent("backend", "Baue."), Agent("frontend", "Baue."), Command("where", TestShell.Folder, join: "all")],
             ["start.next -> backend", "start.next -> frontend", "backend.next -> where", "frontend.next -> where", "where.pass -> end"]);
         var run = await factory.Start("worktree");
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
@@ -806,7 +806,7 @@ public class AgentTests
     {
         await using var factory = new TestFactory();
         factory.Alta.Answer = _ => "Welche Version?";
-        factory.Workflow("stop", [Agent("ask", "Frage."), Command("slow", "echo $$ > pid.txt; sleep 30")], ["start.next -> ask", "start.next -> slow", "ask.next -> end", "slow.pass -> end"]);
+        factory.Workflow("stop", [Agent("ask", "Frage."), Command("slow", TestShell.WritePidThenWait(30))], ["start.next -> ask", "start.next -> slow", "ask.next -> end", "slow.pass -> end"]);
         var source = new RunSource("issue", "7", "Langsam", "https://github.com/acme/ui/issues/7", null, [], []);
         var request = factory.Request("stop") with { Source = source };
         var run = await factory.Core.Engine.Start(factory.Load("stop"), request, "alta-1");

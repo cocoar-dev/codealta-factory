@@ -1,3 +1,4 @@
+using Factory.Tests;
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using static Factory.Plugin.Tests.Bridge;
@@ -295,7 +296,7 @@ public class CommandTests
     {
         await using var bridge = await Start();
         // The command fails until go.txt is there, and counts its runs in marker.txt (it runs in the project folder).
-        bridge.Workflow(bridge.Here, "check", [new { id = "check", type = "command", command = "echo run >> marker.txt && test -f go.txt" }],
+        bridge.Workflow(bridge.Here, "check", [new { id = "check", type = "command", command = "echo run >> marker.txt && " + TestShell.Exists("go.txt") }],
             ["start.next -> check", "check.pass -> end"]);
         var id = (await bridge.Session(bridge.Here.Id, "Prüfen", null, "start", "--workflow", "check", "--stdin")).Result["id"]!.GetValue<string>();
         await Until(async () => (await bridge.Show(id))["blocks"]!.AsArray().Any(b => b!["status"]!.GetValue<string>() == "failed"), "the command fails");
