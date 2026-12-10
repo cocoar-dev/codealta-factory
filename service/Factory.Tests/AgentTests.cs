@@ -623,6 +623,24 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task A_workflow_that_keeps_questions_in_CodeAlta_puts_none_to_the_issue()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Issue = Issue;
+        factory.Alta.Answer = _ => Asked;
+        factory.Workflow("quiet", new { questionsOnSource = false }, [Agent("triage", "Ordne ein.")], ["start.next -> triage", "triage.next -> end"]);
+        var run = await factory.Core.Engine.Start(factory.Load("quiet"), factory.Request("quiet") with { Source = Issue, Language = "de" }, "alta-1");
+        run = await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the agent asks");
+        Assert.Empty(factory.Alta.Posted);
+        Assert.Null(run.Blocks.Single().QuestionUrl);
+
+        // The answer comes in the session, as it always can, and the run goes on.
+        factory.Alta.Say(factory.Alta.Ids.Single(), Result("next"), prompt: "iOS 18");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Empty(factory.Alta.Settled);
+    }
+
+    [Fact]
     public async Task An_answer_in_the_session_settles_the_question_in_the_issue()
     {
         await using var factory = new TestFactory();

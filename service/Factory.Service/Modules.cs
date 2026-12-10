@@ -262,7 +262,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
     private static async Task<WorkState> Ask(BlockContext block, Call call, WorkState state, Message? hint, string? session, bool toSource = true)
     {
         if (state.Question == null) return state;
-        if (toSource && block.Source is { Kind: "issue" or "pr" } source)
+        if (toSource && block.Definition.QuestionsOnSource != false && block.Source is { Kind: "issue" or "pr" } source)
         {
             var posted = await block.Agents.PostQuestion(block.Connection, source, block.Execution.RunId, block.Execution.BlockId, state.Question, block.Language, block.QuestionTag, block.Cancellation);
             state = state with { Posted = posted };

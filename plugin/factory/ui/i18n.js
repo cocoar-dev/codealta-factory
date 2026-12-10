@@ -185,6 +185,8 @@ export const german = {
     "Cancelled after {time}": "Abgebrochen nach {time}",
     "Cancel the run": "Lauf abbrechen",
     "Let it run": "Weiterlaufen lassen",
+    "Questions go to the issue or pull request too": "Fragen auch ans Issue oder den Pull Request stellen",
+    "As a comment, which an answer on GitHub continues. Off: a question stays in CodeAlta, in the canvas, the session and a notification.": "Als Kommentar, den eine Antwort auf GitHub fortsetzt. Aus: Eine Frage bleibt in CodeAlta, im Canvas, in der Session und als Benachrichtigung.",
     "The workflow has changed since this run started. This run, and a retry in it, go on with what it started with; only a new run has the change.":
         "Der Workflow wurde seit dem Start dieses Laufs geändert. Dieser Lauf und ein Retry darin machen mit dem Stand vom Start weiter; nur ein neuer Lauf hat die Änderung.",
     "Start again with the new version…": "Mit der neuen Version neu starten…",

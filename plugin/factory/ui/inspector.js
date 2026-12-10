@@ -174,9 +174,12 @@ export function WorkflowSettings({name, definition, edit, models, manageModels, 
                 change=${value => change({defaultModelProfile: value})}/>
             <div className="ff-actions"><${Action} symbol="sliders-horizontal" onClick=${manageModels} text=${t("Model profiles…")}/></div>
             <${RunsChecks} definition=${definition} change=${change}/>
-            <${Field} label=${t("Label for questions")}><${Text} className="ff-mono ff-narrow-wide" value=${definition.questionTag} placeholder="needs-info" spellCheck=${false}
+            <div className="ff-switch"><${Switch} checked=${definition.questionsOnSource !== false} label=${t("Questions go to the issue or pull request too")}
+                onChange=${e => change({questionsOnSource: e.target.checked ? null : false})}/>
+                <small>${t("As a comment, which an answer on GitHub continues. Off: a question stays in CodeAlta, in the canvas, the session and a notification.")}</small></div>
+            ${definition.questionsOnSource !== false && html`<${Field} label=${t("Label for questions")}><${Text} className="ff-mono ff-narrow-wide" value=${definition.questionTag} placeholder="needs-info" spellCheck=${false}
                 maxLength=${50} change=${value => change({questionTag: value.trim() ? value : null})}/>
-                <span className="ff-hint">${t("A question of an agent goes to the issue or pull request of the run with this label, until it is answered.")}</span><//></section>
+                <span className="ff-hint">${t("A question of an agent goes to the issue or pull request of the run with this label, until it is answered.")}</span><//>`}</section>
         <section className="ff-sec"><h3 className="ff-sec-title">${t("Runs")}</h3>
             <div className="ff-switch"><${Switch} checked=${definition.worktree === true} label=${t("Each run works in a git worktree of its own")} onChange=${e => change({worktree: e.target.checked})}/>
                 <small>${t("Agents, scripts and commands of a run share it.")}</small></div>

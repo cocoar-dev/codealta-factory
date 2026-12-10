@@ -46,6 +46,7 @@ A run keeps the workflow as it was when the run started: its blocks and connecti
 | `sources` | What a run may start from: `text`, `issue`, `pr`, `workItem`; any of them when it says nothing (**Starts from** in the canvas). A start of another source is refused, in the canvas, the CLI and automations. |
 | `concurrencyKey` | Runs of one source with the same key never run at the same time (see [Concurrency keys](automations.md#concurrency-keys)). |
 | `questionTag` | The label a question of an agent puts on the issue or pull request of the run until it is answered (default `needs-info`). |
+| `questionsOnSource` | `false`: a question of an agent stays in CodeAlta (the canvas, its session, a notification) and is not put to the issue or pull request as a comment, nor labelled. By default it goes there too; see [Questions](#questions). |
 | `runsChecks` | `true`: the workflow runs the checks of the work itself, and every agent is told not to run them (see [Agents](#agents)). |
 | `inputs` | The named values a run starts with, such as a version (see [Inputs](#inputs)). |
 | `keepRuns` | Days a finished or cancelled run is kept (default `30`, `0` for good). |
@@ -222,7 +223,7 @@ An agent asks when it needs an answer before it can go on. Where the question go
 
 | Source | Where the question is | How to answer |
 | --- | --- | --- |
-| GitHub issue or pull request | In the canvas, in the session, and as a comment on the issue or pull request with the label of `questionTag` (default `needs-info`) | In the canvas; in the session; or on GitHub: remove the label, or write a comment with `/factory continue` on a line of its own |
+| GitHub issue or pull request | In the canvas, in the session, and as a comment on the issue or pull request with the label of `questionTag` (default `needs-info`); with `"questionsOnSource": false` as for a work item | In the canvas; in the session; or on GitHub: remove the label, or write a comment with `/factory continue` on a line of its own |
 | Work item, text | In the canvas and in the session, with a notification of CodeAlta | In the canvas, or in the session |
 
 - **On GitHub:** the comment starts with an invisible marker `<!-- factory:question run=<run-id> block=<block-id> -->`; the Factory finds its comments by the marker, not by their author. GitHub makes the label when it does not exist. Without `gh`, or when it is not signed in, the question stays in the session and the block says so.

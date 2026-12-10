@@ -140,6 +140,9 @@ public sealed partial record WorkflowDefinition
     public bool? KeepSessions { get; init; }
     // The label a question of an agent puts on the issue or pull request of the run, until it is answered.
     public string? QuestionTag { get; init; }
+    // false: a question of an agent stays in CodeAlta (the canvas, its session, a notification) and is not put to the
+    // issue or pull request of the run as a comment; no label either. Put there by default.
+    public bool? QuestionsOnSource { get; init; }
     // What a run of the workflow may start from: text, issue, pr, workItem; any of them when it says nothing.
     public string[]? Sources { get; init; }
     public static readonly string[] SourceKinds = ["text", "issue", "pr", "workItem"];

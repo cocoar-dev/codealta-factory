@@ -72,6 +72,7 @@ Ask the person before you: install samples, create an automation, change or dele
 | `maxRounds` | How often one block may run in a run (default 3, 0 no limit). |
 | `keepRuns` | Days a finished run is kept (default 30, 0 for good). |
 | `sources` | What a run starts from: `text`, `issue`, `pr`, `workItem`; others are refused. Set it when the workflow needs an issue or a pull request. |
+| `questionTag`, `questionsOnSource` | The label of a question on the issue or pull request (default `needs-info`); `false` keeps the questions of agents in CodeAlta, without a comment on GitHub. |
 | `keepWorktree`, `keepSessions` | `true` keeps the worktree, or the agents' sessions in the lists, when a run finishes. A removed worktree takes its branch along once the target branch of origin has its work, squashed too. |
 | `defaultModelProfile`, `concurrencyKey` | The model profile of agents that name none; runs of one source with one key never run at once. |
 | `inputs` | `[{ "name", "label", "required", "pattern", "choices", "default", "description" }]`: values a run starts with (a version, an environment); `{input.<name>}` in args and comments, `INPUT_<NAME>` in commands, `run.Inputs` in scripts. Never for secrets. |
