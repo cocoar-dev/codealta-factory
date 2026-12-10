@@ -412,9 +412,11 @@ export const styles = `
 .ff-app .ff-dialog.ff-stepview {top:28px;bottom:28px;width:min(1040px,calc(100% - 48px));max-height:none}
 .ff-tl.ff-reading-now .ff-step {border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .ff-stepview-head {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 8px 8px 16px;border-bottom:1px solid var(--line)}
-.ff-stepview-title {display:flex;align-items:center;gap:10px;min-width:0}
+.ff-stepview-title {display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+.ff-stepview-title > * {flex-shrink:0}
 .ff-stepview-title h2 {font-size:15px;white-space:nowrap}
-.ff-stepview-title .ff-hint {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ff-stepview-title .ff-hint {flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ff-stepview-head > .ff-actions {flex-shrink:0;flex-wrap:nowrap}
 .ff-stepview-body {flex:1;overflow:auto;padding:20px 24px 0}
 .ff-reading {max-width:860px;margin:0 auto;display:flex;flex-direction:column;gap:12px;padding-bottom:20px;font-size:14px;line-height:1.55}
 .ff-reading .ff-md {max-height:none;overflow:visible}
