@@ -130,6 +130,23 @@ public class EngineTests
     }
 
     [Fact]
+    public async Task A_workflow_folder_that_is_a_link_is_neither_read_nor_deleted()
+    {
+        await using var factory = new TestFactory();
+        var outside = Path.Combine(Path.GetDirectoryName(factory.Project)!, "outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "workflow.json"), """{"version":2,"blocks":[],"connections":[]}""");
+        File.WriteAllText(Path.Combine(outside, "keep.txt"), "not the Factory's");
+        var root = Path.Combine(factory.Project, ".alta", "factory", "workflows");
+        Directory.CreateDirectory(root);
+        Directory.CreateSymbolicLink(Path.Combine(root, "linked"), outside);
+
+        Assert.Contains("is a link", Assert.Throws<WorkflowException>(() => factory.Load("linked")).Message);
+        Assert.Throws<WorkflowException>(() => WorkflowFiles.Delete(factory.Project, "linked"));
+        Assert.True(File.Exists(Path.Combine(outside, "keep.txt")));
+    }
+
+    [Fact]
     public async Task A_run_keeps_how_it_was_started()
     {
         await using var factory = new TestFactory();
