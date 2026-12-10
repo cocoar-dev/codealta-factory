@@ -578,7 +578,8 @@ export default function FactoryFlow() {
     const startRun = () => { setFailure(null); setStarting(true); };
 
     const notices = [
-        !connected && state.data && html`<${Callout} key="service" compact intent="warning">${t("Start the Factory service: dotnet run --project service/Factory.Service")}<//>`,
+        !connected && state.data && html`<${Callout} key="service" compact intent="warning"><div className="ff-notice-row">${t("The Factory service is not running.")}
+            <${Action} symbol="settings" onClick=${openSettings} text=${t("Factory settings…")}/></div><//>`,
         conflict && html`<${Callout} key="conflict" compact intent="warning" role="alert"><div className="ff-notice-row">${t("The file changed since it was read.")}
             <${Action} onClick=${discard} text=${t("Reload")}/><${Action} intent="warning" onClick=${() => save(true)} text=${t("Overwrite")}/></div><//>`,
         failure && html`<${Callout} key="failure" compact intent="danger" role="alert">${failure}<//>`,
@@ -616,7 +617,9 @@ export default function FactoryFlow() {
                 disabled=${!clipboard} onClick=${pasteIn}/>
             <${Action} symbol="layout-grid" variant="minimal" title=${t("Arrange blocks")} aria-label=${t("Arrange blocks")} onClick=${() => { edit(d => ({...d, layout: arrange(d)})); fit(); }}/>
             <span className="ff-divider"></span>
-            <${Action} symbol="play" disabled=${draft.fresh} onClick=${startRun} text=${t("Start run…")}/>
+            <${Action} symbol="play" disabled=${draft.fresh} onClick=${startRun} text=${t("Start run…")}
+                title=${!connected ? t("The Factory service is not running.") : draft.fresh || draft.dirty ? t("Save the workflow first: a run starts the saved version.")
+                    : (draft.errors ?? []).length > 0 ? t("Fix the problems of the workflow first.") : undefined}/>
             <${Action} symbol="save" intent=${draft.dirty ? "primary" : "none"} disabled=${!draft.dirty || busy || !connected} onClick=${() => save(false)} text=${t("Save")}/>`}`;
 
     const runBar = html`${runId ? html`<span className="ff-hint">${t("Runs")} ›</span><span className="ff-mono">${runId}</span>`
@@ -629,6 +632,8 @@ export default function FactoryFlow() {
     const empty = view === "runs"
         ? run.error ? html`<${NonIdealState} icon=${icon("circle-x", 40)} description=${t("The run could not be read.")}/>` : html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
         : !state.data || name && !document.error && !read ? html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
+        : name && document.error ? html`<${NonIdealState} icon=${icon("circle-x", 40)} description=${t("The workflow could not be read: {reason}", {reason: said(document.error.message)})}
+            action=${html`<${Action} symbol="rotate-cw" onClick=${() => document.reload()} text=${t("Retry")}/>`}/>`
         : html`<${NonIdealState} icon=${icon("workflow", 40)} description=${t("Create the first workflow of this project.")}
             action=${connected && creating == null ? html`<div className="ff-actions" style=${{justifyContent: "center"}}><${Action} symbol="plus" intent="primary" onClick=${() => setCreating("")} text=${t("New workflow")}/>
                 <${Action} variant="minimal" symbol="package" onClick=${openSettings} text=${t("Install samples…")}/></div>` : undefined}/>`;
@@ -643,8 +648,11 @@ export default function FactoryFlow() {
             <${Tag} minimal round intent=${connected ? "success" : "danger"} title=${state.data?.state ?? ""} icon=${icon(connected ? "plug-zap" : "unplug", 12)}>${connected ? t("connected") : t("not connected")}<//>
         </header>
         ${notices.length > 0 && html`<div className="ff-notices">${notices}</div>`}
-        ${view === "runs" && !runId ? html`<main className="ff-work ff-runs-main"><${RunsOverview} runs=${runs.data ?? []} workflows=${workflows} plans=${plans} listing=${listing} change=${setListing}
-            open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${readStep} decide=${readStep}/></main>`
+        ${view === "runs" && !runId ? html`<main className="ff-work ff-runs-main">${runs.data === undefined
+            ? runs.error ? html`<${NonIdealState} icon=${icon("circle-x", 40)} description=${t("The runs could not be read.")} action=${html`<${Action} symbol="rotate-cw" onClick=${() => runs.reload()} text=${t("Retry")}/>`}/>`
+                : html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
+            : html`<${RunsOverview} runs=${runs.data} workflows=${workflows} plans=${plans} listing=${listing} change=${setListing}
+            open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${readStep} decide=${readStep}/>`}</main>`
         : html`${shown && html`<${RunHead} run=${shown} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
             back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now}/>`}
         <div className="ff-work">
