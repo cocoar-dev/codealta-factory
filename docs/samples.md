@@ -12,7 +12,7 @@ The plugin brings samples in `plugin/factory/samples/`: agent presets and workfl
 | [pr-review](../plugin/factory/samples/workflows/pr-review/workflow.json) | Reviews a pull request from three sides at once | no | `fetch-diff` (`gh pr diff {number}`) → `architecture`, `security` and `tests-docs` at the same time → `synthesize` → `approval` (`post`, `revise` back to `synthesize` with a note, or `discard`) → `post-review` (comment, marker `review`). |
 | [quality-gates](../plugin/factory/samples/workflows/quality-gates/workflow.json) | The checks of a project in one place, run as a subflow | the caller's | One Quality gates block (`build`, `format`, `tests`, for .NET) with the exits `pass` and `fail`. |
 
-The [presets](../plugin/factory/samples/agents) are `triage`, `plan`, `implement`, `review` (`pass` or `rework`), `publish` (returns `pullRequest`) and `summarize` (returns `text` for people).
+The [presets](../plugin/factory/samples/agents) are `triage`, `plan`, `implement`, `review` (`pass` or `rework`), `publish` (returns `pullRequest` and the commit `head`) and `summarize` (returns `text` for people).
 
 `issue-to-merge` and `pr-review` decide with a summary: at `approval`, an agent on the tier `quick` writes what the decision is about.
 
