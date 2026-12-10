@@ -918,7 +918,7 @@ public class AgentTests
     [Fact]
     public async Task A_database_of_the_stage_before_is_brought_up_and_keeps_its_runs()
     {
-        var folder = Path.Combine(Path.GetTempPath(), "factory-upgrade-" + Guid.NewGuid().ToString("N"));
+        var folder = TestFolders.New("upgrade");
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, "factory.db");
         try

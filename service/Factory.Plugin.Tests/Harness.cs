@@ -5,6 +5,7 @@ using CodeAlta.Plugins.Abstractions;
 using Factory.Contracts;
 using Factory.Service;
 using Microsoft.AspNetCore.Builder;
+using Factory.Tests;
 
 // The plugin finds the service through FACTORY_HOME, which is one for the whole process.
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
@@ -132,7 +133,7 @@ internal sealed class Bridge : IAsyncDisposable
 
     public static async Task<Bridge> Start()
     {
-        var home = Path.Combine(Path.GetTempPath(), "factory-plugin-" + Guid.NewGuid().ToString("N"));
+        var home = TestFolders.New("plugin");
         Environment.SetEnvironmentVariable("FACTORY_HOME", home);
         // The commands answer in the language of the host; the tests read them in English, whatever this computer speaks.
         System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = System.Globalization.CultureInfo.CurrentUICulture =
@@ -162,7 +163,7 @@ internal sealed class Bridge : IAsyncDisposable
     }
 
     // A plugin with its host services, not activated: it does not connect to a service.
-    public static FactoryPlugin Unconnected() => Attached(new TestServices(new FakeCodeAlta()), Path.GetTempPath());
+    public static FactoryPlugin Unconnected() => Attached(new TestServices(new FakeCodeAlta()), TestFolders.New("unconnected"));
 
     private static FactoryPlugin Attached(TestServices services, string home)
     {
