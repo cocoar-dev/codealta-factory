@@ -23,10 +23,35 @@ public sealed class Retention(FactoryStore store, RunEngine engine, IClientTrans
             catch (Exception error) when (error is not OperationCanceledException) { }
         }
         if (definition.KeepSessions == true) return;
+        if (!await Archive(run))
+        {
+            // Its CodeAlta is away: archiving waits until it connects again.
+            await using var db = store.Open();
+            if (await db.Runs.FindAsync(run.Id) is { } row) { row.ArchivePending = true; await db.SaveChangesAsync(); }
+        }
+    }
+
+    // The sessions of the run's agents are archived; false when its CodeAlta could not be reached.
+    private async Task<bool> Archive(RunRow run)
+    {
         string[] sessions;
         await using (var db = store.Open())
             sessions = await db.Blocks.Where(b => b.RunId == run.Id && b.Session != null).Select(b => b.Session!).Distinct().ToArrayAsync();
-        if (sessions.Length > 0) await transport.ArchiveSessions(run.Connection, run.Project, sessions);
+        return sessions.Length == 0 || await transport.ArchiveSessions(run.Connection, run.Project, sessions);
+    }
+
+    // A CodeAlta connected again: the sessions of its runs that finished while it was away are archived now.
+    public async Task Reconnected(string connection)
+    {
+        List<RunRow> pending;
+        await using (var db = store.Open())
+            pending = await db.Runs.AsNoTracking().Where(r => r.ArchivePending && r.Connection == connection).ToListAsync();
+        foreach (var run in pending)
+        {
+            if (!await Archive(run)) return;
+            await using var db = store.Open();
+            if (await db.Runs.FindAsync(run.Id) is { } row) { row.ArchivePending = false; await db.SaveChangesAsync(); }
+        }
     }
 
     // project: only its runs; days: the age past which a run goes, for every workflow, instead of what each one says.
@@ -54,6 +79,8 @@ public sealed class Retention(FactoryStore store, RunEngine engine, IClientTrans
                     continue;
                 }
             }
+            // Its sessions are archived a last time before the record of them goes.
+            if (run.ArchivePending) await Archive(run);
             await engine.DeleteRun(run.Id);
             removed.Add(run.Id);
         }

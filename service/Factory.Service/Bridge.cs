@@ -236,6 +236,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         if (string.IsNullOrWhiteSpace(instance)) throw new InvalidOperationException("Name the instance.");
         registry.Add(instance, ClientContext.Id);
         core.Agents.Connected(instance);
+        _ = core.Retention.Reconnected(instance);
         return Task.CompletedTask;
     }
 
@@ -271,7 +272,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         {
             var (definition, errors, _, _) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name, core.SharedWorkflowsRoot), profiles, core.SharedWorkflowsRoot,
                 WorkflowFiles.Root(projectDirectory));
-            return new WorkflowSummary(name, definition.DisplayName, errors.Length, Subflows.ExitsOf(definition));
+            return new WorkflowSummary(name, definition.DisplayName, errors.Length, Subflows.ExitsOf(definition), definition.Sources);
         }).ToArray();
     });
 

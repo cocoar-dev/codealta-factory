@@ -19,6 +19,8 @@ public interface IBlockRunner
     // Ends the work of the blocks of a run: its commands are stopped, its agent sessions are no longer watched. Ends
     // when that work has ended.
     Task Stop(string runId);
+    // Ends the work of one block, such as the summary of a decision that a person made already.
+    void Stop(BlockExecution execution);
 }
 
 public sealed class FactoryException(Message text) : InvalidOperationException(text.En), IHasText
@@ -98,6 +100,10 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         if (string.IsNullOrWhiteSpace(request.Task)) throw new WorkflowException([M("Auftrag eingeben.", "Enter a task.")]);
         var configuredKey = request.ConcurrencyKey ?? definition.ConcurrencyKey;
         if (WorkflowDefinition.ConcurrencyKeyError(configuredKey) is { } keyError) throw new FactoryException(keyError);
+        var kind = request.Source?.Kind ?? "text";
+        if (definition.Sources is { Length: > 0 } sources && !sources.Contains(kind))
+            throw new FactoryException(M($"Dieser Workflow startet von: {string.Join(", ", sources)}, nicht von '{kind}'.",
+                $"This workflow starts from: {string.Join(", ", sources)}, not from '{kind}'."));
         var sourceKey = SourceKeyOf(request.Source);
         var concurrencyKey = ConcurrencyKeyOf(configuredKey, sourceKey);
         // A run being cancelled holds its key until its work has ended.
@@ -463,6 +469,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             execution = new BlockExecution(runId, block, row.Round);
         }
         await Completed(execution, port, JsonSerializer.SerializeToElement(new { port, note }, WorkflowDefinition.Json));
+        // The summary has nothing more to say once the person decided.
+        Runner.Stop(execution);
         return await Get(runId, true);
     }
 
@@ -479,17 +487,23 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             if (run.Status == RunStatus.Cancelled) throw new FactoryException(M("Der Lauf wurde abgebrochen.", "The run was cancelled."));
             if (run.Status == RunStatus.Finished) throw new FactoryException(M("Der Lauf ist schon beendet.", "The run has ended already."));
             var rows = await db.Blocks.Where(b => b.RunId == runId).ToListAsync();
+            // A block that failed, or one that asks and whose session is gone, such as one a person deleted.
             var row = rows.FirstOrDefault(r => r.BlockId == block && r.Status == BlockStatus.Failed)
+                ?? rows.Where(r => r.BlockId == block && r.Status == BlockStatus.Asking).MaxBy(r => r.Round)
                 ?? throw new FactoryException(M($"'{block}' ist nicht gescheitert.", $"'{block}' has not failed."));
+            var asking = row.Status == BlockStatus.Asking;
             execution = new BlockExecution(runId, block, row.Round);
             var prefix = execution.Key + "/";
             // After an interruption only the call that was cut off runs again. A block that failed by itself starts
-            // anew: with the results it recorded it would fail the same way.
+            // anew: with the results it recorded it would fail the same way. One that asked starts anew in a new session.
             var calls = await db.Calls.Where(c => c.RunId == runId && c.Key.StartsWith(prefix)).ToListAsync();
             var interrupted = calls.Where(c => c.Result == null).ToList();
-            db.Calls.RemoveRange(interrupted.Count > 0 ? interrupted : calls);
+            db.Calls.RemoveRange(interrupted.Count > 0 && !asking ? interrupted : calls);
             row.Status = Idle(Definition(run), block);
             row.Reason = null;
+            row.Question = null;
+            row.QuestionUrl = null;
+            if (asking) Runner.Stop(execution);
             SetStatus(run, rows, false, null);
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
@@ -584,7 +598,9 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     {
         List<BlockExecution> running;
         await using (var db = store.Open())
-            running = (await db.Blocks.Where(b => b.Status == BlockStatus.Running || b.Status == BlockStatus.Asking).ToListAsync())
+            // A wait block that has no summary yet, and no note that its summary failed, writes it again.
+            running = (await db.Blocks.Where(b => b.Status == BlockStatus.Running || b.Status == BlockStatus.Asking
+                    || b.Status == BlockStatus.Waiting && b.Brief == null && b.Reason == null).ToListAsync())
                 .Select(b => new BlockExecution(b.RunId, b.BlockId, b.Round)).ToList();
         foreach (var execution in running) Runner.Start(execution);
     }

@@ -236,6 +236,8 @@ export const german = {
     "The run and its history go; its worktree, its sessions and its branch stay.": "Der Lauf und sein Verlauf werden gelöscht; sein Worktree, seine Sessions und sein Branch bleiben.",
     "Keep it": "Behalten",
     "Time limit (optional)": "Zeitlimit (optional)",
+    "Starts from": "Startet von",
+    "A run of another source is refused, in the canvas, the CLI and automations.": "Ein Lauf von einer anderen Quelle wird abgelehnt, im Canvas, in der CLI und in Automationen.",
     "Seconds, or hh:mm:ss. Past it the command is ended and the block fails; a check of a Quality gates block gets it each.": "Sekunden oder hh:mm:ss. Danach wird der Befehl beendet und der Baustein scheitert; bei Quality Gates gilt es für jede Prüfung.",
     "Answer in the session": "Antwort in der Session",
     "Answer in the canvas": "Antwort in der Canvas",

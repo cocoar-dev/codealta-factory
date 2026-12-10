@@ -46,6 +46,24 @@ public class AgentSessionTests
     }
 
     [Fact]
+    public async Task A_later_round_goes_into_the_same_session_with_the_shorter_prompt()
+    {
+        var bridge = await Start();
+        await using var _ = bridge;
+        bridge.Alta.Answer = _ => Result("next", "done");
+        bridge.Workflow(bridge.Here, "loop", [Agent("work", "Ordne ein.", "next"), new { id = "gate", type = "command", command = "test -f ok || { touch ok; exit 1; }" }],
+            ["start.next -> work", "work.next -> gate", "gate.pass -> end", "gate.fail -> work"]);
+        var run = (await bridge.Session(bridge.Here.Id, "Tooltip", null, "start", "--workflow", "loop", "--stdin")).Result["id"]!.GetValue<string>();
+        await Until(bridge, run, "finished");
+
+        var session = Assert.Single(bridge.Alta.Sessions);
+        Assert.Equal(2, session.Turns.Count);
+        Assert.Contains("Ordne ein.", session.Turns[0].Prompt);
+        Assert.DoesNotContain("Ordne ein.", session.Turns[1].Prompt);
+        Assert.Contains("because 'gate' chose 'fail'", session.Turns[1].Prompt);
+    }
+
+    [Fact]
     public async Task An_answer_from_the_canvas_goes_to_the_session_and_the_run_keeps_it_as_answered_in_the_canvas()
     {
         var (bridge, run) = await Running(prompt => prompt.StartsWith("Factory ") ? "Welche iOS-Version?" : Result("next", "iOS 18: " + prompt));

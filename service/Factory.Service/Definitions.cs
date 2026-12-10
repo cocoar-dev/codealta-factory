@@ -112,6 +112,9 @@ public sealed partial record WorkflowDefinition
     public bool? KeepSessions { get; init; }
     // The label a question of an agent puts on the issue or pull request of the run, until it is answered.
     public string? QuestionTag { get; init; }
+    // What a run of the workflow may start from: text, issue, pr, workItem; any of them when it says nothing.
+    public string[]? Sources { get; init; }
+    public static readonly string[] SourceKinds = ["text", "issue", "pr", "workItem"];
     // The workflow runs the checks of the work itself, in its Quality gates blocks: every agent is told not to run them.
     public bool? RunsChecks { get; init; }
     public BlockDefinition[] Blocks { get; init; } = [];
@@ -313,6 +316,8 @@ public sealed partial record WorkflowDefinition
                     $"{name}: a subflow cannot lead straight back to itself. Lead through a block before it."));
         }
         if (!Connects(Start, "next")) errors.Add(M("'start' mit einem Baustein verbinden.", "Connect 'start' to a block."));
+        if (Sources is { } sources && (sources.Length == 0 || sources.Any(s => !SourceKinds.Contains(s))))
+            errors.Add(M($"'sources' nennt, wovon ein Lauf startet: {string.Join(", ", SourceKinds)}.", $"'sources' names what a run starts from: {string.Join(", ", SourceKinds)}."));
         foreach (var block in Blocks)
         {
             // A command, git, gh or Quality gates block that fails without a connection stops the run with the reason.
@@ -407,11 +412,26 @@ public static partial class WorkflowFiles
 
     // The workflow of one folder and its own faults, without looking at its subflows. Its blocks that use a preset are
     // made whole from the preset (presets: where to look; by default beside the workflows of the folder, then shared).
+    // A file or folder the Factory reads or changes, and the folders above it up to the folder of the workflows (levels),
+    // must not be links: a link a repository brings could lead a read, a save, a move or a delete outside it.
+    internal static void NotLinked(string path, int levels)
+    {
+        var current = Path.GetFullPath(path);
+        for (var level = 0; level < levels && !string.IsNullOrEmpty(current); level++)
+        {
+            FileSystemInfo item = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
+            if (item.Exists && item.LinkTarget != null)
+                throw new WorkflowException([M($"{current} ist ein Link; die Factory folgt ihm nicht.", $"{current} is a link; the Factory does not follow it.")]);
+            current = Path.GetDirectoryName(current);
+        }
+    }
+
     internal static (WorkflowDefinition Definition, Message[] Errors, string Version, string Text) ReadFolder(string folder, IReadOnlySet<string>? modelProfiles = null,
         PresetRoots? presets = null)
     {
         var file = Path.Combine(folder, "workflow.json");
         if (!File.Exists(file)) throw new WorkflowException([M($"Unter {file} liegt kein Workflow.", $"There is no workflow at {file}.")]);
+        NotLinked(file, 3);
         var content = File.ReadAllBytes(file);
         // An editor of Windows may write a byte order mark first; it is not part of the JSON.
         var text = Encoding.UTF8.GetString(content).TrimStart('\uFEFF');
@@ -427,6 +447,7 @@ public static partial class WorkflowFiles
                 block = block with { UseVersion = null };
                 if (block.Type != "script" || block.File == null || !WorkflowDefinition.ScriptFile().IsMatch(block.File)) return block with { Script = null };
                 var script = Path.Combine(folder, block.File);
+                if (File.Exists(script)) NotLinked(script, 1);
                 return block with { Script = File.Exists(script) ? File.ReadAllText(script) : null };
             }).ToArray()
         };
@@ -447,6 +468,7 @@ public static partial class WorkflowFiles
     {
         var folder = FolderOf(projectDirectory, name, sharedRoot);
         var file = Path.Combine(folder, "workflow.json");
+        NotLinked(file, 3);
         WorkflowDefinition definition;
         try { definition = JsonSerializer.Deserialize<WorkflowDefinition>(definitionJson, WorkflowDefinition.Json) ?? new(); }
         catch (JsonException error) { throw new WorkflowException([Message.Same("workflow.json: " + error.Message)]); }
@@ -477,6 +499,9 @@ public static partial class WorkflowFiles
         var folder = FolderOf(projectDirectory, name, sharedRoot);
         if (!Directory.Exists(folder))
             throw new FactoryException(M($"Den Workflow '{name}' gibt es nicht.", $"There is no workflow '{name}'."));
+        NotLinked(folder, 2);
+        if (!File.Exists(Path.Combine(folder, "workflow.json")))
+            throw new FactoryException(M($"{folder} hat keine workflow.json; die Factory löscht nur Workflows.", $"{folder} has no workflow.json; the Factory deletes only workflows."));
         Directory.Delete(folder, recursive: true);
     }
 
@@ -487,6 +512,8 @@ public static partial class WorkflowFiles
         if (!Directory.Exists(from))
             throw new FactoryException(M($"Den Workflow '{name}' gibt es nicht.", $"There is no workflow '{name}'."));
         if (string.Equals(Path.GetFullPath(from), Path.GetFullPath(to), StringComparison.OrdinalIgnoreCase)) return;
+        NotLinked(from, 2);
+        NotLinked(Path.GetDirectoryName(to)!, 1);
         if (Directory.Exists(to))
             throw new FactoryException(M($"Den Workflow '{newName}' gibt es schon.", $"There is a workflow '{newName}' already."));
         Directory.CreateDirectory(Path.GetDirectoryName(to)!);
@@ -499,6 +526,7 @@ public static partial class WorkflowFiles
         var from = FolderOf(projectDirectory, name, sharedRoot);
         if (!Directory.Exists(from))
             throw new FactoryException(M($"Den Workflow '{name}' gibt es nicht.", $"There is no workflow '{name}'."));
+        NotLinked(from, 2);
         var copy = name + "-copy";
         for (var number = 2; Directory.Exists(FolderOf(projectDirectory, copy, sharedRoot)); number++) copy = name + "-copy-" + number;
         var to = FolderOf(projectDirectory, copy, sharedRoot);

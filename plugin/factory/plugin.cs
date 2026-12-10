@@ -455,6 +455,7 @@ public sealed partial class FactoryPlugin : PluginBase
             // A session that is gone while its agent waits for an answer is created again by the answer, with a
             // prompt that holds the question and the answer.
             if (known.ValueKind != JsonValueKind.Object && request.After != null && request.Reply == null) return;
+            var existed = known.ValueKind == JsonValueKind.Object;
             if (known.ValueKind != JsonValueKind.Object)
             {
                 var create = new List<string> { "session", "create", "--project", request.Project, "--title", request.Title };
@@ -485,7 +486,7 @@ public sealed partial class FactoryPlugin : PluginBase
             var since = DateTime.MinValue;
             var turns = await Turns(request.Project, session, stop.Token);
             bool Sent(string first) => turns.Any(turn => Field(turn, "prompt")?.StartsWith(first, StringComparison.Ordinal) == true);
-            var send = !Sent(marker) ? request.Prompt
+            var send = !Sent(marker) ? (existed && request.Followup != null ? request.Followup : request.Prompt)
                 : request.Reply is { } reply && !Sent(reply[..(reply.IndexOf('\n') + 1)]) ? reply : null;
             if (send != null)
             {
@@ -645,9 +646,12 @@ public sealed partial class FactoryPlugin : PluginBase
         try { await Alta(run.Project, "alta.session.submitted", ["session", "send", session, "--stdin", "--no-wait"], text.Trim(), token); }
         catch (IOException error) when (error.Message.StartsWith("session.notFound:", StringComparison.Ordinal))
         {
+            // The session is gone, as when a person deleted it: the block starts again in a new one, and asks anew
+            // if it still needs to.
             canvasAnswers.TryRemove(session, out _);
-            throw Refused($"Die Session des Bausteins '{block}' gibt es nicht mehr. Den Baustein mit Retry neu starten.",
-                $"The session of the block '{block}' is gone. Start the block again with Retry.");
+            await factory.Retry(runId, block);
+            throw Refused($"Die Session des Bausteins '{block}' gibt es nicht mehr. Der Baustein startet in einer neuen Session und fragt, falls nötig, erneut.",
+                $"The session of the block '{block}' is gone. The block starts again in a new session and asks again if it needs to.");
         }
         return await factory.GetRun(runId, false);
     }

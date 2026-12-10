@@ -1,6 +1,6 @@
 // The dialogs over the canvas: start a run, clean up runs.
 import {language, t} from "./i18n.js";
-import {useState} from "react";
+import {useEffect, useState} from "react";
 import {Callout, InputGroup, TextArea} from "@blueprintjs/core";
 import {html} from "codealta";
 import {at, displayOf} from "./runs.js";
@@ -20,6 +20,9 @@ export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, bus
         setSourceId("");
         if (kind === "workItem" && items == null) setItems(await invoke("workitems", {}, false) ?? []);
     };
+    // What the workflow starts from; any source when it says nothing.
+    const allowed = workflows.find(w => w.name === flow)?.sources;
+    useEffect(() => { if (allowed?.length && !allowed.includes(source)) choose(allowed[0]); }, [flow]);
     const ready = readyOf(flow);
     const filled = source === "text" ? task.trim().length > 0 : sourceId.trim().length > 0;
     const known = keyOf(flow);
@@ -38,7 +41,8 @@ export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, bus
                     : html`<${Field} label=${t("Workflow")}><${Select} value=${flow} change=${setFlow}
                         options=${workflows.map(w => ({value: w.name, label: displayOf(w.name, workflows) + (w.displayName ? " (" + w.name + ")" : "")}))}/><//>`}
                 <${Field} label=${t("Task source")}><${Segmented} fill label=${t("Task source")} value=${source} change=${choose}
-                    options=${[{value: "text", label: t("Free text")}, {value: "issue", label: t("GitHub issue")}, {value: "pr", label: t("Pull request")}, {value: "workItem", label: t("Work item")}]}/><//>
+                    options=${[{value: "text", label: t("Free text")}, {value: "issue", label: t("GitHub issue")}, {value: "pr", label: t("Pull request")}, {value: "workItem", label: t("Work item")}]
+                        .filter(o => !allowed?.length || allowed.includes(o.value))}/><//>
                 ${source === "workItem" && html`<${Field} label=${t("Work item")}><${Select} value=${sourceId} change=${setSourceId}
                     options=${[{value: "", label: items == null ? t("Loading…") : items.length === 0 ? t("No open work item") : t("Choose a work item")},
                         ...(items ?? []).map(item => ({value: item.shortId, label: item.shortId + " · " + item.title}))]}/><//>`}

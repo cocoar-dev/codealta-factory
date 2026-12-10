@@ -75,6 +75,8 @@ public static class Presets
     {
         var file = System.IO.Path.Combine(root, name + ".md");
         if (!File.Exists(file)) return (null, M($"Die Vorlage {file} gibt es nicht.", $"There is no preset {file}."));
+        try { WorkflowFiles.NotLinked(file, 2); }
+        catch (WorkflowException linked) { return (null, linked.Errors[0]); }
         var content = File.ReadAllBytes(file);
         var version = Convert.ToHexString(SHA256.HashData(content))[..12].ToLowerInvariant();
         // An editor of Windows may write a byte order mark first, before the front matter.

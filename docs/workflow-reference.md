@@ -41,6 +41,7 @@ The canvas writes it, an agent with the skill `codealta-factory` writes it, and 
 | `defaultModelProfile` | The [model profile](#model-profiles) of the agent blocks that choose no model of their own. |
 | `worktree` | `true`: each run works in a git worktree of its own, at the commit of its target branch. Its agents, scripts and commands share it. |
 | `maxRounds` | How often one block may run in a run before the run pauses there (default `3`, `0` for no limit). **Retry** grants one more round. |
+| `sources` | What a run may start from: `text`, `issue`, `pr`, `workItem`; any of them when it says nothing (**Starts from** in the canvas). A start of another source is refused, in the canvas, the CLI and automations. |
 | `concurrencyKey` | Runs of one source with the same key never run at the same time (see [Concurrency keys](automations.md#concurrency-keys)). |
 | `questionTag` | The label a question of an agent puts on the issue or pull request of the run until it is answered (default `needs-info`). |
 | `runsChecks` | `true`: the workflow runs the checks of the work itself, and every agent is told not to run them (see [Agents](#agents)). |
@@ -112,7 +113,7 @@ An agent block sends its prompt to a CodeAlta session: first a paragraph of the 
 
 **When the workflow runs the checks** (`runsChecks`, the switch **The workflow runs the checks** in its settings and in the inspector of a Quality gates block), every agent also gets the checks of its Quality gates blocks with their commands, or "its build, lint and test suites" when it has none of its own, such as a workflow that checks in a subflow. It is told not to run them, not even at the end to confirm, only the tests it writes or changes. That holds whichever way a run takes after the agent, since that is decided later. When `fail` of a Quality gates block leads back to the agent, it is told that it comes back with the output of the check that failed. So a project's `AGENTS.md` can list its gates for everyone, and a workflow still runs them once, in its own step.
 
-**When a person sends work back.** When the port a person chooses at a `wait` block leads to the agent and the person wrote a note, the prompt says so in a paragraph of its own: "A person chose 'rework' at the block 'approval', which leads to you, and wrote: …".
+**Why it runs.** Before the results of the run, the prompt says why the agent runs: when the port a person chose at a `wait` block leads to it, the note the person wrote ("A person chose 'rework' at the block 'approval', which leads to you, and wrote: …"); in a later round, which block sent the work back with which port and what it gave, such as the findings of a review or the output of a check that failed. Only the last block that led to the agent counts; older notes and findings are in the results as history.
 
 **The result.** The agent ends its turn with a fenced JSON block whose `port` chooses the way on; the other fields are the output of the block:
 

@@ -30,6 +30,8 @@ public sealed class RunRow
     public string? Worktree { get; set; }
     public string? WorktreeOwner { get; set; }
     public string? WorktreeBranch { get; set; }
+    // The sessions of the finished run are still to be archived: its CodeAlta was away when it finished.
+    public bool ArchivePending { get; set; }
     // The label a question of the run puts on its issue or pull request.
     // How the run was started: the RunOrigin as JSON.
     public string? Origin { get; set; }
@@ -159,7 +161,9 @@ public sealed class FactoryStore
         // The triggers of triggers.json gave way to the automations of CodeAlta.
         ["DROP TABLE IF EXISTS trigger_events"],
         // A clean-up deletes only the branch a run's worktree was made with.
-        ["ALTER TABLE runs ADD COLUMN WorktreeBranch TEXT NULL"]
+        ["ALTER TABLE runs ADD COLUMN WorktreeBranch TEXT NULL"],
+        // Archiving the sessions of a finished run waits for its CodeAlta when it was away.
+        ["ALTER TABLE runs ADD COLUMN ArchivePending INTEGER NOT NULL DEFAULT 0"]
     ];
 
     private readonly DbContextOptions<FactoryDb> options;

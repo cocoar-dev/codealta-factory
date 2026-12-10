@@ -19,9 +19,14 @@ public sealed class InterruptedException(Message text) : Exception(text.En), IHa
 public sealed record Call(string Key, string Id);
 
 // What a block works with: its run, the outputs so far, and the record of the calls its modules make.
+// The block whose port led here last, with what it gave: why a block runs, and in a later round why it runs again.
+public sealed record BlockTrigger(string Block, string Port, int Round, string Output);
+
 public sealed partial class BlockContext(FactoryStore store, AgentGateway agents, IBlockResults results, ModelProfiles models, FactoryOptions options,
-    BlockExecution execution, RunRow run, WorkflowDefinition definition, IReadOnlyDictionary<string, string> outputs, CancellationToken cancellation)
+    BlockExecution execution, RunRow run, WorkflowDefinition definition, IReadOnlyDictionary<string, string> outputs, CancellationToken cancellation,
+    BlockTrigger? trigger = null)
 {
+    public BlockTrigger? Trigger => trigger;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private int calls;
 
@@ -231,6 +236,11 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         });
     }
 
+    public void Stop(BlockExecution execution)
+    {
+        if (active.TryGetValue(execution.Key, out var entry)) entry.Stop.Cancel();
+    }
+
     public Task Stop(string runId)
     {
         var ending = active.Where(a => a.Key.StartsWith(runId + "/", StringComparison.Ordinal)).Select(a => a.Value).ToList();
@@ -242,6 +252,8 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
     {
         RunRow run;
         Dictionary<string, string> outputs;
+        WorkflowDefinition definition;
+        BlockTrigger? trigger;
         await using (var db = store.Open())
         {
             run = await db.Runs.AsNoTracking().SingleAsync(r => r.Id == execution.RunId);
@@ -249,12 +261,14 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             // list of active work by now, so a cancel that comes later stops it.
             var row = await db.Blocks.AsNoTracking().SingleOrDefaultAsync(b => b.RunId == execution.RunId && b.BlockId == execution.BlockId && b.Round == execution.Round);
             if (run.Status is RunStatus.Cancelled or RunStatus.Finished || row?.Status is not (BlockStatus.Running or BlockStatus.Waiting or BlockStatus.Asking)) return;
-            outputs = (await db.Blocks.AsNoTracking().Where(b => b.RunId == execution.RunId && b.Status == BlockStatus.Done && b.Output != null).OrderBy(b => b.Id).ToListAsync())
-                .GroupBy(b => b.BlockId).ToDictionary(g => g.Key, g => g.Last().Output!);
+            var done = await db.Blocks.AsNoTracking().Where(b => b.RunId == execution.RunId && b.Status == BlockStatus.Done && b.Output != null).OrderBy(b => b.Id).ToListAsync();
+            outputs = done.GroupBy(b => b.BlockId).ToDictionary(g => g.Key, g => g.Last().Output!);
+            definition = JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
+            trigger = done.LastOrDefault(b => definition.Connections.Any(c => c.From == b.BlockId && c.Port == b.Port && c.To == execution.BlockId)) is { } last
+                ? new BlockTrigger(last.BlockId, last.Port!, last.Round, last.Output!) : null;
         }
-        var definition = JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
         var block = definition.Block(execution.BlockId);
-        var context = new BlockContext(store, agents, results, models, options, execution, run, definition, outputs, cancellation);
+        var context = new BlockContext(store, agents, results, models, options, execution, run, definition, outputs, cancellation, trigger);
         switch (block.Type)
         {
             case "wait":
@@ -317,8 +331,21 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
     // A check that ran, as it is kept: its exit code, how long it took, and what it printed.
     private sealed record CheckRun(int ExitCode, double Seconds, string Output);
 
-    // The end of the output of a check that failed: what the block it leads to reads.
-    private const int FailedOutput = 12000;
+    // What a check that failed keeps of its output, for the block it leads to: the end of stderr and of stdout, each
+    // in its share and named, together under what a prompt keeps of one text, so that nothing is cut twice.
+    private const int FailedOutput = 7600;
+
+    internal static string CheckOutput(CliResult result)
+    {
+        static string Tail(string text, int room) => text.Length <= room ? text : "…" + text[^room..];
+        var (stdout, stderr) = (result.Stdout.TrimEnd(), result.Stderr.TrimEnd());
+        if (stderr.Length == 0) return Tail(stdout, FailedOutput);
+        if (stdout.Length == 0) return Tail(stderr, FailedOutput);
+        // Each stream gets half, and what one does not need goes to the other.
+        var errRoom = Math.Max(FailedOutput / 2, FailedOutput - stdout.Length);
+        var outRoom = Math.Max(FailedOutput / 2, FailedOutput - stderr.Length);
+        return "stderr:\n" + Tail(stderr, Math.Min(errRoom, stderr.Length)) + "\n\nstdout:\n" + Tail(stdout, Math.Min(outRoom, stdout.Length));
+    }
 
     // Runs the checks of a Quality gates block in order, in the worktree of the run. Unless it runs all, the first that
     // fails stops the others. Each check is recorded: after a restart a check that has a result does not run again.
@@ -340,8 +367,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 // The time limit of the block holds for each of its checks.
                 var result = await Cli.RunAsync(directory, check.Command, context.Cancellation, block.TimeLimit);
-                var output = (result.Stdout + (result.Stderr.Length > 0 ? "\n" + result.Stderr : "")).TrimEnd();
-                return new CheckRun(result.ExitCode, Math.Round(clock.Elapsed.TotalSeconds, 1), output.Length > FailedOutput ? output[^FailedOutput..] : output);
+                return new CheckRun(result.ExitCode, Math.Round(clock.Elapsed.TotalSeconds, 1), CheckOutput(result));
             });
             if (run.ExitCode == 0)
             {

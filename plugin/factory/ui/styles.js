@@ -370,6 +370,7 @@ export const styles = `
 .ff-tip {position:absolute;left:calc(100% + 10px);top:-8px;width:210px;padding:6px 9px;border-radius:6px;background:var(--ink);color:var(--sheet);font-size:11.5px;font-weight:400;line-height:1.35;white-space:normal;text-align:left;box-shadow:0 6px 18px -12px #000;pointer-events:none}
 .ff-tip::before {content:"";position:absolute;left:-5px;top:12px;border:5px solid transparent;border-left:0;border-right-color:var(--ink)}
 .ff-legend {position:absolute;z-index:5;right:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;max-width:calc(100% - 80px);padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);color:var(--sub);font-size:11.5px}
+.ff-sources {display:flex;flex-wrap:wrap;gap:2px 14px}
 .ff-legend span {display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 /* A board too narrow for the legend shows the graph alone; a word never breaks letter by letter. */
 @container (max-width: 460px) {.ff-legend {display:none}}

@@ -60,6 +60,39 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task A_block_that_runs_again_is_told_first_why()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => Result("next", "done");
+        factory.Workflow("ship", [Agent("work", "Build it.", "next"), Command("gate", "test -f ok || { touch ok; echo boom-in-the-gate; exit 1; }"), Wait("approval", "merge", "rework")],
+            ["start.next -> work", "work.next -> gate", "gate.pass -> approval", "gate.fail -> work", "approval.rework -> work", "approval.merge -> end"]);
+        var run = await factory.Start("ship");
+        await factory.Until(run.Id, r => r.Waiting.SequenceEqual(["approval"]), "the run comes to the approval");
+
+        var prompts = factory.Alta.Sent.Select(s => s.Request.Prompt).ToArray();
+        Assert.DoesNotContain("You run in round", prompts[0]);
+        var again = prompts[1];
+        Assert.Contains("You run in round 2 because 'gate' chose 'fail'. What it found is your task now:", again);
+        Assert.Contains("boom-in-the-gate", again);
+        // Why comes before the results of the run.
+        Assert.True(again.IndexOf("You run in round 2") < again.IndexOf("Results of the blocks so far"));
+        // The session is there already: it gets the shorter prompt, without the task and the context it has.
+        var followup = factory.Alta.Sent.ToArray()[1].Request.Followup!;
+        Assert.StartsWith("Factory " + factory.Alta.Sent.ToArray()[1].Request.Id + "\n", followup);
+        Assert.Contains("this round adds what follows", followup);
+        Assert.Contains("boom-in-the-gate", followup);
+        Assert.DoesNotContain("Build it.", followup);
+        Assert.Contains("Build it.", again);
+        Assert.Null(factory.Alta.Sent.ToArray()[0].Request.Followup);
+
+        await factory.Core.Engine.Decide(run.Id, "approval", "rework", "Name the gate.");
+        await factory.Until(() => factory.Alta.Sent.Count == 3, "the work comes back");
+        var reworked = factory.Alta.Sent.ToArray()[2].Request.Prompt;
+        Assert.Contains("A person chose 'rework' at the block 'approval', which leads to you, and wrote: Name the gate.", reworked);
+        Assert.DoesNotContain("because 'gate' chose 'fail'", reworked);
+    }
+
+    [Fact]
     public async Task A_result_block_that_does_not_fit_stays_in_the_canvas_and_is_not_posted_on_the_issue()
     {
         await using var factory = new TestFactory();
@@ -116,6 +149,23 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task A_block_that_asks_in_a_session_that_is_gone_starts_again_on_retry()
+    {
+        await using var factory = new TestFactory();
+        var asked = 0;
+        factory.Alta.Answer = _ => ++asked == 1 ? "Welche Version?" : Result("next", "Fertig.");
+        factory.Workflow("ask", [Agent("triage", "Ordne ein.")], ["start.next -> triage", "triage.next -> end"]);
+        var run = await factory.Start("ask");
+        await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the agent asks");
+
+        factory.Alta.Delete(factory.Alta.Ids.Single());
+        run = await factory.Core.Engine.Retry(run.Id, "triage");
+        Assert.Null(run.Blocks.Single().Question);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the block runs again in a new session");
+        Assert.Equal(2, factory.Alta.SessionCount);
+    }
+
+    [Fact]
     public async Task A_wait_block_that_sums_up_gets_a_brief_from_an_agent_while_the_person_can_already_decide()
     {
         await using var factory = new TestFactory();
@@ -131,6 +181,8 @@ public class AgentTests
         var asked = factory.Alta.Sent.Single().Request;
         Assert.Contains("A person decides at the block 'approval' of this run, between approve, reject. What the workflow says about it: Release them?", asked.Prompt);
         Assert.Contains("sort books by title", asked.Prompt);
+        Assert.Contains("the exit code of a check is a fact, the summary of an agent is its claim", asked.Prompt);
+        Assert.Contains("Recommend no port", asked.Prompt);
         Assert.DoesNotContain("JSON block:", asked.Prompt);
         Assert.Contains("approval/brief", asked.Title);
         // The summary runs on the tier the wait block chooses, not on the model of the workflow.
@@ -158,6 +210,23 @@ public class AgentTests
             factory.Alta.Sent.ToArray()[1].Request.Prompt);
         run = await factory.Core.Engine.Decide(run.Id, "approval", "merge", null);
         Assert.Equal(RunStatus.Finished, run.Status);
+    }
+
+    [Fact]
+    public async Task A_summary_cut_by_a_restart_is_written_after_it()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => null;
+        factory.Workflow("release", [new { id = "approval", type = "wait", ports = new[] { "approve" }, summarize = true }],
+            ["start.next -> approval", "approval.approve -> end"]);
+        var run = await factory.Start("release");
+        await factory.Until(() => factory.Alta.Sent.Count == 1, "the summary is asked");
+
+        await factory.Restart();
+        factory.Alta.Answer = _ => "**Ready** after the restart.";
+        run = await factory.Until(run.Id, r => r.Blocks.Single().Brief != null, "the summary comes after the restart");
+        Assert.Equal("**Ready** after the restart.", run.Blocks.Single().Brief);
+        Assert.Equal(BlockStatus.Waiting, run.Blocks.Single().Status);
     }
 
     [Fact]

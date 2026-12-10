@@ -49,7 +49,18 @@ public sealed partial class FactoryPlugin
         RunGh(["api", "-X", method, path, "--input", "-"], JsonSerializer.Serialize(body, Web), token);
 
     // The issue or pull request as it is now, with all its comments.
-    // Opener: the login of who opened the issue or pull request.
+    // The login gh posts as, read once: only a comment of it with a marker of the Factory is the Factory's.
+    private string? ghLogin;
+
+    private async Task<string?> GhLogin(CancellationToken token)
+    {
+        if (ghLogin != null) return ghLogin;
+        try { return ghLogin = Field(JsonSerializer.Deserialize<JsonElement>(await RunGh(["api", "user"], null, token)), "login"); }
+        catch (Exception error) when (error is IOException or InvalidOperationException or JsonException) { return null; }
+    }
+
+    // Opener: the login of who opened the issue or pull request. A comment of someone else that carries a marker of the
+    // Factory has it as not-factory: an agent, told that marked plans and answers hold, does not take it for the Factory's.
     private async Task<(RunSource Source, IssueComment[] Comments, string Opener)> ReadIssue(RunSource source, CancellationToken token)
     {
         var (repository, number) = GithubItemOf(source);
@@ -58,6 +69,9 @@ public sealed partial class FactoryPlugin
         var comments = pages.EnumerateArray().SelectMany(page => page.EnumerateArray()).Select(comment => new IssueComment(comment.GetProperty("id").GetInt64(),
             Field(comment, "html_url") ?? "", comment.TryGetProperty("user", out var user) ? Field(user, "login") ?? "" : "", Field(comment, "created_at") ?? "",
             Field(comment, "body") ?? "")).OrderBy(comment => comment.Id).ToArray();
+        if (comments.Any(c => c.Body.Contains(OwnMarker, StringComparison.Ordinal)) && await GhLogin(token) is { } me)
+            comments = comments.Select(c => c.Body.Contains(OwnMarker, StringComparison.Ordinal) && !c.Author.Equals(me, StringComparison.OrdinalIgnoreCase)
+                ? c with { Body = c.Body.Replace(OwnMarker, "<!-- not-factory:", StringComparison.Ordinal) } : c).ToArray();
         var labels = issue.TryGetProperty("labels", out var named) && named.ValueKind == JsonValueKind.Array
             ? named.EnumerateArray().Select(label => label.ValueKind == JsonValueKind.String ? label.GetString()! : Field(label, "name") ?? "").Where(name => name.Length > 0).ToArray() : [];
         // The issues API has no branches: a pull request is read once more for them.
@@ -107,8 +121,17 @@ public sealed partial class FactoryPlugin
         {
             var tag = TagOf(questionTag);
             var (repository, number) = GithubItemOf(source);
+            // The same question posted already, as before the service ended right after posting it: it is taken again,
+            // not posted twice.
+            var marker = $"<!-- factory:question run={runId} block={block} -->\n";
+            var (_, posted, _) = await ReadIssue(source, CancellationToken.None);
+            if (posted.LastOrDefault(c => c.Body.StartsWith(marker, StringComparison.Ordinal) && c.Body.Contains(question, StringComparison.Ordinal)) is { } earlier)
+            {
+                await GhJson("POST", $"repos/{repository}/issues/{number}/labels", new { labels = new[] { tag } }, CancellationToken.None);
+                return new SourceQuestion(source.Kind, earlier.Url, earlier.Id.ToString(CultureInfo.InvariantCulture), earlier.At);
+            }
             var german = language == "de";
-            var body = $"<!-- factory:question run={runId} block={block} -->\n" + (german
+            var body = marker + (german
                 ? $"**Rückfrage der Factory** (Lauf `{runId}`, Schritt `{block}`)\n\n{question}\n\nAntworte in einem Kommentar und entferne danach das Label `{tag}`, oder schreib `{Continue}`.\n\n_Diese Frage stellt [CodeAlta](https://codealta.io)._"
                 : $"**Question from the Factory** (run `{runId}`, step `{block}`)\n\n{question}\n\nAnswer in a comment, then remove the label `{tag}`, or write `{Continue}`.\n\n_This question was asked by [CodeAlta](https://codealta.io)._");
             var comment = JsonSerializer.Deserialize<JsonElement>(await GhJson("POST", $"repos/{repository}/issues/{number}/comments", new { body }, CancellationToken.None));

@@ -45,9 +45,11 @@ public sealed record Message(string De, string En)
 // where the project stands), or the path of an existing one. After is the last turn the service has seen.
 // Reply answers the question the agent asked in the turn After: it goes once into a session that is still there,
 // its first line "Factory <Id> reply <After>" says that it was sent. A session that is gone is created anew and
-// gets Prompt, which then holds the question and its answers.
+// gets Prompt, which then holds the question and its answers. Followup: a shorter Prompt for a session that is there
+// already, such as in a later round of the block; it has the same first line, and a session made anew gets Prompt.
 public sealed record AgentRequest(string Id, string Project, string? Space, string Title, string Prompt,
-    string? Profile, string? Model, string? Tier, string? Reasoning, string Worktree, string? Base, bool SubSessions, string? After, string? Reply = null);
+    string? Profile, string? Model, string? Tier, string? Reasoning, string Worktree, string? Base, bool SubSessions, string? After, string? Reply = null,
+    string? Followup = null);
 
 public sealed record AgentSession(string Id, string Session, string? Worktree);
 
@@ -119,7 +121,7 @@ public sealed record ReportSection(Message Heading, string[] Lines);
 public sealed record RunReport(string Title, ReportSection[] Sections);
 
 // Exits: the blocks of type "exit" of a workflow, the ports it has as a subflow.
-public sealed record WorkflowSummary(string Name, string? DisplayName, int Errors, string[]? Exits = null);
+public sealed record WorkflowSummary(string Name, string? DisplayName, int Errors, string[]? Exits = null, string[]? Sources = null);
 
 // An agent preset the editor offers: its name as a block uses it, where it lies (project or shared) and its file, the
 // version of its file, and what it sets. Prompt is its task.

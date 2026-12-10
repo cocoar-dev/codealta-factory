@@ -69,6 +69,7 @@ public class EngineTests
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN Brief");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Origin");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN WorktreeBranch");
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN ArchivePending");
             // A database of that version has the column of the rule of triggers.json that started a run.
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs ADD COLUMN TriggerId TEXT NULL");
             await db.Database.ExecuteSqlRawAsync("UPDATE runs SET SourceKey = 'issue:https://github.com/Acme/App/issues/42', TriggerId = 'nightly'");
@@ -111,6 +112,38 @@ public class EngineTests
 
         Assert.False(File.Exists(factory.File("marker.txt")));
         Assert.Equal(RunStatus.Cancelled, (await factory.Core.Engine.Get(run.Id, false)).Status);
+    }
+
+    [Fact]
+    public async Task A_workflow_that_names_its_sources_starts_from_them_only()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("review", new { sources = new[] { "pr" } }, [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        factory.Workflow("odd", new { sources = new[] { "mail" } }, [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+
+        var refused = await Assert.ThrowsAsync<FactoryException>(() => factory.Start("review"));
+        Assert.Contains("This workflow starts from: pr, not from 'text'", refused.Message);
+        var pr = new RunSource("pr", "42", "Sort the list", "https://github.com/acme/app/pull/42", "", [], []);
+        var run = await factory.Core.Engine.Start(factory.Load("review"), factory.Request("review") with { Source = pr }, "alta-1");
+        Assert.Equal(RunStatus.Running, run.Status);
+        Assert.Contains("'sources' names what a run starts from", Assert.Throws<WorkflowException>(() => factory.Load("odd")).Message);
+    }
+
+    [Fact]
+    public async Task A_workflow_folder_that_is_a_link_is_neither_read_nor_deleted()
+    {
+        await using var factory = new TestFactory();
+        var outside = Path.Combine(Path.GetDirectoryName(factory.Project)!, "outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "workflow.json"), """{"version":2,"blocks":[],"connections":[]}""");
+        File.WriteAllText(Path.Combine(outside, "keep.txt"), "not the Factory's");
+        var root = Path.Combine(factory.Project, ".alta", "factory", "workflows");
+        Directory.CreateDirectory(root);
+        Directory.CreateSymbolicLink(Path.Combine(root, "linked"), outside);
+
+        Assert.Contains("is a link", Assert.Throws<WorkflowException>(() => factory.Load("linked")).Message);
+        Assert.Throws<WorkflowException>(() => WorkflowFiles.Delete(factory.Project, "linked"));
+        Assert.True(File.Exists(Path.Combine(outside, "keep.txt")));
     }
 
     [Fact]
