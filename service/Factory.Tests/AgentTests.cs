@@ -75,6 +75,18 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task An_agent_past_the_time_limit_of_its_block_fails_it()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => null;
+        factory.Workflow("slow", [new { id = "think", type = "agent", prompt = "Think.", timeout = "1" }], ["start.next -> think", "think.next -> end"]);
+        var run = await factory.Start("slow");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the block fails at its time limit");
+        Assert.Contains("ended no turn within", run.Blocks.Single().Reason!.En);
+        Assert.Contains(factory.Alta.Ids.Single(), factory.Alta.Stopped);
+    }
+
+    [Fact]
     public async Task Two_blocks_with_long_ids_of_the_same_start_get_sessions_of_their_own()
     {
         await using var factory = new TestFactory();

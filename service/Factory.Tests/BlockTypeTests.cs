@@ -35,8 +35,8 @@ public class BlockTypeTests
         Assert.Contains("the time limit of the block", block.Output);
 
         var faults = Assert.Throws<WorkflowException>(() => factory.Load("bad")).Message;
-        Assert.Contains("wait: 'timeout' is for commands, checks, git and gh", faults);
-        Assert.Contains("hold: 'timeout' is for commands, checks, git and gh", faults);
+        Assert.Contains("wait: 'timeout' is for agents, commands, checks, git and gh", faults);
+        Assert.Contains("hold: 'timeout' is for agents, commands, checks, git and gh", faults);
     }
 
     [Fact]
