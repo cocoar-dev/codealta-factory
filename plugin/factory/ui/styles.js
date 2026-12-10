@@ -47,7 +47,7 @@ export const styles = `
 .ff-popover {position:absolute;z-index:30;top:calc(100% + 6px);left:0;width:360px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);box-shadow:0 14px 40px -14px #000}
 .ff-popover.ff-pop-right {left:auto;right:0}
 .ff-popover h4,.canvas-html .ff-popover h4 {margin:0;padding:2px 6px 6px;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--sub)}
-.ff-menu {width:220px;display:flex;flex-direction:column}
+.ff-menu {width:auto;min-width:220px;display:flex;flex-direction:column}
 .ff-app .ff-menu .bp6-button {justify-content:flex-start;width:100%}
 .ff-menu-form {width:300px;padding:10px 12px}
 .ff-menu-form .ff-field {margin-top:0}
