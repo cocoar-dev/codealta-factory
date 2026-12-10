@@ -18,6 +18,7 @@ export function portsOf(id, definition) {
     const block = definition.blocks.find(b => b.id === id);
     if (!block) return [];
     if (fixedPorts(block.type)) return ["pass", "fail"];
+    if (block.type === "merge") return MERGE_PORTS;
     if (block.type === "labels" || block.type === "comment") return ["next"];
     if (block.type === "end") return [];
     if (block.ports) return block.ports;
@@ -310,6 +311,7 @@ export function addBlock(definition, type, preset = null, place = null, fields =
         : type === "labels" ? {id, type, add: [], remove: [], ...fields}
         : type === "comment" ? {id, type, body: "", ...fields}
         : type === "git" || type === "github" ? {id, type, args: "", ...fields}
+        : type === "merge" ? {id, type, pullRequest: "{publish.pullRequest}", head: "{publish.head}", ...fields}
         : type === "checks" ? {id, type, checks: [{name: "check", command: ""}], ...fields}
         : {id, type, command: ""};
     const layout = layoutOf(definition);
@@ -331,7 +333,13 @@ export function placeAfter(definition, id) {
 
 // The ports of a block that lead nowhere. A command, git or gh only needs pass: a fail that leads nowhere stops the run.
 export const fixedPorts = type => type === "command" || type === "git" || type === "github" || type === "checks";
-export const openPorts = (definition, id) => (id === END ? [] : fixedPorts(definition.blocks.find(b => b.id === id)?.type) ? ["pass"] : portsOf(id, definition))
+// A merge block: merged must lead somewhere; checks that fail and a refused merge stop the run with the reason.
+export const MERGE_PORTS = ["merged", "checks-failed", "refused"];
+const requiredPorts = (definition, id) => {
+    const type = definition.blocks.find(b => b.id === id)?.type;
+    return fixedPorts(type) ? ["pass"] : type === "merge" ? ["merged"] : portsOf(id, definition);
+};
+export const openPorts = (definition, id) => (id === END ? [] : requiredPorts(definition, id))
     .filter(port => !definition.connections.some(c => c.from === id && c.port === port));
 
 // What is wrong with a workflow, by block: the ports that lead nowhere, seen in the draft at once, and the other faults

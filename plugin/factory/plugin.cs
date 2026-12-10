@@ -966,7 +966,7 @@ public sealed partial class FactoryPlugin : PluginBase
 
 
         var samples = new AltaCommand("samples", "The samples of the plugin: agent presets, workflows, and an automation that starts issue-triage when an issue gets a label. Installed, they are copies of your own; what exists is kept.") { new CommandUsage(), new HelpOption() };
-        string? sampleProject = null, sampleLabel = null; bool presets = false, flows = false, withAutomation = false;
+        string? sampleProject = null, sampleLabel = null; bool presets = false, flows = false, withAutomation = false, updateSamples = false;
         void SampleOptions(AltaCommand command)
         {
             command.Add("project=", "Install into this project (its .alta/factory): its id, slug or path. Without it, shared, for every project.", value => sampleProject = value);
@@ -980,12 +980,13 @@ public sealed partial class FactoryPlugin : PluginBase
         var sampleInstall = new AltaCommand("install", "Install samples: --presets, --workflows, --automation, or all three when none is given.") { new CommandUsage(), new HelpOption() };
         sampleInstall.Add("presets", "The agent presets.", _ => presets = true);
         sampleInstall.Add("workflows", "The workflows.", _ => flows = true);
+        sampleInstall.Add("update", "Also replace the copies that differ from their samples (outdated in list); each is backed up to $FACTORY_HOME/backups first.", _ => updateSamples = true);
         SampleOptions(sampleInstall);
         sampleInstall.Add((_, _) => Run(context, "samples.install", async (_, project, token) =>
         {
             string[] kinds = !presets && !flows && !withAutomation ? ["preset", "workflow", "automation"]
                 : [.. new[] { presets ? "preset" : null, flows ? "workflow" : null, withAutomation ? "automation" : null }.OfType<string>()];
-            return await InstallSamples(sampleProject == null ? null : await ProjectDirectory(project, token), kinds, project, sampleLabel ?? SampleLabel, token);
+            return await InstallSamples(sampleProject == null ? null : await ProjectDirectory(project, token), kinds, project, sampleLabel ?? SampleLabel, token, update: updateSamples);
         }, sampleProject));
         samples.Add(sampleList);
         samples.Add(sampleInstall);

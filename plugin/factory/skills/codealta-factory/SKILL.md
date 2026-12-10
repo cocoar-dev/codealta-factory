@@ -19,7 +19,7 @@ The Factory runs **workflows** of a project: blocks joined by ports, from `start
 ## Work in this order
 
 1. **Look first.** `alta factory samples list` shows the presets and workflows of the samples and whether they are installed (`--automation` adds the automation); read the workflows and presets the project has before you add one. Reuse a preset instead of writing the same task into a block.
-2. **No samples yet, and the person agrees:** `alta factory samples install` copies the presets, the workflows (shared, for every project; `--project <project>` for one) and an automation that is made off. `--presets`, `--workflows` and `--automation` choose some of them; with none of them, all three. What exists is kept.
+2. **No samples yet, and the person agrees:** `alta factory samples install` copies the presets, the workflows (shared, for every project; `--project <project>` for one) and an automation that is made off. `--presets`, `--workflows` and `--automation` choose some of them; with none of them, all three. What exists is kept; `samples list` says `outdated` for a copy that differs from the sample of this version (an older install, or the person's own changes), and `--update`, when the person agrees, replaces those after a backup in `~/.alta/factory/backups/`. A preset or workflow that lacks what the samples have, such as `head` of `publish`, is often such an outdated copy.
 3. **Write or change** `workflow.json` (format below). Keep ids short, lowercase, unique.
 4. **Check** with `alta factory check <workflow>`: `ok: true` or the faults, as the canvas shows them. Fix every fault and check again. A run cannot start with faults.
 5. **Run** only when the person asks: `alta factory start --workflow <name> --issue 12` (or `--pr`, `--work-item`, `--stdin` for a task of text). Follow it with `alta factory show <run-id>`.
@@ -55,7 +55,7 @@ Ask the person before you: install samples, create an automation, change or dele
 }
 ```
 
-- Every port a block has must be connected, except `fail` of `command`, `git`, `github` and `checks`: an unconnected `fail` stops the run with the reason.
+- Every port a block has must be connected, except `fail` of `command`, `git`, `github` and `checks`, and `checks-failed` and `refused` of `merge`: unconnected, they stop the run with the reason.
 - `error`: any block but `wait`, `end` and `exit` may connect it; a failure, or a port without a connection, goes on there instead of stopping the run (`{ summary }` with the reason). Use it for a rollback or a report, not to hide a failure a person must see.
 - End a run with an `end` block when it did not succeed: `{ "id": "stopped", "type": "end", "outcome": "stopped" }` (or `failed`); `end` itself is `success`.
 - Two connections from one port run both targets at once; `"join": "all"` on a block waits for all its incoming branches.
@@ -86,6 +86,7 @@ Ask the person before you: install samples, create an automation, change or dele
 | `script` | `file`: a `.ts` or `.js` file in the workflow folder; `ports` | as the script names them |
 | `wait` (in the palette **Human decision**, German *Entscheidung*) | `ports`: what a person chooses; `prompt`: what they decide; `summarize: true` has an agent sum up the run for the decision, on `tier`, `model` or `modelProfile` | `ports`; the agent a port leads to gets the person's note, as for a `rework` |
 | `git`, `github` | `args`: arguments of `git` or `gh`, with placeholders | `pass`, `fail` |
+| `merge` (in the palette **Merge pull request**) | `pullRequest` (`{publish.pullRequest}`, or `{number}` in a run from a pull request), `head` (`{publish.head}`: only that commit merges), `method` (`merge`, `squash`, `rebase`), `deleteBranch`, `timeout` for the checks (default an hour). Waits for the checks, then merges with `gh`; use it instead of an agent to land an approved pull request | `merged`, `checks-failed` (`failed` with names and links, for `implement`), `refused` (`reason`) |
 | `labels` | `add`, `remove`: labels of the issue or pull request of the run | `next` |
 | `comment` | `body`: Markdown with placeholders; `marker`: finds the comment again | `next` |
 | `flow` | `flow`: another workflow (`<name>` or `shared/<name>`) run as a subflow; `ports`: its exits | the `exit` blocks of the subflow |

@@ -470,6 +470,7 @@ export const styles = `
 .ff-state {margin-left:auto;padding-left:6px;font-size:11.5px;color:var(--sub);white-space:nowrap}
 .ff-state.ff-new {color:var(--green)}
 .ff-state.ff-exists {color:var(--orange)}
+.ff-state.ff-outdated {color:var(--orange)}
 .ff-target {display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px}
 .ff-cli {display:flex;align-items:center;gap:6px;margin:10px 0 0;color:var(--sub);font-size:12px}
 .ff-cli code {padding:1px 6px;border-radius:4px;background:var(--panel3);color:var(--ink)}

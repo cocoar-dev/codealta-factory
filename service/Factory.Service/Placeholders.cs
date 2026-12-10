@@ -49,6 +49,7 @@ public static partial class Placeholders
     {
         "command" or "git" or "github" => ["exitCode", "stdout", "stderr"],
         "checks" => ["summary", "failed", "checks"],
+        "merge" => ["pullRequest", "head", "mergeCommit", "checks", "branchDeleted", "failed", "summary", "reason"],
         "labels" => ["summary", "added", "removed"],
         "comment" => ["summary", "url"],
         "wait" => ["port", "note"],

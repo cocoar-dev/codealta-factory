@@ -92,6 +92,7 @@ export function detailOf(id, definition, ran = null) {
     if (block.type === "labels") return {labels: {add: block.add ?? [], remove: block.remove ?? []}};
     if (block.type === "comment") return {comment: true, marker: block.marker, text: line(block.body) || t("No text yet")};
     if (block.type === "git" || block.type === "github") return {tool: block.type === "git" ? "git" : "gh", text: block.args || "…"};
+    if (block.type === "merge") return {tool: "gh", text: "pr merge " + (block.pullRequest || "…") + (block.method && block.method !== "merge" ? " --" + block.method : "")};
     if (block.type === "checks") {
         const checks = block.checks ?? [];
         if (ran?.checks) return {text: ran.summary, ran: {passed: ran.checks.filter(c => c.status === "pass").length,

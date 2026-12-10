@@ -8,7 +8,7 @@ The plugin brings samples in `plugin/factory/samples/`: agent presets and workfl
 | --- | --- | --- | --- |
 | [issue-triage](../plugin/factory/samples/workflows/issue-triage/workflow.json) | A safe first workflow: checks a request against the code base and changes no file; on an issue it comments and adds a label | no | `triage` → `post` (comment: summary, acceptance criteria, notes for the implementation; marker `triage`) → `mark` (label `triaged`). An unclear issue gets a question instead. |
 | [feature-plan](../plugin/factory/samples/workflows/feature-plan/workflow.json) | Writes or revises a plan as a comment on the issue | no | `plan` → `post` (comment `{plan.plan}`, marker `plan`), which `issue-to-merge` follows. |
-| [issue-to-merge](../plugin/factory/samples/workflows/issue-to-merge/README.md) | Carries out an issue, or its plan, up to a merged pull request once a person approves | yes | `implement` → `gates` (subflow `quality-gates`) → `review` → `publish` → `approval` → `merge` → `summarize` → `post`. Failed checks and findings of the review go back to `implement`; at `approval` a person chooses `merge`, `rework` (back to `implement`, with a note) or `stop`. |
+| [issue-to-merge](../plugin/factory/samples/workflows/issue-to-merge/README.md) | Carries out an issue, or its plan, up to a merged pull request once a person approves | yes | `implement` → `gates` (subflow `quality-gates`) → `review` → `publish` → `approval` → `merge` (block Merge pull request) → `summarize` → `post`. Failed checks, findings of the review and red checks of the pull request go back to `implement`; at `approval` a person chooses `approve`, `rework` (back to `implement`, with a note) or `stop`. |
 | [pr-review](../plugin/factory/samples/workflows/pr-review/workflow.json) | Reviews a pull request from three sides at once | no | `files` (`gh pr diff {number} --name-only`) → `architecture`, `security` and `tests-docs` at the same time, each reading the whole diff itself → `synthesize`, which names the commit reviewed and any file left out → `approval` (`post`, `revise` back to `synthesize` with a note, or `discard`) → `post-review` (comment, marker `review`). |
 | [quality-gates](../plugin/factory/samples/workflows/quality-gates/workflow.json) | The checks of a project in one place, run as a subflow | the caller's | One Quality gates block (`build`, `format`, `tests`, for .NET) with the exits `pass` and `fail`. |
 
@@ -22,7 +22,7 @@ The samples use a strong model only where it pays off:
 
 - **The checks before the review.** In `issue-to-merge` the Quality gates run first, and the review reads only code that builds and passes its tests. With `runsChecks`, the agents do not run the checks themselves.
 - **One reading of the code base.** `issue-to-merge` has no triage of its own: it takes the criteria of an `issue-triage` comment or the plan of `feature-plan`.
-- **A tier for each kind of work.** Mechanical work runs on `quick`: `publish`, `merge`, `summarize`, `synthesize`, and the summaries of the decisions. Reading code runs on `standard`: `triage`, `review` and the three reviewers of `pr-review`. `implement` and `plan` take the model of the workflow, where a strong one pays off.
+- **A tier for each kind of work.** Mechanical work runs on `quick`: `publish`, `summarize`, `synthesize`, and the summaries of the decisions; merging needs no agent (the block Merge pull request). Reading code runs on `standard`: `triage`, `review` and the three reviewers of `pr-review`. `implement` and `plan` take the model of the workflow, where a strong one pays off.
 
 A tier is not a model: each person says in the settings of CodeAlta which models `quick`, `standard` and `complex` are. To run a block on a **local model**, such as `summarize` on an LLM of this computer:
 
@@ -36,12 +36,13 @@ To move every `quick` block at once, make a local model the first of the `quick`
 On **Settings › Extensions › Factory**, under **Samples**: choose the presets, the workflows and the automation, and where they go, **Shared · every project** (`~/.alta/factory/`) or **A project** (its `.alta/factory/`), then install. Or from a session of a project:
 
 ```sh
-alta factory samples list                                  # what there is, and what exists already
+alta factory samples list                                  # what there is: new, current, or outdated
 alta factory samples install                               # presets and workflows shared, the automation in this project
 alta factory samples install --project my-app --presets    # only the presets, into a project
+alta factory samples install --update                      # also replace the outdated copies, after a backup
 ```
 
-A sample that exists is kept as it is, never overwritten. The automation starts `issue-triage` when an issue of the project gets the label `factory` (`--label` for another one); it is made off, to switch on in the **Automations** tab of CodeAlta (see [Automations](automations.md)).
+A sample that exists is kept as it is. `list` and the settings page call a copy that differs from the sample of the installed version of the plugin **outdated**, such as a preset from an earlier version, or one you changed: `--update`, or choosing it on the settings page, replaces it, after a backup of it in `~/.alta/factory/backups/<time>/`. Files of your own beside a workflow do not count. The automation starts `issue-triage` when an issue of the project gets the label `factory` (`--label` for another one); it is made off, to switch on in the **Automations** tab of CodeAlta (see [Automations](automations.md)).
 
 Then, in the **Factory** canvas:
 
