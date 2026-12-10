@@ -146,6 +146,28 @@ public class RetentionTests
         Assert.Equal(["alta/open", "main"], Branches(factory.Project));
     }
 
+    [Fact]
+    public async Task A_clean_up_deletes_only_the_branch_the_worktree_was_made_with()
+    {
+        await using var factory = new TestFactory();
+        var origin = Path.Combine(Path.GetDirectoryName(factory.Project)!, "origin.git");
+        Git(Path.GetDirectoryName(factory.Project)!, "init", "--quiet", "--bare", "-b", "main", origin);
+        Git(factory.Project, "init", "--quiet", "-b", "main");
+        Commit(factory.Project, "init");
+        Git(factory.Project, "remote", "add", "origin", origin);
+        Git(factory.Project, "push", "--quiet", "origin", "main");
+        factory.Workflow("plain", [Command("work", "true")], ["start.next -> work", "work.pass -> end"]);
+        var run = await Finished(factory, "plain", 0);
+        var tree = Worktree(factory, run, "switched", "alta/made");
+        // Someone switches the worktree to a branch of their own, which has no work beyond main either.
+        Git(tree, "switch", "--quiet", "-c", "mine");
+
+        await factory.Core.Engine.CleanupWorktree(run);
+
+        Assert.False(Directory.Exists(tree));
+        Assert.Equal(["main", "mine"], Branches(factory.Project));
+    }
+
     private static string Worktree(TestFactory factory, string runId, string name, string? branch = null)
     {
         var path = Path.Combine(Path.GetDirectoryName(factory.Project)!, "tree-" + name);
@@ -154,6 +176,7 @@ public class RetentionTests
         using var db = factory.Core.Store.Open();
         var run = db.Runs.Find(runId)!;
         run.Worktree = path;
+        run.WorktreeBranch = branch;
         run.TargetBranch = "main";
         db.SaveChanges();
         return path;

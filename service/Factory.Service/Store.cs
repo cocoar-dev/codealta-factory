@@ -25,9 +25,11 @@ public sealed class RunRow
     public string? ConcurrencyKey { get; set; }
     public string? TargetBranch { get; set; }
     public string? TargetCommit { get; set; }
-    // The worktree the run works in, and the agent request that creates it.
+    // The worktree the run works in, the agent request that creates it, and the branch it was made with: the one
+    // branch a clean-up may delete.
     public string? Worktree { get; set; }
     public string? WorktreeOwner { get; set; }
+    public string? WorktreeBranch { get; set; }
     // The label a question of the run puts on its issue or pull request.
     // How the run was started: the RunOrigin as JSON.
     public string? Origin { get; set; }
@@ -155,7 +157,9 @@ public sealed class FactoryStore
             "UPDATE runs SET Origin = json_object('kind', 'trigger', 'id', TriggerId) WHERE TriggerId IS NOT NULL"
         ],
         // The triggers of triggers.json gave way to the automations of CodeAlta.
-        ["DROP TABLE IF EXISTS trigger_events"]
+        ["DROP TABLE IF EXISTS trigger_events"],
+        // A clean-up deletes only the branch a run's worktree was made with.
+        ["ALTER TABLE runs ADD COLUMN WorktreeBranch TEXT NULL"]
     ];
 
     private readonly DbContextOptions<FactoryDb> options;
@@ -169,6 +173,9 @@ public sealed class FactoryStore
         // A new database has the current tables. One that was there is brought up from the version it says it has.
         using var upgrade = db.Database.BeginTransaction();
         var version = created ? Upgrades.Length : db.Database.SqlQueryRaw<int>("SELECT user_version AS Value FROM pragma_user_version").AsEnumerable().Single();
+        // A database of a newer service is left as it is: writing the older version would make the newer one upgrade it twice.
+        if (version > Upgrades.Length)
+            throw new InvalidOperationException($"{path} is of a newer Factory service (schema {version}, this one knows {Upgrades.Length}). Install the newer service again.");
         for (; version < Upgrades.Length; version++)
             foreach (var statement in Upgrades[version]) db.Database.ExecuteSqlRaw(statement);
 #pragma warning disable EF1003 // A number of our own; a PRAGMA takes no parameter.

@@ -68,6 +68,7 @@ public class EngineTests
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN Dialog");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN Brief");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Origin");
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN WorktreeBranch");
             // A database of that version has the column of the rule of triggers.json that started a run.
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs ADD COLUMN TriggerId TEXT NULL");
             await db.Database.ExecuteSqlRawAsync("UPDATE runs SET SourceKey = 'issue:https://github.com/Acme/App/issues/42', TriggerId = 'nightly'");
@@ -80,6 +81,19 @@ public class EngineTests
         Assert.Equal("default", same.ConcurrencyKey);
         // A run a trigger started before runs kept their origin says so after the upgrade.
         Assert.Equal(new RunOrigin("trigger", "nightly"), (await factory.Core.Engine.Get(active.Id, false)).Origin);
+    }
+
+    [Fact]
+    public async Task A_database_of_a_newer_service_is_left_as_it_is()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "factory-" + Guid.NewGuid().ToString("N") + ".db");
+        await using (var db = new FactoryStore(path).Open())
+            await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 999");
+
+        var refused = Assert.Throws<InvalidOperationException>(() => new FactoryStore(path));
+        Assert.Contains("newer Factory service", refused.Message);
+        await using (var db = new FactoryDb(new DbContextOptionsBuilder<FactoryDb>().UseSqlite($"Data Source={path}").Options))
+            Assert.Equal(999, db.Database.SqlQueryRaw<int>("SELECT user_version AS Value FROM pragma_user_version").AsEnumerable().Single());
     }
 
     [Fact]

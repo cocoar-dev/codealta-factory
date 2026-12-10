@@ -292,11 +292,27 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         finally { gate.Release(); }
     }
 
-    public Task Session(BlockExecution execution, AgentSession session) => Change(execution, (run, row) =>
+    public async Task Session(BlockExecution execution, AgentSession session)
     {
-        row.Session = session.Session;
-        if (run.Worktree == null && run.WorktreeOwner == session.Id && !string.IsNullOrEmpty(session.Worktree)) run.Worktree = session.Worktree;
-    });
+        var made = false;
+        await Change(execution, (run, row) =>
+        {
+            row.Session = session.Session;
+            if (run.Worktree != null || run.WorktreeOwner != session.Id || string.IsNullOrEmpty(session.Worktree)) return;
+            run.Worktree = session.Worktree;
+            made = true;
+        });
+        // The branch the worktree was made with, read once now: a clean-up deletes that branch and no other.
+        if (made && await Git.BranchOf(session.Worktree!) is { } branch)
+        {
+            await using var db = store.Open();
+            if (await db.Runs.FindAsync(execution.RunId) is { } run && run.Worktree == session.Worktree)
+            {
+                run.WorktreeBranch = branch;
+                await db.SaveChangesAsync();
+            }
+        }
+    }
 
     public Task Asking(BlockExecution execution, string? question, Message? hint, string? questionUrl = null) => Change(execution, (_, row) =>
     {
@@ -474,7 +490,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 throw new FactoryException(M("Der Worktree kann erst nach Abschluss oder Abbruch entfernt werden.", "The worktree can only be removed once the run has finished or been cancelled."));
             if (string.IsNullOrEmpty(run.Worktree))
                 throw new FactoryException(M("Dieser Lauf hat keinen Worktree.", "This run has no worktree."));
-            await Git.RemoveWorktree(run.ProjectDirectory, run.Worktree, run.TargetBranch);
+            await Git.RemoveWorktree(run.ProjectDirectory, run.Worktree, run.TargetBranch, run.WorktreeBranch);
             run.Worktree = null;
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
