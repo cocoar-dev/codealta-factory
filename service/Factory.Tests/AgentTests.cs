@@ -76,6 +76,14 @@ public class AgentTests
         Assert.Contains("boom-in-the-gate", again);
         // Why comes before the results of the run.
         Assert.True(again.IndexOf("You run in round 2") < again.IndexOf("Results of the blocks so far"));
+        // The session is there already: it gets the shorter prompt, without the task and the context it has.
+        var followup = factory.Alta.Sent.ToArray()[1].Request.Followup!;
+        Assert.StartsWith("Factory " + factory.Alta.Sent.ToArray()[1].Request.Id + "\n", followup);
+        Assert.Contains("this round adds what follows", followup);
+        Assert.Contains("boom-in-the-gate", followup);
+        Assert.DoesNotContain("Build it.", followup);
+        Assert.Contains("Build it.", again);
+        Assert.Null(factory.Alta.Sent.ToArray()[0].Request.Followup);
 
         await factory.Core.Engine.Decide(run.Id, "approval", "rework", "Name the gate.");
         await factory.Until(() => factory.Alta.Sent.Count == 3, "the work comes back");
