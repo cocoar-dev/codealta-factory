@@ -493,7 +493,8 @@ public sealed partial class FactoryPlugin : PluginBase
                 known = (await Alta(request.Project, "alta.session.created", create.ToArray(), null, stop.Token)).Single();
             }
             session = Field(known, "sessionId")!;
-            await Tell(factory => factory.AgentStarted(new AgentSession(request.Id, session, Field(known, "worktreeDirectory"))));
+            var worktree = Field(known, "worktreeDirectory");
+            await Tell(factory => factory.AgentStarted(new AgentSession(request.Id, session, worktree)));
 
             var marker = "Factory " + request.Id + "\n";
             string? unfinished = null;
@@ -534,7 +535,7 @@ public sealed partial class FactoryPlugin : PluginBase
                     }
                     var began = Field(last, "prompt");
                     var from = canvasAnswers.TryGetValue(session, out var sent) && began?.Trim() == sent ? "canvas" : null;
-                    var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status, began, from);
+                    var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status, began, from, worktree);
                     if (await Tell(factory => factory.AgentTurnEnded(turn))) watch.Reported = id;
                 }
                 await Task.Delay(TimeSpan.FromSeconds(2), stop.Token);

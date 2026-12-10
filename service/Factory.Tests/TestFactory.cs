@@ -84,8 +84,8 @@ internal sealed class FakeCodeAlta : IClientTransport
                 session.Turns.Add(new Turn("turn-" + ++counter, null, true, text, request.Reply));
             next = Next(session, request);
         }
-        Gateway.Started(new AgentSession(request.Id, session.Id, session.Worktree));
-        if (next != null) Gateway.Deliver(new AgentTurn(request.Id, session.Id, next.Id, next.Ok, next.Ok ? next.Text : null, next.Ok ? null : next.Text, next.Prompt, next.PromptFrom));
+        if (!LoseStarted) Gateway.Started(new AgentSession(request.Id, session.Id, session.Worktree));
+        if (next != null) Gateway.Deliver(new AgentTurn(request.Id, session.Id, next.Id, next.Ok, next.Ok ? next.Text : null, next.Ok ? null : next.Text, next.Prompt, next.PromptFrom, session.Worktree));
     }
 
     // A person deletes the session of a request.
@@ -145,6 +145,8 @@ internal sealed class FakeCodeAlta : IClientTransport
 
     // Away: CodeAlta is not connected, and archiving does not reach it.
     public bool Away;
+    // The message that a session started is lost on its way.
+    public bool LoseStarted;
 
     public Task<bool> ArchiveSessions(string connection, string project, string[] sessions)
     {

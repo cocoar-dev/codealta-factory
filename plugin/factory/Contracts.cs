@@ -56,7 +56,10 @@ public sealed record AgentSession(string Id, string Session, string? Worktree);
 // A turn of the session ended, or the session could not be created or prompted (Session and Turn are null then).
 // Prompt is what the turn began with, such as the answer a person wrote in the session; PromptFrom is "canvas" when
 // the plugin sent that answer from the Factory canvas.
-public sealed record AgentTurn(string Id, string? Session, string? Turn, bool Ok, string? Text, string? Error, string? Prompt = null, string? PromptFrom = null);
+// Worktree: the worktree of the session, again with every turn, so that the service knows it even when the message
+// that the session started was lost.
+public sealed record AgentTurn(string Id, string? Session, string? Turn, bool Ok, string? Text, string? Error, string? Prompt = null, string? PromptFrom = null,
+    string? Worktree = null);
 
 // Session: the session a click opens, or null to bring CodeAlta to the front.
 public sealed record AgentNotice(string? Session, string Title, Message Body);

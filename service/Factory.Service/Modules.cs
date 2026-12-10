@@ -139,7 +139,14 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
     // was cancelled or the service ends, the session is no longer watched; a service that starts again asks anew.
     private static async Task<AgentTurn> Turn(BlockContext block, AgentRequest request)
     {
-        try { return await block.Agents.Turn(request, block.Connection, session => _ = block.Results.Session(block.Execution, session)).WaitAsync(block.Cancellation); }
+        try
+        {
+            var turn = await block.Agents.Turn(request, block.Connection, session => _ = block.Results.Session(block.Execution, session)).WaitAsync(block.Cancellation);
+            // The session and its worktree are kept before the turn counts: a message that the session started, which
+            // could be lost, is not all that tells the run where its worktree is.
+            if (turn.Session != null) await block.Results.Session(block.Execution, new AgentSession(request.Id, turn.Session, turn.Worktree));
+            return turn;
+        }
         catch (OperationCanceledException)
         {
             block.Agents.Stop(request.Id, block.Connection);

@@ -60,6 +60,21 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task The_worktree_is_known_from_the_turn_when_the_message_that_the_session_started_is_lost()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => Result("next", "done");
+        factory.Alta.LoseStarted = true;
+        factory.Workflow("work", new { worktree = true }, [Agent("code", "Do it."), Command("look", "pwd")], ["start.next -> code", "code.next -> look", "look.pass -> end"]);
+        var run = await factory.Start("work");
+        run = await factory.Until(run.Id, r => r.Status != RunStatus.Running, "the run ends");
+
+        Assert.Equal(RunStatus.Finished, run.Status);
+        Assert.NotNull(run.Worktree);
+        Assert.Contains(Path.GetFileName(run.Worktree!), run.Blocks.Single(b => b.Block == "look").Output);
+    }
+
+    [Fact]
     public async Task Two_blocks_with_long_ids_of_the_same_start_get_sessions_of_their_own()
     {
         await using var factory = new TestFactory();
