@@ -49,8 +49,15 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     public string WorkflowName => run.Workflow.Split('/')[^1];
     public string? TargetBranch => run.TargetBranch;
     public string? TargetCommit => run.TargetCommit;
-    public IReadOnlyDictionary<string, string> Outputs => outputs;
+    public IReadOnlyDictionary<string, string> Outputs => inputs ?? outputs;
     public CancellationToken Cancellation => cancellation;
+
+    // The outputs a script started from, kept with its first call: after a restart it reads them as they were, also
+    // when a block beside it ended meanwhile, so that it makes the same calls again.
+    private IReadOnlyDictionary<string, string>? inputs;
+
+    public async Task KeepInputs() =>
+        inputs = await Recorded("block.inputs", "", _ => System.Threading.Tasks.Task.FromResult(new Dictionary<string, string>(outputs)));
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();
@@ -316,6 +323,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                 using (var result = JsonDocument.Parse(outcome.Output)) await results.Completed(execution, outcome.Port, result.RootElement.Clone());
                 return;
             default:
+                await context.KeepInputs();
                 var json = await scripts.Run(block.Script!, block.File!.EndsWith(".ts", StringComparison.OrdinalIgnoreCase), context);
                 using (var result = JsonDocument.Parse(json))
                 {
