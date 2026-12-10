@@ -55,7 +55,12 @@ public sealed class FactoryCore : IAsyncDisposable
     public async Task<bool> WorkflowChanged(string runId)
     {
         if (await Engine.StartedWith(runId) is not { } started) return false;
-        try { return JsonSerializer.Serialize(await LoadWorkflow(started.Workflow, started.ProjectDirectory), WorkflowDefinition.Json) != started.Definition; }
+        // Both are written anew, so that a run kept by an older service, which wrote other fields, compares the same.
+        try
+        {
+            var then = JsonSerializer.Deserialize<WorkflowDefinition>(started.Definition, WorkflowDefinition.Json);
+            return JsonSerializer.Serialize(await LoadWorkflow(started.Workflow, started.ProjectDirectory), WorkflowDefinition.Json) != JsonSerializer.Serialize(then, WorkflowDefinition.Json);
+        }
         catch (Exception error) when (error is WorkflowException or IOException or JsonException) { return true; }
     }
 
