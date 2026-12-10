@@ -114,16 +114,22 @@ function Samples({info, invoke, busy}) {
 function Runs({info, invoke, busy, openCanvas}) {
     const projects = info.service?.projects ?? [];
     const [days, setDays] = useState(null);
+    const [cleaned, setCleaned] = useState(null);
+    // Days are a whole number of 0 or more; anything else removes nothing.
+    const count = days != null && /^\d+$/.test(days.trim()) ? Number(days.trim()) : null;
     const named = id => info.projects.find(p => p.id === id)?.name;
     return html`<${Card} symbol="list" title=${t("Runs of every project")}
-        end=${html`<${Action} symbol="trash-2" disabled=${!info.connected} onClick=${() => setDays("30")} text=${t("Clean up…")}/>`}>
+        end=${html`<${Action} symbol="trash-2" disabled=${!info.connected} onClick=${() => { setCleaned(null); setDays("30"); }} text=${t("Clean up…")}/>`}>
         <p className="ff-hint">${t("A finished run goes after the days its workflow keeps runs, 30 when it says nothing; its worktree and the sessions of its agents go when it finishes.")}</p>
         ${days != null && html`<div className="ff-cleanup">${t("Remove the finished and cancelled runs of every project that ended more than")}
             <${InputGroup} type="number" min="0" className="ff-narrow" value=${days} onChange=${e => setDays(e.target.value)}/> ${t("days ago (0: all of them).")}
-            <${Action} intent="danger" symbol="trash-2" disabled=${busy || days === ""} onClick=${async () => {
-                const result = await invoke("runs.clean", {days: Math.max(0, Math.floor(Number(days)) || 0)});
-                if (result) { setDays(null); }
+            <${Action} intent="danger" symbol="trash-2" disabled=${busy || count == null} onClick=${async () => {
+                const result = await invoke("runs.clean", {days: count});
+                if (result) { setDays(null); setCleaned(result); }
             }} text=${t("Remove")}/><${Action} variant="minimal" onClick=${() => setDays(null)} text=${t("Cancel")}/></div>`}
+        ${cleaned && html`<p className="ff-hint-line" role="status">${icon("info", 14)}<span>${cleaned.kept.length > 0
+            ? t("Removed {count} runs; kept {kept}: their worktree has changes not committed.", {count: cleaned.removed.length, kept: cleaned.kept.length})
+            : t("Removed {count} runs.", {count: cleaned.removed.length})}</span></p>`}
         ${projects.length === 0 ? html`<p className="ff-hint" style=${{marginTop: 8}}>${info.connected ? t("No runs yet") : t("The service is not running.")}</p>`
         : html`<table className="ff-table"><thead><tr><th>${t("Project")}</th><th className="ff-num">${t("At work")}</th><th className="ff-num">${t("Need you")}</th>
             <th className="ff-num">${t("Finished")}</th><th className="ff-num">${t("Cancelled")}</th><th>${t("Oldest")}</th><th></th></tr></thead><tbody>
