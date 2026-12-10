@@ -46,6 +46,7 @@ A run keeps the workflow as it was when the run started: its blocks and connecti
 | `sources` | What a run may start from: `text`, `issue`, `pr`, `workItem`; any of them when it says nothing (**Starts from** in the canvas). A start of another source is refused, in the canvas, the CLI and automations. |
 | `concurrencyKey` | Runs of one source with the same key never run at the same time (see [Concurrency keys](automations.md#concurrency-keys)). |
 | `questionTag` | The label a question of an agent puts on the issue or pull request of the run until it is answered (default `needs-info`). |
+| `questionsOnSource` | `false`: a question of an agent stays in CodeAlta (the canvas, its session, a notification) and is not put to the issue or pull request as a comment, nor labelled. By default it goes there too; see [Questions](#questions). |
 | `runsChecks` | `true`: the workflow runs the checks of the work itself, and every agent is told not to run them (see [Agents](#agents)). |
 | `inputs` | The named values a run starts with, such as a version (see [Inputs](#inputs)). |
 | `keepRuns` | Days a finished or cancelled run is kept (default `30`, `0` for good). |
@@ -76,6 +77,8 @@ What `keepRuns`, `keepWorktree` and `keepSessions` do is described in [The life 
 The command lines of `command` and `checks` blocks and of `cli.Run` run in `/bin/sh -c` on macOS and Linux and in `cmd.exe /c` on Windows, whatever shell you work in; `git` and `github` blocks start `git` and `gh` without a shell. The programs they call (`git`, `gh`, `dotnet`, `pnpm` …) must be on the `PATH` of CodeAlta, which starts the service.
 
 A `command`, `checks`, `git` or `github` block may set `timeout`, in seconds or `hh:mm:ss`: past it the command and what it started are ended, and the block ends through `fail` with exit code 124 and the reason; in a Quality gates block it holds for each check. On an `agent` block it limits each turn of the agent: past it the session is no longer watched and the block fails, for a Retry; the time a person takes to answer a question does not count. Without it a command may run as long as it runs, which a run that no one watches, such as `gh pr checks --watch`, should not.
+
+A block that runs something (command, checks, script, `git`, `github`, merge, agent) may set `lock`, a name such as `tests`: blocks of the project with the same lock run one after the other, also in different runs, and one that waits for it says so. See [One run at a time, and locks](automations.md#one-run-at-a-time-and-locks), also for the setting that lets a project run one run at a time.
 
 A `command`, `checks`, `git`, `github` or `script` block may set `env`, the environment of its commands (see [Environment and secrets](#environment-and-secrets)).
 
@@ -222,7 +225,7 @@ An agent asks when it needs an answer before it can go on. Where the question go
 
 | Source | Where the question is | How to answer |
 | --- | --- | --- |
-| GitHub issue or pull request | In the canvas, in the session, and as a comment on the issue or pull request with the label of `questionTag` (default `needs-info`) | In the canvas; in the session; or on GitHub: remove the label, or write a comment with `/factory continue` on a line of its own |
+| GitHub issue or pull request | In the canvas, in the session, and as a comment on the issue or pull request with the label of `questionTag` (default `needs-info`); with `"questionsOnSource": false` as for a work item | In the canvas; in the session; or on GitHub: remove the label, or write a comment with `/factory continue` on a line of its own |
 | Work item, text | In the canvas and in the session, with a notification of CodeAlta | In the canvas, or in the session |
 
 - **On GitHub:** the comment starts with an invisible marker `<!-- factory:question run=<run-id> block=<block-id> -->`; the Factory finds its comments by the marker, not by their author. GitHub makes the label when it does not exist. Without `gh`, or when it is not signed in, the question stays in the session and the block says so.

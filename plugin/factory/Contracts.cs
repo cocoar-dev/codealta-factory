@@ -123,6 +123,28 @@ public static class FactoryVersion { public const string Value = "0.1.0"; }
 // The arguments of cmd.exe that run a command line as it is written, for the service and the plugin. They are given
 // whole, as ProcessStartInfo.Arguments: through ArgumentList the quotes of the line would come as \", which cmd.exe
 // does not read. /s /c "…" runs what is between the outer quotes; /d leaves out the AutoRun commands of the registry.
+// The settings of the Factory for one project, in its .alta/factory/settings.json, shared with its repository.
+// OneRunAtATime: a run starts only when no other run of the project is on its way (running, or waiting for a person);
+// the others wait in line and start one after the other.
+public sealed record ProjectSettings(bool OneRunAtATime = false)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    public static string PathIn(string projectDirectory) => Path.Combine(projectDirectory, ".alta", "factory", "settings.json");
+
+    public static ProjectSettings Read(string projectDirectory)
+    {
+        try { return File.Exists(PathIn(projectDirectory)) ? JsonSerializer.Deserialize<ProjectSettings>(File.ReadAllText(PathIn(projectDirectory)), Json) ?? new() : new(); }
+        catch (Exception error) when (error is JsonException or IOException) { return new(); }
+    }
+
+    public static void Write(string projectDirectory, ProjectSettings settings)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(PathIn(projectDirectory))!);
+        File.WriteAllText(PathIn(projectDirectory), JsonSerializer.Serialize(settings, Json) + "\n");
+    }
+}
+
 public static class WindowsShell
 {
     public static string Arguments(string command) => "/d /s /c \"" + command + "\"";

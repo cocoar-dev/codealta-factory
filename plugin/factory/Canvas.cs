@@ -32,7 +32,8 @@ public sealed partial class FactoryPlugin
         string? RunId = null, string? Block = null, int Round = 0, string? Port = null, string? Note = null, string? Task = null, string? RequestId = null,
         string? SourceKind = null, string? SourceId = null, string? TargetBranch = null, string? Language = null,
         ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null, int Days = 0, string? Session = null,
-        string? When = null, string? Label = null, string? Cron = null, bool Shared = false, bool FromStart = false, Dictionary<string, string>? Inputs = null);
+        string? When = null, string? Label = null, string? Cron = null, bool Shared = false, bool FromStart = false, Dictionary<string, string>? Inputs = null,
+        bool OneRunAtATime = false);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
@@ -213,6 +214,14 @@ public sealed partial class FactoryPlugin
                 Local("automations.create", (request, token) => CreateAutomation(project, request.Name ?? "", request.When ?? "issue",
                     request.Label, request.Cron, request.Task, request.Shared, token));
                 Local("agents.gates", async (_, token) => GatesOf(Path.Combine(await ProjectDirectory(project, token), "AGENTS.md")));
+                // The settings of the Factory for this project, in its .alta/factory/settings.json, which the service reads at each start.
+                Local("project.settings", async (_, token) => ProjectSettings.Read(await ProjectDirectory(project, token)));
+                Local("project.settings.save", async (request, token) =>
+                {
+                    var directory = await ProjectDirectory(project, token);
+                    ProjectSettings.Write(directory, ProjectSettings.Read(directory) with { OneRunAtATime = request.OneRunAtATime });
+                    return ProjectSettings.Read(directory);
+                });
                 Local("workitems", async (_, token) => (await Alta(project, "alta.task", ["task", "list", "--project", project], null, token))
                     .Where(row => Field(row, "status") is not ("done" or "completed" or "declined" or "dismissed"))
                     .Select(row => new WorkItem(Field(row, "id")!, Field(row, "shortId") ?? Field(row, "id")!, Field(row, "title") ?? "")).ToArray());

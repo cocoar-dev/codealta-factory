@@ -144,7 +144,7 @@ export function RunHead({run, workflows, position, count, step, back, toEditor, 
     const [stopping, setStopping] = useState(false);
     const [restarting, setRestarting] = useState(false);
     useEffect(() => { setStopping(false); setRestarting(false); }, [run.id]);
-    const active = run.status === "running" || run.status === "blocked";
+    const active = run.status === "running" || run.status === "blocked" || run.status === "queued";
     const flow = flowOf(run, workflows);
     const kind = kindOfSource(run);
     return html`<div className="ff-detail-head">
@@ -159,7 +159,7 @@ export function RunHead({run, workflows, position, count, step, back, toEditor, 
                 text=${kind === "pr" ? t("PR #{number}", {number: run.source.id}) : kind === "issue" ? t("Issue #{number}", {number: run.source.id}) : t("Open source")}/>`}
             <${Action} symbol="pencil" disabled=${!workflows.some(w => w.name === flow)} title=${workflows.some(w => w.name === flow) ? "" : t("The workflow of this run no longer exists.")}
                 onClick=${() => toEditor(flow)} text=${t("Open in editor")}/>
-            ${(run.status === "running" || run.status === "blocked") && (stopping
+            ${active && (stopping
                 ? html`<${Action} intent="danger" disabled=${busy} title=${t("Cancel this run? Its commands are stopped. The sessions of its agents and its worktree stay.")}
                     onClick=${async () => { await invoke("runs.cancel", {runId: run.id}); setStopping(false); }} text=${t("Cancel the run")}/>
                     <${Action} variant="minimal" onClick=${() => setStopping(false)} text=${t("Let it run")}/>`
@@ -176,6 +176,8 @@ export function RunHead({run, workflows, position, count, step, back, toEditor, 
             ${Object.entries(run.inputs ?? {}).filter(([, value]) => value).map(([name, value]) => html`<${Chip} key=${"input/" + name} symbol="text-cursor-input" mono
                 title=${t("Input {name} of the run", {name})}>${name} = ${value}<//>`)}
         </div>
+        ${run.status === "queued" && html`<div className="ff-notices"><${Callout} compact intent="primary">
+            ${t("Waits in line: the project runs one run at a time, and this one starts when the one on its way ends. Settings of a workflow, Runs.")}<//></div>`}
         ${run.workflowChanged && active && html`<div className="ff-notices"><${Callout} compact intent="warning"><div className="ff-notice-row">
             ${t("The workflow has changed since this run started. This run, and a retry in it, go on with what it started with; only a new run has the change.")}
             ${restarting

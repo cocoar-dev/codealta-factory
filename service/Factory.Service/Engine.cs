@@ -45,8 +45,9 @@ public interface IBlockResults
     Task Answered(BlockExecution execution, string answer, string answeredIn);
     // What an agent wrote for the person who decides at a wait block.
     Task Brief(BlockExecution execution, string brief);
-    // A remark about the work of the block while it runs, such as that it works with the source as it was saved.
-    Task Note(BlockExecution execution, Message note);
+    // A remark about the work of the block while it runs, such as that it works with the source as it was saved, or
+    // that it waits for a lock; null takes it away.
+    Task Note(BlockExecution execution, Message? note);
     // The source of the run as it was read again.
     Task Source(string runId, RunSource source);
     // Where an agent of the run works: "" for the folder of the project, the path of the worktree of the run
@@ -91,7 +92,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     private static Task<RunRow?> ActiveRun(FactoryDb db, string project, string? sourceKey, string concurrencyKey) =>
         db.Runs.AsNoTracking()
             .Where(r => r.Project == project && r.SourceKey == sourceKey && r.ConcurrencyKey == concurrencyKey
-                && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked))
+                && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked || r.Status == RunStatus.Queued))
             .OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Id).FirstOrDefaultAsync();
 
     private static WorkflowDefinition Definition(RunRow run) =>
@@ -127,6 +128,50 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 return await ExistingRun(active);
         }
 
+        // A project with one run at a time: the starts of its runs take turns, and a run waits in line while another
+        // one of the project is on its way.
+        SemaphoreSlim? turn = null;
+        if (ProjectSettings.Read(request.ProjectDirectory).OneRunAtATime)
+        {
+            turn = projectTurns.GetOrAdd(request.Project, _ => new SemaphoreSlim(1, 1));
+            await turn.WaitAsync();
+        }
+        try
+        {
+            if (turn != null && await OnItsWay(request.Project))
+            {
+                var queued = NewRun(Guid.NewGuid().ToString("N")[..12], definition, request, connection, language, concurrencyKey, sourceKey, branch, null, inputsJson);
+                queued.Status = RunStatus.Queued;
+                await using (var db = store.Open())
+                {
+                    db.Runs.Add(queued);
+                    await db.SaveChangesAsync();
+                }
+                changed?.Invoke(queued.Connection, queued.Id, queued.Project);
+                return await Get(queued.Id, true);
+            }
+            return await Launch(definition, request, connection, language, concurrencyKey, sourceKey, branch, inputsJson, ExistingRun);
+        }
+        finally { turn?.Release(); }
+
+        Task<RunInfo> ExistingRun(RunRow active)
+        {
+            // Keep the original same-workflow behavior for callers using the implicit source key.
+            // On a named key, only an equivalent manual start reuses the active run.
+            if (active.Workflow == request.Workflow
+                && (configuredKey == null || (active.Task, active.TargetBranch, active.Space, active.Language, active.Inputs) == (request.Task, branch, request.Space, language, inputsJson)))
+                return Get(active.Id, true);
+            throw new FactoryException(M(
+                $"Den Schlüssel '{concurrencyKey}' hält bereits der Workflow '{active.Workflow}' (Lauf {active.Id}).",
+                $"Concurrency key '{concurrencyKey}' is held by workflow '{active.Workflow}' (run {active.Id})."));
+        }
+    }
+
+    // Starts a run now: its target branch fetched, its flow at its first blocks, which begin to work. existing: what
+    // the start gives when, holding the write lock, it finds an active run that holds its concurrency key.
+    private async Task<RunInfo> Launch(WorkflowDefinition definition, StartRunRequest request, string connection, string language, string? concurrencyKey,
+        string? sourceKey, string? branch, string? inputsJson, Func<RunRow, Task<RunInfo>> existing)
+    {
         var commit = branch == null ? null : await Git.FetchCommit(request.ProjectDirectory, branch);
         var id = Guid.NewGuid().ToString("N")[..12];
         var position = await flow.Start(id, definition);
@@ -145,21 +190,11 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 if (await ActiveRun(db, request.Project, sourceKey, concurrencyKey!) is { } active)
                 {
                     await transaction.RollbackAsync();
-                    return await ExistingRun(active);
+                    return await existing(active);
                 }
             }
 
-            var run = new RunRow
-            {
-                Id = id, Workflow = request.Workflow, Project = request.Project, ProjectDirectory = request.ProjectDirectory,
-                Connection = connection, Task = request.Task, CreatedAt = DateTime.UtcNow,
-                Definition = JsonSerializer.Serialize(definition, WorkflowDefinition.Json),
-                Space = request.Space, Language = language, ConcurrencyKey = concurrencyKey,
-                Source = request.Source == null ? null : JsonSerializer.Serialize(request.Source, WorkflowDefinition.Json), SourceKey = sourceKey,
-                TargetBranch = branch, TargetCommit = commit, QuestionTag = definition.QuestionLabel,
-                Origin = request.Origin is { } origin ? JsonSerializer.Serialize(origin, WorkflowDefinition.Json) : null,
-                Inputs = inputsJson
-            };
+            var run = NewRun(id, definition, request, connection, language, concurrencyKey, sourceKey, branch, commit, inputsJson);
             db.Runs.Add(run);
             db.States.Add(new RunStateRow { RunId = id, State = position.State });
             started = Apply(db, run, definition, position, []);
@@ -171,18 +206,101 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         foreach (var execution in started) Runner.Start(execution);
         Tell(attention);
         return await Get(id, true);
+    }
 
-        Task<RunInfo> ExistingRun(RunRow active)
+    private static RunRow NewRun(string id, WorkflowDefinition definition, StartRunRequest request, string connection, string language, string? concurrencyKey,
+        string? sourceKey, string? branch, string? commit, string? inputsJson) => new()
+    {
+        Id = id, Workflow = request.Workflow, Project = request.Project, ProjectDirectory = request.ProjectDirectory,
+        Connection = connection, Task = request.Task, CreatedAt = DateTime.UtcNow,
+        Definition = JsonSerializer.Serialize(definition, WorkflowDefinition.Json),
+        Space = request.Space, Language = language, ConcurrencyKey = concurrencyKey,
+        Source = request.Source == null ? null : JsonSerializer.Serialize(request.Source, WorkflowDefinition.Json), SourceKey = sourceKey,
+        TargetBranch = branch, TargetCommit = commit, QuestionTag = definition.QuestionLabel,
+        Origin = request.Origin is { } origin ? JsonSerializer.Serialize(origin, WorkflowDefinition.Json) : null,
+        Inputs = inputsJson
+    };
+
+    // The starts of the runs of a project with one run at a time take turns, as do the runs that move up the line.
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> projectTurns = new();
+
+    private async Task<bool> OnItsWay(string project)
+    {
+        await using var db = store.Open();
+        return await db.Runs.AnyAsync(r => r.Project == project && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked || r.Status == RunStatus.Queued));
+    }
+
+    // Once no run of a project is on its way, the run that waits longest in its line starts. One whose start fails, as
+    // when its target branch cannot be fetched, ends as failed with the reason, and the next one starts.
+    public async Task StartNext(string project)
+    {
+        var turn = projectTurns.GetOrAdd(project, _ => new SemaphoreSlim(1, 1));
+        await turn.WaitAsync();
+        try
         {
-            // Keep the original same-workflow behavior for callers using the implicit source key.
-            // On a named key, only an equivalent manual start reuses the active run.
-            if (active.Workflow == request.Workflow
-                && (configuredKey == null || (active.Task, active.TargetBranch, active.Space, active.Language, active.Inputs) == (request.Task, branch, request.Space, language, inputsJson)))
-                return Get(active.Id, true);
-            throw new FactoryException(M(
-                $"Den Schlüssel '{concurrencyKey}' hält bereits der Workflow '{active.Workflow}' (Lauf {active.Id}).",
-                $"Concurrency key '{concurrencyKey}' is held by workflow '{active.Workflow}' (run {active.Id})."));
+            while (true)
+            {
+                RunRow? next;
+                await using (var db = store.Open())
+                {
+                    if (await db.Runs.AnyAsync(r => r.Project == project && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked))) return;
+                    next = await db.Runs.AsNoTracking().Where(r => r.Project == project && r.Status == RunStatus.Queued)
+                        .OrderBy(r => r.CreatedAt).ThenBy(r => r.Id).FirstOrDefaultAsync();
+                }
+                if (next == null) return;
+                try
+                {
+                    await Begin(next);
+                    return;
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    await EndUnstarted(next.Id, error is FactoryException known ? known.Text : Message.Same(error.Message));
+                }
+            }
         }
+        finally { turn.Release(); }
+    }
+
+    // A run that waited in line starts as a start would have started it then.
+    private async Task Begin(RunRow queued)
+    {
+        var definition = Definition(queued);
+        var commit = queued.TargetBranch == null ? null : await Git.FetchCommit(queued.ProjectDirectory, queued.TargetBranch);
+        var position = await flow.Start(queued.Id, definition);
+        List<BlockExecution> started;
+        List<(RunRow, string, Message)> attention;
+        await using (var db = store.Open())
+        {
+            var run = await db.Runs.SingleAsync(r => r.Id == queued.Id);
+            if (run.Status != RunStatus.Queued) return;
+            run.Status = RunStatus.Running;
+            run.TargetCommit = commit;
+            db.States.Add(new RunStateRow { RunId = run.Id, State = position.State });
+            started = Apply(db, run, definition, position, []);
+            await db.SaveChangesAsync();
+            changed?.Invoke(run.Connection, run.Id, run.Project);
+            attention = Attention(run, definition, started, RunStatus.Queued);
+        }
+        foreach (var execution in started) Runner.Start(execution);
+        Tell(attention);
+    }
+
+    private async Task EndUnstarted(string runId, Message reason)
+    {
+        List<(RunRow, string, Message)> attention;
+        await using (var db = store.Open())
+        {
+            var run = await db.Runs.SingleAsync(r => r.Id == runId);
+            run.Status = RunStatus.Finished;
+            run.Outcome = "failed";
+            run.Error = reason.ToWire();
+            run.EndedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+            changed?.Invoke(run.Connection, run.Id, run.Project);
+            attention = Attention(run, Definition(run), [], RunStatus.Queued);
+        }
+        Tell(attention);
     }
 
     // Brings the rows of a run in line with where Elsa says it stands. Returns the executions that are new.
@@ -303,6 +421,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             try { await OnFinished(finishedRun); }
             catch (Exception) { }
         }
+        if (finishedRun != null) await StartNext(finishedRun.Project);
     }
 
     public async Task Failed(BlockExecution execution, Message reason, bool orError = true)
@@ -435,7 +554,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     private static List<DialogEntry> DialogOf(BlockRow row) =>
         row.Dialog == null ? [] : JsonSerializer.Deserialize<List<DialogEntry>>(row.Dialog, WorkflowDefinition.Json) ?? [];
 
-    public Task Note(BlockExecution execution, Message note) => Change(execution, (_, row) => row.Reason = note.ToWire());
+    public Task Note(BlockExecution execution, Message? note) => Change(execution, (_, row) => row.Reason = note?.ToWire());
 
     public async Task Source(string runId, RunSource source)
     {
@@ -612,6 +731,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         try { await stopped.WaitAsync(StopWait); }
         catch (TimeoutException) { }
         finally { stopping.TryRemove(runId, out _); }
+        var info = await Get(runId, true);
+        await StartNext(info.Project);
         return await Get(runId, true);
     }
 
@@ -670,6 +791,11 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                     || b.Status == BlockStatus.Waiting && b.Brief == null && b.Reason == null).ToListAsync())
                 .Select(b => new BlockExecution(b.RunId, b.BlockId, b.Round)).ToList();
         foreach (var execution in running) Runner.Start(execution);
+        // A run that waited in line while the service was away starts now when its project has none on its way.
+        List<string> lines;
+        await using (var db = store.Open())
+            lines = await db.Runs.Where(r => r.Status == RunStatus.Queued).Select(r => r.Project).Distinct().ToListAsync();
+        foreach (var project in lines) await StartNext(project);
     }
 
     public async Task<RunInfo> Get(string runId, bool includeOutputs)

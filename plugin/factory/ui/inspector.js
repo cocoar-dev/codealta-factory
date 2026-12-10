@@ -160,7 +160,7 @@ export function Automations({name, list, invoke, busy, changed}) {
     </section>`;
 }
 // What the workflow says besides its blocks, shown while no block is selected.
-export function WorkflowSettings({name, definition, edit, models, manageModels, automations, invoke, busy, recent, openRun, allRuns, modules}) {
+export function WorkflowSettings({name, definition, edit, models, manageModels, automations, project, invoke, busy, recent, openRun, allRuns, modules}) {
     const change = patch => edit(d => updateWorkflow(d, patch));
     return html`<aside className="ff-panel">
         <${InspectorHead} type="flow" eyebrow=${t("Workflow")} title=${definition.displayName || name}>
@@ -174,10 +174,17 @@ export function WorkflowSettings({name, definition, edit, models, manageModels, 
                 change=${value => change({defaultModelProfile: value})}/>
             <div className="ff-actions"><${Action} symbol="sliders-horizontal" onClick=${manageModels} text=${t("Model profiles…")}/></div>
             <${RunsChecks} definition=${definition} change=${change}/>
-            <${Field} label=${t("Label for questions")}><${Text} className="ff-mono ff-narrow-wide" value=${definition.questionTag} placeholder="needs-info" spellCheck=${false}
+            <div className="ff-switch"><${Switch} checked=${definition.questionsOnSource !== false} label=${t("Questions go to the issue or pull request too")}
+                onChange=${e => change({questionsOnSource: e.target.checked ? null : false})}/>
+                <small>${t("As a comment, which an answer on GitHub continues. Off: a question stays in CodeAlta, in the canvas, the session and a notification.")}</small></div>
+            ${definition.questionsOnSource !== false && html`<${Field} label=${t("Label for questions")}><${Text} className="ff-mono ff-narrow-wide" value=${definition.questionTag} placeholder="needs-info" spellCheck=${false}
                 maxLength=${50} change=${value => change({questionTag: value.trim() ? value : null})}/>
-                <span className="ff-hint">${t("A question of an agent goes to the issue or pull request of the run with this label, until it is answered.")}</span><//></section>
+                <span className="ff-hint">${t("A question of an agent goes to the issue or pull request of the run with this label, until it is answered.")}</span><//>`}</section>
         <section className="ff-sec"><h3 className="ff-sec-title">${t("Runs")}</h3>
+            <div className="ff-switch"><${Switch} checked=${project?.data?.oneRunAtATime === true} disabled=${!project?.data || busy} label=${t("One run at a time in this project")}
+                onChange=${async e => { if (await invoke("project.settings.save", {oneRunAtATime: e.target.checked}, false)) project.reload(); }}/>
+                <small>${rich("For every workflow of the project: a run that starts while another one is on its way, also one that waits for a decision, waits in line. Kept in {file}, with the project. For only some steps, such as tests on a fixed port, give those blocks a lock instead.",
+                    {file: html`<code>.alta/factory/settings.json</code>`})}</small></div>
             <div className="ff-switch"><${Switch} checked=${definition.worktree === true} label=${t("Each run works in a git worktree of its own")} onChange=${e => change({worktree: e.target.checked})}/>
                 <small>${t("Agents, scripts and commands of a run share it.")}</small></div>
             ${definition.worktree === true && html`<div className="ff-switch"><${Switch} checked=${definition.keepWorktree === true} label=${t("Keep the worktree when a run finishes")}
@@ -543,6 +550,9 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
             <p className="ff-hint">${t("Success: the run did what it is for. Stopped: it ended on purpose before that, as when there is nothing to do. Failed: it did not get there; you are told as of a run that stopped.")}</p>`}
         ${block.type === "command" && html`<${Field} label=${t("Command")}>
             <${TextArea} fill className="ff-mono" value=${block.command ?? ""} onChange=${e => change({command: e.target.value})} spellCheck=${false}/><//>`}
+        ${["agent", "command", "checks", "script", "git", "github", "merge"].includes(block.type) && html`<${Field} label=${t("Lock (optional)")}>
+            <${Text} className="ff-mono ff-narrow-wide" value=${block.lock} placeholder="tests" spellCheck=${false} change=${value => change({lock: value.trim() || null})}/>
+            <span className="ff-hint">${t("Blocks of this project with the same lock run one after the other, also in different runs, such as tests on a fixed port. A block waits for it with a note.")}</span><//>`}
         ${["agent", "command", "checks", "git", "github", "merge"].includes(block.type) && html`<${Field} label=${t("Time limit (optional)")}>
             <${Text} className="ff-mono ff-narrow-wide" value=${block.timeout} placeholder=${block.type === "merge" ? "01:00:00" : "600"} spellCheck=${false} change=${value => change({timeout: value.trim() ? value.trim() : null})}/>
             <span className="ff-hint">${t(block.type === "agent" ? "Seconds, or hh:mm:ss. When a turn of the agent takes longer, the block fails; the time a person takes to answer does not count."

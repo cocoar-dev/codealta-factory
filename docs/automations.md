@@ -107,3 +107,13 @@ To compare models on one pull request, give each workflow its model profile and 
 alta factory start --workflow review-opus --pr 42 --concurrency-key analysis:opus
 alta factory start --workflow review-fable --pr 42 --concurrency-key analysis:fable
 ```
+
+## One run at a time, and locks
+
+A concurrency key keeps runs of one source apart. Two more settings keep runs of a project apart where they would get in each other's way, as tests on a fixed port do:
+
+- **A lock on blocks:** `"lock": "tests"` on a command, Quality gates, script, `git`, `gh`, merge or agent block (**Lock** in its inspector). Blocks of the project with the same lock run one after the other, also in different runs; one waits for it with a note, and the rest of its run goes on. For a subflow, put the lock on its blocks.
+- **One run at a time in the project:** `{"oneRunAtATime": true}` in `.alta/factory/settings.json` of the project (**One run at a time in this project** in the settings of any workflow, under Runs). A run that starts while another one of the project is on its way, also one that waits for a decision or an answer, **waits in line** (`queued`) and starts once that one has ended; cancelling a run in line removes it. A run whose start fails when its turn comes ends as failed, with the reason, and the next one moves up. The line lasts across a restart of the service.
+
+With one run at a time, a lock adds nothing. It is the coarser of the two: a run that waits for your decision holds up every other run of the project.
+

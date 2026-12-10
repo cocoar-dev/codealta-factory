@@ -26,10 +26,10 @@ export const outcomeIntents = {success: "success", stopped: "warning", failed: "
 export const stops = {agent:"A run whose agent chooses it would stop here.",script:"A run whose script chooses it would stop here.",command:"A run whose command passes would stop here.",
     wait:"A run where a person chooses it would stop here.",flow:"A run whose subflow ends there would stop here.",start:"A run could not begin.",
     labels:"A run would stop here once the labels are changed.",comment:"A run would stop here once the comment is posted.",git:"A run whose git passes would stop here.",github:"A run whose gh passes would stop here.",merge:"A run whose pull request is merged would stop here.",checks:"A run whose checks pass would stop here."};
-export const states = {running:"running",asking:"asks",waiting:"waiting",failed:"failed",done:"done",blocked:"blocked",finished:"finished",cancelled:"cancelled"};
+export const states = {queued:"waits in line",running:"running",asking:"asks",waiting:"waiting",failed:"failed",done:"done",blocked:"blocked",finished:"finished",cancelled:"cancelled"};
 export const tones = {start:"mint",end:"mint",agent:"rose",script:"violet",command:"blue",wait:"amber",flow:"indigo",exit:"mint",labels:"tracker",comment:"tracker",git:"git",github:"hub",merge:"hub",checks:"gates"};
 export const symbols = {start:"play",end:"flag",agent:"bot",script:"file-code",command:"terminal",wait:"hand",flow:"workflow",exit:"log-out",labels:"tags",comment:"message-square-text",git:"git-compare",github:"github",merge:"git-merge",checks:"shield-check"};
-export const intents = {running:"primary",asking:"warning",waiting:"warning",failed:"danger",blocked:"danger",done:"success",finished:"success",cancelled:"none"};
+export const intents = {queued:"none",running:"primary",asking:"warning",waiting:"warning",failed:"danger",blocked:"danger",done:"success",finished:"success",cancelled:"none"};
 // The state of a run or a block, as a tag of the window; what follows the state goes after it. outcome: how a finished
 // run ended when that is not success, which gives the tag its tone.
 export const StateTag = ({status, outcome, children}) => html`<${Tag} minimal round intent=${outcome ? outcomeIntents[outcome] : intents[status] ?? "none"}

@@ -59,6 +59,9 @@ public sealed record BlockDefinition
     public string? Head { get; init; }
     public string? Method { get; init; }
     public bool? DeleteBranch { get; init; }
+    // A block of a run that only one block of the project may run at a time: blocks that name the same lock run one
+    // after the other, such as tests that need a fixed port.
+    public string? Lock { get; init; }
     // An end block: how a run that reaches it ended, success (the default), stopped or failed.
     public string? Outcome { get; init; }
     // A checks block (Quality gates): its checks in order, and whether all run after one has failed.
@@ -140,6 +143,9 @@ public sealed partial record WorkflowDefinition
     public bool? KeepSessions { get; init; }
     // The label a question of an agent puts on the issue or pull request of the run, until it is answered.
     public string? QuestionTag { get; init; }
+    // false: a question of an agent stays in CodeAlta (the canvas, its session, a notification) and is not put to the
+    // issue or pull request of the run as a comment; no label either. Put there by default.
+    public bool? QuestionsOnSource { get; init; }
     // What a run of the workflow may start from: text, issue, pr, workItem; any of them when it says nothing.
     public string[]? Sources { get; init; }
     public static readonly string[] SourceKinds = ["text", "issue", "pr", "workItem"];
@@ -432,6 +438,15 @@ public sealed partial record WorkflowDefinition
             if (block.Timeout != null && (block.Type is not ("agent" or "command" or "checks" or "git" or "github" or "merge") || block.TimeLimit == null))
                 errors.Add(M($"{block.Id}: 'timeout' gibt es für Agenten, Befehle, Prüfungen, git, gh und Merge, in Sekunden oder hh:mm:ss.",
                     $"{block.Id}: 'timeout' is for agents, commands, checks, git, gh and merge, in seconds or hh:mm:ss."));
+            if (block.Lock is { } lockName)
+            {
+                if (block.Type is "wait" or "end" or "exit" or "flow")
+                    errors.Add(M($"{block.Id}: 'lock' gibt es nicht für Warten, Enden und Ausgänge; bei einem Subflow steht es an seinen Bausteinen.",
+                        $"{block.Id}: 'lock' is not for wait, end and exit blocks; for a subflow, put it on its blocks."));
+                else if (!Identifier().IsMatch(lockName))
+                    errors.Add(M($"{block.Id}: Die Sperre besteht aus Buchstaben, Ziffern, '-' und '_' und beginnt mit einem Buchstaben.",
+                        $"{block.Id}: the lock is letters, digits, '-' and '_', starting with a letter."));
+            }
             if (block.Env is { } env)
             {
                 if (block.Type is not ("command" or "checks" or "git" or "github" or "script"))

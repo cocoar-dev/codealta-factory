@@ -56,6 +56,7 @@ Ask the person before you: install samples, create an automation, change or dele
 ```
 
 - Every port a block has must be connected, except `fail` of `command`, `git`, `github` and `checks`, and `checks-failed` and `refused` of `merge`: unconnected, they stop the run with the reason.
+- `lock` on a command, checks, script, git, gh, merge or agent block: blocks of the project with the same lock run one after the other, also across runs, such as tests on a fixed port. For runs that must not overlap at all, the project setting `oneRunAtATime` in `.alta/factory/settings.json` puts later runs in line (status `queued`); ask the person before you set it.
 - `error`: any block but `wait`, `end` and `exit` may connect it; a failure, or a port without a connection, goes on there instead of stopping the run (`{ summary }` with the reason). Use it for a rollback or a report, not to hide a failure a person must see.
 - End a run with an `end` block when it did not succeed: `{ "id": "stopped", "type": "end", "outcome": "stopped" }` (or `failed`); `end` itself is `success`.
 - Two connections from one port run both targets at once; `"join": "all"` on a block waits for all its incoming branches.
@@ -72,6 +73,7 @@ Ask the person before you: install samples, create an automation, change or dele
 | `maxRounds` | How often one block may run in a run (default 3, 0 no limit). |
 | `keepRuns` | Days a finished run is kept (default 30, 0 for good). |
 | `sources` | What a run starts from: `text`, `issue`, `pr`, `workItem`; others are refused. Set it when the workflow needs an issue or a pull request. |
+| `questionTag`, `questionsOnSource` | The label of a question on the issue or pull request (default `needs-info`); `false` keeps the questions of agents in CodeAlta, without a comment on GitHub. |
 | `keepWorktree`, `keepSessions` | `true` keeps the worktree, or the agents' sessions in the lists, when a run finishes. A removed worktree takes its branch along once the target branch of origin has its work, squashed too. |
 | `defaultModelProfile`, `concurrencyKey` | The model profile of agents that name none; runs of one source with one key never run at once. |
 | `inputs` | `[{ "name", "label", "required", "pattern", "choices", "default", "description" }]`: values a run starts with (a version, an environment); `{input.<name>}` in args and comments, `INPUT_<NAME>` in commands, `run.Inputs` in scripts. Never for secrets. |

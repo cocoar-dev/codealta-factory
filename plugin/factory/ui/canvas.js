@@ -100,6 +100,7 @@ export default function FactoryFlow() {
     const presets = useRpc("presets.list", {});
     const models = useRpc("models.list", {});
     const automations = useRpc("automations.list", {});
+    const projectSettings = useRpc("project.settings", {});
 
     const [selected, select] = useState(null);
     // A connection started by a click on a port: {from, port}; a click on a block ends it there.
@@ -191,7 +192,7 @@ export default function FactoryFlow() {
         const unwatch = alta.rpc.connected.subscribe(() => { if (!alta.rpc.connected.value) listen(); });
         return () => { gone = true; clearTimeout(retry); unwatch(); stop.forEach(off => off()); };
     }, [alta]);
-    const active = view === "runs" && (runId ? run.data?.status === "running" : (runs.data ?? []).some(r => r.status === "running"));
+    const active = view === "runs" && (runId ? ["running", "queued"].includes(run.data?.status) : (runs.data ?? []).some(r => r.status === "running" || r.status === "queued"));
     useEffect(() => {
         if (!visible || !active) return;
         // The times that are shown go on, and what an announcement missed is read.
@@ -741,7 +742,7 @@ export default function FactoryFlow() {
                     models=${models.data ?? []} profiles=${catalog.data?.profiles ?? []} openPreset=${path => { if (presetPath.test(path ?? "")) alta.host.openFile(path); }}
                     canOpen=${scriptName.test(definition.blocks.find(b => b.id === selected)?.file ?? "") && files.includes(definition.blocks.find(b => b.id === selected)?.file)}
                     openScript=${file => { if (scriptName.test(file ?? "")) alta.host.openFile(name.startsWith("shared/") ? read.folder + "/" + file : ".alta/factory/workflows/" + name + "/" + file); }}/>`
-                : html`<${WorkflowSettings} name=${name} definition=${definition} edit=${edit} models=${models.data ?? []} automations=${automations} invoke=${invoke} busy=${busy}
+                : html`<${WorkflowSettings} name=${name} definition=${definition} edit=${edit} models=${models.data ?? []} automations=${automations} project=${projectSettings} invoke=${invoke} busy=${busy}
                     manageModels=${() => setManaging("models")}
                     recent=${flowRuns.slice(0, 3)} openRun=${openRun}
                     allRuns=${() => { setListing({...listing, filter: "all", query: "", workflow: name}); setRunId(null); setView("runs"); select(null); }}
