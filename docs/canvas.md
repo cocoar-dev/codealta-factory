@@ -54,7 +54,7 @@ The **⋯** menu beside the workflow in the bar renames it (also between the pro
 
 ## Runs
 
-![A run of issue-to-merge while its implement block runs: the blocks still to come are dimmed, and the Steps tab lists the steps, newest first](img/factory-run-running-dark.webp)
+![A run of issue-to-merge while its Quality gates run: implement is done, the blocks still to come are dimmed, and the Steps tab lists the steps, newest first](img/factory-run-running-dark.webp)
 
 ### The list
 
@@ -67,7 +67,7 @@ The **⋯** menu beside the workflow in the bar renames it (also between the pro
 
 The dialog takes the source of the task (text, a GitHub issue, a pull request, or a work item of the project), instructions to add, the [inputs](workflow-reference.md#inputs) of the workflow (a list for one with choices, its default filled in, a required one marked `*`), the target branch, and the [concurrency key](automations.md#concurrency-keys). **Start run** says why it cannot start yet, such as a required input without a value.
 
-![The Start a run dialog: the workflow, free text as the source of the task, the target branch main, and the concurrency key](img/factory-start-dialog-dark.webp)
+![The Start a run dialog: the workflow, free text as the source of the task, the target branch, and the concurrency key](img/factory-start-dialog-dark.webp)
 
 ### Following a run
 
@@ -81,7 +81,7 @@ A `flow` block shows the most urgent state inside it (such as `running · tests`
 
 ### Answering and deciding
 
-![The decision at the approval block of issue-to-merge: what the workflow asks, the summary of the run, a note for the blocks that follow, and the buttons merge, rework and stop](img/factory-run-waiting-dark.webp)
+![The decision at the approval block of issue-to-merge: what the workflow asks, the summary of the run, a note for the blocks that follow, and the buttons approve, rework and stop](img/factory-run-waiting-dark.webp)
 
 - **A question** of an agent shows on its step card, and CodeAlta sends a notification. **Answer…** opens the step with an answer field; the answer goes to the agent's session as its next prompt. For a run from an issue or pull request, it is posted there too. See [Questions](workflow-reference.md#questions).
 - **A decision** shows what the block asks (its `prompt`), a summary of the run when the block has one, the outputs of the blocks that lead to it, a note, and a button for each port. The note goes to an agent that the chosen port leads to, such as `implement` after **rework** (see [Decisions](workflow-reference.md#decisions)).
