@@ -95,6 +95,17 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
             .Select(b => b.Question).SingleOrDefaultAsync();
     }
 
+    // Whether another block asks a question that was put to the same issue or pull request, in this run or another run
+    // on its way: the label of questions stays until the last of them is answered.
+    public async Task<bool> OtherQuestionsOpen()
+    {
+        if (run.SourceKey == null) return false;
+        await using var db = store.Open();
+        var runs = db.Runs.Where(r => r.Project == run.Project && r.SourceKey == run.SourceKey && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked)).Select(r => r.Id);
+        return await db.Blocks.AnyAsync(b => runs.Contains(b.RunId) && b.Status == BlockStatus.Asking && b.QuestionUrl != null
+            && !(b.RunId == execution.RunId && b.BlockId == execution.BlockId && b.Round == execution.Round));
+    }
+
     // The report of the steps of the run that are done, as Markdown.
     public async Task<string> ReportMarkdown()
     {

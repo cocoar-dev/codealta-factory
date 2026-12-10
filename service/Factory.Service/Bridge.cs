@@ -22,8 +22,8 @@ public interface IClientTransport
     // when that CodeAlta is not connected or the call failed.
     Task<RunSource?> ReadSource(string connection, RunSource source);
     Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language, string? questionTag = null);
-    Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null);
-    Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null);
+    Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null, bool keepTag = false);
+    Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null, bool keepTag = false);
     Task<bool> UpdateSourceTags(string connection, RunSource source, string[] add, string[] remove);
     Task<string?> PostSourceComment(string connection, RunSource source, string? marker, string body);
     Task<bool> ArchiveSessions(string connection, string project, string[] sessions);
@@ -116,10 +116,10 @@ public sealed class AgentGateway(IClientTransport transport)
     }
 
     // Null also while the CodeAlta of the run is not connected: the next check asks again.
-    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null) =>
-        transport.ReadAnswer(connection, source, question, questionTag);
-    public Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null) =>
-        transport.SettleQuestion(connection, source, question, answeredInSession, questionTag);
+    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null, bool keepTag = false) =>
+        transport.ReadAnswer(connection, source, question, questionTag, keepTag);
+    public Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null, bool keepTag = false) =>
+        transport.SettleQuestion(connection, source, question, answeredInSession, questionTag, keepTag);
 }
 
 // Which CodeAlta is behind which connection. A CodeAlta keeps its name over reloads and restarts.
@@ -170,13 +170,13 @@ public sealed class SignalRClientTransport(ClientManager clients, ConnectionRegi
     public Task<RunSource?> ReadSource(string connection, RunSource source) => Ask(connection, client => client.ReadSource(source));
     public Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language, string? questionTag = null) =>
         Ask(connection, client => client.PostQuestion(source, runId, block, question, language, questionTag));
-    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null) =>
-        Ask(connection, client => client.ReadAnswer(source, question, questionTag));
+    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null, bool keepTag = false) =>
+        Ask(connection, client => client.ReadAnswer(source, question, questionTag, keepTag));
 
-    public async Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null) =>
+    public async Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null, bool keepTag = false) =>
         await Ask<object>(connection, async client =>
         {
-            await client.SettleQuestion(source, question, answeredInSession, questionTag);
+            await client.SettleQuestion(source, question, answeredInSession, questionTag, keepTag);
             return true;
         }) != null;
 

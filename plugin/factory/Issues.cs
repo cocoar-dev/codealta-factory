@@ -147,7 +147,7 @@ public sealed partial class FactoryPlugin
         }
     }
 
-    internal async Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question, string? questionTag = null)
+    internal async Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question, string? questionTag = null, bool keepTag = false)
     {
         try
         {
@@ -176,7 +176,8 @@ public sealed partial class FactoryPlugin
             var continued = later.Any(comment => comment.Body.Split('\n').Any(Continues));
             var waits = now.Labels.Contains(tag, StringComparer.OrdinalIgnoreCase);
             if (waits && !continued) return null;
-            if (waits) await RemoveLabel(source, tag);
+            // The label stays while another question of the Factory waits on the issue: it is what that one waits for.
+            if (waits && !keepTag) await RemoveLabel(source, tag);
             var replies = later.Select(comment => (comment, text: string.Join('\n', comment.Body.Split('\n').Where(line => !Command(line))).Trim()))
                 .Where(reply => reply.text.Length > 0).Select(reply => Said(reply.comment.Author, reply.comment.At, reply.text)).ToArray();
             return new SourceAnswer(now with { Labels = now.Labels.Where(label => !label.Equals(tag, StringComparison.OrdinalIgnoreCase)).ToArray() }, replies);
@@ -189,11 +190,11 @@ public sealed partial class FactoryPlugin
     }
 
     // The question was answered in the session: the source no longer waits, and its comments keep the answer for a later run.
-    internal async Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null)
+    internal async Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null, bool keepTag = false)
     {
         try
         {
-            await RemoveLabel(source, TagOf(questionTag));
+            if (!keepTag) await RemoveLabel(source, TagOf(questionTag));
             if (string.IsNullOrWhiteSpace(answeredInSession)) return;
             var (repository, number) = GithubItemOf(source);
             var german = HostLanguage == "de";

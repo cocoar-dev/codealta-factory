@@ -115,14 +115,21 @@ internal sealed class FakeCodeAlta : IClientTransport
         return Task.FromResult<SourceQuestion?>(new SourceQuestion(source.Kind, source.Url + "#issuecomment-" + id, id, DateTime.UtcNow.ToString("O")));
     }
 
-    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null)
+    // Whether each check of an answer, and each settled question, kept the label: another question was open.
+    public readonly ConcurrentQueue<bool> KeptTags = new();
+
+    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null, bool keepTag = false)
     {
         AnswerChecks.Enqueue(question);
+        KeptTags.Enqueue(keepTag);
         return Task.FromResult(Answered);
     }
 
-    public Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null)
+    public readonly ConcurrentQueue<bool> SettleKeptTags = new();
+
+    public Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null, bool keepTag = false)
     {
+        SettleKeptTags.Enqueue(keepTag);
         Settled.Enqueue((question, answeredInSession));
         return Task.FromResult(true);
     }

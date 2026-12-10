@@ -379,10 +379,10 @@ public sealed partial class FactoryPlugin : PluginBase
         public Task<RunSource?> ReadSource(RunSource source) => bridge.ReadSource(source);
         public Task<SourceQuestion?> PostQuestion(RunSource source, string runId, string block, string question, string language, string? questionTag = null) =>
             bridge.PostQuestion(source, runId, block, question, language, questionTag);
-        public Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question, string? questionTag = null) =>
-            bridge.ReadAnswer(source, question, questionTag);
-        public Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null) =>
-            bridge.SettleQuestion(source, question, answeredInSession, questionTag);
+        public Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question, string? questionTag = null, bool keepTag = false) =>
+            bridge.ReadAnswer(source, question, questionTag, keepTag);
+        public Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null, bool keepTag = false) =>
+            bridge.SettleQuestion(source, question, answeredInSession, questionTag, keepTag);
         public Task<bool> UpdateSourceTags(RunSource source, string[] add, string[] remove) =>
             bridge.UpdateSourceTags(source, add, remove);
         public Task<string?> PostSourceComment(RunSource source, string? marker, string body) =>

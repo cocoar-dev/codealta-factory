@@ -552,6 +552,34 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task The_label_of_questions_stays_while_another_block_still_asks_on_the_issue()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Issue = Issue;
+        factory.Alta.Answer = _ => Asked;
+        factory.Workflow("both", [Agent("triage", "Ordne ein."), Agent("plan", "Plane.")],
+            ["start.next -> triage", "start.next -> plan", "triage.next -> end", "plan.next -> end"]);
+        var run = await factory.Core.Engine.Start(factory.Load("both"), factory.Request("both") with { Source = Issue }, "alta-1");
+        await factory.Until(run.Id, r => r.Blocks.All(b => b.Status == BlockStatus.Asking), "both agents ask");
+        var checks = factory.Alta.AnswerChecks.Count;
+        await factory.Until(() => factory.Alta.AnswerChecks.Count > checks + 2, "the issue is checked for both answers");
+        Assert.All(factory.Alta.KeptTags.Skip(checks), Assert.True);
+
+        // One answer in its session: the other question still waits, and the label stays for it.
+        var plan = factory.Alta.Sent.First(s => s.Request.Title.Contains("plan")).Request.Id;
+        factory.Alta.Answer = _ => Result("next");
+        factory.Alta.Say(plan, Result("next"), prompt: "Den Einstellungen-Screen.");
+        await factory.Until(() => factory.Alta.Settled.Count == 1, "the answer in the session is settled");
+        Assert.True(Assert.Single(factory.Alta.SettleKeptTags));
+        await factory.Until(run.Id, r => r.Blocks.Single(b => b.Block == "plan").Status == BlockStatus.Done, "plan goes on");
+
+        // The last open question takes the label off.
+        checks = factory.Alta.KeptTags.Count;
+        await factory.Until(() => factory.Alta.KeptTags.Count > checks, "the issue is checked for the last answer");
+        Assert.False(factory.Alta.KeptTags.Last());
+    }
+
+    [Fact]
     public async Task A_session_that_is_gone_when_the_issue_answers_is_created_anew_with_the_question_and_its_answer()
     {
         await using var factory = new TestFactory();

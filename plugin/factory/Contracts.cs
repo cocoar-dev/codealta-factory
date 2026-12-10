@@ -154,9 +154,10 @@ public interface IFactoryClient
     // Puts the question of an agent to the source; null when that failed. language: the language of the run, de or en.
     Task<SourceQuestion?> PostQuestion(RunSource source, string runId, string block, string question, string language, string? questionTag = null);
     // The answer once a person has said that the question is answered; null while it is open.
-    Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question, string? questionTag = null);
+    // keepTag: another question of the Factory on the same issue or pull request is still open, so its label stays.
+    Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question, string? questionTag = null, bool keepTag = false);
     // The question was answered in the session: the source no longer waits, and keeps answeredInSession as a comment.
-    Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null);
+    Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null, bool keepTag = false);
     // Changes the labels of the issue or pull request of a run; false when that failed.
     Task<bool> UpdateSourceTags(RunSource source, string[] add, string[] remove);
     Task<string?> PostSourceComment(RunSource source, string? marker, string body);

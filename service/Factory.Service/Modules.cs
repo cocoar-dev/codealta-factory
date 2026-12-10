@@ -231,7 +231,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
                     await block.Results.Answered(block.Execution, turn.Prompt, turn.PromptFrom == "canvas" ? "canvas" : "session");
                 // Answered in the session: the source no longer waits, and keeps the answer.
                 if (state.Posted != null && block.Source != null)
-                    await block.Agents.SettleQuestion(block.Connection, block.Source, state.Posted, turn.Prompt, block.QuestionTag);
+                    await block.Agents.SettleQuestion(block.Connection, block.Source, state.Posted, turn.Prompt, block.QuestionTag, await block.OtherQuestionsOpen());
                 if (!turn.Ok)
                 {
                     block.Agents.Stop(id, block.Connection);
@@ -287,7 +287,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             await Task.WhenAny(next, Task.Delay(block.Options.QuestionPoll, block.Cancellation));
             if (next.IsCompleted) return null;
             block.Cancellation.ThrowIfCancellationRequested();
-            if (block.Source != null && await block.Agents.ReadAnswer(block.Connection, block.Source, question, block.QuestionTag) is { } answer) return answer;
+            if (block.Source != null && await block.Agents.ReadAnswer(block.Connection, block.Source, question, block.QuestionTag, await block.OtherQuestionsOpen()) is { } answer) return answer;
         }
     }
 
