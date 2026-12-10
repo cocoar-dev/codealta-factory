@@ -86,7 +86,7 @@ Renaming or deleting a workflow does not touch its runs: each keeps the definiti
 
 ## The CLI
 
-From a session of a project, with the alta tool of the session:
+From a session of a project, with the alta tool of the session, or from a terminal or a client of the MCP server of CodeAlta with `--project`:
 
 ```text
 alta factory start --workflow feature-plan --stdin                          The task from standard input
@@ -113,7 +113,7 @@ alta factory models delete fast
 ```
 
 - `--workflow` takes a name, `projects/<project>/<name>` or `shared/<name>`. A bare name is the project's workflow when it has one, else the shared one.
-- `start` and `list` work on the project of the session; `--project` (id, slug or path) names another, with its workflows, its `origin` and its issues.
+- `start`, `list`, `check` and `samples` work on the project of the session; `--project` (id, slug or path) names another, with its workflows, its `origin` and its issues, and is needed where no session calls. The commands on a run by its id and `models` need no project.
 - An issue, a pull request or a work item is read when the run starts and kept with it. `--stdin` gives a task instead of the default line ("Work on GitHub issue #…"); the source stays attached.
 - The target branch is the default branch of the project for an issue, and the base branch for a pull request. The Factory fetches it from `origin` and pins its commit for the run.
 - `--concurrency-key` gives a run another [concurrency key](automations.md#concurrency-keys).
