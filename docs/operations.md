@@ -4,13 +4,18 @@ Installing is in [INSTALL.md](../INSTALL.md). This page covers what comes after:
 
 ## The settings page
 
-**Settings › Extensions › Factory** in CodeAlta, or **Factory settings…** in the **⋯** menu of the canvas, is the page for the whole plugin, every project included:
+**Settings › Extensions › Factory** in CodeAlta, or **Factory settings…** in the **⋯** menu beside the workflow in the Editor of the canvas, is the page for the whole plugin, every project included:
 
 - **Service:** whether it runs, its version against the plugin's, since when, what it is doing and where its data is; **Restart**, **Stop** and **Start**, **Open log** and **Open folder**. A version that differs from the plugin's is a service from before an update: **Restart** starts the one installed with the plugin. **Stop** holds until **Start**: the plugin does not start the service again by itself meanwhile.
 - **Samples:** install presets, workflows and the automation, shared or into a project (see [Samples](samples.md#installing)).
 - **Runs of every project:** how many each project has, how many need you, the oldest; **Open canvas** per project; **Clean up…** for all of them.
 - **Model profiles:** the [model profiles](workflow-reference.md#model-profiles) of this computer.
 - **Skill for agents:** whether the skill `codealta-factory` is there.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="img/factory-settings-light.webp">
+  <img alt="The Factory page of the settings of CodeAlta: the service with its version, address and data, Restart, Stop, Open log and Open folder, and the samples to install" src="img/factory-settings-dark.webp">
+</picture>
 
 `/factory-status` in a session says whether the plugin is connected to the service.
 

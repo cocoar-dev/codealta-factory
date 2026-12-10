@@ -2,11 +2,14 @@
 
 The **Factory** canvas of a project builds its workflows and follows their runs. Open it with Search (`Ctrl+P` → "Open canvas: Factory") or with `alta canvas open factory`. Its header switches between two views: **Editor** builds workflows, **Runs** follows them. The canvas keeps the view, the workflow and the run you had open, also in a window of its own; the filters of the Runs view start empty each time.
 
-The **⋯** menu of the header opens **Factory settings…**, the page for the whole plugin (see [Operations](operations.md#the-settings-page)).
+**Factory settings…** in the **⋯** menu beside the workflow, in the bar of the Editor, opens the page for the whole plugin (see [Operations](operations.md#the-settings-page)).
 
 ## Editor
 
-![The Editor view: the palette of blocks and the outline on the left, the graph of a workflow in the middle, the inspector of the selected block on the right](img/factory-editor-dark.webp)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="img/factory-editor-light.webp">
+  <img alt="The Editor view: the palette of agents and steps on the left, the issue-to-merge workflow with its loops in the middle, and the inspector of the review block from a preset on the right" src="img/factory-editor-dark.webp">
+</picture>
 
 ### Building
 
@@ -48,7 +51,10 @@ The **⋯** menu beside the workflow in the bar renames it (also between the pro
 
 ## Runs
 
-![A run of the issue-to-merge workflow while its implement block runs: the blocks done and to come, and the Steps tab with the steps, newest first](img/factory-run-running-dark.webp)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="img/factory-run-running-light.webp">
+  <img alt="A run of issue-to-merge while its implement block runs: the blocks still to come are dimmed, and the Steps tab lists the steps, newest first" src="img/factory-run-running-dark.webp">
+</picture>
 
 ### The list
 
@@ -61,7 +67,10 @@ The **⋯** menu beside the workflow in the bar renames it (also between the pro
 
 The dialog takes the source of the task (text, a GitHub issue, a pull request, or a work item of the project), instructions to add, the target branch, and the [concurrency key](automations.md#concurrency-keys).
 
-![The Start a run dialog: a workflow, a GitHub issue as the source, additional instructions, the target branch, and the concurrency key](img/factory-start-dialog-dark.webp)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="img/factory-start-dialog-light.webp">
+  <img alt="The Start a run dialog: the workflow, free text as the source of the task, the target branch main, and the concurrency key" src="img/factory-start-dialog-dark.webp">
+</picture>
 
 ### Following a run
 
@@ -75,7 +84,10 @@ A `flow` block shows the most urgent state inside it (such as `running · tests`
 
 ### Answering and deciding
 
-![A run that waits at its approval block: the decision with the summary of the run, a note for the blocks that follow, and a button for each port](img/factory-run-waiting-dark.webp)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="img/factory-run-waiting-light.webp">
+  <img alt="The decision at the approval block of issue-to-merge: what the workflow asks, the summary of the run, a note for the blocks that follow, and the buttons merge, rework and stop" src="img/factory-run-waiting-dark.webp">
+</picture>
 
 - **A question** of an agent shows on its step card, and CodeAlta sends a notification. **Answer…** opens the step with an answer field; the answer goes to the agent's session as its next prompt. For a run from an issue or pull request, it is posted there too. See [Questions](workflow-reference.md#questions).
 - **A decision** shows what the block asks (its `prompt`), a summary of the run when the block has one, the outputs of the blocks that lead to it, a note, and a button for each port. The note goes to an agent that the chosen port leads to, such as `implement` after **rework** (see [Decisions](workflow-reference.md#decisions)).
