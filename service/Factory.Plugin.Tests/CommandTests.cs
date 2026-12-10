@@ -197,6 +197,38 @@ public class CommandTests
     }
 
     [Fact]
+    public async Task A_start_from_an_issue_takes_the_default_branch_the_project_has_now()
+    {
+        await using var bridge = await WithWorkflow();
+        // origin is a GitHub address, as the plugin requires; a stand-in for ssh serves it from a repository here that
+        // has only the branch develop.
+        var remote = Path.Combine(bridge.Here.Path, "..", "remote-" + Guid.NewGuid().ToString("N")[..8]);
+        Git(bridge.Here.Path, "init", "-q", "-b", "develop");
+        Git(bridge.Here.Path, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "first");
+        Git(bridge.Here.Path, "clone", "-q", "--bare", ".", remote);
+        Git(bridge.Here.Path, "remote", "add", "origin", "git@github.com:acme/shop.git");
+        var ssh = Path.Combine(remote, "ssh.sh");
+        File.WriteAllText(ssh, $"#!/bin/sh\nexec git-upload-pack '{Path.GetFullPath(remote)}'\n");
+        var before = Environment.GetEnvironmentVariable("GIT_SSH_COMMAND");
+        Environment.SetEnvironmentVariable("GIT_SSH_COMMAND", "sh " + ssh);
+        try
+        {
+            bridge.Alta.Issues[7] = new JsonObject { ["url"] = "https://github.com/acme/shop/issues/7", ["title"] = "Erstes" };
+            bridge.Alta.Issues[8] = new JsonObject { ["url"] = "https://github.com/acme/shop/issues/8", ["title"] = "Zweites" };
+            var first = await bridge.Flow(bridge.Here.Id, "start", "--workflow", "hold", "--issue", "7");
+            Assert.Equal(1, first.ExitCode);
+            Assert.Contains("refs/heads/main", first.Error);
+
+            // The default branch of the project changes in CodeAlta while the plugin stays loaded.
+            bridge.Alta.Projects[bridge.Alta.Projects.IndexOf(bridge.Here)] = bridge.Here with { DefaultBranch = "develop" };
+            var second = await bridge.Flow(bridge.Here.Id, "start", "--workflow", "hold", "--issue", "8");
+            Assert.Equal(0, second.ExitCode);
+            Assert.Equal("develop", second.Result["targetBranch"]!.GetValue<string>());
+        }
+        finally { Environment.SetEnvironmentVariable("GIT_SSH_COMMAND", before); }
+    }
+
+    [Fact]
     public async Task A_pull_request_start_needs_a_number_and_a_GitHub_origin()
     {
         await using var bridge = await WithWorkflow();

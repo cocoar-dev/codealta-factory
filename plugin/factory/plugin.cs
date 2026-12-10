@@ -616,6 +616,15 @@ public sealed partial class FactoryPlugin : PluginBase
           },
         };
 
+        // A start the Factory refuses fails with its reason, not only with the exit code of the command.
+        async function start(options) {
+          try { return await alta.factory.start(options); }
+          catch (error) {
+            const reason = (error?.data?.records ?? []).map(r => r?.message).find(m => typeof m === "string" && m);
+            throw new Error(reason ? `The Factory did not start ${options.workflow}: ${reason}` : String(error?.message ?? error));
+          }
+        }
+
         const event = args.event;
         const inputs = args.inputs && typeof args.inputs === "object" && Object.keys(args.inputs).length > 0
           ? { inputs: JSON.stringify(Object.fromEntries(Object.entries(args.inputs).map(([name, value]) => [name, String(value)]))) } : {};
@@ -633,13 +642,13 @@ public sealed partial class FactoryPlugin : PluginBase
               throw new Error(`${source} has none of the labels ${Object.keys(args.routes).join(", ")}: no workflow started. Add one, then set the label of the automation again.`);
           }
           if (!workflow) throw new Error("factory/start needs a workflow, or routes from the labels of the issue or pull request to workflows.");
-          const run = await alta.factory.start({ workflow, ...inputs, ...(pull ? { pr: String(event.number) } : { issue: String(event.number) }) });
+          const run = await start({ workflow, ...inputs, ...(pull ? { pr: String(event.number) } : { issue: String(event.number) }) });
           return { workflow, source, label, run };
         }
         if (!args.workflow) throw new Error("factory/start needs a workflow for a run on a schedule; routes choose one only for an issue or pull request.");
         if (typeof args.task !== "string" || !args.task.trim())
           throw new Error("factory/start needs an issue or pull request that started the automation, or a task in its arguments for a schedule.");
-        const run = await alta.factory.start({ workflow: args.workflow, ...inputs, stdin: args.task });
+        const run = await start({ workflow: args.workflow, ...inputs, stdin: args.task });
         return { workflow: args.workflow, task: args.task, run };
         """;
 
@@ -658,9 +667,11 @@ public sealed partial class FactoryPlugin : PluginBase
 
     private readonly ConcurrentDictionary<string, ProjectFacts> projects = new();
 
-    private async Task<ProjectFacts> ProjectOf(string project, CancellationToken token)
+    // fresh: read them from CodeAlta again, as a start must: the default branch of a project can change while the
+    // plugin stays loaded. The canvas, which needs the folder often, takes what was read before.
+    private async Task<ProjectFacts> ProjectOf(string project, CancellationToken token, bool fresh = false)
     {
-        if (projects.TryGetValue(project, out var known)) return known;
+        if (!fresh && projects.TryGetValue(project, out var known)) return known;
         var detail = (await Alta(project, "alta.project.detail", ["project", "show", project], null, token)).Single();
         return projects[project] = Facts(detail);
     }
@@ -749,7 +760,7 @@ public sealed partial class FactoryPlugin : PluginBase
         {
             if (!int.TryParse(id?.TrimStart('#'), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) || number <= 0)
                 throw Refused("Eine positive Issue-Nummer angeben.", "Give a positive issue number.");
-            var facts = await ProjectOf(project, token);
+            var facts = await ProjectOf(project, token, fresh: true);
             var remote = GithubRemote().Match(await Origin(facts.Directory, token));
             if (!remote.Success) throw Refused("Für einen Start aus einem Issue muss origin auf ein GitHub-Repository zeigen.", "To start from an issue, origin must point to a GitHub repository.");
             var url = $"https://github.com/{remote.Groups[1].Value}/{remote.Groups[2].Value}/issues/{number}";
@@ -770,7 +781,7 @@ public sealed partial class FactoryPlugin : PluginBase
         {
             if (!int.TryParse(id?.TrimStart('#'), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) || number <= 0)
                 throw Refused("Eine positive Pull-Request-Nummer angeben.", "Give a positive pull request number.");
-            var facts = await ProjectOf(project, token);
+            var facts = await ProjectOf(project, token, fresh: true);
             var remote = GithubRemote().Match(await Origin(facts.Directory, token));
             if (!remote.Success) throw Refused("Für einen Start aus einem Pull Request muss origin auf ein GitHub-Repository zeigen.", "To start from a pull request, origin must point to a GitHub repository.");
             var repository = $"{remote.Groups[1].Value}/{remote.Groups[2].Value}";

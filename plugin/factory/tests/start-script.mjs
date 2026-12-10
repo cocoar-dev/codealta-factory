@@ -43,4 +43,11 @@ assert.deepEqual(started, [{workflow: "weekly", stdin: "Sum up the week."}]);
 await assert.rejects(run({routes, task: "Sum up the week."}), /needs a workflow for a run on a schedule/);
 await assert.rejects(run({event: issue(["bug"])}), /needs a workflow, or routes/);
 
+// A start the Factory refuses fails with the reason the command gave, not only with its exit code.
+const refusing = {factory: {start: async () => { const error = new Error("`alta factory start` failed with exit code 1."); error.code = "alta.failed";
+    error.data = {exitCode: 1, command: "factory start", records: [{type: "factory.start.error", message: "git fetch: fatal: couldn't find remote ref refs/heads/main"}]}; throw error; }}};
+await assert.rejects(script({routes, event: issue(["bug"])}, refusing), /The Factory did not start bugfix: git fetch: fatal: couldn't find remote ref refs\/heads\/main/);
+const silent = {factory: {start: async () => { throw new Error("`alta factory start` failed with exit code 1."); }}};
+await assert.rejects(script({workflow: "weekly", task: "x"}, silent), /failed with exit code 1/);
+
 console.log("start-script ok");
