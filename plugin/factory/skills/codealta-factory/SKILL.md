@@ -69,6 +69,7 @@ Ask the person before you: install samples, create an automation, change a share
 | `runsChecks` | `true`: the workflow runs the checks itself (its Quality gates blocks); every agent is told their commands and not to run them. Set it when the workflow has Quality gates. |
 | `maxRounds` | How often one block may run in a run (default 3, 0 no limit). |
 | `keepRuns` | Days a finished run is kept (default 30, 0 for good). |
+| `sources` | What a run starts from: `text`, `issue`, `pr`, `workItem`; others are refused. Set it when the workflow needs an issue or a pull request. |
 | `keepWorktree`, `keepSessions` | `true` keeps the worktree, or the agents' sessions in the lists, when a run finishes. A removed worktree takes its branch along once the target branch of origin has its work, squashed too. |
 | `defaultModelProfile`, `concurrencyKey` | The model profile of agents that name none; runs of one source with one key never run at once. |
 

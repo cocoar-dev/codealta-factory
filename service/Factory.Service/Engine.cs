@@ -100,6 +100,10 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         if (string.IsNullOrWhiteSpace(request.Task)) throw new WorkflowException([M("Auftrag eingeben.", "Enter a task.")]);
         var configuredKey = request.ConcurrencyKey ?? definition.ConcurrencyKey;
         if (WorkflowDefinition.ConcurrencyKeyError(configuredKey) is { } keyError) throw new FactoryException(keyError);
+        var kind = request.Source?.Kind ?? "text";
+        if (definition.Sources is { Length: > 0 } sources && !sources.Contains(kind))
+            throw new FactoryException(M($"Dieser Workflow startet von: {string.Join(", ", sources)}, nicht von '{kind}'.",
+                $"This workflow starts from: {string.Join(", ", sources)}, not from '{kind}'."));
         var sourceKey = SourceKeyOf(request.Source);
         var concurrencyKey = ConcurrencyKeyOf(configuredKey, sourceKey);
         // A run being cancelled holds its key until its work has ended.

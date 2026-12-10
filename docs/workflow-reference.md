@@ -41,6 +41,7 @@ The canvas writes it, an agent with the skill `codealta-factory` writes it, and 
 | `defaultModelProfile` | The [model profile](#model-profiles) of the agent blocks that choose no model of their own. |
 | `worktree` | `true`: each run works in a git worktree of its own, at the commit of its target branch. Its agents, scripts and commands share it. |
 | `maxRounds` | How often one block may run in a run before the run pauses there (default `3`, `0` for no limit). **Retry** grants one more round. |
+| `sources` | What a run may start from: `text`, `issue`, `pr`, `workItem`; any of them when it says nothing (**Starts from** in the canvas). A start of another source is refused, in the canvas, the CLI and automations. |
 | `concurrencyKey` | Runs of one source with the same key never run at the same time (see [Concurrency keys](automations.md#concurrency-keys)). |
 | `questionTag` | The label a question of an agent puts on the issue or pull request of the run until it is answered (default `needs-info`). |
 | `runsChecks` | `true`: the workflow runs the checks of the work itself, and every agent is told not to run them (see [Agents](#agents)). |

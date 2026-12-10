@@ -158,6 +158,12 @@ export function WorkflowSettings({name, definition, edit, models, manageModels, 
             <${Field} label=${t("Keep finished runs (days)")}><${InputGroup} type="number" min="0" className="ff-narrow" value=${definition.keepRuns ?? ""} placeholder="30"
                 onChange=${e => change({keepRuns: e.target.value === "" ? null : Math.max(0, Math.floor(Number(e.target.value)) || 0)})}/>
                 <span className="ff-hint">${t("Then a finished or cancelled run goes, with its worktree; one whose worktree has changes not committed stays. 0: for good.")}</span><//>
+            <${Field} label=${t("Starts from")}>
+                <div className="ff-sources">${[["text", t("Free text")], ["issue", t("GitHub issue")], ["pr", t("Pull request")], ["workItem", t("Work item")]].map(([kind, label]) => html`
+                    <${Switch} key=${kind} inline checked=${!definition.sources || definition.sources.includes(kind)} label=${label}
+                        onChange=${e => { const now = (definition.sources ?? ["text", "issue", "pr", "workItem"]).filter(k => k !== kind).concat(e.target.checked ? [kind] : []);
+                            change({sources: now.length === 4 || now.length === 0 ? null : ["text", "issue", "pr", "workItem"].filter(k => now.includes(k))}); }}/>`)}</div>
+                <span className="ff-hint">${t("A run of another source is refused, in the canvas, the CLI and automations.")}</span><//>
             <${Field} label=${t("Concurrency key (optional)")}><${Text} value=${definition.concurrencyKey} spellCheck=${false}
                 maxLength=${128} change=${value => change({concurrencyKey: value})}/>
                 <span className="ff-hint">${t("Runs of one source with the same key never run at the same time; different keys run in parallel.")}</span><//></section>

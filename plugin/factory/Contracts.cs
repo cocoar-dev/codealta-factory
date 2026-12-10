@@ -121,7 +121,7 @@ public sealed record ReportSection(Message Heading, string[] Lines);
 public sealed record RunReport(string Title, ReportSection[] Sections);
 
 // Exits: the blocks of type "exit" of a workflow, the ports it has as a subflow.
-public sealed record WorkflowSummary(string Name, string? DisplayName, int Errors, string[]? Exits = null);
+public sealed record WorkflowSummary(string Name, string? DisplayName, int Errors, string[]? Exits = null, string[]? Sources = null);
 
 // An agent preset the editor offers: its name as a block uses it, where it lies (project or shared) and its file, the
 // version of its file, and what it sets. Prompt is its task.

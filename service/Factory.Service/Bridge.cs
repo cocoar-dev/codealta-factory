@@ -272,7 +272,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         {
             var (definition, errors, _, _) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name, core.SharedWorkflowsRoot), profiles, core.SharedWorkflowsRoot,
                 WorkflowFiles.Root(projectDirectory));
-            return new WorkflowSummary(name, definition.DisplayName, errors.Length, Subflows.ExitsOf(definition));
+            return new WorkflowSummary(name, definition.DisplayName, errors.Length, Subflows.ExitsOf(definition), definition.Sources);
         }).ToArray();
     });
 

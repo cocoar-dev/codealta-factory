@@ -112,6 +112,9 @@ public sealed partial record WorkflowDefinition
     public bool? KeepSessions { get; init; }
     // The label a question of an agent puts on the issue or pull request of the run, until it is answered.
     public string? QuestionTag { get; init; }
+    // What a run of the workflow may start from: text, issue, pr, workItem; any of them when it says nothing.
+    public string[]? Sources { get; init; }
+    public static readonly string[] SourceKinds = ["text", "issue", "pr", "workItem"];
     // The workflow runs the checks of the work itself, in its Quality gates blocks: every agent is told not to run them.
     public bool? RunsChecks { get; init; }
     public BlockDefinition[] Blocks { get; init; } = [];
@@ -313,6 +316,8 @@ public sealed partial record WorkflowDefinition
                     $"{name}: a subflow cannot lead straight back to itself. Lead through a block before it."));
         }
         if (!Connects(Start, "next")) errors.Add(M("'start' mit einem Baustein verbinden.", "Connect 'start' to a block."));
+        if (Sources is { } sources && (sources.Length == 0 || sources.Any(s => !SourceKinds.Contains(s))))
+            errors.Add(M($"'sources' nennt, wovon ein Lauf startet: {string.Join(", ", SourceKinds)}.", $"'sources' names what a run starts from: {string.Join(", ", SourceKinds)}."));
         foreach (var block in Blocks)
         {
             // A command, git, gh or Quality gates block that fails without a connection stops the run with the reason.

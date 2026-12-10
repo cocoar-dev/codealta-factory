@@ -115,6 +115,21 @@ public class EngineTests
     }
 
     [Fact]
+    public async Task A_workflow_that_names_its_sources_starts_from_them_only()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("review", new { sources = new[] { "pr" } }, [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        factory.Workflow("odd", new { sources = new[] { "mail" } }, [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+
+        var refused = await Assert.ThrowsAsync<FactoryException>(() => factory.Start("review"));
+        Assert.Contains("This workflow starts from: pr, not from 'text'", refused.Message);
+        var pr = new RunSource("pr", "42", "Sort the list", "https://github.com/acme/app/pull/42", "", [], []);
+        var run = await factory.Core.Engine.Start(factory.Load("review"), factory.Request("review") with { Source = pr }, "alta-1");
+        Assert.Equal(RunStatus.Running, run.Status);
+        Assert.Contains("'sources' names what a run starts from", Assert.Throws<WorkflowException>(() => factory.Load("odd")).Message);
+    }
+
+    [Fact]
     public async Task A_run_keeps_how_it_was_started()
     {
         await using var factory = new TestFactory();

@@ -3,6 +3,7 @@
   "displayName": "Parallel PR Review",
   "context": "Review the pull request of the run. The block `files` printed the files it changes (its `stdout`); read the changes yourself with `gh pr diff <number>`, the whole diff, not a part of it. Do not modify any files. Report only concrete, verified findings with file and line references. Name the head commit you reviewed (`gh pr view <number> --json headRefOid`), and list in `unreviewed` the files you could not review, or leave it empty.",
   "worktree": false,
+  "sources": ["pr"],
   "maxRounds": 2,
   "blocks": [
     {
