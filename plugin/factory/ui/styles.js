@@ -106,6 +106,8 @@ export const styles = `
 .ff-detail em.ff-mono {font-size:10.5px}
 .ff-lbl-big {display:inline-flex;align-items:center;gap:2px;font-size:12px;line-height:20px;padding:0 2px 0 7px;border-radius:999px}
 .ff-lbl-big button {display:grid;place-items:center;padding:2px;border:0;border-radius:50%;background:none;color:inherit;cursor:pointer}
+.ff-read {border:1px solid var(--line);background:none;color:var(--sub);cursor:pointer;padding:0 8px}
+.ff-read-on {border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
 .ff-chips {display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:4px;border:1px solid var(--line-strong);border-radius:4px;background:var(--sheet)}
 /* The window styles every field of a canvas; inside the chips the field is bare. */
 .ff-app .ff-chips .ff-chip-input,.canvas-html .ff-app .ff-chips .ff-chip-input {flex:1;min-width:110px;min-height:22px;padding:0 4px;border:0;outline:0;box-shadow:none;background:none;color:var(--ink);font:inherit;font-size:13px}

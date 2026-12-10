@@ -274,7 +274,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<PresetSummary[]> ListAgentPresets(string projectDirectory) => Answer(() => Task.FromResult(
         Presets.List(Presets.ForProject(projectDirectory, core.SharedWorkflowsRoot))
             .Select(p => new PresetSummary(p.Name, p.Origin, p.Path, p.Version, p.Prompt, p.DisplayName, p.Description, p.Ports, p.Outputs, p.Profile,
-                p.ModelProfile, p.Model, p.Tier, p.Reasoning, p.Report)).ToArray()));
+                p.ModelProfile, p.Model, p.Tier, p.Reasoning, p.Report, p.Source)).ToArray()));
 
     public Task<WorkflowSummary[]> ListWorkflows(string projectDirectory) => Answer(async () =>
     {

@@ -39,6 +39,12 @@ public sealed record BlockDefinition
     // The fields the result of a block from a preset has besides its summary, as the preset declares them. Taken from
     // the preset when the workflow is read, never from the file.
     public string[]? Outputs { get; init; }
+    // An agent block, or the summary of a wait block: how much of the source of the run its prompt holds, full (the
+    // default: body, labels and comments) or summary (what it is and where: kind, number, title, address, labels,
+    // branches); and the blocks whose results it reads (a subflow block names all of its blocks), all when it names none.
+    public string? Source { get; init; }
+    public string[]? Reads { get; init; }
+    public static readonly string[] SourceViews = ["full", "summary"];
     // A labels block: the labels it adds to and removes from the issue or pull request of the run.
     public string[]? Add { get; init; }
     public string[]? Remove { get; init; }
@@ -414,6 +420,13 @@ public sealed partial record WorkflowDefinition
                             $"{block.Id}.{variable}: write a reference as ${{secret:NAME}}, ${{var:NAME}} or ${{env:NAME}}."));
                 }
             }
+            if ((block.Source != null || block.Reads != null) && block.Type is not ("agent" or "wait"))
+                errors.Add(M($"{block.Id}: 'source' und 'reads' gibt es für Agenten und die Zusammenfassung eines Warte-Bausteins.",
+                    $"{block.Id}: 'source' and 'reads' are for agents and the summary of a wait block."));
+            if (block.Source != null && !BlockDefinition.SourceViews.Contains(block.Source))
+                errors.Add(M($"{block.Id}: 'source' ist full oder summary.", $"{block.Id}: 'source' is full or summary."));
+            foreach (var read in (block.Reads ?? []).Where(read => !Blocks.Any(b => b.Id == read)))
+                errors.Add(M($"{block.Id}: 'reads' nennt '{read}', den es nicht gibt.", $"{block.Id}: 'reads' names '{read}', which there is not."));
             if (block.Outcome != null && block.Type != "end")
                 errors.Add(M($"{block.Id}: 'outcome' gibt es nur für einen End-Baustein.", $"{block.Id}: 'outcome' is only for an end block."));
             if (block.Join is not (null or "all")) errors.Add(M($"{block.Id}: 'join' kann nur \"all\" sein.", $"{block.Id}: 'join' can only be \"all\"."));

@@ -349,8 +349,12 @@ public class AgentTests
         Assert.Single(implement.Select(r => r.Title).Distinct());
         Assert.Equal(2, factory.Alta.SessionCount);
         Assert.Equal(["session-1", "session-1"], run.Blocks.Where(b => b.Block == "implement").Select(b => b.Session));
-        // The second prompt of the implementer carries what the review found.
-        Assert.Contains("\"review\":{\"summary\":\"erledigt\"}", implement.Last().Prompt);
+        // The second prompt of the implementer carries what the review found, once: as why it runs, not again in the results,
+        // which name its own result with round and port.
+        var second = implement.Last().Prompt;
+        Assert.Contains("because 'review' chose 'rework'. What it found is your task now: {\"summary\":\"erledigt\"}", second);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(second, "\"summary\":\"erledigt\""));
+        Assert.Contains("Results of the blocks so far (the latest of each, the newest last):\n- implement (round 1, next): {\"summary\":\"umgesetzt\"}", second);
     }
 
     [Fact]

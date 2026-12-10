@@ -9,7 +9,8 @@ namespace Factory.Service;
 // simple "key: value" lines (lists separated by commas); the text after it is the task of the agent.
 public sealed record AgentPreset(string Name, string Origin, string Path, string Version, string Prompt,
     string? DisplayName = null, string? Description = null, string[]? Ports = null, string[]? Outputs = null, string? Profile = null,
-    string? ModelProfile = null, string? Model = null, string? Tier = null, string? Reasoning = null, bool? Report = null, bool? SubSessions = null);
+    string? ModelProfile = null, string? Model = null, string? Tier = null, string? Reasoning = null, bool? Report = null, bool? SubSessions = null,
+    string? Source = null);
 
 // Where the presets of a workflow are looked for: the project first (Local, null for none), then Shared.
 public sealed record PresetRoots(string? Local, string Shared);
@@ -19,7 +20,7 @@ public static class Presets
     private static Message M(string de, string en) => new(de, en);
 
     private static readonly string[] Keys =
-        ["displayName", "description", "ports", "outputs", "profile", "modelProfile", "model", "tier", "reasoning", "report", "subSessions"];
+        ["displayName", "description", "ports", "outputs", "profile", "modelProfile", "model", "tier", "reasoning", "report", "subSessions", "source"];
 
     // The presets of a workflow in folder: those of its project, then the shared ones. A workflow of a project finds
     // the presets of that project beside its workflows; a shared workflow those of the project that uses it
@@ -109,7 +110,7 @@ public static class Presets
             if (fields.TryGetValue(key, out var value) && !bool.TryParse(value, out _))
                 return (null, M($"{file}: {key} ist true oder false.", $"{file}: {key} is true or false."));
         return (new AgentPreset(name, origin, file, version, prompt, Text("displayName"), Text("description"), List("ports"), List("outputs"),
-            Text("profile"), Text("modelProfile"), Text("model"), Text("tier"), Text("reasoning"), Flag("report"), Flag("subSessions")), null);
+            Text("profile"), Text("modelProfile"), Text("model"), Text("tier"), Text("reasoning"), Flag("report"), Flag("subSessions"), Text("source")), null);
     }
 
     // The workflow with every block that uses a preset made a whole agent block: the task of the preset, then what the
@@ -146,6 +147,7 @@ public static class Presets
                 Reasoning = block.Reasoning ?? preset.Reasoning,
                 Report = block.Report ?? preset.Report,
                 SubSessions = block.SubSessions ?? preset.SubSessions,
+                Source = block.Source ?? preset.Source,
                 // What the block adds to the prompt leaves the fields the preset declares.
                 Outputs = preset.Outputs,
                 UseVersion = preset.Version
@@ -154,11 +156,10 @@ public static class Presets
         return (definition with { Blocks = blocks }, errors.ToArray());
     }
 
+    // The fields of its outputs are not named here: the end of the prompt names them once, in the language of the run.
     internal static string PromptOf(AgentPreset preset, string? added)
     {
         var text = new StringBuilder(preset.Prompt);
-        if (preset.Outputs is { Length: > 0 } outputs)
-            text.Append("\n\nBesides the summary, your result block has the fields: ").Append(string.Join(", ", outputs)).Append('.');
         if (!string.IsNullOrWhiteSpace(added)) text.Append("\n\nAdditionally for this workflow:\n").Append(added.Trim());
         return text.ToString();
     }
