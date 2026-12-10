@@ -126,7 +126,7 @@ The test reproduces the issue and the fix is minimal.
 
 - **A question:** an answer without a valid JSON block is a question for the person; the block waits in `asking` until a later turn ends with the JSON block (see [Questions](#questions)).
 - **One session per block:** when a loop comes back to the same agent block, its next prompt goes to the session it has.
-- **Worktree:** with `"worktree": true`, the first agent session makes the worktree of the run, at its pinned commit; later sessions and commands work in it. A command before the first agent fails with the reason.
+- **Worktree:** with `"worktree": true`, the run works in a worktree of its own, at its pinned commit. The first block that needs it makes it: an agent through its session (branch `alta/…`), any other block through the Factory (branch `factory/<run-id>`, under `~/.alta/factory/worktrees/`). Later sessions and commands work in it. Its clean-up deletes a `factory/` branch that has no commit of its own.
 - **Completion report (`report: true`):** the agent also gives `rootCause`, `fixLocation`, `changedFiles`, `checks`, `missingPrerequisites`, `upstreamFollowUp`, `committed` and `pushed`. The report lists every `summary`, the exit codes of commands, and the decisions of people.
 
 ## Agent presets
@@ -211,7 +211,7 @@ Saving a workflow writes the declarations of the modules to `modules.d.ts` and a
 
 ### `cli`
 
-- `cli.Run(command)` returns `{ exitCode, stdout, stderr }`. The command runs in the system shell (`/bin/sh -c`, or `cmd.exe /c`), in the worktree of the run, and fails before the first agent has made it; in a workflow without a worktree it runs in the project.
+- `cli.Run(command)` returns `{ exitCode, stdout, stderr }`. The command runs in the system shell (`/bin/sh -c`, or `cmd.exe /c`), in the worktree of the run, which the Factory makes when no agent has made it yet; in a workflow without a worktree it runs in the project.
 - `stdout` and `stderr` keep their last 256 KiB.
 
 ### `agent`

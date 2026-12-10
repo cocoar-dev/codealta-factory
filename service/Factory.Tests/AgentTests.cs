@@ -433,14 +433,33 @@ public class AgentTests
     }
 
     [Fact]
-    public async Task A_command_before_the_first_agent_of_a_worktree_run_says_that_there_is_none_yet()
+    public async Task A_command_before_the_first_agent_gets_a_worktree_the_Factory_makes_and_the_agent_works_there()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("early", new { worktree = true }, [Command("install", "echo install")], ["start.next -> install", "install.pass -> end"]);
+        Git(factory.Project, "init", "--quiet");
+        Git(factory.Project, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "init");
+        factory.Alta.Answer = _ => Result("next");
+        factory.Workflow("early", new { worktree = true, keepWorktree = true }, [Command("install", "git branch --show-current"), Agent("build", "Baue.")],
+            ["start.next -> install", "install.pass -> build", "build.next -> end"]);
         var run = await factory.Start("early");
-        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the command stops");
-        Assert.Contains("no worktree yet", run.Error!.En);
-        Assert.Contains("noch keinen Worktree", run.Error.De);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+
+        Assert.Contains($"factory/{run.Id}", run.Blocks.Single(b => b.Block == "install").Output);
+        Assert.StartsWith(Path.Combine(factory.Core.Home, "worktrees"), run.Worktree);
+        Assert.Equal(run.Worktree, Assert.Single(factory.Alta.Sent).Request.Worktree);
+
+        // The clean-up removes it, as one an agent made, and its branch, which has no commit of its own.
+        await factory.Core.Engine.CleanupWorktree(run.Id);
+        Assert.False(Directory.Exists(run.Worktree));
+        Assert.Equal("", Git(factory.Project, "branch", "--list", $"factory/{run.Id}").Trim());
+
+        // A branch with a commit of its own stays.
+        factory.Workflow("commits", new { worktree = true, keepWorktree = true },
+            [Command("work", "git -c user.name=t -c user.email=t@example.invalid commit --quiet --allow-empty -m own")], ["start.next -> work", "work.pass -> end"]);
+        var own = await factory.Start("commits");
+        own = await factory.Until(own.Id, r => r.Status == RunStatus.Finished, "the run commits");
+        await factory.Core.Engine.CleanupWorktree(own.Id);
+        Assert.Contains($"factory/{own.Id}", Git(factory.Project, "branch", "--list", $"factory/{own.Id}"));
     }
 
     [Fact]

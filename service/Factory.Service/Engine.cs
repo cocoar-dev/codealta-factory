@@ -52,6 +52,8 @@ public interface IBlockResults
     Task<string> Worktree(string runId, string request, CancellationToken cancellation);
     // The request that was to create the worktree failed before there was one: another one may try.
     Task ReleaseWorktree(string runId, string request);
+    // The request that was to create the worktree made it itself, with git, on the branch it names.
+    Task WorktreeMade(string runId, string request, string path, string branch);
 }
 
 // Keeps the runs: asks Elsa for the next blocks, saves where a run stands together with the output that
@@ -446,6 +448,22 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             if (run == null || run.Worktree != null || run.WorktreeOwner != request) return;
             run.WorktreeOwner = null;
             await db.SaveChangesAsync();
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task WorktreeMade(string runId, string request, string path, string branch)
+    {
+        var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
+        {
+            await using var db = store.Open();
+            var run = await db.Runs.FindAsync(runId);
+            if (run == null || run.Worktree != null || run.WorktreeOwner != request) return;
+            (run.Worktree, run.WorktreeBranch) = (path, branch);
+            await db.SaveChangesAsync();
+            changed?.Invoke(run.Connection, run.Id, run.Project);
         }
         finally { gate.Release(); }
     }

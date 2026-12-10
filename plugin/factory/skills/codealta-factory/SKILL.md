@@ -65,7 +65,7 @@ Ask the person before you: install samples, create an automation, change a share
 | Field | Meaning |
 | --- | --- |
 | `displayName`, `context` | The title; what every agent is told before its task. |
-| `worktree` | `true`: each run works in a git worktree of its own. Needed for agents that change code. The first agent block makes it: a `command`, `checks`, `git` block or script before it fails, so put an agent first, or use `false` for a workflow without agents. |
+| `worktree` | `true`: each run works in a git worktree of its own. Needed for agents that change code. The first block that needs it makes it: an agent through its session, any other block through the Factory, on the branch `factory/<run-id>` under `~/.alta/factory/worktrees/`. |
 | `runsChecks` | `true`: the workflow runs the checks itself (its Quality gates blocks); every agent is told their commands and not to run them. Set it when the workflow has Quality gates. |
 | `maxRounds` | How often one block may run in a run (default 3, 0 no limit). |
 | `keepRuns` | Days a finished run is kept (default 30, 0 for good). |

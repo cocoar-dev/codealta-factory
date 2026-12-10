@@ -34,6 +34,16 @@ public static partial class Git
         return CommitId().IsMatch(commit) ? commit : throw new FactoryException(Message.Same("git rev-parse: " + commit));
     }
 
+    // Makes a worktree on a new branch at a commit (null: where the project stands). One that is there on that branch
+    // already, as when the service ended before it kept the worktree, is taken as it is.
+    public static async Task AddWorktree(string directory, string path, string branch, string? commit)
+    {
+        if (Directory.Exists(path) && await BranchOf(path) == branch) return;
+        await Run(directory, "check-ref-format", "refs/heads/" + branch);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        await Run(directory, "worktree", "add", "--quiet", "-b", branch, "--", path, commit ?? "HEAD");
+    }
+
     // The branch a worktree has checked out, or null when it is detached or cannot be read.
     public static async Task<string?> BranchOf(string worktreePath)
     {
@@ -49,6 +59,23 @@ public static partial class Git
         if (!Directory.Exists(worktreePath)) return;
         await Run(directory, "worktree", "remove", worktreePath);
         if (branch != null && target != null && branch != target) await DeleteLanded(directory, branch, target);
+        if (branch?.StartsWith("factory/", StringComparison.Ordinal) == true) await DeleteWithoutOwnWork(directory, branch);
+    }
+
+    // Deletes a branch the Factory made for a worktree when no commit of it is its own: another branch has them all, as
+    // after a run that only checked. Only of the very commit checked, as in DeleteLanded. (--exclude names a branch
+    // without refs/heads/ for --branches.)
+    private static async Task DeleteWithoutOwnWork(string directory, string branch)
+    {
+        try
+        {
+            var reference = "refs/heads/" + branch;
+            await Run(directory, "check-ref-format", reference);
+            var tip = await Run(directory, "rev-parse", "--verify", "--end-of-options", reference + "^{commit}");
+            if ((await Run(directory, "rev-list", "-1", tip, "--not", "--exclude=" + branch, "--branches", "--remotes", "--tags")).Length > 0) return;
+            await Run(directory, "update-ref", "-d", reference, tip);
+        }
+        catch (FactoryException) { }
     }
 
     // Deletes a branch whose work the target branch of origin has, merged in any way, a squash merge too: merging the

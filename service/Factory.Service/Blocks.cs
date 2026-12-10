@@ -121,14 +121,25 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
         return db.Runs.AsNoTracking().Where(r => r.Id == execution.RunId).Select(r => r.Worktree).Single();
     }
 
-    // Where the commands of the block run: in the worktree of a run that has one, else in the folder of the project.
+    // Where the commands of the block run: in the worktree of a run that works in one, else in the folder of the project.
+    // A run whose first block that needs the worktree is no agent gets it from the Factory: at the commit the run is
+    // pinned to, else where the project stands, on the branch factory/<run>. An agent that comes later works there too.
     public async Task<string> WorkDirectory()
     {
         if (definition.Worktree != true) return run.ProjectDirectory;
-        await using var db = store.Open();
-        return await db.Runs.AsNoTracking().Where(r => r.Id == execution.RunId).Select(r => r.Worktree).SingleAsync(cancellation)
-            ?? throw new FactoryException(new("Der Lauf hat noch keinen Worktree: Ihn legt der erste Agent an. Ein Kommando kann erst danach laufen.",
-                "The run has no worktree yet: the first agent creates it. A command can only run after that."));
+        var request = "factory-" + execution.Key.Replace('/', '-');
+        var claim = await results.Worktree(execution.RunId, request, cancellation);
+        if (claim != "new") return claim;
+        var branch = "factory/" + execution.RunId;
+        var path = System.IO.Path.Combine(options.WorktreesRoot!, System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(run.ProjectDirectory)) + "-" + execution.RunId);
+        try { await Git.AddWorktree(run.ProjectDirectory, path, branch, run.TargetCommit); }
+        catch (Exception)
+        {
+            await results.ReleaseWorktree(execution.RunId, request);
+            throw;
+        }
+        await results.WorktreeMade(execution.RunId, request, path, branch);
+        return path;
     }
 
     // Makes a call with an effect outside the service exactly once for this block.
