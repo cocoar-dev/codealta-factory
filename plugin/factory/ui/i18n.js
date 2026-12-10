@@ -506,7 +506,7 @@ export const german = {
     "Service": "Service",
     "Stopped": "Gestoppt",
     "Not connected": "Nicht verbunden",
-    "Runs the workflows of every project on this computer. CodeAlta starts it when a canvas or a run needs it; it goes on when CodeAlta closes, so runs keep working.": "Führt die Workflows aller Projekte auf diesem Rechner aus. CodeAlta startet ihn, wenn ein Canvas oder ein Lauf ihn braucht; er läuft weiter, wenn CodeAlta schließt, damit Läufe weiterarbeiten.",
+    "Runs the workflows of every project on this computer. CodeAlta starts it when a canvas or a run needs it; it goes on when CodeAlta closes, and commands and checks go on with it, while agents and GitHub wait for CodeAlta.": "Führt die Workflows aller Projekte auf diesem Rechner aus. CodeAlta startet ihn, wenn ein Canvas oder ein Lauf ihn braucht; er läuft weiter, wenn CodeAlta schließt, und mit ihm Befehle und Prüfungen, während Agenten und GitHub auf CodeAlta warten.",
     "Version": "Version",
     "same as the plugin": "wie das Plugin",
     "plugin {version}: restart": "Plugin {version}: neu starten",

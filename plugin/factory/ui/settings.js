@@ -29,7 +29,7 @@ function Service({info, invoke, busy, now}) {
     const same = status?.version === info.pluginVersion;
     return html`<${Card} symbol="factory" title=${t("Service")}
         end=${html`<span className=${"ff-live" + (off ? " ff-off" : "")}></span><b>${off ? (info.stoppedByHand ? t("Stopped") : t("Not connected")) : t("Running")}</b>`}>
-        <p className="ff-hint">${t("Runs the workflows of every project on this computer. CodeAlta starts it when a canvas or a run needs it; it goes on when CodeAlta closes, so runs keep working.")}</p>
+        <p className="ff-hint">${t("Runs the workflows of every project on this computer. CodeAlta starts it when a canvas or a run needs it; it goes on when CodeAlta closes, and commands and checks go on with it, while agents and GitHub wait for CodeAlta.")}</p>
         <div className="ff-sfacts">
             <${Fact} label=${t("Version")}>${status?.version ?? "—"} ${status && html`<${Tag} minimal round intent=${same ? "success" : "warning"}>${same ? t("same as the plugin") : t("plugin {version}: restart", {version: info.pluginVersion})}<//>`}<//>
             <${Fact} label=${t("Address")}><span className="ff-mono">${off ? "—" : info.address}</span><//>
