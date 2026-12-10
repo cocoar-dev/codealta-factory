@@ -379,7 +379,7 @@ export const styles = `
 .ff-node-state .bp6-tag {max-width:100%}
 .ff-round {color:var(--sub);font-size:11px}
 .ff-node.ff-stack {box-shadow:5px 5px 0 -1px var(--sheet),5px 5px 0 0 var(--line),0 6px 18px -12px #000}
-.ff-node.ff-idle {opacity:.5;box-shadow:none}
+.ff-node.ff-idle {opacity:.72;box-shadow:none}
 .ff-running {--status:var(--blue)}.ff-waiting,.ff-asking {--status:var(--amber)}.ff-failed,.ff-blocked {--status:var(--red)}.ff-done,.ff-finished {--status:var(--green)}.ff-cancelled {--status:var(--sub)}
 .ff-node.ff-running,.ff-node.ff-waiting,.ff-node.ff-asking,.ff-node.ff-failed {border-color:var(--status);box-shadow:0 0 0 3px color-mix(in srgb,var(--status) 28%,transparent),0 6px 18px -12px #000}
 .ff-node .react-flow__handle {width:9px;height:9px}
