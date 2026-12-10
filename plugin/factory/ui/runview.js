@@ -197,7 +197,7 @@ export function Dialog({run, block, source, invoke, busy, sent}) {
     const send = async () => { if (await invoke("runs.answer", {runId: run.id, block: block.block, round: block.round, answer})) { setAnswer(""); sent?.(); } };
     return html`<div className="ff-qa-list">${entries.map((entry, index) => html`<div key=${index} className="ff-qa">
             <div className="ff-q"><span className="ff-label">${t("Question")}</span><div className="ff-md"><${Markdown} source=${entry.question}/></div></div>
-            ${entry.answer != null && html`<div className="ff-a"><span className="ff-label">${t(answeredIn[entry.answeredIn] ?? "Answer in the session")}</span>
+            ${entry.answer != null && html`<div className="ff-a"><span className="ff-label">${t(entry.answeredIn === "source" && source?.kind === "pr" ? "Answer in the pull request" : answeredIn[entry.answeredIn] ?? "Answer in the session")}</span>
                 ${entry.answer ? html`<div className="ff-md"><${Markdown} source=${entry.answer}/></div>` : html`<p className="ff-hint">${t("Marked as answered without a comment.")}</p>`}</div>`}
         </div>`)}
         ${block.status === "asking" && html`<div className="ff-answer ff-foot">
@@ -289,7 +289,7 @@ export function StepView({run, block, definition, invoke, busy, close, go, openS
                 <span className="ff-hint">${headline(run)}${block.round > 0 ? " · " + t("Round {round}", {round: block.round + 1}) : ""}</span></div>
             <div className="ff-actions">
                 ${block.questionUrl && html`<${Action} variant="minimal" symbol="external-link" iconSize=${13} title=${block.questionUrl} onClick=${() => openLink(block.questionUrl)}
-                    text=${t("Question in issue #{number}", {number: source?.id ?? ""})}/>`}
+                    text=${t(source?.kind === "pr" ? "Question in pull request #{number}" : "Question in issue #{number}", {number: source?.id ?? ""})}/>`}
                 ${block.session && html`<${Action} variant="minimal" symbol="message-square" iconSize=${13} title=${t("The whole conversation of the agent")}
                     onClick=${() => openSession(block.session)} text=${t("View in session")}/>`}
                 <${Action} variant="minimal" symbol="chevron-up" disabled=${place <= 0} title=${t("Newer step")} aria-label=${t("Newer step")} onClick=${() => neighbour(-1)}/>

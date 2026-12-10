@@ -8,7 +8,6 @@ import {styles, themeVars} from "./styles.js";
 import {Action, Field, ModelProfilesEditor, Select, icon, rich} from "./controls.js";
 
 const attempts = 4;
-const example = "Build a Factory workflow for this project: triage an issue, implement it in a worktree, run our build and tests as quality gates, and open a pull request.";
 
 function since(iso, now) {
     const minutes = Math.max(0, Math.floor((now - Date.parse(iso)) / 60000));
@@ -99,7 +98,7 @@ function Samples({info, invoke, busy}) {
         <div className="ff-target"><span className="ff-hint">${t("Install to")}</span>
             <${SegmentedControl} small aria-label=${t("Install to")} value=${target} onValueChange=${setTarget}
                 options=${[{value: "shared", label: t("Shared · every project")}, {value: "project", label: t("A project")}]}/>
-            ${target === "project" && html`<div style=${{minWidth: 200}}><${Select} value=${project} change=${setProject} options=${projects.map(p => ({value: p.id, label: p.name}))}/></div>`}
+            ${target === "project" && html`<div style=${{minWidth: 200}}><${Select} aria-label=${t("Install in project")} value=${project} change=${setProject} options=${projects.map(p => ({value: p.id, label: p.name}))}/></div>`}
             <span className="ff-grow"></span>
             <${Action} intent="primary" symbol="package" disabled=${busy || picked.length === 0} onClick=${install}
                 text=${picked.length === 1 ? t("Install 1 sample") : picked.length > 0 ? t("Install {count} samples", {count: picked.length})
@@ -143,6 +142,8 @@ function Profiles({info, invoke, busy}) {
 }
 
 function Skill({info}) {
+    // The example is in the language of the window, shown and copied the same.
+    const example = t("Build a Factory workflow for this project: triage an issue, implement it in a worktree, run our build and tests as quality gates, and open a pull request.");
     const [copied, setCopied] = useState(false);
     const copy = async () => { try { await navigator.clipboard.writeText(example); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* no clipboard here */ } };
     return html`<${Card} symbol="book-open" title=${t("Skill for agents")}
