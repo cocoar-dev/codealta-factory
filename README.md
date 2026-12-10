@@ -25,7 +25,14 @@ A workflow is a folder with a `workflow.json` and a file per script block, in a 
 
 ## Getting started
 
-1. **Install** the plugin and the service: [INSTALL.md](INSTALL.md) has the steps, for a person or for an agent to follow.
+1. **Install** the plugin and the service, then load the plugin in CodeAlta with `alta plugin reload factory` (or restart CodeAlta):
+
+   ```sh
+   dotnet tool install -g Cocoar.CodeAlta.Factory
+   codealta-factory install
+   ```
+
+   [INSTALL.md](INSTALL.md) has the steps, for a person or for an agent to follow, and how to update and remove it.
 2. **Install the samples** on **Settings › Extensions › Factory** under **Samples**, or with `alta factory samples install`: agent presets and five workflows to start from (see [Samples](docs/samples.md)).
 3. **Adapt the checks:** open the **Factory** canvas of a project (`Ctrl+P` → "Open canvas: Factory"), choose `quality-gates` and put in the commands of your stack.
 4. **Start a run:** choose `issue-triage`, click **Start run…**, choose **Free text** and describe a small change; it checks the change against the code and changes nothing. The run opens in the **Runs** view. From a GitHub issue it also posts a comment and adds a label.

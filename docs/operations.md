@@ -23,7 +23,7 @@ The Factory runs one service per computer, on `127.0.0.1:5187`. When the plugin 
 It starts the first of:
 
 1. `FACTORY_SERVICE_COMMAND`, when set (run with `/bin/sh -c`, or `cmd.exe /c`);
-2. `dotnet ~/.alta/factory/bin/Factory.Service.dll`, what the install script publishes;
+2. `dotnet ~/.alta/factory/bin/Factory.Service.dll`, what `codealta-factory install` puts there;
 3. the executable `~/.alta/factory/bin/Factory.Service` (`.exe` on Windows);
 4. `dotnet run --project service/Factory.Service/Factory.Service.csproj`, when the plugin is loaded from a checkout.
 
@@ -44,7 +44,7 @@ Under `~/.alta/factory/` (`FACTORY_HOME`):
 | --- | --- |
 | `bin/` | The published service. |
 | `factory.db` | The runs, their blocks, outputs and recorded calls, and the model profiles (SQLite). It is upgraded when the service starts. |
-| `service.json` | The address of the service, a random bearer token, a second secret with which the service proves who it is, and its process id, readable only by your user (mode `0600`, or on Windows an access list of the user alone), written in one piece. Before CodeAlta sends the token, the service answers a challenge at `/hello` with that secret, so a process that took its port gets nothing; requests without the token, or with the `Origin` header of a browser, are refused. **Stop**, **Restart** and the install scripts end the service with its token; a process id alone is ended only when it is the Factory service. |
+| `service.json` | The address of the service, a random bearer token, a second secret with which the service proves who it is, and its process id, readable only by your user (mode `0600`, or on Windows an access list of the user alone), written in one piece. Before CodeAlta sends the token, the service answers a challenge at `/hello` with that secret, so a process that took its port gets nothing; requests without the token, or with the `Origin` header of a browser, are refused. **Stop**, **Restart** and `codealta-factory install` end the service with its token; a process id alone is ended only when it is the Factory service. |
 | `service.lock` | Held while the service is being started. |
 | `service.log` | The output of the service, on macOS and Linux. |
 | `workflows/<name>/` | Shared workflows (`shared/<name>`), with `modules.d.ts` and `tsconfig.json` for their scripts. |
@@ -54,12 +54,12 @@ Under `~/.alta/factory/` (`FACTORY_HOME`):
 
 | Variable | Default | For | Meaning |
 | --- | --- | --- | --- |
-| `FACTORY_HOME` | `~/.alta/factory` | service, plugin, install scripts | The folder of the service and its data. |
+| `FACTORY_HOME` | `~/.alta/factory` | service, plugin, `codealta-factory install` | The folder of the service and its data. |
 | `FACTORY_PORT` | `5187` | service | The port on `127.0.0.1` (`0`: one the system chooses). |
 | `FACTORY_AUTOSTART` | on | plugin | `0`: the plugin does not start the service. |
 | `FACTORY_SERVICE_COMMAND` | — | plugin | The command that starts the service. |
 | `Factory__QuestionPoll` | `00:03:00` | service | How often the service looks for answers on GitHub. |
-| `ALTA_PLUGINS` | `~/.alta/plugins` | install scripts | The folder of the plugins of CodeAlta. |
+| `ALTA_PLUGINS` | `~/.alta/plugins` | `codealta-factory install` | The folder of the plugins of CodeAlta. |
 | `CodeAltaHome` | the `codealta` tool | `Factory.Plugin.Tests` | Another CodeAlta to test the plugin against. |
 
 ## The life of a run
@@ -136,7 +136,7 @@ Open questions on GitHub are not posted again, and the service goes on looking f
    - `Factory.Tests` tests the service over a transport in memory: the engine, the blocks, agents, questions, decisions, subflows, shared workflows, the clean-up of runs, the samples, and restarts.
    - `Factory.Plugin.Tests` loads the real plugin from the source and connects it over SignalR to the real service: the CLI, starting the service, the sessions of agents, reloads, and the channel to GitHub. It builds against the installed `codealta` tool (`CodeAltaHome` names another).
 
-GitHub Actions runs [`ci.yml`](../.github/workflows/ci.yml) on pushes to `main` and on pull requests: the canvas checks, `Factory.Tests` in Release, and the install script into temporary folders. `Factory.Plugin.Tests` needs CodeAlta and runs locally.
+GitHub Actions runs [`ci.yml`](../.github/workflows/ci.yml) on pushes to `main` and on pull requests: the canvas checks, `Factory.Tests` in Release, and the tool: packed, installed as a tool, installing the Factory into temporary folders, and the service started from there and asked its `/health`, on a machine with only .NET 11. `Factory.Plugin.Tests` needs CodeAlta and runs locally.
 
 Before a release, run the smoke test of the canvas in a real CodeAlta Desktop:
 
@@ -146,11 +146,21 @@ Before a release, run the smoke test of the canvas in a real CodeAlta Desktop:
 
 It installs this checkout into a throwaway CodeAlta profile with a service of its own (nothing of `~/.alta` is used), starts CodeAlta Desktop beside the one you use (the `alta` on the `PATH`; give `--alta` the one you use when that is another build, since an older CodeAlta checks automations differently), and drives the canvas through the MCP server of its window: it opens and connects, starts a run, decides at a wait block, reads the report and an output, adds blocks from presets, Git and GitHub, duplicates and deletes a workflow, creates an automation, moves the canvas to a window of its own and back, cleans up runs, and opens the settings page. With `--agent`, a real agent (Claude Code, through the signed-in `claude` CLI) asks a question that is answered in the **Steps** tab, and its archived session is opened again; that costs a few cents. It prints a line per step and exits with 1 when a step fails.
 
+## Release
+
+A release is the tool `Cocoar.CodeAlta.Factory` on nuget.org and a GitHub release with its notes. Its version is `FactoryVersion` in [`Contracts.cs`](../plugin/factory/Contracts.cs), which the plugin, the service and the package share.
+
+1. Set the version in `Contracts.cs` and write `docs/release-notes/<version>.md`, in a pull request.
+2. Before the tag: `./scripts/verify.sh`, the smoke test of the canvas with `--agent`, and `dotnet pack service/Factory.Installer -o <folder>` installed as a tool into a throwaway profile (`ALTA_PLUGINS`, `FACTORY_HOME`). A package on nuget.org cannot be deleted, only hidden.
+3. Push the tag `v<version>` on `main`. [`release.yml`](../.github/workflows/release.yml) checks that the tag is the version and that its notes exist, runs the checks of CI, publishes the package to nuget.org and makes the GitHub release with the notes and the package. A version with a suffix, such as `0.2.0-beta.1`, is a pre-release.
+
+The workflow signs in to nuget.org by trusted publishing: a policy of the owner of the package on nuget.org for this repository and `release.yml`, and the repository variable `NUGET_USER` with the name of the nuget.org account that holds the policy. No API key is kept in the repository.
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `/factory-status` says not connected | Read `~/.alta/factory/service.log` (**Open log** on the settings page; on Windows, start the service in a terminal as under [The service](#the-service)). Check that `dotnet` is on the `PATH` and that the install script ran without `--plugin-only`. With `FACTORY_AUTOSTART=0`, start the service yourself; after **Stop**, click **Start**. |
+| `/factory-status` says not connected | Read `~/.alta/factory/service.log` (**Open log** on the settings page; on Windows, start the service in a terminal as under [The service](#the-service)). Check that `dotnet` is on the `PATH` and that `codealta-factory install` ran without `--plugin-only`. With `FACTORY_AUTOSTART=0`, start the service yourself; after **Stop**, click **Start**. |
 | `service.json` names a process that is gone | The plugin removes it before it starts the service. Without the start of the plugin, delete `~/.alta/factory/service.json`. |
 | Port `5187` is taken | Another service runs, or another program has the port: choose one with `FACTORY_PORT`, or stop the process `service.json` names. |
 | Questions, labels or comments on GitHub do nothing | `gh auth status`: the plugin uses `gh` for issues, pull requests, comments and labels. `git remote get-url origin` must be a GitHub repository. |
