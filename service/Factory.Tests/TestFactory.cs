@@ -143,8 +143,12 @@ internal sealed class FakeCodeAlta : IClientTransport
 
     public readonly ConcurrentQueue<string> Archived = new();
 
+    // Away: CodeAlta is not connected, and archiving does not reach it.
+    public bool Away;
+
     public Task<bool> ArchiveSessions(string connection, string project, string[] sessions)
     {
+        if (Away) return Task.FromResult(false);
         foreach (var session in sessions) Archived.Enqueue(session);
         return Task.FromResult(true);
     }

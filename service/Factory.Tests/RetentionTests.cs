@@ -91,6 +91,26 @@ public class RetentionTests
     }
 
     [Fact]
+    public async Task Archiving_waits_for_a_CodeAlta_that_was_away_when_the_run_finished()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("done", [Agent("work", "Do it.")], ["start.next -> work", "work.next -> end"]);
+        factory.Alta.Answer = _ => Result("next", "Done.");
+        factory.Alta.Away = true;
+        var run = await factory.Start("done");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        await Task.Delay(200);
+        Assert.Empty(factory.Alta.Archived);
+
+        factory.Alta.Away = false;
+        await factory.Core.Retention.Reconnected("alta-1");
+        Assert.Equal(run.Blocks.Single().Session, Assert.Single(factory.Alta.Archived));
+        // Once archived, a later connection archives nothing again.
+        await factory.Core.Retention.Reconnected("alta-1");
+        Assert.Single(factory.Alta.Archived);
+    }
+
+    [Fact]
     public async Task A_run_that_finishes_removes_its_worktree_unless_its_workflow_keeps_it()
     {
         await using var factory = new TestFactory();

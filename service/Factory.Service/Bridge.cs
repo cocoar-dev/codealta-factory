@@ -236,6 +236,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         if (string.IsNullOrWhiteSpace(instance)) throw new InvalidOperationException("Name the instance.");
         registry.Add(instance, ClientContext.Id);
         core.Agents.Connected(instance);
+        _ = core.Retention.Reconnected(instance);
         return Task.CompletedTask;
     }
 
