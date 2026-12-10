@@ -832,14 +832,14 @@ public sealed partial class FactoryPlugin : PluginBase
         var inputs = new Dictionary<string, string>();
         start.Add("input=", "A value of an input of the workflow, as name=value; once per input.", value =>
         {
-            var equals = value.IndexOf('=');
-            if (equals <= 0) throw new InvalidOperationException("Give an input as name=value.");
+            var equals = value?.IndexOf('=') ?? -1;
+            if (value == null || equals <= 0) throw new InvalidOperationException("Give an input as name=value.");
             inputs[value[..equals].Trim()] = value[(equals + 1)..];
         });
         start.Add("inputs=", "The values of inputs of the workflow as one JSON object of names and texts, as a script gives them.", value =>
         {
             Dictionary<string, string>? given;
-            try { given = JsonSerializer.Deserialize<Dictionary<string, string>>(value); }
+            try { given = JsonSerializer.Deserialize<Dictionary<string, string>>(value ?? ""); }
             catch (JsonException) { given = null; }
             foreach (var (name, text) in given ?? throw new InvalidOperationException("Give --inputs as a JSON object of names and texts, such as {\"version\":\"1.2.0\"}."))
                 inputs[name] = text;
