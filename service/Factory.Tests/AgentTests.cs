@@ -164,6 +164,8 @@ public class AgentTests
         var asked = factory.Alta.Sent.Single().Request;
         Assert.Contains("A person decides at the block 'approval' of this run, between approve, reject. What the workflow says about it: Release them?", asked.Prompt);
         Assert.Contains("sort books by title", asked.Prompt);
+        Assert.Contains("the exit code of a check is a fact, the summary of an agent is its claim", asked.Prompt);
+        Assert.Contains("Recommend no port", asked.Prompt);
         Assert.DoesNotContain("JSON block:", asked.Prompt);
         Assert.Contains("approval/brief", asked.Title);
         // The summary runs on the tier the wait block chooses, not on the model of the workflow.
