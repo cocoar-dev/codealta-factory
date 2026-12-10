@@ -12,6 +12,27 @@ public class BridgeTests
         new(id, "project-1", null, "Factory " + id, $"Factory {id}\nprompt", null, null, null, null, "", null, false, after);
 
     [Fact]
+    public void The_service_file_is_the_users_alone_and_written_in_one_piece()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "factory-home-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            ServiceFile.Write(home, new ServiceFile.Content("http://127.0.0.1:1", "first", 1));
+            ServiceFile.Write(home, new ServiceFile.Content("http://127.0.0.1:2", "second", 2));
+
+            var path = ServiceFile.PathIn(home);
+            Assert.Contains("\"second\"", File.ReadAllText(path));
+            Assert.Equal([path], Directory.GetFiles(home));
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(home));
+            }
+        }
+        finally { Directory.Delete(home, true); }
+    }
+
+    [Fact]
     public void A_request_goes_only_to_the_connection_of_its_run()
     {
         var alta = new FakeCodeAlta();

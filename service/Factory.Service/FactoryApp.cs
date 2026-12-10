@@ -13,13 +13,34 @@ public static class ServiceFile
 
     public static string PathIn(string home) => Path.Combine(home, "service.json");
 
+    // The file is made readable by its user alone as it is created (mode 0600, or on Windows an access list with only
+    // the user), written in full under another name, then moved into place: a reader never sees half a file, and no
+    // one else ever could read the token. A folder the service makes itself is the user's alone too.
     public static void Write(string home, Content content)
     {
-        Directory.CreateDirectory(home);
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(home);
+        else Directory.CreateDirectory(home, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var path = PathIn(home);
-        File.WriteAllText(path, "");
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        File.WriteAllText(path, JsonSerializer.Serialize(content, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+        var written = path + "." + Environment.ProcessId + ".tmp";
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(content, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true });
+        try
+        {
+            using (var stream = CreatePrivate(written)) stream.Write(bytes);
+            File.Move(written, path, overwrite: true);
+        }
+        finally { File.Delete(written); }
+    }
+
+    private static FileStream CreatePrivate(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+            return new FileStream(path, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite });
+        var user = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var security = new System.Security.AccessControl.FileSecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(user, System.Security.AccessControl.FileSystemRights.FullControl,
+            System.Security.AccessControl.AccessControlType.Allow));
+        return new FileInfo(path).Create(FileMode.CreateNew, System.Security.AccessControl.FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, security);
     }
 }
 
