@@ -10,6 +10,9 @@ let settings = updateWorkflow(emptyWorkflow(), {worktree: true, maxRounds: 0, co
 assert.deepEqual([settings.worktree, settings.maxRounds, settings.context, settings.defaultModelProfile], [true, 0, "Ziel ist develop.", "schnell"]);
 settings = updateWorkflow(settings, {worktree: false, maxRounds: null, context: "", defaultModelProfile: null});
 assert.deepEqual(settings, emptyWorkflow());
+settings = updateWorkflow(settings, {questionsOnSource: false});
+assert.equal(settings.questionsOnSource, false);
+assert.deepEqual(updateWorkflow(settings, {questionsOnSource: null}), emptyWorkflow());
 
 let {definition, id: review} = addBlock(emptyWorkflow(), "script");
 assert.equal(review, "script-1");

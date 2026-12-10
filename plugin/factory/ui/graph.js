@@ -505,10 +505,13 @@ export function updateBlock(definition, id, patch) {
     return block?.ports ? {...next, connections: next.connections.filter(c => c.from !== id || ports.includes(c.port) || c.port === ERROR && canFail(block))} : next;
 }
 
-// What the workflow says besides its blocks. A value that is empty is left out of the file.
+// The settings of a workflow that are on unless it says false: for them false is kept, and null leaves them out.
+const ON_BY_DEFAULT = new Set(["questionsOnSource"]);
+
+// What the workflow says besides its blocks. A value that is empty, or false for a setting that is off by default, is left out of the file.
 export function updateWorkflow(definition, patch) {
     const next = {...definition, ...patch};
-    for (const key of Object.keys(patch)) if (next[key] == null || next[key] === "" || next[key] === false) delete next[key];
+    for (const key of Object.keys(patch)) if (next[key] == null || next[key] === "" || next[key] === false && !ON_BY_DEFAULT.has(key)) delete next[key];
     return next;
 }
 
