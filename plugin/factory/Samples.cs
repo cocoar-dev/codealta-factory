@@ -46,15 +46,17 @@ public sealed partial class FactoryPlugin
         return new SampleList([.. items], shown);
     }
 
-    // kinds: preset, workflow, automation. The automation is made off: only the user switches an automation on.
-    internal async Task<SampleOutcome> InstallSamples(string? projectDirectory, string[] kinds, string? automationProject, string label, CancellationToken token)
+    // kinds: preset, workflow, automation; names: when given, only these samples of them, as "kind/name". The automation
+    // is made off: only the user switches an automation on.
+    internal async Task<SampleOutcome> InstallSamples(string? projectDirectory, string[] kinds, string? automationProject, string label, CancellationToken token,
+        IReadOnlyCollection<string>? names = null)
     {
         var listed = await ListSamples(projectDirectory, kinds.Contains("automation") ? automationProject : null, label, token);
         var (agents, workflows, shown) = TargetOf(projectDirectory);
         var installed = new List<SampleItem>();
         var kept = new List<SampleItem>();
         string? automation = null;
-        foreach (var item in listed.Items.Where(i => kinds.Contains(i.Kind)))
+        foreach (var item in listed.Items.Where(i => kinds.Contains(i.Kind) && (names == null || names.Contains(i.Kind + "/" + i.Name))))
         {
             if (item.State == "exists") { kept.Add(item); continue; }
             switch (item.Kind)

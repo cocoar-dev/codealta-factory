@@ -7,8 +7,9 @@ using Factory.Contracts;
 // Its script is ui/settings.js; a workflow and its runs stay in the Factory canvas of each project.
 public sealed partial class FactoryPlugin
 {
-    // Target: "shared" or the id of a project; AutomationProject: the project an automation runs in.
-    private sealed record SettingsRequest(string? Target = null, string? AutomationProject = null, string? Label = null, string[]? Kinds = null,
+    // Target: "shared" or the id of a project; AutomationProject: the project an automation runs in; Items: the samples
+    // chosen, as "kind/name".
+    private sealed record SettingsRequest(string? Target = null, string? AutomationProject = null, string? Label = null, string[]? Kinds = null, string[]? Items = null,
         int Days = 0, ModelProfile? Profile = null, string? Previous = null, string? Name = null, string? Folder = null, string? RequestId = null);
 
     // Service: null while the service is not connected. Skill: whether CodeAlta lists the skill of the plugin.
@@ -85,7 +86,7 @@ public sealed partial class FactoryPlugin
             Local("samples.list", async (request, token) =>
                 await ListSamples(await TargetDirectory(request.Target, token), request.AutomationProject, request.Label ?? SampleLabel, token));
             Local("samples.install", async (request, token) =>
-                await InstallSamples(await TargetDirectory(request.Target, token), request.Kinds ?? [], request.AutomationProject, request.Label ?? SampleLabel, token));
+                await InstallSamples(await TargetDirectory(request.Target, token), request.Kinds ?? [], request.AutomationProject, request.Label ?? SampleLabel, token, request.Items));
             Local("runs.clean", (request, _) => Service().CleanupRuns("", request.Days));
             Local("models.list", (_, _) => Service().ListModelProfiles());
             Local("models.save", (request, _) => Service().SaveModelProfile(request.Profile ?? new ModelProfile("", null, null, null), request.Previous));

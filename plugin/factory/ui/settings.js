@@ -73,7 +73,7 @@ function Samples({info, invoke, busy}) {
     const picked = items.filter(i => chosen?.has(i.kind + "/" + i.name) && i.state === "new");
     const install = async () => {
         const kinds = [...new Set(picked.map(i => i.kind))];
-        const result = await invoke("samples.install", {target: into, automationProject: runsIn || null, label, kinds}, false);
+        const result = await invoke("samples.install", {target: into, automationProject: runsIn || null, label, kinds, items: picked.map(i => i.kind + "/" + i.name)}, false);
         if (result) { setOutcome(result); read(); }
     };
     const toggle = item => setChosen(current => { const next = new Set(current); const key = item.kind + "/" + item.name; next.has(key) ? next.delete(key) : next.add(key); return next; });
