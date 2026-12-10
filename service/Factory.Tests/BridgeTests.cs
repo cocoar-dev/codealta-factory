@@ -98,6 +98,14 @@ public class BridgeTests
 
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/health")).StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync("/hub/negotiate?negotiateVersion=1", null)).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync("/stop", null)).StatusCode);
+
+            // Without the token, the service only proves who it is: the answer to a challenge needs the proof of service.json.
+            var challenge = new string('7', 48);
+            var hello = JsonSerializer.Deserialize<JsonElement>(await http.GetStringAsync("/hello?challenge=" + challenge));
+            Assert.Equal(ServiceProof.Answer(service.Proof!, challenge), hello.GetProperty("answer").GetString());
+            Assert.NotEqual(ServiceProof.Answer("not the proof", challenge), hello.GetProperty("answer").GetString());
+            Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/hello?challenge=short")).StatusCode);
 
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", service.Token);
             Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/health")).StatusCode);
@@ -105,6 +113,12 @@ public class BridgeTests
             using var fromBrowser = new HttpRequestMessage(HttpMethod.Get, "/health");
             fromBrowser.Headers.Add("Origin", "https://example.org");
             Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(fromBrowser)).StatusCode);
+
+            // With the token, /stop ends the service.
+            Assert.Equal(HttpStatusCode.Accepted, (await http.PostAsync("/stop", null)).StatusCode);
+            var stopping = app.Lifetime.ApplicationStopping;
+            await Task.Delay(Timeout.Infinite, stopping).ContinueWith(_ => { }).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(stopping.IsCancellationRequested);
         }
         finally
         {

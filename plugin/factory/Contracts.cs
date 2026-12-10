@@ -5,6 +5,14 @@ namespace Factory.Contracts;
 
 // The bridge between the Factory service and CodeAlta. This file is compiled into both sides.
 
+// How the service proves who it is before a CodeAlta sends it the token: it answers a challenge at /hello with the
+// proof of service.json, which only this user can read.
+public static class ServiceProof
+{
+    public static string Answer(string proof, string challenge) => Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes(proof), System.Text.Encoding.UTF8.GetBytes(challenge)));
+}
+
 // A text of the service in both languages of the interface. What a script or a tool wrote is the same in both.
 public sealed record Message(string De, string En)
 {

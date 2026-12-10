@@ -23,13 +23,25 @@ if (-not $PluginOnly) {
     $bin = Join-Path $factoryHome 'bin'
     # A running service keeps the old build and, on Windows, its files: it ends here, and the plugin starts the new one.
     $serviceFile = Join-Path $factoryHome 'service.json'
+    # It is asked to end with its token; a process id alone is ended only when that process is the Factory service.
     if (Test-Path $serviceFile) {
-        $running = (Get-Content -Raw $serviceFile | ConvertFrom-Json).processId
+        $service = Get-Content -Raw $serviceFile | ConvertFrom-Json
+        $running = $service.processId
         $process = if ($running) { Get-Process -Id $running -ErrorAction SilentlyContinue }
         if ($process) {
-            Stop-Process -Id $running
-            $process.WaitForExit(10000) | Out-Null
-            Write-Host "Stopped the running Factory service ($running)."
+            $asked = $false
+            try {
+                Invoke-WebRequest -Method Post -Uri ($service.url + '/stop') -Headers @{ Authorization = 'Bearer ' + $service.token } -TimeoutSec 5 -UseBasicParsing | Out-Null
+                $asked = $true
+            } catch { }
+            if (-not $asked) {
+                $command = (Get-CimInstance Win32_Process -Filter "ProcessId = $running" -ErrorAction SilentlyContinue).CommandLine
+                if ($command -like '*Factory.Service*') { Stop-Process -Id $running; $asked = $true }
+            }
+            if ($asked) {
+                if (-not $process.WaitForExit(15000)) { throw "The Factory service ($running) did not end; stop it on the settings page and run this again." }
+                Write-Host "Stopped the running Factory service ($running)."
+            }
         }
     }
     dotnet publish (Join-Path $root 'service/Factory.Service/Factory.Service.csproj') -c Release -o $bin --nologo -v q

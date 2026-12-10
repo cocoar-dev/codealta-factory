@@ -33,7 +33,28 @@ public sealed partial class FactoryPlugin : PluginBase
     private volatile IFactoryService? service;
     private volatile string state = "not connected";
 
-    private sealed record ServiceFile(string Url, string Token, int ProcessId = 0);
+    internal sealed record ServiceFile(string Url, string Token, int ProcessId = 0, string? Proof = null);
+
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
+
+    // Whether the address of service.json is this computer and answers there as the service that wrote the file: the
+    // token and the callbacks of CodeAlta go to nothing else, such as a process that took the port of a service that died.
+    internal static async Task<bool> Genuine(ServiceFile file, CancellationToken token)
+    {
+        if (file.Proof is not { Length: > 0 } proof || !Uri.TryCreate(file.Url, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttp
+            || !(url.IsLoopback || System.Net.IPAddress.TryParse(url.Host, out var ip) && System.Net.IPAddress.IsLoopback(ip))) return false;
+        var challenge = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+        try
+        {
+            using var answer = await Http.GetAsync(new Uri(url, "/hello?challenge=" + challenge), token);
+            if (!answer.IsSuccessStatusCode) return false;
+            var said = JsonSerializer.Deserialize<JsonElement>(await answer.Content.ReadAsStringAsync(token));
+            return said.TryGetProperty("answer", out var given) && given.GetString() is { } text
+                && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(text),
+                    System.Text.Encoding.ASCII.GetBytes(ServiceProof.Answer(proof, challenge)));
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException) { return false; }
+    }
 
     // Overrideable in tests; null uses the default detached launcher.
     internal Func<string, CancellationToken, Task<bool>>? LaunchService { get; set; }
@@ -87,6 +108,8 @@ public sealed partial class FactoryPlugin : PluginBase
                     throw new IOException("the service is not running (no " + path + ")");
                 }
                 file = JsonSerializer.Deserialize<ServiceFile>(await File.ReadAllTextAsync(path, token), Web)!;
+                if (!await Genuine(file, token))
+                    throw new IOException("the service at " + file.Url + " did not prove that it is the Factory service of service.json; restart it on the settings page");
                 await using var connection = HARRRConnection.Create(builder => builder.WithUrl(file.Url + "/hub",
                     options => options.AccessTokenProvider = () => Task.FromResult<string?>(file.Token)));
                 var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -139,8 +162,22 @@ public sealed partial class FactoryPlugin : PluginBase
     {
         stoppedByHand = true;
         if (await ReadServiceFile(token) is not { ProcessId: > 0 } file || !IsProcessAlive(file.ProcessId)) return;
-        if (OperatingSystem.IsWindows()) { using var process = Process.GetProcessById(file.ProcessId); process.Kill(); }
-        else using (Process.Start("kill", ["-TERM", file.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture)])) { }
+        // The service that proves itself is asked to end; a process id alone is killed only when it is a .NET process of
+        // the service, never another program that came by the same number.
+        var asked = false;
+        if (await Genuine(file, token))
+        {
+            using var stop = new HttpRequestMessage(HttpMethod.Post, file.Url + "/stop");
+            stop.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", file.Token);
+            try { asked = (await Http.SendAsync(stop, token)).IsSuccessStatusCode; }
+            catch (Exception error) when (error is HttpRequestException or TaskCanceledException) { }
+        }
+        if (!asked)
+        {
+            if (!IsServiceProcess(file.ProcessId)) return;
+            if (OperatingSystem.IsWindows()) { using var process = Process.GetProcessById(file.ProcessId); process.Kill(); }
+            else using (Process.Start("kill", ["-TERM", file.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture)])) { }
+        }
         var deadline = DateTime.UtcNow.AddSeconds(15);
         while (IsProcessAlive(file.ProcessId) && DateTime.UtcNow < deadline) await Task.Delay(200, token);
     }
@@ -160,6 +197,16 @@ public sealed partial class FactoryPlugin : PluginBase
     {
         await StopService(token);
         await StartService(token);
+    }
+
+    private static bool IsServiceProcess(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return process.ProcessName is "dotnet" or "Factory.Service" or "dotnet.exe" or "Factory.Service.exe";
+        }
+        catch (Exception) { return false; }
     }
 
     private static bool IsProcessAlive(int pid)

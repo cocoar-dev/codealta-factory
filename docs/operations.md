@@ -44,7 +44,7 @@ Under `~/.alta/factory/` (`FACTORY_HOME`):
 | --- | --- |
 | `bin/` | The published service. |
 | `factory.db` | The runs, their blocks, outputs and recorded calls, and the model profiles (SQLite). It is upgraded when the service starts. |
-| `service.json` | The address of the service, a random bearer token and its process id, readable only by your user (mode `0600`, or on Windows an access list of the user alone), written in one piece. Requests without the token, or with the `Origin` header of a browser, are refused. |
+| `service.json` | The address of the service, a random bearer token, a second secret with which the service proves who it is, and its process id, readable only by your user (mode `0600`, or on Windows an access list of the user alone), written in one piece. Before CodeAlta sends the token, the service answers a challenge at `/hello` with that secret, so a process that took its port gets nothing; requests without the token, or with the `Origin` header of a browser, are refused. **Stop**, **Restart** and the install scripts end the service with its token; a process id alone is ended only when it is the Factory service. |
 | `service.lock` | Held while the service is being started. |
 | `service.log` | The output of the service, on macOS and Linux. |
 | `workflows/<name>/` | Shared workflows (`shared/<name>`), with `modules.d.ts` and `tsconfig.json` for their scripts. |
