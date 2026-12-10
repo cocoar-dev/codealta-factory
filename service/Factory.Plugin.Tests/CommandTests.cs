@@ -232,6 +232,14 @@ public class CommandTests
         Assert.True(shared.Result["ok"]!.GetValue<bool>());
         var started = await bridge.Session(bridge.Here.Id, "Hold it", null, "start", "--workflow", "everywhere", "--stdin");
         Assert.Equal("shared/everywhere", started.Result["workflow"]!.GetValue<string>());
+
+        // A shared workflow is checked as a run of this project starts it: with the project's presets.
+        var agents = Path.Combine(bridge.Here.Path, ".alta", "factory", "agents");
+        Directory.CreateDirectory(agents);
+        File.WriteAllText(Path.Combine(agents, "local.md"), "---\nports: next\n---\nDo it here.\n");
+        bridge.SharedWorkflow("uses-local", [new { id = "work", type = "agent", use = "local" }], ["start.next -> work", "work.next -> end"]);
+        var local = await bridge.Flow(bridge.Here.Id, "check", "shared/uses-local");
+        Assert.True(local.Result["ok"]!.GetValue<bool>(), local.Result.ToJsonString());
     }
 
     [Fact]

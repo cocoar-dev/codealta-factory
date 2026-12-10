@@ -458,7 +458,7 @@ public static partial class WorkflowFiles
             if (!File.Exists(script)) File.WriteAllText(script, ScriptTemplate(block, definition));
         }
         ModuleTypes.Write(Path.GetDirectoryName(Path.GetFullPath(folder))!);
-        var (_, errors, version, _) = Read(folder, modelProfiles, sharedRoot);
+        var (_, errors, version, _) = Read(folder, modelProfiles, sharedRoot, Root(projectDirectory));
         return new SaveResult(version, errors, false);
     }
 
