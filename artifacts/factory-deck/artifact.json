@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "01a260db-0247-78d5-9444-490d4f724de8",
+  "type": "slides",
+  "typeVersion": 1,
+  "bridgeVersion": "1.0",
+  "entry": "index.html",
+  "card": {
+    "title": "CodeAlta Factory",
+    "description": "Product deck in English: why workflows and not only prompts, the canvas, the features, how it runs, and how to start.",
+    "icon": "presentation",
+    "color": "#7961db"
+  },
+  "provenance": {
+    "createdAt": "2026-12-10T16:48:15.431573+00:00",
+    "updatedAt": "2026-12-10T16:58:20.647007+00:00",
+    "appVersion": "4.5.5-alpha.0.308"
+  }
+}

@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "assets": [
+    {
+      "path": "assets/fonts/space-grotesk-latin-500-normal.woff2",
+      "kind": "font",
+      "family": "Space Grotesk",
+      "weight": "500",
+      "style": "normal",
+      "rights": "redistributable",
+      "sha256": "1b1a8131d9edf975d9decee81e2f2bf504812f7a4f498e5500f28a613e22e64c",
+      "source": "fontsource:space-grotesk",
+      "license": "OFL-1.1"
+    },
+    {
+      "path": "assets/fonts/space-grotesk-latin-600-normal.woff2",
+      "kind": "font",
+      "family": "Space Grotesk",
+      "weight": "600",
+      "style": "normal",
+      "rights": "redistributable",
+      "sha256": "685bbbf69fa616df1ef81847c85fc76be097ddfb3468ff2257be54511ab3130f",
+      "source": "fontsource:space-grotesk",
+      "license": "OFL-1.1"
+    },
+    {
+      "path": "assets/fonts/space-grotesk-latin-700-normal.woff2",
+      "kind": "font",
+      "family": "Space Grotesk",
+      "weight": "700",
+      "style": "normal",
+      "rights": "redistributable",
+      "sha256": "35f8aec56cfd5cbfdb03cc68733a54a0b05bb3617ffcd5fd332badc0b045ca55",
+      "source": "fontsource:space-grotesk",
+      "license": "OFL-1.1"
+    },
+    {
+      "path": "assets/fonts/inter-latin-400-normal.woff2",
+      "kind": "font",
+      "family": "Inter",
+      "weight": "400",
+      "style": "normal",
+      "rights": "redistributable",
+      "sha256": "8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc",
+      "source": "fontsource:inter",
+      "license": "OFL-1.1"
+    },
+    {
+      "path": "assets/fonts/inter-latin-500-normal.woff2",
+      "kind": "font",
+      "family": "Inter",
+      "weight": "500",
+      "style": "normal",
+      "rights": "redistributable",
+      "sha256": "f3779f1efccc4bdcdf9c0a02ab95bf6bd092ed09c48c08cedc725889edd1d19f",
+      "source": "fontsource:inter",
+      "license": "OFL-1.1"
+    },
+    {
+      "path": "assets/fonts/inter-latin-600-normal.woff2",
+      "kind": "font",
+      "family": "Inter",
+      "weight": "600",
+      "style": "normal",
+      "rights": "redistributable",
+      "sha256": "f9a06e79cd3a2a20951c0f0e28f66dd0e6d3fda73911d640a2125c8fcb78f21a",
+      "source": "fontsource:inter",
+      "license": "OFL-1.1"
+    },
+    {
+      "path": "assets/fonts/inter-latin-700-normal.woff2",
+      "kind": "font",
+      "family": "Inter",
+      "weight": "700",
+      "style": "normal",
+      "rights": "redistributable",
+      "sha256": "6f56409fd3d64bb85f7d070bce20749db2d66b6d63cec586cc22d1c761be2491",
+      "source": "fontsource:inter",
+      "license": "OFL-1.1"
+    },
+    {
+      "path": "assets/fonts/jetbrains-mono-latin-400-normal.woff2",
+      "kind": "font",
+      "family": "JetBrains Mono",
+      "weight": "400",
+      "style": "normal",
+      "rights": "redistributable",
+      "sha256": "14425ba9c695763c1547f48a206b7aa60350a33ae23de09f0407877f3fcd89eb",
+      "source": "fontsource:jetbrains-mono",
+      "license": "OFL-1.1"
+    },
+    {
+      "path": "assets/fonts/jetbrains-mono-latin-500-normal.woff2",
+      "kind": "font",
+      "family": "JetBrains Mono",
+      "weight": "500",
+      "style": "normal",
+      "rights": "redistributable",
+      "sha256": "cb182feeed4d798ff6961d3c79f7026279448fca0676438aaecb21f3fc39553a",
+      "source": "fontsource:jetbrains-mono",
+      "license": "OFL-1.1"
+    },
+    {
+      "path": "assets/fonts/jetbrains-mono-latin-700-normal.woff2",
+      "kind": "font",
+      "family": "JetBrains Mono",
+      "weight": "700",
+      "style": "normal",
+      "rights": "redistributable",
+      "sha256": "d0d4e818808f2a0ba39b2b09d1989366f63494e295f003c7ef436697378507e8",
+      "source": "fontsource:jetbrains-mono",
+      "license": "OFL-1.1"
+    }
+  ]
+}
