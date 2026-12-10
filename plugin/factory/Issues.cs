@@ -49,7 +49,8 @@ public sealed partial class FactoryPlugin
         RunGh(["api", "-X", method, path, "--input", "-"], JsonSerializer.Serialize(body, Web), token);
 
     // The issue or pull request as it is now, with all its comments.
-    private async Task<(RunSource Source, IssueComment[] Comments)> ReadIssue(RunSource source, CancellationToken token)
+    // Opener: the login of who opened the issue or pull request.
+    private async Task<(RunSource Source, IssueComment[] Comments, string Opener)> ReadIssue(RunSource source, CancellationToken token)
     {
         var (repository, number) = GithubItemOf(source);
         var issue = JsonSerializer.Deserialize<JsonElement>(await RunGh(["api", $"repos/{repository}/issues/{number}"], null, token));
@@ -71,7 +72,23 @@ public sealed partial class FactoryPlugin
         {
             Title = Field(issue, "title") ?? source.Title, Body = Field(issue, "body"), Labels = labels, HeadBranch = headBranch, BaseBranch = baseBranch,
             Comments = comments.Select(comment => Said(comment.Author, comment.At, comment.Body)).ToArray()
-        }, comments);
+        }, comments, issue.TryGetProperty("user", out var opener) ? Field(opener, "login") ?? "" : "");
+    }
+
+    [GeneratedRegex(@"<!-- factory:question run=\S+ block=(\S+) -->")]
+    private static partial Regex QuestionBlock();
+
+    // Whether a person may triage the repository (admin, maintain, write or triage): GitHub's answer, or no.
+    private async Task<bool> MayTriage(string repository, string login)
+    {
+        if (login.Length == 0) return false;
+        try
+        {
+            var answer = JsonSerializer.Deserialize<JsonElement>(await RunGh(["api", $"repos/{repository}/collaborators/{Uri.EscapeDataString(login)}/permission"], null, CancellationToken.None));
+            var role = Field(answer, "role_name") ?? Field(answer, "permission");
+            return role is "admin" or "maintain" or "write" or "triage";
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or JsonException) { return false; }
     }
 
     internal async Task<RunSource?> ReadSource(RunSource source)
@@ -112,15 +129,32 @@ public sealed partial class FactoryPlugin
         try
         {
             var tag = TagOf(questionTag);
-            var (now, comments) = await ReadIssue(source, CancellationToken.None);
+            var (now, comments, opener) = await ReadIssue(source, CancellationToken.None);
             var asked = long.Parse(question.CommentId, CultureInfo.InvariantCulture);
-            var later = comments.Where(comment => comment.Id > asked && !comment.Body.Contains(OwnMarker, StringComparison.Ordinal)).ToArray();
-            static bool Continues(string line) => line.Trim().Equals(Continue, StringComparison.OrdinalIgnoreCase);
+            // Only who opened the issue or may triage the repository answers: the same people GitHub lets remove the label.
+            var (repository, _) = GithubItemOf(source);
+            var may = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase) { [opener] = opener.Length > 0 };
+            var later = new List<IssueComment>();
+            foreach (var comment in comments.Where(c => c.Id > asked && !c.Body.Contains(OwnMarker, StringComparison.Ordinal)))
+            {
+                if (!may.TryGetValue(comment.Author, out var allowed)) may[comment.Author] = allowed = await MayTriage(repository, comment.Author);
+                if (allowed) later.Add(comment);
+            }
+            // "/factory continue" goes on with every question of the issue, "/factory continue <block>" with that block's only.
+            var block = comments.FirstOrDefault(c => c.Id == asked) is { } own && QuestionBlock().Match(own.Body) is { Success: true } marked ? marked.Groups[1].Value : null;
+            static bool Command(string line) => line.Trim().StartsWith(Continue, StringComparison.OrdinalIgnoreCase);
+            bool Continues(string line)
+            {
+                var rest = line.Trim();
+                if (!rest.StartsWith(Continue, StringComparison.OrdinalIgnoreCase)) return false;
+                rest = rest[Continue.Length..].Trim();
+                return rest.Length == 0 || rest.Equals(block, StringComparison.Ordinal);
+            }
             var continued = later.Any(comment => comment.Body.Split('\n').Any(Continues));
             var waits = now.Labels.Contains(tag, StringComparer.OrdinalIgnoreCase);
             if (waits && !continued) return null;
             if (waits) await RemoveLabel(source, tag);
-            var replies = later.Select(comment => (comment, text: string.Join('\n', comment.Body.Split('\n').Where(line => !Continues(line))).Trim()))
+            var replies = later.Select(comment => (comment, text: string.Join('\n', comment.Body.Split('\n').Where(line => !Command(line))).Trim()))
                 .Where(reply => reply.text.Length > 0).Select(reply => Said(reply.comment.Author, reply.comment.At, reply.text)).ToArray();
             return new SourceAnswer(now with { Labels = now.Labels.Where(label => !label.Equals(tag, StringComparison.OrdinalIgnoreCase)).ToArray() }, replies);
         }
