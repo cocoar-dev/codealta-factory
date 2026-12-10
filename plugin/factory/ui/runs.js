@@ -42,7 +42,7 @@ export const inputsOf = (inputs, values) => {
 
 // A run needs a person when it asks, waits for a decision or failed.
 export const needsYou = run => ["asking", "waiting", "failed"].includes(runState(run));
-export const filters = {all: () => true, needs: needsYou, running: run => runState(run) === "running", failed: run => runState(run) === "failed",
+export const filters = {all: () => true, needs: needsYou, running: run => runState(run) === "running" || run.status === "queued", failed: run => runState(run) === "failed",
     finished: run => run.status === "finished", cancelled: run => run.status === "cancelled"};
 
 // The workflow of a run: the longest name of the project its address ends with.
@@ -122,6 +122,6 @@ export function actionOf(run, definition) {
     if (state === "asking" && asking) return {kind: "answer", block: asking.block};
     if (state === "waiting" && waiting) return {kind: "decide", block: waiting.block, ports: definition ? portsOf(waiting.block, definition) : []};
     if (state === "failed" && failed) return {kind: "retry", block: failed.block};
-    if (run.status === "running") return {kind: "cancel"};
+    if (run.status === "running" || run.status === "queued") return {kind: "cancel"};
     return null;
 }

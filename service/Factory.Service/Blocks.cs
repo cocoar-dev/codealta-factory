@@ -350,84 +350,104 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         }
         var block = definition.Block(execution.BlockId);
         var context = new BlockContext(store, agents, results, models, options, execution, run, definition, outputs, cancellation, trigger, latest);
-        switch (block.Type)
+        var held = block.Lock is { } name ? await Lock(run.Project, name, execution, cancellation) : null;
+        try
         {
-            case "wait":
-                // The block waits for the person from the start; the brief comes while it waits. Without one the person
-                // still decides on the outputs before the block.
-                if (block.Summarize != true) return;
-                try { await results.Brief(execution, await AgentModule.Brief(context, block, definition.PortsOf(block))); }
-                catch (Exception error) when (error is not OperationCanceledException)
-                {
-                    await results.Note(execution, new Message("Die Zusammenfassung für die Entscheidung ist gescheitert: " + error.Message,
-                        "The summary for the decision failed: " + error.Message));
-                }
-                return;
-            case "end":
-                // Elsa ends the branch; the outcome is what the run will say it ended as.
-                await results.Completed(execution, "end", JsonSerializer.SerializeToElement(new { outcome = block.Outcome ?? "success" }, WorkflowDefinition.Json));
-                return;
-            case "exit":
-                // A subflow run on its own ends at its exit as at the end, and says which exit it was.
-                await results.Completed(execution, "next", JsonSerializer.SerializeToElement(new { exit = block.Id }, WorkflowDefinition.Json));
-                return;
-            case "command":
-                var tool = await context.Recorded("cli.run", block.Command!, async _ => await context.RunCommand(await context.WorkDirectory(), block.Command!, block.TimeLimit));
-                await results.Completed(execution, tool.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(tool, WorkflowDefinition.Json));
-                return;
-            case "git":
-            case "github":
-                // git and gh run without a shell, with the values of the run in their words: a branch name cannot run anything.
-                var program = block.Type == "git" ? "git" : "gh";
-                var arguments = Placeholders.Arguments(block.Args!, name => Placeholders.Of(name, context.Inputs, context.Outputs, context.Source, context.TargetCommit, context.TargetBranch));
-                var ran = await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend(program)),
-                    async _ => await context.RunProgram(await context.WorkDirectory(), program, arguments, block.TimeLimit));
-                await results.Completed(execution, ran.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(ran, WorkflowDefinition.Json));
-                return;
-            case "merge":
-                // gh runs without a shell, each call recorded; the checks are waited for up to the time limit, an hour by default.
-                string? Value(string? text)
-                {
-                    if (string.IsNullOrWhiteSpace(text)) return null;
-                    var words = Placeholders.Arguments(text, name => Placeholders.Of(name, context.Inputs, context.Outputs, context.Source, context.TargetCommit, context.TargetBranch)).ToList();
-                    return words.Count == 1 ? words[0] : throw new FactoryException(new($"'{text}' ist kein einzelner Wert.", $"'{text}' is not one value."));
-                }
-                var directory = await context.WorkDirectory();
-                var limit = block.TimeLimit ?? TimeSpan.FromHours(1);
-                var (mergePort, landed) = await MergeModule.Land(Value(block.PullRequest)!, Value(block.Head), block.Method ?? "merge", block.DeleteBranch ?? true,
-                    async arguments => await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend("gh")),
-                        async _ => await context.RunProgram(directory, "gh", arguments, arguments is ["pr", "checks", _, "--watch", ..] ? limit : null)),
-                    span => Task.Delay(span, context.Cancellation));
-                await results.Completed(execution, mergePort, JsonSerializer.SerializeToElement(landed, landed.GetType(), WorkflowDefinition.Json));
-                return;
-            case "labels":
-                await results.Completed(execution, "next", JsonSerializer.SerializeToElement(await Labels(context, block), WorkflowDefinition.Json));
-                return;
-            case "checks":
-                var (passed, gate) = await Checks(context, block);
-                await results.Completed(execution, passed ? "pass" : "fail", JsonSerializer.SerializeToElement(gate, WorkflowDefinition.Json));
-                return;
-            case "comment":
-                await results.Completed(execution, "next", JsonSerializer.SerializeToElement(await Comment(context, block), WorkflowDefinition.Json));
-                return;
-            case "agent":
-                var outcome = await AgentModule.Work(context, new AgentSettings(block.Prompt!, definition.PortsOf(block), block.Profile, block.ModelProfile, block.Model, block.Tier,
-                    block.Reasoning, block.Report == true, block.SubSessions == true, ""));
-                using (var result = JsonDocument.Parse(outcome.Output)) await results.Completed(execution, outcome.Port, result.RootElement.Clone());
-                return;
-            default:
-                await context.KeepInputs();
-                var json = await scripts.Run(block.Script!, block.File!.EndsWith(".ts", StringComparison.OrdinalIgnoreCase), context);
-                using (var result = JsonDocument.Parse(json))
-                {
-                    if (result.RootElement.ValueKind != JsonValueKind.Object || !result.RootElement.TryGetProperty("port", out var port) || port.ValueKind != JsonValueKind.String)
-                        throw new FactoryException(new("Das Skript muss `result` mit einem `port` exportieren, etwa { port: \"next\", output: ... }.",
-                            "The script must export `result` with a `port`, such as { port: \"next\", output: ... }."));
-                    var output = result.RootElement.TryGetProperty("output", out var value) ? value.Clone() : JsonSerializer.SerializeToElement<object?>(null);
-                    await results.Completed(execution, port.GetString()!, output);
-                }
-                return;
+            switch (block.Type)
+            {
+                case "wait":
+                    // The block waits for the person from the start; the brief comes while it waits. Without one the person
+                    // still decides on the outputs before the block.
+                    if (block.Summarize != true) return;
+                    try { await results.Brief(execution, await AgentModule.Brief(context, block, definition.PortsOf(block))); }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    {
+                        await results.Note(execution, new Message("Die Zusammenfassung für die Entscheidung ist gescheitert: " + error.Message,
+                            "The summary for the decision failed: " + error.Message));
+                    }
+                    return;
+                case "end":
+                    // Elsa ends the branch; the outcome is what the run will say it ended as.
+                    await results.Completed(execution, "end", JsonSerializer.SerializeToElement(new { outcome = block.Outcome ?? "success" }, WorkflowDefinition.Json));
+                    return;
+                case "exit":
+                    // A subflow run on its own ends at its exit as at the end, and says which exit it was.
+                    await results.Completed(execution, "next", JsonSerializer.SerializeToElement(new { exit = block.Id }, WorkflowDefinition.Json));
+                    return;
+                case "command":
+                    var tool = await context.Recorded("cli.run", block.Command!, async _ => await context.RunCommand(await context.WorkDirectory(), block.Command!, block.TimeLimit));
+                    await results.Completed(execution, tool.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(tool, WorkflowDefinition.Json));
+                    return;
+                case "git":
+                case "github":
+                    // git and gh run without a shell, with the values of the run in their words: a branch name cannot run anything.
+                    var program = block.Type == "git" ? "git" : "gh";
+                    var arguments = Placeholders.Arguments(block.Args!, name => Placeholders.Of(name, context.Inputs, context.Outputs, context.Source, context.TargetCommit, context.TargetBranch));
+                    var ran = await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend(program)),
+                        async _ => await context.RunProgram(await context.WorkDirectory(), program, arguments, block.TimeLimit));
+                    await results.Completed(execution, ran.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(ran, WorkflowDefinition.Json));
+                    return;
+                case "merge":
+                    // gh runs without a shell, each call recorded; the checks are waited for up to the time limit, an hour by default.
+                    string? Value(string? text)
+                    {
+                        if (string.IsNullOrWhiteSpace(text)) return null;
+                        var words = Placeholders.Arguments(text, name => Placeholders.Of(name, context.Inputs, context.Outputs, context.Source, context.TargetCommit, context.TargetBranch)).ToList();
+                        return words.Count == 1 ? words[0] : throw new FactoryException(new($"'{text}' ist kein einzelner Wert.", $"'{text}' is not one value."));
+                    }
+                    var directory = await context.WorkDirectory();
+                    var limit = block.TimeLimit ?? TimeSpan.FromHours(1);
+                    var (mergePort, landed) = await MergeModule.Land(Value(block.PullRequest)!, Value(block.Head), block.Method ?? "merge", block.DeleteBranch ?? true,
+                        async arguments => await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend("gh")),
+                            async _ => await context.RunProgram(directory, "gh", arguments, arguments is ["pr", "checks", _, "--watch", ..] ? limit : null)),
+                        span => Task.Delay(span, context.Cancellation));
+                    await results.Completed(execution, mergePort, JsonSerializer.SerializeToElement(landed, landed.GetType(), WorkflowDefinition.Json));
+                    return;
+                case "labels":
+                    await results.Completed(execution, "next", JsonSerializer.SerializeToElement(await Labels(context, block), WorkflowDefinition.Json));
+                    return;
+                case "checks":
+                    var (passed, gate) = await Checks(context, block);
+                    await results.Completed(execution, passed ? "pass" : "fail", JsonSerializer.SerializeToElement(gate, WorkflowDefinition.Json));
+                    return;
+                case "comment":
+                    await results.Completed(execution, "next", JsonSerializer.SerializeToElement(await Comment(context, block), WorkflowDefinition.Json));
+                    return;
+                case "agent":
+                    var outcome = await AgentModule.Work(context, new AgentSettings(block.Prompt!, definition.PortsOf(block), block.Profile, block.ModelProfile, block.Model, block.Tier,
+                        block.Reasoning, block.Report == true, block.SubSessions == true, ""));
+                    using (var result = JsonDocument.Parse(outcome.Output)) await results.Completed(execution, outcome.Port, result.RootElement.Clone());
+                    return;
+                default:
+                    await context.KeepInputs();
+                    var json = await scripts.Run(block.Script!, block.File!.EndsWith(".ts", StringComparison.OrdinalIgnoreCase), context);
+                    using (var result = JsonDocument.Parse(json))
+                    {
+                        if (result.RootElement.ValueKind != JsonValueKind.Object || !result.RootElement.TryGetProperty("port", out var port) || port.ValueKind != JsonValueKind.String)
+                            throw new FactoryException(new("Das Skript muss `result` mit einem `port` exportieren, etwa { port: \"next\", output: ... }.",
+                                "The script must export `result` with a `port`, such as { port: \"next\", output: ... }."));
+                        var output = result.RootElement.TryGetProperty("output", out var value) ? value.Clone() : JsonSerializer.SerializeToElement<object?>(null);
+                        await results.Completed(execution, port.GetString()!, output);
+                    }
+                    return;
+            }
         }
+        finally { held?.Release(); }
+    }
+
+    // Blocks of one project that name the same lock run one after the other, such as tests that need a fixed port:
+    // a block waits for the lock with a note that says so, and the note goes once it has it.
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> locks = new();
+
+    private async Task<SemaphoreSlim> Lock(string project, string name, BlockExecution execution, CancellationToken cancellation)
+    {
+        var gate = locks.GetOrAdd(project + "\n" + name, _ => new SemaphoreSlim(1, 1));
+        if (await gate.WaitAsync(0, cancellation)) return gate;
+        await results.Note(execution, new Message($"Wartet auf die Sperre '{name}': ein anderer Baustein des Projekts hält sie.",
+            $"Waits for the lock '{name}': another block of the project holds it."));
+        await gate.WaitAsync(cancellation);
+        await results.Note(execution, null);
+        return gate;
     }
 
     // A check that ran, as it is kept: its exit code, how long it took, and what it printed.

@@ -78,6 +78,8 @@ The command lines of `command` and `checks` blocks and of `cli.Run` run in `/bin
 
 A `command`, `checks`, `git` or `github` block may set `timeout`, in seconds or `hh:mm:ss`: past it the command and what it started are ended, and the block ends through `fail` with exit code 124 and the reason; in a Quality gates block it holds for each check. On an `agent` block it limits each turn of the agent: past it the session is no longer watched and the block fails, for a Retry; the time a person takes to answer a question does not count. Without it a command may run as long as it runs, which a run that no one watches, such as `gh pr checks --watch`, should not.
 
+A block that runs something (command, checks, script, `git`, `github`, merge, agent) may set `lock`, a name such as `tests`: blocks of the project with the same lock run one after the other, also in different runs, and one that waits for it says so. See [One run at a time, and locks](automations.md#one-run-at-a-time-and-locks), also for the setting that lets a project run one run at a time.
+
 A `command`, `checks`, `git`, `github` or `script` block may set `env`, the environment of its commands (see [Environment and secrets](#environment-and-secrets)).
 
 ### Ports and connections

@@ -185,6 +185,12 @@ export const german = {
     "Cancelled after {time}": "Abgebrochen nach {time}",
     "Cancel the run": "Lauf abbrechen",
     "Let it run": "Weiterlaufen lassen",
+    "waits in line": "eingereiht",
+    "Waits in line: the project runs one run at a time, and this one starts when the one on its way ends. Settings of a workflow, Runs.": "Eingereiht: Das Projekt lässt einen Lauf zur Zeit laufen, und dieser startet, wenn der laufende endet. Einstellung eines Workflows, Läufe.",
+    "One run at a time in this project": "In diesem Projekt nur ein Lauf zur Zeit",
+    "For every workflow of the project: a run that starts while another one is on its way, also one that waits for a decision, waits in line. Kept in {file}, with the project. For only some steps, such as tests on a fixed port, give those blocks a lock instead.": "Für jeden Workflow des Projekts: Ein Lauf, der startet, während ein anderer unterwegs ist, auch einer, der auf eine Entscheidung wartet, wird eingereiht. Gespeichert in {file}, mit dem Projekt. Nur für einzelne Schritte, etwa Tests auf einem festen Port, gib stattdessen diesen Bausteinen eine Sperre.",
+    "Lock (optional)": "Sperre (optional)",
+    "Blocks of this project with the same lock run one after the other, also in different runs, such as tests on a fixed port. A block waits for it with a note.": "Bausteine dieses Projekts mit derselben Sperre laufen nacheinander, auch in verschiedenen Läufen, etwa Tests auf einem festen Port. Ein Baustein wartet mit einem Hinweis darauf.",
     "Questions go to the issue or pull request too": "Fragen auch ans Issue oder den Pull Request stellen",
     "As a comment, which an answer on GitHub continues. Off: a question stays in CodeAlta, in the canvas, the session and a notification.": "Als Kommentar, den eine Antwort auf GitHub fortsetzt. Aus: Eine Frage bleibt in CodeAlta, im Canvas, in der Session und als Benachrichtigung.",
     "The workflow has changed since this run started. This run, and a retry in it, go on with what it started with; only a new run has the change.":

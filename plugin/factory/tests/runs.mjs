@@ -87,3 +87,11 @@ assert.equal(inputError({name: "x"}, "a\nb")?.message, "{label}: a value has at 
 assert.deepEqual(inputsOf([version, channel], {version: " v1.2.3 ", channel: ""}), {version: "v1.2.3"});
 assert.equal(inputsOf([version, channel], {}), null);
 console.log("PASS the runs of a project");
+
+// A run that waits in line, in a project with one run at a time, counts as on its way and can be cancelled.
+{
+    const queued = run("q", "queued", []);
+    assert.equal(runState(queued), "queued");
+    assert.deepEqual(actionOf(queued, null), {kind: "cancel"});
+    assert.equal(countsOf([queued], "", []).running, 1);
+}
