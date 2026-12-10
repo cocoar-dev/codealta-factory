@@ -1,6 +1,6 @@
 # Installing the Factory
 
-Steps for a person or an agent in a session of CodeAlta: run them in order from the root of this repository, and check each one before the next.
+Steps for a person or an agent in a session of CodeAlta: run them in order, and check each one before the next. The scripts find the repository from where they lie, so they run from any folder.
 
 ## 1. Check what is needed
 
@@ -26,7 +26,10 @@ Windows (PowerShell):
 ./scripts/install-plugin.ps1
 ```
 
-The script copies `plugin/factory` to `~/.alta/plugins/factory` (`%USERPROFILE%\.alta\plugins\factory` on Windows) and publishes the Factory service to `~/.alta/factory/bin`. A service that runs is stopped first; the plugin starts the new one when it needs it. It ends with `Now run in CodeAlta: alta plugin reload factory`.
+The script copies `plugin/factory` to `~/.alta/plugins/factory` (`%USERPROFILE%\.alta\plugins\factory` on Windows), where CodeAlta finds its plugins, and publishes the Factory service to `~/.alta/factory/bin`. A service that runs is stopped first; the plugin starts the new one when it needs it. It ends with `Now run in CodeAlta: alta plugin reload factory`.
+
+- `--plugin-only` (`-PluginOnly` on Windows) copies the plugin without publishing the service.
+- `ALTA_PLUGINS` names another folder of plugins, for a CodeAlta that keeps them elsewhere; `FACTORY_HOME` another folder for the service and its data. Set `FACTORY_HOME` for CodeAlta too, so that the plugin finds the service there.
 
 ## 3. Load the plugin
 
