@@ -236,6 +236,11 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         });
     }
 
+    public void Stop(BlockExecution execution)
+    {
+        if (active.TryGetValue(execution.Key, out var entry)) entry.Stop.Cancel();
+    }
+
     public Task Stop(string runId)
     {
         var ending = active.Where(a => a.Key.StartsWith(runId + "/", StringComparison.Ordinal)).Select(a => a.Value).ToList();

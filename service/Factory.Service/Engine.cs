@@ -19,6 +19,8 @@ public interface IBlockRunner
     // Ends the work of the blocks of a run: its commands are stopped, its agent sessions are no longer watched. Ends
     // when that work has ended.
     Task Stop(string runId);
+    // Ends the work of one block, such as the summary of a decision that a person made already.
+    void Stop(BlockExecution execution);
 }
 
 public sealed class FactoryException(Message text) : InvalidOperationException(text.En), IHasText
@@ -463,6 +465,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             execution = new BlockExecution(runId, block, row.Round);
         }
         await Completed(execution, port, JsonSerializer.SerializeToElement(new { port, note }, WorkflowDefinition.Json));
+        // The summary has nothing more to say once the person decided.
+        Runner.Stop(execution);
         return await Get(runId, true);
     }
 
@@ -584,7 +588,9 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     {
         List<BlockExecution> running;
         await using (var db = store.Open())
-            running = (await db.Blocks.Where(b => b.Status == BlockStatus.Running || b.Status == BlockStatus.Asking).ToListAsync())
+            // A wait block that has no summary yet, and no note that its summary failed, writes it again.
+            running = (await db.Blocks.Where(b => b.Status == BlockStatus.Running || b.Status == BlockStatus.Asking
+                    || b.Status == BlockStatus.Waiting && b.Brief == null && b.Reason == null).ToListAsync())
                 .Select(b => new BlockExecution(b.RunId, b.BlockId, b.Round)).ToList();
         foreach (var execution in running) Runner.Start(execution);
     }

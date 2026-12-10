@@ -196,6 +196,23 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task A_summary_cut_by_a_restart_is_written_after_it()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => null;
+        factory.Workflow("release", [new { id = "approval", type = "wait", ports = new[] { "approve" }, summarize = true }],
+            ["start.next -> approval", "approval.approve -> end"]);
+        var run = await factory.Start("release");
+        await factory.Until(() => factory.Alta.Sent.Count == 1, "the summary is asked");
+
+        await factory.Restart();
+        factory.Alta.Answer = _ => "**Ready** after the restart.";
+        run = await factory.Until(run.Id, r => r.Blocks.Single().Brief != null, "the summary comes after the restart");
+        Assert.Equal("**Ready** after the restart.", run.Blocks.Single().Brief);
+        Assert.Equal(BlockStatus.Waiting, run.Blocks.Single().Status);
+    }
+
+    [Fact]
     public async Task A_brief_that_fails_leaves_a_note_and_the_decision()
     {
         await using var factory = new TestFactory();
