@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The .NET tool `codealta-factory`: it carries the plugin and the published service, and installs both where
+       CodeAlta and the plugin find them. Its version is the one of the Factory, FactoryVersion in Contracts.cs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Factory.Installer</RootNamespace>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>codealta-factory</ToolCommandName>
+    <PackageId>Cocoar.CodeAlta.Factory</PackageId>
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../../plugin/factory/Contracts.cs')), 'FactoryVersion \{ public const string Value = "([^"]+)"').Groups[1].Value)</Version>
+    <Authors>Bernhard Windisch</Authors>
+    <Description>The Factory of CodeAlta Desktop: a workflow editor and runner. `codealta-factory install` installs its plugin and its service.</Description>
+    <PackageTags>codealta;workflow;agents;plugin</PackageTags>
+    <PackageProjectUrl>https://github.com/cocoar-dev/codealta-factory</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/cocoar-dev/codealta-factory</RepositoryUrl>
+    <PackageLicenseExpression>BSD-2-Clause</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <Payload>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)payload/</Payload>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <!-- The plugin, as CodeAlta loads it: without its tests. -->
+    <None Include="../../plugin/factory/**" Exclude="../../plugin/factory/tests/**;../../plugin/factory/bin/**;../../plugin/factory/obj/**"
+          Link="payload/plugin/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The service, published before the tool is built, so it lies beside the tool in its output and in the package. -->
+  <Target Name="PublishService" BeforeTargets="AssignTargetPaths" Condition="'$(WithoutServicePayload)' != 'true'">
+    <RemoveDir Directories="$(Payload)service" />
+    <MSBuild Projects="../Factory.Service/Factory.Service.csproj" Targets="Restore;Publish"
+             Properties="Configuration=$(Configuration);PublishDir=$(Payload)service/;MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
+    <!-- An item of its own first: metadata that names %(RecursiveDir) bare would rewrite every None item of the project. -->
+    <ItemGroup>
+      <_ServicePayload Include="$(Payload)service/**" />
+      <None Include="@(_ServicePayload)" Link="payload/service/%(_ServicePayload.RecursiveDir)%(_ServicePayload.Filename)%(_ServicePayload.Extension)"
+            CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+</Project>

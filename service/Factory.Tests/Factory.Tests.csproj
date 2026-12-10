@@ -13,5 +13,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Factory.Service/Factory.Service.csproj" />
+    <!-- The tests give the installer a payload of their own: the service is not published for them. -->
+    <ProjectReference Include="../Factory.Installer/Factory.Installer.csproj" AdditionalProperties="WithoutServicePayload=true" />
   </ItemGroup>
 </Project>

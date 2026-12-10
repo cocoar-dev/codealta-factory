@@ -9,7 +9,6 @@ Steps for a person or an agent in a session of CodeAlta: run them in order, and 
 | CodeAlta Desktop, with `alta` | `alta --version` | Install CodeAlta first. |
 | .NET 11 SDK | `dotnet --list-sdks` lists an `11.` version | The installer of CodeAlta sets it up; otherwise install it from https://dotnet.microsoft.com/download. |
 | git | `git --version` | Install it: worktrees, branches and the checks of a run need it. |
-| rsync (macOS and Linux) | `rsync --version` | Install it with the package manager; the install script copies the plugin with it. |
 | GitHub CLI, signed in (for issues and pull requests) | `gh auth status` | Optional: without it, runs work from text and work items only. |
 
 In a session of CodeAlta, run `alta` through the session's alta tool, not in a shell.
@@ -28,9 +27,9 @@ Windows (PowerShell):
 ./scripts/install-plugin.ps1
 ```
 
-The script copies `plugin/factory` to `~/.alta/plugins/factory` (`%USERPROFILE%\.alta\plugins\factory` on Windows), where CodeAlta finds its plugins, and publishes the Factory service to `~/.alta/factory/bin`. A service that runs is stopped first; the plugin starts the new one when it needs it. It ends with `Now run in CodeAlta: alta plugin reload factory`.
+The script builds the tool `codealta-factory` from this checkout and runs its `install`: it copies the plugin to `~/.alta/plugins/factory` (`%USERPROFILE%\.alta\plugins\factory` on Windows), where CodeAlta finds its plugins, without its tests, and the Factory service to `~/.alta/factory/bin`. What the new version no longer has is removed there; runs, workflows and settings stay. A service that runs is stopped first; the plugin starts the new one when it needs it. It ends with `Now run in CodeAlta: alta plugin reload factory`.
 
-- `--plugin-only` (`-PluginOnly` on Windows) copies the plugin without publishing the service.
+- `--plugin-only` (`-PluginOnly` on Windows) installs only the plugin.
 - `ALTA_PLUGINS` names another folder of plugins, for a CodeAlta that keeps them elsewhere; `FACTORY_HOME` another folder for the service and its data. Set `FACTORY_HOME` for CodeAlta too, so that the plugin finds the service there.
 
 ## 3. Load the plugin

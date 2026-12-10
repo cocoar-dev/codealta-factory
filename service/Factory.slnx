@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="Factory.Service/Factory.Service.csproj" />
+  <Project Path="Factory.Installer/Factory.Installer.csproj" />
   <Project Path="Factory.Tests/Factory.Tests.csproj" />
   <Project Path="Factory.Plugin.Tests/Factory.Plugin.Tests.csproj" />
 </Solution>
