@@ -64,7 +64,7 @@ What `keepRuns`, `keepWorktree` and `keepSessions` do is described in [The life 
 | `checks` | **Quality gates.** `checks`: `[{ "name", "command" }]`, any command lines, run in order in the worktree of the run (or the project); `runAll: true` runs all of them after one failed | `pass` when every check passes, else `fail`; the block `fail` leads to gets the output of the check that failed |
 | `command` | `command`: a command line, run in the worktree of the run (or the project) | `pass` on exit code 0, else `fail` |
 | `script` | `file`: a `.ts` or `.js` file in the folder of the workflow; `ports` | As the script names them (see [Scripts](#scripts)) |
-| `wait` | `ports`: what a person chooses; `prompt`: what they decide, in Markdown; `summarize: true`: an agent sums up the run for them, on `tier`, `model` or `modelProfile` (see [Decisions](#decisions)) | `ports` |
+| `wait` | `ports`: what a person chooses; `prompt`: what they decide, in Markdown; `summarize: true`: an agent sums up the run for them, on `tier`, `model` or `modelProfile`; `agentDecides: true`: the session of an agent may decide here too (see [Decisions](#decisions)) | `ports` |
 | `git` | `args`: the arguments of `git`, run in the worktree of the run (or the project), with [placeholders](#placeholders) | `pass` on exit code 0, else `fail` |
 | `github` | `args`: the arguments of the GitHub CLI `gh`, run like `git` | `pass` on exit code 0, else `fail` |
 | `merge` (Merge pull request) | `pullRequest`: its number or address, such as `{publish.pullRequest}` or `{number}`; `head`: the approved commit, such as `{publish.head}` (GitHub refuses when the branch has moved past it); `method`: `merge` (default), `squash` or `rebase`; `deleteBranch`: `false` keeps the branch on GitHub; `timeout`: how long it waits for the checks, an hour by default. It waits for the checks of the pull request (for a while also when GitHub has not made them yet; a pull request that gets none merges), then merges with `gh`. Output: `pullRequest`, `head`, `mergeCommit`, `checks` (`passed` or `none`), `branchDeleted`; on `checks-failed` `failed` (name, state, link of each) and `summary`; on `refused` `reason` | `merged`, `checks-failed`, `refused`; only `merged` must be connected |
@@ -183,6 +183,8 @@ The test reproduces the issue and the fix is minimal.
 
 - **The example** in the prompt is one valid object with the fields the preset declares (`outputs`), and the prompt says in which language to write what people read (`summary`, questions, text for comments): the language of the run, German or English; JSON keys and ports stay as they are.
 - **A question:** an answer without a valid JSON block is a question for the person; the block waits in `asking` until a later turn ends with the JSON block (see [Questions](#questions)).
+- **Where the fault lay:** an agent that runs because another block sent the work back, or because a block failed, is asked for `"fault"` in its JSON block: `work` (the fault was in the work), `check` (the check or the review itself was wrong) or `environment` (the machine, or something outside the work). The [counts of the runs](operations.md#counting-the-runs) add it up per way back: many faults in `check` or `environment` are a finding about the check, not about the work.
+- **A verdict and numbers:** any block may put `"verdict"` (`good`, `acceptable` or `bad`) and `"metrics"` (an object of named numbers, such as `{"documents": 150, "rejected": 3}`) into its output, an agent in its JSON block and a script in what it exports. The Factory keeps them with the facts of the run and counts them; what they mean is the workflow's. A block that judges the result at the end of a workflow, on another model than the one that did the work or as a command that measures, is how a workflow says whether a run that passed every check was good.
 - **One session per block:** when a loop comes back to the same agent block, its next prompt goes to the session it has.
 - **Worktree:** with `"worktree": true`, the run works in a worktree of its own, at its pinned commit. The first block that needs it makes it: an agent through its session (branch `alta/…`), any other block through the Factory (branch `factory/<run-id>`, under `~/.alta/factory/worktrees/`). Later sessions and commands work in it. Its clean-up deletes a `factory/` branch that has no commit of its own.
 - **Completion report (`report: true`):** the agent also gives `rootCause`, `fixLocation`, `changedFiles`, `checks`, `missingPrerequisites`, `upstreamFollowUp`, `committed` and `pushed`. The report lists every `summary`, the exit codes of commands, and the decisions of people.
@@ -218,6 +220,7 @@ A `wait` block waits for a person to choose one of its `ports`. They decide in t
 - **What they see:** the `prompt` of the block, the outputs of the blocks that lead to it, a field for a note, and a button for each port.
 - **A summary** (`"summarize": true`, the switch **An agent sums up what the decision is about**, on for new wait blocks): while the block waits, an agent writes for the person what the decision is about, from the task, the source and the results so far. Give it a `tier`, a `model` or a `modelProfile` of its own (the samples use `quick`), or it takes the model of the workflow. The person can decide before the summary is there; a summary that fails leaves a note on the block.
 - **The note** goes with the decision into the output of the block, and to the agent the chosen port leads to (see [Agents](#agents)). A port such as `rework` or `revise` that leads back to an agent sends the work back with what is missing.
+- **Who decides:** a person, in the canvas, or with `alta factory decide` in a terminal. From the session of an agent the decision is refused, so that an agent cannot approve the work of a run, its own included. A wait block with `"agentDecides": true` takes the decision of an agent too, for a step where that is what is wanted. The output of the block keeps who decided (`by`).
 
 ## Questions
 
@@ -307,8 +310,24 @@ export const result = { port: 'next', output: { summary: url ? `Plan posted: ${u
 - `source.Comment(body, { marker })` posts a comment, with `<!-- factory:<marker> run=<run-id> -->` at its top when a marker is given. Returns its address, or `null` for a run without an issue or pull request.
 - `source.UpdateTags({ add, remove })` adds and removes labels. Returns whether it did.
 
+### `factory`
+
+What the Factory knows of the runs and workflows of the project of the run, for a workflow that looks at how the others do, such as the sample [`retrospective`](samples.md#the-workflows). It changes nothing and uses no model:
+
+```ts
+import * as run from 'run';
+import * as factory from 'factory';
+
+const stats = await factory.Stats({ workflow: run.Inputs.workflow, days: 30 });
+const checked = await factory.Check(run.Inputs.workflow);
+export const result = { port: checked.ok ? 'pass' : 'fail', output: { summary: `${stats.runs} runs`, faults: checked.faults } };
+```
+
+- `factory.Stats({ workflow, days })` returns the [counts of the runs](operations.md#counting-the-runs) of the project, for one workflow or all, over the runs that started in the last days (all that are kept without `days`): `{ days, runs, workflows: [{ workflow, counts, blocks, rework, checks, decisions, versions, groups, runIds }] }`.
+- `factory.Check(workflow)` checks a workflow as a run would start it, as it is in the worktree of the run (in the project, for a run without a worktree), and returns `{ ok, faults }`. A block that follows an agent which changed a workflow in the worktree checks the change this way.
+
 ### Calls are recorded
 
-`cli.Run`, `agent.Work`, `agent.Ask`, `source.Comment` and `source.UpdateTags` are recorded. When the service restarts, a call that finished returns its recorded result, and an agent that works or asks is followed on; a `cli.Run`, `source.Comment` or `source.UpdateTags` that was under way is not run again by itself: the block pauses until **Retry**. So a script must make the same calls in the same order for the same state; one that does otherwise stops with the reason.
+`cli.Run`, `agent.Work`, `agent.Ask`, `source.Comment`, `source.UpdateTags`, `factory.Stats` and `factory.Check` are recorded. When the service restarts, a call that finished returns its recorded result, and an agent that works or asks is followed on; a `cli.Run`, `source.Comment` or `source.UpdateTags` that was under way is not run again by itself: the block pauses until **Retry**. So a script must make the same calls in the same order for the same state; one that does otherwise stops with the reason.
 
 **Retry** goes on from the failure: a call that succeeded keeps its result, so a comment that was posted is not posted again and an agent that answered is not asked again; the call that failed, and a `cli.Run` that ended with an exit code other than 0, run again. When the script would fail the same way on what it kept, such as an answer of an agent it refuses, **Run again from the start** in the step (`alta factory retry <run-id> --block <id> --from-start`) runs every call again.

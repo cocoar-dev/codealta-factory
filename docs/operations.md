@@ -43,7 +43,7 @@ Under `~/.alta/factory/` (`FACTORY_HOME`):
 | Path | Contents |
 | --- | --- |
 | `bin/` | The published service. |
-| `factory.db` | The runs, their blocks, outputs and recorded calls, and the model profiles (SQLite). It is upgraded when the service starts. |
+| `factory.db` | The runs, their blocks, outputs, recorded calls and events, the facts of runs that were cleaned up, and the model profiles (SQLite). It is upgraded when the service starts. |
 | `service.json` | The address of the service, a random bearer token, a second secret with which the service proves who it is, and its process id, readable only by your user (mode `0600`, or on Windows an access list of the user alone), written in one piece. Before CodeAlta sends the token, the service answers a challenge at `/hello` with that secret, so a process that took its port gets nothing; requests without the token, or with the `Origin` header of a browser, are refused. **Stop**, **Restart** and `codealta-factory install` end the service with its token; a process id alone is ended only when it is the Factory service. |
 | `service.lock` | Held while the service is being started. |
 | `service.log` | The output of the service, on macOS and Linux. |
@@ -59,6 +59,7 @@ Under `~/.alta/factory/` (`FACTORY_HOME`):
 | `FACTORY_AUTOSTART` | on | plugin | `0`: the plugin does not start the service. |
 | `FACTORY_SERVICE_COMMAND` | — | plugin | The command that starts the service. |
 | `Factory__QuestionPoll` | `00:03:00` | service | How often the service looks for answers on GitHub. |
+| `Factory__KeepFacts` | `365` | service | Days the [facts of a run](#what-a-run-leaves-behind) stay after a clean-up removed it (`0`: for good). |
 | `ALTA_PLUGINS` | `~/.alta/plugins` | `codealta-factory install` | The folder of the plugins of CodeAlta. |
 | `CodeAltaHome` | the `codealta` tool | `Factory.Plugin.Tests` | Another CodeAlta to test the plugin against. |
 
@@ -84,6 +85,28 @@ stateDiagram-v2
 
 Renaming or deleting a workflow does not touch its runs: each keeps the definition it started with.
 
+### What a run leaves behind
+
+Besides the results of its blocks, a run keeps what happened to it, in the order it happened: a block that failed and why, a retry and who retried, a round limit that was reached, a decision with the port and who decided, a cancel with its note, the run it restarts, and a verdict on its result. A retry clears the failure of its block; the event keeps it. `alta factory show` gives them as `events`, and for each round of a block what led to it (`cause`: the block and port whose result started it) and what its agents cost (`usage`: the turns, the models that answered, tokens, the cost when the provider reports one, tool calls, and the size of what the Factory sent).
+
+When a clean-up removes a run that is past its days, its **facts** stay for a year (`Factory__KeepFacts`): how it ended, its rounds with their ports, causes, times and costs, its checks, who decided what, its events and its verdict, and the fingerprint of its workflow. They hold names, numbers and choices from fixed lists, and nothing that an agent, an issue or a person wrote: no output, no task, no note. A run a person deletes (**Delete run**) goes with its facts.
+
+### Counting the runs
+
+`alta factory stats` counts the runs of a project per workflow, without a model, from the runs that are kept and from the facts of those that are gone:
+
+| Count | Says |
+| --- | --- |
+| `counts` | The runs and how they ended (`outcomes`), the verdicts on their results, the rounds of rework, what a person had to do that the workflow did not plan (`unplanned`: questions, retries, cancels, restarts, round limits, failures), the median time of a run and of its waiting for a person, and tokens and cost. |
+| `blocks` | Per block: the runs that reached it, its rounds, how often its first round was its last (`firstPass`), its time, its failures, and where its agents saw the fault that brought work back (`faults`). |
+| `rework` | Which block and port sent work back to which block, in how many rounds and runs. |
+| `checks` | Per check of a Quality gates block: how often it ran and failed, and how often in the first round. |
+| `decisions` | Per wait block: the ports chosen, how many with a note, by whom, and how often the latest choice was made in a row. |
+| `versions` | The same counts per version of the workflow. The fingerprint of a version follows what a run does (blocks, connections, subflows, presets, scripts, the commands of checks), not where the canvas draws a block or what the workflow is called. |
+| `groups` | The same counts per label of the source, per kind of source, and per value of an input that has `choices`. |
+
+Every number is counted over the runs named beside it. With few runs, or with runs on different kinds of task, a difference between two versions says little: compare within a group, and take a count as a place to look, not as a proof.
+
 ## The CLI
 
 From a session of a project, with the alta tool of the session, or from a terminal or a client of the MCP server of CodeAlta with `--project`:
@@ -100,10 +123,12 @@ alta factory answer <run-id> --block <id> --stdin                           Answ
 alta factory decide <run-id> --block approval --port merge --note "…"       Decide at a wait block
 alta factory start --workflow release --input version=1.2.0 --stdin        With the inputs of the workflow
 alta factory retry <run-id> --block gates.checks [--from-start]             Run a failed block again, from the failure or the start
-alta factory cancel <run-id>
+alta factory cancel <run-id> [--note "…"]                                   End it; the note says why, for whoever reads its record later
 alta factory restart <run-id>                                               Cancel it and start the workflow as it is now, same source, task and inputs
 alta factory cleanup <run-id>                                               Remove the worktree of a finished run
 alta factory report <run-id>                                                The completion report as Markdown
+alta factory stats [--workflow issue-to-merge] [--days 30]                  The counts of the runs, per workflow
+alta factory verdict <run-id> --as good|acceptable|bad [--note "…"]         How the result of a run turned out
 alta factory check issue-to-merge                                           The faults of a workflow: ok and faults
 alta factory samples list | install [--presets] [--workflows] [--automation] [--update] [--project …] [--label …]
 alta factory models list                                                    The model profiles of this computer
@@ -118,7 +143,9 @@ alta factory models delete fast
 - The target branch is the default branch of the project for an issue, and the base branch for a pull request. The Factory fetches it from `origin` and pins its commit for the run.
 - `--concurrency-key` gives a run another [concurrency key](automations.md#concurrency-keys).
 - `models` changes the [model profiles](workflow-reference.md#model-profiles) of this computer for every project; a profile that is deleted or renamed is a fault of the workflows that still name it.
-- `check` prints the name of the workflow, `ok` and its `faults`, and ends with 0 also when there are faults: read `ok`. `retry` takes the id of a block that failed, such as `gates.checks` for the Quality gates block inside the subflow `gates`.
+- `check` prints the name of the workflow, `ok` and its `faults`, and ends with 1 when there are faults, so that a command or a Quality gates block that runs it fails on a workflow that cannot start. `retry` takes the id of a block that failed, such as `gates.checks` for the Quality gates block inside the subflow `gates`.
+- `decide` is for a person: from the session of an agent it is refused, unless the wait block says that an agent may decide there (see [Decisions](workflow-reference.md#decisions)). The run keeps who decided, retried and cancelled: `canvas`, `agent` with its session, or `alta` for a terminal or a script of an automation.
+- `stats` and `verdict` are described under [What a run leaves behind](#what-a-run-leaves-behind) and [Counting the runs](#counting-the-runs).
 
 ## Restart and recovery
 

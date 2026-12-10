@@ -41,7 +41,7 @@ A workflow is a folder with a `workflow.json` and a file per script block, in a 
    ```
 
    [INSTALL.md](INSTALL.md) has the steps, for a person or for an agent to follow, and how to update and remove it.
-2. **Install the samples** on **Settings › Extensions › Factory** under **Samples**, or with `alta factory samples install`: agent presets and five workflows to start from (see [Samples](docs/samples.md)).
+2. **Install the samples** on **Settings › Extensions › Factory** under **Samples**, or with `alta factory samples install`: agent presets and six workflows to start from (see [Samples](docs/samples.md)).
 3. **Adapt the checks:** open the **Factory** canvas of a project (`Ctrl+P` → "Open canvas: Factory"), choose `quality-gates` and put in the commands of your stack.
 4. **Start a run:** choose `issue-triage`, click **Start run…**, choose **Free text** and describe a small change; it checks the change against the code and changes nothing. The run opens in the **Runs** view. From a GitHub issue it also posts a comment and adds a label.
 5. **Let it start by itself:** in the settings of a workflow, **New automation…** makes a CodeAlta automation that starts it when an issue gets a label, or on a schedule (see [Automations](docs/automations.md)).
