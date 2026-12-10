@@ -97,6 +97,23 @@ public class EngineTests
     }
 
     [Fact]
+    public async Task Work_that_comes_to_a_block_after_its_run_was_cancelled_does_nothing()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("slow", [Wait("hold", "go"), Command("work", "echo ran >> marker.txt")], ["start.next -> hold", "hold.go -> work", "work.pass -> end"]);
+        var run = await factory.Start("slow");
+        await factory.Core.Engine.Cancel(run.Id);
+
+        // As if the start of the block had been on its way when the cancel came.
+        factory.Core.Runner.Start(new BlockExecution(run.Id, "work", 0));
+        factory.Core.Runner.Start(new BlockExecution(run.Id, "hold", 0));
+        await Task.Delay(300);
+
+        Assert.False(File.Exists(factory.File("marker.txt")));
+        Assert.Equal(RunStatus.Cancelled, (await factory.Core.Engine.Get(run.Id, false)).Status);
+    }
+
+    [Fact]
     public async Task A_run_keeps_how_it_was_started()
     {
         await using var factory = new TestFactory();

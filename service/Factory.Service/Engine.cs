@@ -16,8 +16,9 @@ public sealed record BlockExecution(string RunId, string BlockId, int Round)
 public interface IBlockRunner
 {
     void Start(BlockExecution execution);
-    // Ends the work of the blocks of a run: its commands are stopped, its agent sessions are no longer watched.
-    void Stop(string runId);
+    // Ends the work of the blocks of a run: its commands are stopped, its agent sessions are no longer watched. Ends
+    // when that work has ended.
+    Task Stop(string runId);
 }
 
 public sealed class FactoryException(Message text) : InvalidOperationException(text.En), IHasText
@@ -59,6 +60,10 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     private readonly ConcurrentDictionary<string, SemaphoreSlim> gates = new();
     public IBlockRunner Runner { get; set; } = null!;
     public Func<RunRow, Task>? OnFinished { get; set; }
+
+    // The runs being cancelled, until their work has ended; how long a cancel or a start waits for that at most.
+    private readonly ConcurrentDictionary<string, Task> stopping = new();
+    private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(15);
     // A wait block starts to wait (block: its id), or the run has stopped on a failed block (block: empty).
     public Action<RunRow, string, Message>? OnAttention { get; set; }
 
@@ -95,6 +100,12 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         if (WorkflowDefinition.ConcurrencyKeyError(configuredKey) is { } keyError) throw new FactoryException(keyError);
         var sourceKey = SourceKeyOf(request.Source);
         var concurrencyKey = ConcurrencyKeyOf(configuredKey, sourceKey);
+        // A run being cancelled holds its key until its work has ended.
+        if (!stopping.IsEmpty)
+        {
+            try { await Task.WhenAll(stopping.Values).WaitAsync(StopWait); }
+            catch (TimeoutException) { }
+        }
         var branch = string.IsNullOrWhiteSpace(request.TargetBranch) ? null : request.TargetBranch.Trim();
         var language = request.Language == "de" ? "de" : "en";
         if (concurrencyKey != null)
@@ -514,7 +525,12 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             changed?.Invoke(run.Connection, run.Id, run.Project);
         }
         finally { gate.Release(); }
-        Runner.Stop(runId);
+        // The concurrency key is free once the work of the run has ended, not before: a run started meanwhile on it waits.
+        var stopped = Runner.Stop(runId);
+        stopping[runId] = stopped;
+        try { await stopped.WaitAsync(StopWait); }
+        catch (TimeoutException) { }
+        finally { stopping.TryRemove(runId, out _); }
         return await Get(runId, true);
     }
 

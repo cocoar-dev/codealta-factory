@@ -205,7 +205,14 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         var work = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // Ends with the service, or when the run of the block is cancelled.
         var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
-        if (!active.TryAdd(execution.Key, (work.Task, stop))) return;
+        if (!active.TryAdd(execution.Key, (work.Task, stop)))
+        {
+            // The block's last work is still ending, as after a quick Retry of a failure: this start follows it, and
+            // the work checks then whether its block is still to be done.
+            stop.Dispose();
+            if (active.TryGetValue(execution.Key, out var ending)) _ = ending.Work.ContinueWith(_ => Start(execution), TaskScheduler.Default);
+            return;
+        }
         _ = Task.Run(async () =>
         {
             try { await Run(execution, stop.Token); }
@@ -224,9 +231,11 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         });
     }
 
-    public void Stop(string runId)
+    public Task Stop(string runId)
     {
-        foreach (var entry in active.Where(a => a.Key.StartsWith(runId + "/", StringComparison.Ordinal))) entry.Value.Stop.Cancel();
+        var ending = active.Where(a => a.Key.StartsWith(runId + "/", StringComparison.Ordinal)).Select(a => a.Value).ToList();
+        foreach (var entry in ending) entry.Stop.Cancel();
+        return Task.WhenAll(ending.Select(e => e.Work));
     }
 
     private async Task Run(BlockExecution execution, CancellationToken cancellation)
@@ -236,6 +245,10 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         await using (var db = store.Open())
         {
             run = await db.Runs.AsNoTracking().SingleAsync(r => r.Id == execution.RunId);
+            // A run cancelled, or a block ended, before this work came to it: there is nothing to do. The work is in the
+            // list of active work by now, so a cancel that comes later stops it.
+            var row = await db.Blocks.AsNoTracking().SingleOrDefaultAsync(b => b.RunId == execution.RunId && b.BlockId == execution.BlockId && b.Round == execution.Round);
+            if (run.Status is RunStatus.Cancelled or RunStatus.Finished || row?.Status is not (BlockStatus.Running or BlockStatus.Waiting or BlockStatus.Asking)) return;
             outputs = (await db.Blocks.AsNoTracking().Where(b => b.RunId == execution.RunId && b.Status == BlockStatus.Done && b.Output != null).OrderBy(b => b.Id).ToListAsync())
                 .GroupBy(b => b.BlockId).ToDictionary(g => g.Key, g => g.Last().Output!);
         }
