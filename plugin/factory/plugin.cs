@@ -608,18 +608,21 @@ public sealed partial class FactoryPlugin : PluginBase
             workflow: { type: "string", description: "The workflow to start: its name, or shared/<name>." },
             task: { type: "string", description: "What the run is to do, for an automation on a schedule.", optional: true },
             event: { type: "object", description: "What started the run: the issue or pull request, as an automation gives it.", optional: true },
+            inputs: { type: "object", description: "The values of the inputs of the workflow, by name.", optional: true },
           },
         };
 
         const event = args.event;
+        const given = args.inputs && typeof args.inputs === "object" ? Object.entries(args.inputs).map(([name, value]) => name + "=" + value) : [];
+        const inputs = given.length > 0 ? { input: given } : {};
         if (Number.isInteger(event?.number)) {
           const pull = /pull/i.test(event.kind ?? "");
-          const run = await alta.factory.start({ workflow: args.workflow, ...(pull ? { pr: String(event.number) } : { issue: String(event.number) }) });
+          const run = await alta.factory.start({ workflow: args.workflow, ...inputs, ...(pull ? { pr: String(event.number) } : { issue: String(event.number) }) });
           return { workflow: args.workflow, source: (pull ? "PR #" : "issue #") + event.number, label: event.label ?? null, run };
         }
         if (typeof args.task !== "string" || !args.task.trim())
           throw new Error("factory/start needs an issue or pull request that started the automation, or a task in its arguments for a schedule.");
-        const run = await alta.factory.start({ workflow: args.workflow, stdin: args.task });
+        const run = await alta.factory.start({ workflow: args.workflow, ...inputs, stdin: args.task });
         return { workflow: args.workflow, task: args.task, run };
         """;
 
