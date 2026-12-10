@@ -143,6 +143,8 @@ An **automation of CodeAlta** starts a workflow by itself, with the script `fact
 
 ## Runs
 
+A run keeps the workflow it started with: blocks, subflows, presets, scripts and the commands of its checks. When you change a workflow because a run of it fails, such as the command of a check, tell the person that the change holds only for a new run, and offer to cancel this run (`alta factory cancel <run-id>`) and start a new one; a Retry repeats what the run started with. Model profiles are the exception: a block reads them when it runs.
+
 | Command | Does |
 | --- | --- |
 | `alta factory start --workflow <name> [--issue N] [--input name=value …] --stdin` | starts a run; `--input` once per input of the workflow |
