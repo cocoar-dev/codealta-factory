@@ -33,6 +33,22 @@ public class PresetTests
         more == null ? new { id, type = "agent", use, prompt } : more;
 
     [Fact]
+    public async Task A_workflow_and_a_preset_with_a_byte_order_mark_are_read_as_without()
+    {
+        await using var factory = new TestFactory();
+        var bom = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+        Directory.CreateDirectory(Local(factory));
+        File.WriteAllText(Path.Combine(Local(factory), "triage.md"), Triage.Replace("\n", "\r\n"), bom);
+        factory.Workflow("fix", [Uses("triage", "triage")], ["start.next -> triage", "triage.next -> end", "triage.unclear -> end"]);
+        var file = Path.Combine(factory.Project, ".alta", "factory", "workflows", "fix", "workflow.json");
+        File.WriteAllText(file, File.ReadAllText(file), bom);
+
+        var triage = factory.Load("fix").Block("triage");
+        Assert.Equal("standard", triage.Tier);
+        Assert.Equal(["next", "unclear"], triage.Ports!);
+    }
+
+    [Fact]
     public async Task A_block_that_uses_a_preset_is_made_whole_from_it_and_keeps_what_it_sets_itself()
     {
         await using var factory = new TestFactory();

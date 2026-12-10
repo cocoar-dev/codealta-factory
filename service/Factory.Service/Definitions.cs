@@ -397,7 +397,8 @@ public static partial class WorkflowFiles
         var file = Path.Combine(folder, "workflow.json");
         if (!File.Exists(file)) throw new WorkflowException([M($"Unter {file} liegt kein Workflow.", $"There is no workflow at {file}.")]);
         var content = File.ReadAllBytes(file);
-        var text = Encoding.UTF8.GetString(content);
+        // An editor of Windows may write a byte order mark first; it is not part of the JSON.
+        var text = Encoding.UTF8.GetString(content).TrimStart('\uFEFF');
         WorkflowDefinition definition;
         try { definition = JsonSerializer.Deserialize<WorkflowDefinition>(text, WorkflowDefinition.Json) ?? new(); }
         catch (JsonException error) { return (new(), [Message.Same("workflow.json: " + error.Message)], VersionOf(content), text); }
