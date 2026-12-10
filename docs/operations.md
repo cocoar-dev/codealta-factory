@@ -105,6 +105,10 @@ alta factory cleanup <run-id>                                               Remo
 alta factory report <run-id>                                                The completion report as Markdown
 alta factory check issue-to-merge                                           The faults of a workflow: ok and faults
 alta factory samples list | install [--presets] [--workflows] [--automation] [--project …] [--label …]
+alta factory models list                                                    The model profiles of this computer
+alta factory models set fast --tier quick --reasoning low                   Make or change one: --model provider:model or --tier
+alta factory models set quick-low --tier quick --rename-from fast           Under a new name
+alta factory models delete fast
 ```
 
 - `--workflow` takes a name, `projects/<project>/<name>` or `shared/<name>`. A bare name is the project's workflow when it has one, else the shared one.
@@ -112,6 +116,7 @@ alta factory samples list | install [--presets] [--workflows] [--automation] [--
 - An issue, a pull request or a work item is read when the run starts and kept with it. `--stdin` gives a task instead of the default line ("Work on GitHub issue #…"); the source stays attached.
 - The target branch is the default branch of the project for an issue, and the base branch for a pull request. The Factory fetches it from `origin` and pins its commit for the run.
 - `--concurrency-key` gives a run another [concurrency key](automations.md#concurrency-keys).
+- `models` changes the [model profiles](workflow-reference.md#model-profiles) of this computer for every project; a profile that is deleted or renamed is a fault of the workflows that still name it.
 - `check` prints the name of the workflow, `ok` and its `faults`, and ends with 0 also when there are faults: read `ok`. `retry` takes the id of a block that failed, such as `gates.checks` for the Quality gates block inside the subflow `gates`.
 
 ## Restart and recovery

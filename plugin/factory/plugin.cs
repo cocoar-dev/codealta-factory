@@ -600,14 +600,16 @@ public sealed partial class FactoryPlugin : PluginBase
     // The script an automation on issues or pull requests runs without a model to start a workflow.
     private const string StartScript = """
         // Starts a workflow of the Factory from an automation, without a model: for the issue or pull request that
-        // started it, or, on a schedule, with the task of its arguments.
+        // started it, or, on a schedule, with the task of its arguments. With routes, the labels of the issue or pull
+        // request choose the workflow; when none or several of them fit, it starts nothing and fails with the reason.
         export const meta = {
           name: "factory/start",
           title: "Start a Factory workflow",
-          description: "Starts a workflow of the Factory for the issue or pull request that started the automation, or with a task on a schedule.",
+          description: "Starts a workflow of the Factory for the issue or pull request that started the automation, or with a task on a schedule; with routes, the workflow its labels choose.",
           whenToUse: "In an automation on issues or pull requests (labeled or opened), or on a schedule with a task, run without a model.",
           params: {
-            workflow: { type: "string", description: "The workflow to start: its name, or shared/<name>." },
+            workflow: { type: "string", description: "The workflow to start: its name, or shared/<name>. With routes, the one for an issue or pull request none of whose labels has a route.", optional: true },
+            routes: { type: "object", description: "The workflow by label of the issue or pull request, such as { \"bug\": \"bugfix\", \"enhancement\": \"feature\" }.", optional: true },
             task: { type: "string", description: "What the run is to do, for an automation on a schedule.", optional: true },
             event: { type: "object", description: "What started the run: the issue or pull request, as an automation gives it.", optional: true },
             inputs: { type: "object", description: "The values of the inputs of the workflow, by name.", optional: true },
@@ -619,9 +621,22 @@ public sealed partial class FactoryPlugin : PluginBase
           ? { inputs: JSON.stringify(Object.fromEntries(Object.entries(args.inputs).map(([name, value]) => [name, String(value)]))) } : {};
         if (Number.isInteger(event?.number)) {
           const pull = /pull/i.test(event.kind ?? "");
-          const run = await alta.factory.start({ workflow: args.workflow, ...inputs, ...(pull ? { pr: String(event.number) } : { issue: String(event.number) }) });
-          return { workflow: args.workflow, source: (pull ? "PR #" : "issue #") + event.number, label: event.label ?? null, run };
+          const source = (pull ? "PR #" : "issue #") + event.number;
+          let workflow = args.workflow, label = event.label ?? null;
+          if (args.routes && typeof args.routes === "object") {
+            const labels = (event.labels ?? []).map(l => String(typeof l === "string" ? l : l?.name ?? "").toLowerCase());
+            const fitting = Object.entries(args.routes).filter(([name]) => labels.includes(name.toLowerCase()));
+            if (fitting.length > 1)
+              throw new Error(`${source} has several of the labels ${fitting.map(([name]) => name).join(", ")}: no workflow started. Keep one, then set the label of the automation again.`);
+            if (fitting.length === 1) [label, workflow] = fitting[0];
+            else if (!workflow)
+              throw new Error(`${source} has none of the labels ${Object.keys(args.routes).join(", ")}: no workflow started. Add one, then set the label of the automation again.`);
+          }
+          if (!workflow) throw new Error("factory/start needs a workflow, or routes from the labels of the issue or pull request to workflows.");
+          const run = await alta.factory.start({ workflow, ...inputs, ...(pull ? { pr: String(event.number) } : { issue: String(event.number) }) });
+          return { workflow, source, label, run };
         }
+        if (!args.workflow) throw new Error("factory/start needs a workflow for a run on a schedule; routes choose one only for an issue or pull request.");
         if (typeof args.task !== "string" || !args.task.trim())
           throw new Error("factory/start needs an issue or pull request that started the automation, or a task in its arguments for a schedule.");
         const run = await alta.factory.start({ workflow: args.workflow, ...inputs, stdin: args.task });
@@ -955,6 +970,28 @@ public sealed partial class FactoryPlugin : PluginBase
         samples.Add(sampleList);
         samples.Add(sampleInstall);
         root.Add(samples);
+
+        // The model profiles of this computer, as the settings page and the canvas edit them: every project uses them.
+        var models = new AltaCommand("models", "The model profiles of this computer: names that agent blocks, presets and workflows choose a model or a tier by. Every project of this computer uses them.") { new CommandUsage(), new HelpOption() };
+        var modelList = new AltaCommand("list", "List the model profiles.") { new CommandUsage(), new HelpOption() };
+        modelList.Add((_, _) => Run(context, "models.list", async (factory, _, _) => await factory.ListModelProfiles()));
+        string? profileName = null, profileModel = null, profileTier = null, profileReasoning = null, profileFrom = null;
+        var modelSet = new AltaCommand("set", "Create a model profile, or change one: exactly one of --model and --tier, and --reasoning if wanted. Ask the person first: every project of this computer uses it.") { new CommandUsage(), new HelpOption() };
+        modelSet.Add("<name>", "The name of the profile.", value => profileName = value);
+        modelSet.Add("model=", "The model, as provider:model.", value => profileModel = value);
+        modelSet.Add("tier=", "A tier instead of a model: quick, standard or complex.", value => profileTier = value);
+        modelSet.Add("reasoning=", "The reasoning effort, such as low, medium or high.", value => profileReasoning = value);
+        modelSet.Add("rename-from=", "The profile this one replaces under its new name; workflows that name the old name are not changed.", value => profileFrom = value);
+        modelSet.Add((_, _) => Run(context, "models.set", async (factory, _, _) =>
+            await factory.SaveModelProfile(new ModelProfile(Required(profileName, "the name of the profile"), profileModel, profileTier, profileReasoning), profileFrom)));
+        string? deletedProfile = null;
+        var modelDelete = new AltaCommand("delete", "Delete a model profile. Ask the person first: workflows that name it no longer start until it is there again.") { new CommandUsage(), new HelpOption() };
+        modelDelete.Add("<name>", "The name of the profile.", value => deletedProfile = value);
+        modelDelete.Add((_, _) => Run(context, "models.delete", async (factory, _, _) => await factory.DeleteModelProfile(Required(deletedProfile, "the name of the profile"))));
+        models.Add(modelList);
+        models.Add(modelSet);
+        models.Add(modelDelete);
+        root.Add(models);
 
         string? checkedName = null, checkProject = null;
         var check = new AltaCommand("check", "Check a workflow as a run would start it: its faults, none when it can start. Run it after changing a workflow, a preset or a subflow.") { new CommandUsage(), new HelpOption() };

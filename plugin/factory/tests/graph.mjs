@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {ERROR, canFail, commandOf, handlesOf, outputOf, placeholderValue, addBlock, arrange, briefingOf, checksOf, loopsOf, openPorts, pathOf, placeAfter, problemsOf, tagOf, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, pointsOf, crosses, portsOf, removeBlock, renameBlock, routesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
+import {automationText, automationWorkflows, ERROR, canFail, commandOf, handlesOf, outputOf, placeholderValue, addBlock, arrange, briefingOf, checksOf, loopsOf, openPorts, pathOf, placeAfter, problemsOf, tagOf, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, pointsOf, crosses, portsOf, removeBlock, renameBlock, routesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
 
 // An agent block has one port until it is given others; what the workflow says for all agents is left out when it is empty.
 const withAgent = addBlock(emptyWorkflow(), "agent");
@@ -314,3 +314,11 @@ assert.equal(commandOf({type: "git", args: "tag {input.other}"}, ranWith), null)
 assert.equal(commandOf({type: "github", args: "pr view {publish.pullRequest}"}, {...ranWith, blocks: [{block: "publish", round: 0, status: "done"}]}), null);
 
 console.log("PASS editing a workflow definition");
+
+// An automation belongs to the workflows its name names: one, or those its routes choose among.
+assert.deepEqual(automationWorkflows("Factory: issue-classify on new issues"), ["issue-classify"]);
+assert.deepEqual(automationWorkflows("Factory: bugfix, feature on the label factory-implement"), ["bugfix", "feature"]);
+assert.deepEqual(automationWorkflows("Factory: shared/dependency-check on a schedule"), ["shared/dependency-check"]);
+assert.deepEqual(automationWorkflows("Nightly cleanup"), []);
+assert.equal(automationText("Factory: release on the label ship", "release"), "on the label ship");
+assert.equal(automationText("Factory: bugfix, feature on the label factory-implement", "bugfix"), "feature · on the label factory-implement");

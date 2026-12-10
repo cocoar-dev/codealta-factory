@@ -635,3 +635,18 @@ export function checksParagraph(definition) {
         : `This workflow runs the checks of the work itself: ${checks.map(c => `${c.name} (\`${c.command}\`)`).join(", ")}.`)
         + " Do not run them yourself, not even at the end to confirm; while you work, run only the tests you write or change.";
 }
+
+// The workflows an automation of the Factory starts, from its name, since CodeAlta does not show the arguments of its
+// script: "Factory: <workflow> on …", or with routes from labels to workflows "Factory: <workflow>, <workflow> on …".
+export function automationWorkflows(name) {
+    if (!name.startsWith("Factory: ")) return [];
+    return name.slice("Factory: ".length).split(" on ")[0].split(", ").map(w => w.trim()).filter(Boolean);
+}
+
+// What the settings of a workflow say of one of its automations: its name without the workflow, and the other
+// workflows it chooses among when it has routes.
+export function automationText(name, workflow) {
+    const workflows = automationWorkflows(name);
+    const rest = name.slice(name.indexOf(" on ") + 1);
+    return workflows.length > 1 ? workflows.filter(w => w !== workflow).join(", ") + " · " + rest : rest;
+}

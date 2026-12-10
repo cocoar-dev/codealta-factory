@@ -231,7 +231,7 @@ An agent asks when it needs an answer before it can go on. Where the question go
 
 ## Model profiles
 
-A model profile is a name on this computer for a model (`provider:model`) or a tier of CodeAlta (`quick`, `standard`, `complex`), each with an optional reasoning effort (`minimal`, `none`, `low`, `medium`, `high`, `xhigh`, `max`). Make them under **Model profiles** in the canvas or on the settings page.
+A model profile is a name on this computer for a model (`provider:model`) or a tier of CodeAlta (`quick`, `standard`, `complex`), each with an optional reasoning effort (`minimal`, `none`, `low`, `medium`, `high`, `xhigh`, `max`). Make them under **Model profiles** in the canvas or on the settings page, or with `alta factory models` (see [The CLI](operations.md#the-cli)).
 
 - **One place to change a model:** every block and workflow that names the profile takes the new model from the next run.
 - **Tiers fall back:** a block on a tier goes on with the next model of the tier when its provider fails (quota, outage).
