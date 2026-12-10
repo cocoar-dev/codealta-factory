@@ -1,0 +1,59 @@
+name: Release
+
+# A tag v<version> publishes that version: the tag must be the version of FactoryVersion in plugin/factory/Contracts.cs,
+# and docs/release-notes/<version>.md its notes. The checks of CI run first; then the tool goes to nuget.org and the
+# GitHub release is made with the notes and the package.
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # the GitHub release
+      id-token: write   # the sign-in to nuget.org (trusted publishing)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+      - name: Check the tag against the version and its release notes
+        id: version
+        run: |
+          version=$(sed -n 's/.*FactoryVersion { public const string Value = "\([^"]*\)".*/\1/p' plugin/factory/Contracts.cs)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::The tag $GITHUB_REF_NAME is not v$version, the version in plugin/factory/Contracts.cs."
+            exit 1
+          fi
+          if [[ ! -s "docs/release-notes/$version.md" ]]; then
+            echo "::error::docs/release-notes/$version.md is missing."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Pack the tool
+        run: dotnet pack service/Factory.Installer --configuration Release --output "$RUNNER_TEMP/packages"
+      - name: Sign in to nuget.org
+        id: nuget
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Publish the tool to nuget.org
+        run: >
+          dotnet nuget push "$RUNNER_TEMP/packages/*.nupkg"
+          --api-key "${{ steps.nuget.outputs.NUGET_API_KEY }}"
+          --source https://api.nuget.org/v3/index.json --skip-duplicate
+      - name: Make the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # A version with a suffix, such as 0.2.0-beta.1, is a pre-release on GitHub as on nuget.org.
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          kind=()
+          if [[ "$version" == *-* ]]; then kind=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/packages/*.nupkg \
+            --title "Factory $version" --notes-file "docs/release-notes/$version.md" "${kind[@]}"

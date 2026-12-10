@@ -1,6 +1,6 @@
 # Installing the Factory
 
-Steps for a person or an agent in a session of CodeAlta: run them in order, and check each one before the next. The scripts find the repository from where they lie, so they run from any folder.
+Steps for a person or an agent in a session of CodeAlta: run them in order, and check each one before the next.
 
 ## 1. Check what is needed
 
@@ -13,24 +13,22 @@ Steps for a person or an agent in a session of CodeAlta: run them in order, and 
 
 In a session of CodeAlta, run `alta` through the session's alta tool, not in a shell.
 
-## 2. Copy the plugin and publish the service
+## 2. Install the plugin and the service
 
-macOS and Linux:
+The Factory is the .NET tool `Cocoar.CodeAlta.Factory`, as CodeAlta itself is one:
 
 ```sh
-./scripts/install-plugin.sh
+dotnet tool install -g Cocoar.CodeAlta.Factory
+codealta-factory install
 ```
 
-Windows (PowerShell):
+`codealta-factory install` copies the plugin to `~/.alta/plugins/factory` (`%USERPROFILE%\.alta\plugins\factory` on Windows), where CodeAlta finds its plugins, and the Factory service to `~/.alta/factory/bin`. What the new version no longer has is removed there; runs, workflows and settings stay. A service that runs is stopped first; the plugin starts the new one when it needs it. It ends with `Now run in CodeAlta: alta plugin reload factory`.
 
-```powershell
-./scripts/install-plugin.ps1
-```
-
-The script builds the tool `codealta-factory` from this checkout and runs its `install`: it copies the plugin to `~/.alta/plugins/factory` (`%USERPROFILE%\.alta\plugins\factory` on Windows), where CodeAlta finds its plugins, without its tests, and the Factory service to `~/.alta/factory/bin`. What the new version no longer has is removed there; runs, workflows and settings stay. A service that runs is stopped first; the plugin starts the new one when it needs it. It ends with `Now run in CodeAlta: alta plugin reload factory`.
-
-- `--plugin-only` (`-PluginOnly` on Windows) installs only the plugin.
+- `dnx --yes Cocoar.CodeAlta.Factory install` does the same without installing the tool.
+- `--plugin-only` installs only the plugin.
 - `ALTA_PLUGINS` names another folder of plugins, for a CodeAlta that keeps them elsewhere; `FACTORY_HOME` another folder for the service and its data. Set `FACTORY_HOME` for CodeAlta too, so that the plugin finds the service there.
+
+From a checkout of this repository, for working on the Factory: `./scripts/install-plugin.sh` (macOS and Linux) or `./scripts/install-plugin.ps1` (Windows; `-PluginOnly` there) builds the tool from the source and runs its `install`, with the same options.
 
 ## 3. Load the plugin
 
@@ -57,10 +55,16 @@ Then open the **Factory** canvas of a project, choose `issue-triage`, click **St
 
 ## Updating
 
-Run step 2 and step 3 again: the plugin folder becomes what the repository has, and the new service starts. The script stops the running service first; on Windows, where files in use cannot be replaced, click **Stop** on **Settings › Extensions › Factory** before, so that an open CodeAlta does not start the old service again while the new one is published.
+```sh
+dotnet tool update -g Cocoar.CodeAlta.Factory
+codealta-factory install
+```
+
+Then step 3 again: the plugin folder becomes what the new version has, and the new service starts. `codealta-factory install` stops the running service first; on Windows, where files in use cannot be replaced, click **Stop** on **Settings › Extensions › Factory** before, so that an open CodeAlta does not start the old service again while the new one is published.
 
 ## Removing
 
 1. **Settings › Extensions › Factory** → **Stop**.
 2. Delete `~/.alta/plugins/factory`, then `alta plugin refresh`.
-3. Delete `~/.alta/factory` too to remove the runs, the shared workflows and presets, and the model profiles.
+3. `dotnet tool uninstall -g Cocoar.CodeAlta.Factory`.
+4. Delete `~/.alta/factory` too to remove the runs, the shared workflows and presets, and the model profiles.
