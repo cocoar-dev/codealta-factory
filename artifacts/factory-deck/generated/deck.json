@@ -378,9 +378,9 @@
     {
       "index": 18,
       "id": "start",
-      "title": "Two commands, then a first run",
-      "layout": "code",
-      "recipe": "content-chart",
+      "title": "The first release is on its way",
+      "layout": "split",
+      "recipe": "two-column",
       "section": "Get started",
       "skipped": false,
       "transition": "fade",
@@ -390,9 +390,9 @@
       "isIncluded": false,
       "htmlFile": "generated/slides/start.html",
       "hasNotes": true,
-      "notesMarkdown": "INSTALL.md in the repository has the steps, for a person or for an agent to follow. The first run is safe: issue-triage on free text checks the change against the code and changes no file. Then New automation in the settings of a workflow lets a label start it.",
+      "notesMarkdown": "The Factory is not released yet: the first version, 0.1, comes with the tool \u0060Cocoar.CodeAlta.Factory\u0060 for CodeAlta Desktop 5.0. Say what starting will look like: two commands, the samples, your own checks in quality-gates, and a first run of issue-triage on free text, which changes no file. Until then, the repository has the documentation and the samples to read.",
       "stepCount": 0,
-      "thumbnailKey": "ee2d2bc15b80ca1b",
+      "thumbnailKey": "faa33460f143b67c",
       "unmappedSlots": []
     },
     {

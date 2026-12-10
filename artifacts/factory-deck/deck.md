@@ -500,34 +500,26 @@ What a team needs before it lets agents work on its repository. A workflow is re
 
 ---
 
-<!-- slide id="start" layout="code" section="Get started" -->
+<!-- slide id="start" layout="split" section="Get started" -->
 ::: slot {name=title}
-Get started {.kicker}
+Coming soon {.kicker}
 
-# Two commands, then a first run
+# The first release is on its way
 :::
 
-1. **Install** the plugin and the service.
-2. **Load** the plugin and install the samples.
-3. **Put the checks** of your stack into `quality-gates`.
-4. **Start** `issue-triage` on a line of text: it changes nothing.
+::: slot {name=left}
+- **Two commands** install the plugin and the service.
+- **Samples** to start from: five workflows and six agent presets.
+- **Your checks** go into `quality-gates`, once for every workflow.
+- **A safe first run:** `issue-triage` on a line of text changes nothing.
+:::
 
-:::: slot {name=media}
-```bash
-# in a terminal
-dotnet tool install -g Cocoar.CodeAlta.Factory
-codealta-factory install
-
-# in CodeAlta
-alta plugin reload factory
-alta factory samples install
-```
-
-Needs CodeAlta Desktop 5.0 and git; the GitHub CLI for issues and pull requests. {.after-code}
-::::
+::: slot {name=right}
+<div class="arch-box"><em>Open source · BSD 2-Clause</em><h3>Watch the repository</h3><p>The first release, 0.1, comes for CodeAlta 5.0 on macOS, Linux and Windows.</p><p><code>github.com/cocoar-dev/codealta-factory</code></p></div>
+:::
 
 ::: notes
-INSTALL.md in the repository has the steps, for a person or for an agent to follow. The first run is safe: issue-triage on free text checks the change against the code and changes no file. Then New automation in the settings of a workflow lets a label start it.
+The Factory is not released yet: the first version, 0.1, comes with the tool `Cocoar.CodeAlta.Factory` for CodeAlta Desktop 5.0. Say what starting will look like: two commands, the samples, your own checks in quality-gates, and a first run of issue-triage on free text, which changes no file. Until then, the repository has the documentation and the samples to read.
 :::
 
 ---

@@ -4,11 +4,11 @@
   "inputHashes": {
     "assets/catalog.json": "379f5c8e517e4849310b6950f0bf7c082cfa7ad26d2c484bcbafce5421e189ca",
     "deck.css": "348a3ac369677c2fe3340008fa522c36b637b07e904b3367127e44a5d7f29c57",
-    "deck.md": "713aef232750904b6d824c8b12dbb67119d378b6e6d9e14f32e9b2b2516f20da"
+    "deck.md": "f4406195fe7e74687c361e1f13fe41471b4382d2536318fa118a02c78a9bbb31"
   },
   "outputHashes": {
-    "generated/board.json": "4858d6b507857ab794efa579aee20f2fca4de46096e3a94d8b97baf1d0cd9dee",
-    "generated/deck.json": "94a8fbec06b5baa4e95d187161bbd8567caaa85a9f850ec436453484e7f8b2a2",
+    "generated/board.json": "7076ed0bda45ec9fd548a729cc6df47061e52024ffe4fd6669d9777ff072f8ff",
+    "generated/deck.json": "f7f1b10153c386d5fc5a89c6efc0e4237567a0c3c049360f76d4b39395d21dfe",
     "generated/slides/agent-builds.html": "e9743264d2fc186f2d10f5ccee956c29071358988449008d1abbf12cefe6c028",
     "generated/slides/blocks.html": "3b35821783c97efac957674f650cdb4fa42896d7c07ef2aeedd1e71e5e74e4df",
     "generated/slides/closing.html": "9d14fee5b26b9241663f5a0869055c04b2c68e6b0e5cef8ee6d0ddd95be71b40",
@@ -25,10 +25,10 @@
     "generated/slides/roles.html": "2fe175ca61ded3fc24b221995c7b96042d6f759c3c33ccb46f582a9b887b0829",
     "generated/slides/runs.html": "b59d9425bde73b97396198e8f6df1156c9c0552e7d42ff05e1e953e26e53f26d",
     "generated/slides/samples.html": "3ccbdd15b700fe044e9e5a04ce037eab2294db62810b5d74278a14c36a6cb5aa",
-    "generated/slides/start.html": "d1969535ba093a4d8796e1788ab69f4652e4c82137ed4555825223ba6b4e1d9e",
+    "generated/slides/start.html": "27e4fc234344ebe50119a60a73a503dd8bcd61d4cbb43f76d1f2a44c0f6ceee6",
     "generated/slides/starts.html": "3f0476d417a2a7521ed63199a84b9dca3c3b329b4be71f4646aa0714c05ad998",
     "generated/slides/tiers.html": "fbb559a7da8526c0ac199683267dd3eca69a5ab8bdffc506eba8255e18e56738",
     "generated/slides/why.html": "fb88bb2fbe57fae2d917672fa339b7a02b598bd1a7df4b4b54f1b36bda6d6d9c",
-    "index.html": "1073dacf5edf229aa00d9be3b3bd6673616ea136d84bdc3d7d22dee0eb969183"
+    "index.html": "81cfa575183e5742ac430c3fc611e22f29b5d09e09a2dc368acb50576b1b4bbc"
   }
 }

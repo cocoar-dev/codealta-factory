@@ -3,8 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=1920, initial-scale=1" />
-  <title>Two commands, then a first run</title>
-  <script src="../../_codealta/host/highlight.js@11/highlight.min.js"></script>
+  <title>The first release is on its way</title>
   <style>
 @layer slide-base, ds-tokens, ds-slides, deck-theme, slide-overrides;
 
@@ -1639,34 +1638,25 @@
   </style>
 </head>
 <body>
-<div class="slide-stage-vp" id="slide-stage-vp" data-w="1920" data-h="1080"><section class="slide-root" data-slide-id="start" data-layout="code" data-recipe="content-chart" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+<div class="slide-stage-vp" id="slide-stage-vp" data-w="1920" data-h="1080"><section class="slide-root" data-slide-id="start" data-layout="split" data-recipe="two-column" data-tone="surface" data-transition="fade" data-ds-mode="dark">
   <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>19 / 20</span></footer>
   <div class="slot-title" data-slot="title">
-<div class="slide-node kicker" data-alta-id="start-n2"><p>Get started</p>
+<div class="slide-node kicker" data-alta-id="start-n2"><p>Coming soon</p>
 </div>
-<div class="slide-node" data-alta-id="start-n3"><h1>Two commands, then a first run</h1>
-</div>
-  </div>
-  <div class="slot-default" data-slot="default">
-<div class="slide-node" data-alta-id="start-n4"><ol>
-<li><strong>Install</strong> the plugin and the service.</li>
-<li><strong>Load</strong> the plugin and install the samples.</li>
-<li><strong>Put the checks</strong> of your stack into <code>quality-gates</code>.</li>
-<li><strong>Start</strong> <code>issue-triage</code> on a line of text: it changes nothing.</li>
-</ol>
+<div class="slide-node" data-alta-id="start-n3"><h1>The first release is on its way</h1>
 </div>
   </div>
-  <div class="slot-media" data-slot="media">
-<div class="slide-node language-bash" data-alta-id="start-n6"><pre><code class="language-bash"># in a terminal
-dotnet tool install -g Cocoar.CodeAlta.Factory
-codealta-factory install
-
-# in CodeAlta
-alta plugin reload factory
-alta factory samples install
-</code></pre>
+  <div class="slot-left" data-slot="left">
+<div class="slide-node" data-alta-id="start-n5"><ul>
+<li><strong>Two commands</strong> install the plugin and the service.</li>
+<li><strong>Samples</strong> to start from: five workflows and six agent presets.</li>
+<li><strong>Your checks</strong> go into <code>quality-gates</code>, once for every workflow.</li>
+<li><strong>A safe first run:</strong> <code>issue-triage</code> on a line of text changes nothing.</li>
+</ul>
 </div>
-<div class="slide-node after-code" data-alta-id="start-n7"><p>Needs CodeAlta Desktop 5.0 and git; the GitHub CLI for issues and pull requests.</p>
+  </div>
+  <div class="slot-right" data-slot="right">
+<div class="slide-node" data-alta-id="start-n7"><div class="arch-box"><em>Open source · BSD 2-Clause</em><h3>Watch the repository</h3><p>The first release, 0.1, comes for CodeAlta 5.0 on macOS, Linux and Windows.</p><p><code>github.com/cocoar-dev/codealta-factory</code></p></div>
 </div>
   </div>
 </section>
@@ -1686,22 +1676,5 @@ alta factory samples install
   window.addEventListener('resize', fit);
   fit();
 })();
-</script><script>
-(() => {
-  if (typeof hljs !== 'undefined' && typeof hljs.highlightElement === 'function') {
-    for (const code of document.querySelectorAll('pre code[class*="language-"]')) {
-      try {
-        const cls = Array.from(code.classList).find(c => c.startsWith('language-'));
-        const lang = cls ? cls.slice('language-'.length).toLowerCase() : '';
-        if (lang && lang !== 'text' && lang !== 'plaintext' && lang !== 'plain') {
-          const pre = code.closest('pre');
-          if (pre && !pre.dataset.codeLang) pre.dataset.codeLang = lang;
-        }
-        hljs.highlightElement(code);
-      } catch { /* Keep plain code if language is unknown. */ }
-    }
-  }
-})();
-</script>
-</body>
+</script></body>
 </html>

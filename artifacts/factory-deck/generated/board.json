@@ -443,7 +443,7 @@
     {
       "id": "start",
       "page": "deck",
-      "title": "Two commands, then a first run",
+      "title": "The first release is on its way",
       "file": "generated/slides/start.html",
       "x": 4080,
       "y": 5040,
@@ -458,8 +458,8 @@
       "hasNotes": true,
       "stepCount": 0,
       "sourceFile": "deck.md",
-      "layout": "code",
-      "thumbnailKey": "ee2d2bc15b80ca1b"
+      "layout": "split",
+      "thumbnailKey": "faa33460f143b67c"
     },
     {
       "id": "closing",
