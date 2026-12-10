@@ -121,8 +121,17 @@ public sealed partial class FactoryPlugin
         {
             var tag = TagOf(questionTag);
             var (repository, number) = GithubItemOf(source);
+            // The same question posted already, as before the service ended right after posting it: it is taken again,
+            // not posted twice.
+            var marker = $"<!-- factory:question run={runId} block={block} -->\n";
+            var (_, posted, _) = await ReadIssue(source, CancellationToken.None);
+            if (posted.LastOrDefault(c => c.Body.StartsWith(marker, StringComparison.Ordinal) && c.Body.Contains(question, StringComparison.Ordinal)) is { } earlier)
+            {
+                await GhJson("POST", $"repos/{repository}/issues/{number}/labels", new { labels = new[] { tag } }, CancellationToken.None);
+                return new SourceQuestion(source.Kind, earlier.Url, earlier.Id.ToString(CultureInfo.InvariantCulture), earlier.At);
+            }
             var german = language == "de";
-            var body = $"<!-- factory:question run={runId} block={block} -->\n" + (german
+            var body = marker + (german
                 ? $"**Rückfrage der Factory** (Lauf `{runId}`, Schritt `{block}`)\n\n{question}\n\nAntworte in einem Kommentar und entferne danach das Label `{tag}`, oder schreib `{Continue}`.\n\n_Diese Frage stellt [CodeAlta](https://codealta.io)._"
                 : $"**Question from the Factory** (run `{runId}`, step `{block}`)\n\n{question}\n\nAnswer in a comment, then remove the label `{tag}`, or write `{Continue}`.\n\n_This question was asked by [CodeAlta](https://codealta.io)._");
             var comment = JsonSerializer.Deserialize<JsonElement>(await GhJson("POST", $"repos/{repository}/issues/{number}/comments", new { body }, CancellationToken.None));

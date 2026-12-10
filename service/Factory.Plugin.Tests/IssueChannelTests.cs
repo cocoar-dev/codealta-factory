@@ -96,6 +96,21 @@ public class IssueChannelTests
     }
 
     [Fact]
+    public async Task A_question_posted_already_is_taken_again_not_posted_twice()
+    {
+        var (plugin, github) = Channel();
+        var first = await plugin.PostQuestion(Source, "run1", "triage", "Welche iOS-Version?", "en");
+        // The service ended before it kept the comment, and puts the question again after its restart.
+        var again = await plugin.PostQuestion(Source, "run1", "triage", "Welche iOS-Version?", "en");
+
+        Assert.Single(github.Comments);
+        Assert.Equal(first!.CommentId, again!.CommentId);
+        var other = await plugin.PostQuestion(Source, "run1", "triage", "Und welches Gerät?", "en");
+        Assert.Equal(2, github.Comments.Count);
+        Assert.NotEqual(first.CommentId, other!.CommentId);
+    }
+
+    [Fact]
     public async Task The_question_stays_open_while_the_label_is_there_and_nobody_wrote_factory_continue()
     {
         var (plugin, github) = Channel();
