@@ -28,12 +28,18 @@ public class SubflowTests
         factory.Workflow("loop-a", [Flow("b", "loop-b", "out"), Exit("out")], ["start.next -> b", "b.out -> out"]);
         factory.Workflow("loop-b", [Flow("a", "loop-a", "out"), Exit("out")], ["start.next -> a", "a.out -> out"]);
         factory.Workflow("unnamed", [new { id = "gates", type = "flow" }], ["start.next -> gates"]);
+        factory.Workflow("joined", [Command("a", "true"), Command("b", "true"), new { id = "gates", type = "flow", flow = "quality-gates", ports = new[] { "pass", "fail" }, join = "all" }],
+            ["start.next -> a", "start.next -> b", "a.pass -> gates", "b.pass -> gates", "gates.pass -> end", "gates.fail -> end"]);
+        factory.Workflow("self", [Flow("gates", "quality-gates", "pass", "fail")], ["start.next -> gates", "gates.pass -> end", "gates.fail -> gates"]);
 
         Assert.Contains("gates: there is no workflow 'nowhere'", Errors("missing"));
         Assert.Contains("gates: the ports are the exits of 'quality-gates': pass, fail", Errors("wrong-ports"));
         Assert.Contains("gates: the workflow 'plain' has no exit and cannot be a subflow", Errors("no-exit"));
         Assert.Contains("the subflows come back to themselves: loop-a → loop-b → loop-a", Errors("loop-a"));
         Assert.Contains("gates: choose the workflow that runs as the subflow", Errors("unnamed"));
+        // The subflow is put in place of its block, so neither a join nor a line back to itself has a block to stay on.
+        Assert.Contains("gates: a subflow cannot wait for all incoming branches", Errors("joined"));
+        Assert.Contains("gates.fail → gates: a subflow cannot lead straight back to itself", Errors("self"));
 
         string Errors(string name) => Assert.Throws<WorkflowException>(() => factory.Load(name)).Message;
     }

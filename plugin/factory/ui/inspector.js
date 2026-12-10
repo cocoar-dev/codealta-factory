@@ -401,7 +401,7 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
                     label: (w.displayName ? w.displayName + " (" + w.name + ")" : w.name) + (w.exits?.length ? "" : " · " + t("no exit"))}))]}/><//>
             <div className="ff-actions"><${Action} symbol="workflow" disabled=${!block.flow} onClick=${() => openFlow(block.flow)} text=${t("Open subflow")}/></div>`}
         ${block.type !== "exit" && html`<${Connections} definition=${definition} id=${id} edit=${edit} fixed=${fixed} note=${note}/>`}
-        ${(incoming(definition, id) > 1 || block.join) && html`<div className="ff-switch"><${Switch} checked=${block.join === "all"} label=${t("Wait for all incoming branches")}
+        ${(incoming(definition, id) > 1 && block.type !== "flow" || block.join) && html`<div className="ff-switch"><${Switch} checked=${block.join === "all"} label=${t("Wait for all incoming branches")}
             onChange=${e => change({join: e.target.checked ? "all" : null})}/></div>`}
         ${block.type === "agent" && html`<section className="ff-sec"><h3 className="ff-sec-title">${t("Model")}</h3>
             <${Choice} label=${t("Agent profile")} value=${block.profile} change=${value => change({profile: value})}

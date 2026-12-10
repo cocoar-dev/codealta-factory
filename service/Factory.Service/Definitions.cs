@@ -272,6 +272,10 @@ public sealed partial record WorkflowDefinition
                     break;
             }
             if (block.Join is not (null or "all")) errors.Add(M($"{block.Id}: 'join' kann nur \"all\" sein.", $"{block.Id}: 'join' can only be \"all\"."));
+            // A subflow is put in place of its block when a run starts, so the block is not there to wait for its branches.
+            else if (block.Join != null && block.Type == "flow")
+                errors.Add(M($"{block.Id}: Ein Subflow kann nicht auf alle eingehenden Zweige warten. Einen Baustein davor warten lassen.",
+                    $"{block.Id}: a subflow cannot wait for all incoming branches. Let a block before it wait."));
         }
         errors = errors.Distinct().ToList();
         if (errors.Count > 0) return errors.ToArray();
@@ -287,6 +291,10 @@ public sealed partial record WorkflowDefinition
             if (string.IsNullOrWhiteSpace(connection.Port) || ports != null && !ports.Contains(connection.Port))
                 errors.Add(M($"{name}: '{connection.From}' hat keinen Port '{connection.Port}'.", $"{name}: '{connection.From}' has no port '{connection.Port}'."));
             if (Connections.Count(c => c == connection) > 1) errors.Add(M($"{name}: Die Verbindung kommt mehrfach vor.", $"{name}: the connection is there more than once."));
+            // A subflow is put in place of its block when a run starts: a line from it back to itself would lead nowhere.
+            if (connection.From == connection.To && source?.Type == "flow")
+                errors.Add(M($"{name}: Ein Subflow kann nicht direkt zu sich selbst zurückführen. Über einen Baustein davor führen.",
+                    $"{name}: a subflow cannot lead straight back to itself. Lead through a block before it."));
         }
         if (!Connects(Start, "next")) errors.Add(M("'start' mit einem Baustein verbinden.", "Connect 'start' to a block."));
         foreach (var block in Blocks)
