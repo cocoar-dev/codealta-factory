@@ -35,7 +35,7 @@ The canvas finds an automation of a workflow by its script, `factory/start`, and
 - for an issue or pull request event, it starts the workflow on that issue or pull request (`--issue` or `--pr`);
 - on a schedule, it starts the workflow with the `task` as its text.
 
-`inputs`, such as `{"workflow":"release","task":"Weekly release","inputs":{"environment":"staging"}}`, gives the [inputs](workflow-reference.md#inputs) of the workflow, as `--input` does.
+`inputs`, such as `{"workflow":"release","task":"Weekly release","inputs":{"environment":"staging"}}`, gives the [inputs](workflow-reference.md#inputs) of the workflow, as `--input` does (the script passes them as `--inputs '{…}'`).
 
 The run shows **alta command** as its origin in the Runs view. Its result names the run, and the run of the automation fails with the reason when the Factory refuses to start one, such as when another run holds the [concurrency key](#concurrency-keys).
 

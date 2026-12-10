@@ -613,8 +613,8 @@ public sealed partial class FactoryPlugin : PluginBase
         };
 
         const event = args.event;
-        const given = args.inputs && typeof args.inputs === "object" ? Object.entries(args.inputs).map(([name, value]) => name + "=" + value) : [];
-        const inputs = given.length > 0 ? { input: given } : {};
+        const inputs = args.inputs && typeof args.inputs === "object" && Object.keys(args.inputs).length > 0
+          ? { inputs: JSON.stringify(Object.fromEntries(Object.entries(args.inputs).map(([name, value]) => [name, String(value)]))) } : {};
         if (Number.isInteger(event?.number)) {
           const pull = /pull/i.test(event.kind ?? "");
           const run = await alta.factory.start({ workflow: args.workflow, ...inputs, ...(pull ? { pr: String(event.number) } : { issue: String(event.number) }) });
@@ -835,6 +835,14 @@ public sealed partial class FactoryPlugin : PluginBase
             var equals = value.IndexOf('=');
             if (equals <= 0) throw new InvalidOperationException("Give an input as name=value.");
             inputs[value[..equals].Trim()] = value[(equals + 1)..];
+        });
+        start.Add("inputs=", "The values of inputs of the workflow as one JSON object of names and texts, as a script gives them.", value =>
+        {
+            Dictionary<string, string>? given;
+            try { given = JsonSerializer.Deserialize<Dictionary<string, string>>(value); }
+            catch (JsonException) { given = null; }
+            foreach (var (name, text) in given ?? throw new InvalidOperationException("Give --inputs as a JSON object of names and texts, such as {\"version\":\"1.2.0\"}."))
+                inputs[name] = text;
         });
         start.Add((_, _) => Run(context, "start", async (factory, project, token) =>
         {
