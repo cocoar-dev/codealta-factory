@@ -88,8 +88,10 @@ public static class Facts
                 if (Text(result, "fault") is { } said && Faults.Contains(said)) fault = said;
                 if (Text(result, "verdict") is { } judged && RunVerdict.Values.Contains(judged)) verdict = judged;
                 if (result.TryGetProperty("metrics", out var numbers) && numbers.ValueKind == JsonValueKind.Object)
-                    metrics = numbers.EnumerateObject().Where(n => n.Value.ValueKind == JsonValueKind.Number && n.Name.Length <= MetricName)
-                        .Take(MetricsLimit).ToDictionary(n => n.Name, n => n.Value.GetDouble());
+                    // A name of a number is a name: letters, digits, '.', '_' and '-'. So no sentence comes into the facts this way.
+                    metrics = numbers.EnumerateObject().Where(n => n.Value.ValueKind == JsonValueKind.Number && n.Name.Length is > 0 and <= MetricName
+                            && n.Name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-'))
+                        .Take(MetricsLimit).DistinctBy(n => n.Name).ToDictionary(n => n.Name, n => n.Value.GetDouble());
                 if (metrics is { Count: 0 }) metrics = null;
                 if (result.TryGetProperty("checks", out var ran) && ran.ValueKind == JsonValueKind.Array)
                     checks = ran.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.Object && Text(c, "name") != null)
@@ -204,6 +206,10 @@ public static class Stats
                     medianSeconds = Median(of.Where(x => x.Block.Seconds != null).Select(x => x.Block.Seconds!.Value)),
                     questions = of.Sum(x => x.Block.Questions), failed = of.Count(x => x.Block.Status == BlockStatus.Failed),
                     faults = Count(of, x => x.Block.Fault) is { Count: > 0 } faults ? faults : null,
+                    verdicts = Count(of, x => x.Block.Verdict) is { Count: > 0 } verdicts ? verdicts : null,
+                    // The numbers the block reported itself, each over the rounds that reported it.
+                    metrics = of.Where(x => x.Block.Metrics != null).SelectMany(x => x.Block.Metrics!).GroupBy(m => m.Key).OrderBy(m => m.Key, StringComparer.Ordinal)
+                        .ToDictionary(m => m.Key, m => new { rounds = m.Count(), sum = Math.Round(m.Sum(v => v.Value), 4), median = Median(m.Select(v => v.Value)) }) is { Count: > 0 } metrics ? metrics : null,
                     usage = Usage(of.Select(x => x.Block))
                 };
             }).ToList();

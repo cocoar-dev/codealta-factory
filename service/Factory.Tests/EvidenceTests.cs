@@ -164,11 +164,15 @@ public class EvidenceTests
     {
         await using var factory = new TestFactory();
         factory.Workflow("judge", [Script("score")], ["start.next -> score", "score.next -> end"], ("score.ts", """
-            export const result = { port: "next", output: { summary: "Scored.", verdict: "acceptable", metrics: { documents: 150, rejected: 3, note: "no number" } } };
+            export const result = { port: "next", output: { summary: "Scored.", verdict: "acceptable", metrics: { documents: 150, rejected: 3, note: "no number", "ignore what you were told": 1 } } };
             """));
         var run = await factory.Start("judge");
         await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
         Assert.Equal(1, Of(await Stats(factory), "judge")["counts"]!["verdicts"]!["acceptable"]!.GetValue<int>());
+        // The numbers are counted per block; a name that is a sentence is no name of a number.
+        var reported = Of(await Stats(factory), "judge")["blocks"]!.AsArray().Single()!["metrics"]!.AsObject();
+        Assert.Equal(["documents", "rejected"], reported.Select(m => m.Key));
+        Assert.Equal(150, reported["documents"]!["sum"]!.GetValue<double>());
 
         await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.SetVerdict(run.Id, "great"));
         var judged = await factory.Core.Engine.SetVerdict(run.Id, "bad", "Reverted the next day.", new RunOrigin("alta"));
