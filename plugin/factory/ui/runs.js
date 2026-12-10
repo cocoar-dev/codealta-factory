@@ -16,6 +16,30 @@ export function runState(run) {
     return run.blocks.some(b => b.status === "asking") ? "asking" : run.blocks.some(b => b.status === "waiting") ? "waiting" : run.status;
 }
 
+// How a finished run ended when that is not success, as its end blocks say: stopped or failed; else null.
+export const outcomeOf = run => run.status === "finished" && (run.outcome === "stopped" || run.outcome === "failed") ? run.outcome : null;
+
+// What is wrong with the value of an input of a workflow for a start, as the service checks it: {message, params}, or
+// null. A pattern this window cannot read as a regular expression is left to the service.
+export function inputError(input, raw) {
+    const value = String(raw ?? "").trim(), label = input.label || input.name;
+    if (value.length === 0) return input.required === true && !input.default ? {message: "Enter {label}.", params: {label}} : null;
+    if (value.length > 2000 || /[\u0000-\u001f\u007f-\u009f]/.test(value)) return {message: "{label}: a value has at most 2000 characters and no line break.", params: {label}};
+    if (input.choices?.length > 0 && !input.choices.includes(value)) return {message: "{label} is one of: {choices}.", params: {label, choices: input.choices.join(", ")}};
+    if (input.pattern) {
+        let pattern = null;
+        try { pattern = new RegExp("^(?:" + input.pattern + ")$"); } catch { pattern = null; }
+        if (pattern && !pattern.test(value)) return {message: "{label} does not have the form {pattern}.", params: {label, pattern: input.pattern}};
+    }
+    return null;
+}
+
+// The values of the inputs a start gives: those filled in, the others the service takes from their defaults.
+export const inputsOf = (inputs, values) => {
+    const given = Object.fromEntries(inputs.map(input => [input.name, String(values[input.name] ?? "").trim()]).filter(([, value]) => value));
+    return Object.keys(given).length > 0 ? given : null;
+};
+
 // A run needs a person when it asks, waits for a decision or failed.
 export const needsYou = run => ["asking", "waiting", "failed"].includes(runState(run));
 export const filters = {all: () => true, needs: needsYou, running: run => runState(run) === "running", failed: run => runState(run) === "failed",

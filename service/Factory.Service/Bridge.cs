@@ -22,11 +22,12 @@ public interface IClientTransport
     // when that CodeAlta is not connected or the call failed.
     Task<RunSource?> ReadSource(string connection, RunSource source);
     Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language, string? questionTag = null);
-    Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null);
-    Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null);
+    Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null, bool keepTag = false);
+    Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null, bool keepTag = false);
     Task<bool> UpdateSourceTags(string connection, RunSource source, string[] add, string[] remove);
     Task<string?> PostSourceComment(string connection, RunSource source, string? marker, string body);
     Task<bool> ArchiveSessions(string connection, string project, string[] sessions);
+    Task<EnvironmentValues?> ResolveEnvironment(string connection, string project, string? space, Dictionary<string, string> environment, string use);
 }
 
 // The agent sessions the service waits for. A request goes to the CodeAlta that started its run, and to no
@@ -110,16 +111,23 @@ public sealed class AgentGateway(IClientTransport transport)
         return await transport.UpdateSourceTags(connection, source, add, remove);
     }
 
+    // Null when that CodeAlta did not answer.
+    public async Task<EnvironmentValues?> ResolveEnvironment(string connection, string project, string? space, Dictionary<string, string> environment, string use, CancellationToken cancellation)
+    {
+        await Reachable(connection, cancellation);
+        return await transport.ResolveEnvironment(connection, project, space, environment, use);
+    }
+
     private async Task Reachable(string connection, CancellationToken cancellation)
     {
         while (!transport.IsConnected(connection)) await Task.Delay(250, cancellation);
     }
 
     // Null also while the CodeAlta of the run is not connected: the next check asks again.
-    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null) =>
-        transport.ReadAnswer(connection, source, question, questionTag);
-    public Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null) =>
-        transport.SettleQuestion(connection, source, question, answeredInSession, questionTag);
+    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null, bool keepTag = false) =>
+        transport.ReadAnswer(connection, source, question, questionTag, keepTag);
+    public Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null, bool keepTag = false) =>
+        transport.SettleQuestion(connection, source, question, answeredInSession, questionTag, keepTag);
 }
 
 // Which CodeAlta is behind which connection. A CodeAlta keeps its name over reloads and restarts.
@@ -170,13 +178,13 @@ public sealed class SignalRClientTransport(ClientManager clients, ConnectionRegi
     public Task<RunSource?> ReadSource(string connection, RunSource source) => Ask(connection, client => client.ReadSource(source));
     public Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language, string? questionTag = null) =>
         Ask(connection, client => client.PostQuestion(source, runId, block, question, language, questionTag));
-    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null) =>
-        Ask(connection, client => client.ReadAnswer(source, question, questionTag));
+    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null, bool keepTag = false) =>
+        Ask(connection, client => client.ReadAnswer(source, question, questionTag, keepTag));
 
-    public async Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null) =>
+    public async Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null, bool keepTag = false) =>
         await Ask<object>(connection, async client =>
         {
-            await client.SettleQuestion(source, question, answeredInSession, questionTag);
+            await client.SettleQuestion(source, question, answeredInSession, questionTag, keepTag);
             return true;
         }) != null;
 
@@ -193,6 +201,9 @@ public sealed class SignalRClientTransport(ClientManager clients, ConnectionRegi
             await client.ArchiveSessions(project, sessions);
             return true;
         }) != null;
+
+    public Task<EnvironmentValues?> ResolveEnvironment(string connection, string project, string? space, Dictionary<string, string> environment, string use) =>
+        Ask<EnvironmentValues>(connection, async client => await client.ResolveEnvironment(project, space, environment, use));
 
     private async Task<T?> Ask<T>(string connection, Func<IFactoryClient, Task<T?>> ask) where T : class
     {
@@ -272,7 +283,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         {
             var (definition, errors, _, _) = WorkflowFiles.Read(WorkflowFiles.FolderOf(projectDirectory, name, core.SharedWorkflowsRoot), profiles, core.SharedWorkflowsRoot,
                 WorkflowFiles.Root(projectDirectory));
-            return new WorkflowSummary(name, definition.DisplayName, errors.Length, Subflows.ExitsOf(definition), definition.Sources);
+            return new WorkflowSummary(name, definition.DisplayName, errors.Length, Subflows.ExitsOf(definition), definition.Sources, definition.Inputs);
         }).ToArray();
     });
 
@@ -310,7 +321,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<ModelProfile[]> DeleteModelProfile(string name) => Answer(() => core.Models.Delete(name));
     public Task<RunReport> GetReport(string runId) => Answer(() => core.Engine.Report(runId));
     public Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null) => Answer(() => core.Engine.Decide(runId, block, port, note, round));
-    public Task<RunInfo> Retry(string runId, string block) => Answer(() => core.Engine.Retry(runId, block));
+    public Task<RunInfo> Retry(string runId, string block, bool fromStart = false) => Answer(() => core.Engine.Retry(runId, block, fromStart));
     public Task<RunInfo> Cancel(string runId) => Answer(() => core.Engine.Cancel(runId));
     public Task<RunInfo> CleanupWorktree(string runId) => Answer(() => core.Engine.CleanupWorktree(runId));
     public Task DeleteRun(string runId) => Answer(async () => { await core.Engine.DeleteRun(runId); return true; });

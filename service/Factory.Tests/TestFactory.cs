@@ -115,14 +115,21 @@ internal sealed class FakeCodeAlta : IClientTransport
         return Task.FromResult<SourceQuestion?>(new SourceQuestion(source.Kind, source.Url + "#issuecomment-" + id, id, DateTime.UtcNow.ToString("O")));
     }
 
-    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null)
+    // Whether each check of an answer, and each settled question, kept the label: another question was open.
+    public readonly ConcurrentQueue<bool> KeptTags = new();
+
+    public Task<SourceAnswer?> ReadAnswer(string connection, RunSource source, SourceQuestion question, string? questionTag = null, bool keepTag = false)
     {
         AnswerChecks.Enqueue(question);
+        KeptTags.Enqueue(keepTag);
         return Task.FromResult(Answered);
     }
 
-    public Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null)
+    public readonly ConcurrentQueue<bool> SettleKeptTags = new();
+
+    public Task<bool> SettleQuestion(string connection, RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null, bool keepTag = false)
     {
+        SettleKeptTags.Enqueue(keepTag);
         Settled.Enqueue((question, answeredInSession));
         return Task.FromResult(true);
     }
@@ -139,6 +146,29 @@ internal sealed class FakeCodeAlta : IClientTransport
         if (!SourceReachable) return Task.FromResult<string?>(null);
         Comments.Enqueue((source, marker, body));
         return Task.FromResult<string?>(source.Url + "#comment-" + Comments.Count);
+    }
+
+    // The secrets of this computer, by name, as CodeAlta would put them into ${secret:NAME}; what each resolve was asked.
+    public readonly Dictionary<string, string> Secrets = new();
+    public readonly ConcurrentQueue<(string Project, string Use)> Resolved = new();
+
+    public Task<EnvironmentValues?> ResolveEnvironment(string connection, string project, string? space, Dictionary<string, string> environment, string use)
+    {
+        Resolved.Enqueue((project, use));
+        var given = new List<string>();
+        var values = new Dictionary<string, string>();
+        foreach (var (name, text) in environment)
+        {
+            string? missing = null;
+            values[name] = System.Text.RegularExpressions.Regex.Replace(text, @"\$\{secret:([^}]+)\}", match =>
+            {
+                if (!Secrets.TryGetValue(match.Groups[1].Value, out var secret)) { missing = match.Groups[1].Value; return ""; }
+                given.Add(secret);
+                return secret;
+            });
+            if (missing != null) return Task.FromResult<EnvironmentValues?>(new EnvironmentValues(null, [], $"The secret {missing} is not set on this computer."));
+        }
+        return Task.FromResult<EnvironmentValues?>(new EnvironmentValues(values, given.ToArray()));
     }
 
     public readonly ConcurrentQueue<string> Archived = new();

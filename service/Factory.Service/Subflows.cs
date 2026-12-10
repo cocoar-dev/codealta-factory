@@ -132,6 +132,10 @@ public static class Subflows
         }
         connections.AddRange(inner.Connections.Where(c => c.From != WorkflowDefinition.Start)
             .SelectMany(c => Targets(c.To).Select(to => new ConnectionDefinition(prefix + c.From, c.Port, to))));
+        // The error port of the flow block is that of every block of the subflow that can fail and has none of its own.
+        foreach (var error in outer.Connections.Where(c => c.From == flow.Id && c.Port == WorkflowDefinition.ErrorPort))
+            connections.AddRange(inner.Blocks.Where(b => WorkflowDefinition.CanFail(b) && !inner.Connects(b.Id, WorkflowDefinition.ErrorPort))
+                .Select(b => new ConnectionDefinition(prefix + b.Id, WorkflowDefinition.ErrorPort, error.To)));
 
         var ids = inner.Blocks.Where(b => b.Type != "exit").Select(b => b.Id).ToArray();
         var blocks = inner.Blocks.Where(b => b.Type != "exit").Select(b => b with
@@ -139,6 +143,7 @@ public static class Subflows
             Id = prefix + b.Id,
             // A comment names the outputs of the subflow's blocks by their ids in the subflow.
             Body = b.Body == null ? null : Placeholders.Rebase(b.Body, prefix, ids),
+            Args = b.Args == null ? null : Placeholders.Rebase(b.Args, prefix, ids),
             // What the subflow tells its agents, and the model it gives them, stay with its agents.
             Prompt = b.Type == "agent" && !string.IsNullOrWhiteSpace(inner.Context) ? inner.Context + "\n\n" + b.Prompt : b.Prompt,
             ModelProfile = b.Type == "agent" && b.ModelProfile == null && b.Model == null && b.Tier == null ? inner.DefaultModelProfile : b.ModelProfile,

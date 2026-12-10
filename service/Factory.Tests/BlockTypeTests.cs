@@ -1,5 +1,6 @@
 using Factory.Contracts;
 using Factory.Service;
+using static Factory.Tests.TestFactory;
 
 namespace Factory.Tests;
 
@@ -91,6 +92,15 @@ public class BlockTypeTests
         Assert.Contains("diff: {basis} is not a placeholder", errors);
         Assert.Contains("gh: enter the arguments of gh", errors);
 
+        // A field of a block: a name the type of the block does not give is a fault in arguments and in comments.
+        factory.Workflow("fields", [Tool("diff", "git", "status"), Tool("show", "git", "show {diff.stdout} {diff.output}"), Comment("post", "{diff.exitCode} {show.findings}")],
+            ["start.next -> diff", "diff.pass -> show", "show.pass -> post", "post.next -> end"]);
+        errors = Assert.Throws<WorkflowException>(() => factory.Load("fields")).Message;
+        Assert.Contains("show: {diff.output}: the result of 'diff' has no field 'output' (it has exitCode, stdout, stderr)", errors);
+        Assert.Contains("post: {show.findings}: the result of 'show' has no field 'findings'", errors);
+        Assert.DoesNotContain("{diff.stdout}", errors);
+        Assert.DoesNotContain("{diff.exitCode}", errors);
+
         // The fail of git and gh may lead nowhere, as that of a command; their pass must lead somewhere.
         factory.Workflow("open", [Tool("diff", "git", "status")], ["start.next -> diff"]);
         Assert.Contains("diff.pass: connect the port", Assert.Throws<WorkflowException>(() => factory.Load("open")).Message);
@@ -174,5 +184,31 @@ public class BlockTypeTests
         Assert.Contains("git version", run.Blocks.Single(b => b.Block == "version").Output);
         Assert.Equal("fail", run.Blocks.Single(b => b.Block == "status").Port);
         Assert.Contains("no value for {number}", run.Blocks.Single(b => b.Block == "view").Reason!.En);
+    }
+
+    [Fact]
+    public async Task Git_takes_a_field_of_an_earlier_block_as_one_word()
+    {
+        await using var factory = new TestFactory();
+        // The value has a space and a quote: it stays one word, and no shell reads it.
+        factory.Workflow("word", [Command("name", "printf 'a b\"c'"), Tool("echo", "git", "check-ref-format --allow-onelevel {name.stdout}")],
+            ["start.next -> name", "name.pass -> echo", "echo.pass -> end", "echo.fail -> end"]);
+        var run = await StartOn(factory, "word", null);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        var calls = await CallArguments(factory, run.Id);
+        Assert.Contains("""["git","check-ref-format","--allow-onelevel","a b\u0022c"]""", calls);
+
+        // A value that would be read as an option is refused.
+        factory.Workflow("option", [Command("name", "echo --upload-pack=evil"), Tool("echo", "git", "ls-remote {name.stdout}")],
+            ["start.next -> name", "name.pass -> echo", "echo.pass -> end"]);
+        run = await StartOn(factory, "option", null);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the block refuses the value");
+        Assert.Contains("The value of {name.stdout} starts with '-'", run.Error!.En);
+    }
+
+    private static async Task<string[]> CallArguments(TestFactory factory, string runId)
+    {
+        await using var db = factory.Core.Store.Open();
+        return db.Calls.Where(c => c.RunId == runId).Select(c => c.Argument).ToArray();
     }
 }

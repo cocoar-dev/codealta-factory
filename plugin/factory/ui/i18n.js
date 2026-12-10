@@ -145,6 +145,9 @@ export const german = {
     "Round {round}": "Runde {round}",
     "Note for the blocks that follow": "Notiz für die folgenden Bausteine",
     "Retry": "Neuer Versuch",
+    "Run again from the start": "Von vorn ausführen",
+    "Goes on from the failure: what the block did before, such as a comment it posted, is not done again.": "Macht ab dem Fehler weiter: Was der Baustein vorher getan hat, etwa einen Kommentar geschrieben, geschieht nicht noch einmal.",
+    "Runs every step of the block again, also those that had a result.": "Führt jeden Schritt des Bausteins erneut aus, auch die, die schon ein Ergebnis hatten.",
     "Show output": "Ausgabe zeigen",
     "No output": "Keine Ausgabe",
     "Output · exit code {code}": "Ausgabe · Exit-Code {code}",
@@ -605,6 +608,63 @@ export const german = {
     "Removed {count} runs.": "{count} Läufe entfernt.",
     ".NET": ".NET",
     "pnpm": "pnpm",
+    // End blocks and how a run ended.
+    "Ends the run with an outcome": "Beendet den Lauf mit einem Ergebnis",
+    "Ends its branch: a run that reaches it is finished, with the outcome chosen here. When parallel branches reach several, the run says the worst.":
+        "Beendet seinen Zweig: Ein Lauf, der ihn erreicht, ist abgeschlossen, mit dem hier gewählten Ergebnis. Erreichen parallele Zweige mehrere, nennt der Lauf das schlechteste.",
+    "Outcome": "Ergebnis",
+    "success": "erfolgreich",
+    "stopped": "gestoppt",
+    "Success: the run did what it is for. Stopped: it ended on purpose before that, as when there is nothing to do. Failed: it did not get there; you are told as of a run that stopped.":
+        "Erfolgreich: Der Lauf hat getan, wofür er da ist. Gestoppt: Er endete absichtlich vorher, etwa wenn es nichts zu tun gibt. Gescheitert: Er kam nicht ans Ziel; du wirst benachrichtigt wie bei einem angehaltenen Lauf.",
+    // The error port.
+    "on failure": "bei Fehler",
+    "On failure": "Bei Fehler",
+    "Stops the run": "Hält den Lauf an",
+    "Where a failure leads": "Wohin ein Fehler führt",
+    "On failure, {error}: where the run goes when the block fails, or takes a port without a connection, with the reason as its output. Empty: the run stops at the block.":
+        "Bei Fehler, {error}: wohin der Lauf geht, wenn der Baustein scheitert oder einen Port ohne Verbindung nimmt, mit dem Grund als Ausgabe. Leer: Der Lauf hält beim Baustein an.",
+    // The environment of commands.
+    "Environment": "Umgebung",
+    "variables": "Variablen",
+    "Refer to a secret as {secret}, never enter its value; CodeAlta keeps the secrets under Settings > Secrets and environment.":
+        "Ein Secret als {secret} verweisen, nie den Wert eintragen; die Secrets verwaltet CodeAlta unter Einstellungen > Secrets und Umgebung.",
+    "A value is text, with {var} for a variable of CodeAlta or {env} for one of this computer. Every input of the run is there too, as {input}.":
+        "Ein Wert ist Text, mit {var} für eine Variable von CodeAlta oder {env} für eine dieses Rechners. Jede Eingabe des Laufs ist auch da, als {input}.",
+    "Name of variable {n}": "Name der Variable {n}",
+    "Value of {name}": "Wert von {name}",
+    "Remove the variable": "Variable entfernen",
+    "Add variable": "Variable hinzufügen",
+    "Letters, digits and _, not starting with a digit.": "Buchstaben, Ziffern und _, nicht mit einer Ziffer am Anfang.",
+    "INPUT_ is for the inputs of the run.": "INPUT_ gehört den Eingaben des Laufs.",
+    "The name is used more than once.": "Der Name kommt mehrfach vor.",
+    "Write a reference as {secret}, {var} or {env}.": "Einen Verweis als {secret}, {var} oder {env} schreiben.",
+    // The inputs of a workflow and of a run.
+    "Inputs": "Eingaben",
+    "asked at the start": "beim Start gefragt",
+    "A start asks for nothing besides the task.": "Ein Start fragt nach nichts außer dem Auftrag.",
+    "Letters, digits, - and _, starting with a letter.": "Buchstaben, Ziffern, - und _, mit einem Buchstaben am Anfang.",
+    "Label (optional)": "Bezeichnung (optional)",
+    "Required": "Pflichtfeld",
+    "A start without a value is refused, unless the input has a default.": "Ein Start ohne Wert wird abgelehnt, außer die Eingabe hat eine Vorgabe.",
+    "Choices (optional, separated by commas)": "Auswahl (optional, durch Kommas getrennt)",
+    "Pattern (optional)": "Muster (optional)",
+    "A regular expression the whole value matches.": "Ein regulärer Ausdruck, dem der ganze Wert entspricht.",
+    "Default (optional)": "Vorgabe (optional)",
+    "Description (optional)": "Beschreibung (optional)",
+    "In git, gh and comments {placeholder}; in commands {variable}.": "In git, gh und Kommentaren {placeholder}; in Befehlen {variable}.",
+    "Remove input": "Eingabe entfernen",
+    "Add input": "Eingabe hinzufügen",
+    "an input of the run": "eine Eingabe des Laufs",
+    "Input {name} of the run": "Eingabe {name} des Laufs",
+    "Choose…": "Wählen…",
+    "Form {pattern}": "Form {pattern}",
+    "Enter the task.": "Den Auftrag eingeben.",
+    "Choose the source of the task.": "Die Quelle des Auftrags wählen.",
+    "Enter {label}.": "{label} eingeben.",
+    "{label}: a value has at most 2000 characters and no line break.": "{label}: Ein Wert hat höchstens 2000 Zeichen und keinen Zeilenumbruch.",
+    "{label} is one of: {choices}.": "{label} ist eines von: {choices}.",
+    "{label} does not have the form {pattern}.": "{label} hat nicht die Form {pattern}.",
 };
 
 export function language() {

@@ -2,12 +2,12 @@
 import {language, said, t} from "./i18n.js";
 import {END, START, depthsOf, latestBlocks, portsOf, subflowState, viewOf} from "./graph.js";
 import {useEffect, useRef, useState} from "react";
-import {Callout, InputGroup, NonIdealState, Spinner, TextArea} from "@blueprintjs/core";
+import {Callout, InputGroup, NonIdealState, Spinner, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
 import {sectionsOf} from "./outputs.js";
-import {actionOf, at, countsOf, displayOf, flowOf, groupRuns, headline, kindOfSource, runState} from "./runs.js";
+import {actionOf, at, countsOf, displayOf, flowOf, groupRuns, headline, kindOfSource, outcomeOf, runState} from "./runs.js";
 import {Action, Chip, Field, Segmented, Select, Text, arrowTo, icon, rich, useDialog} from "./controls.js";
-import {intents, StateTag, live, span} from "./catalog.js";
+import {intents, outcomeIntents, outcomes, StateTag, live, span} from "./catalog.js";
 
 export function reportMarkdown(report) {
     return "# " + report.title + "\n" + report.sections.map(section =>
@@ -83,7 +83,7 @@ export function RunRow({run, definition, workflows, now, open, ...acts}) {
     const flow = flowOf(run, workflows);
     const stop = e => e.stopPropagation();
     return html`<div role="row" tabIndex="0" className="ff-row" onClick=${open} onKeyDown=${e => { if (e.key === "Enter") open(); }}>
-        <span role="cell"><${StateTag} status=${runState(run)}/></span>
+        <span role="cell"><${StateTag} status=${runState(run)} outcome=${outcomeOf(run)}/></span>
         <div role="cell" className="ff-row-task"><b title=${run.task}>${headline(run)}</b>
             <div className="ff-sub"><${SourceChip} run=${run}/><${OriginChip} run=${run}/>
                 ${run.concurrencyKey && run.concurrencyKey !== "default" && html`<${Chip} symbol="key-round" title=${t("Concurrency key")}>${run.concurrencyKey}<//>`}
@@ -148,7 +148,7 @@ export function RunHead({run, workflows, position, count, step, back, toEditor, 
     return html`<div className="ff-detail-head">
             <${Action} variant="minimal" symbol="arrow-left" onClick=${back} text=${t("All runs")}/>
             <span className="ff-divider"></span>
-            <h2 title=${run.task}>${headline(run)}</h2><${StateTag} status=${runState(run)}/>
+            <h2 title=${run.task}>${headline(run)}</h2><${StateTag} status=${runState(run)} outcome=${outcomeOf(run)}/>
             <span className="ff-grow"></span>
             ${position >= 0 && html`<span className="ff-hint">${t("{index} of {count}", {index: position + 1, count})}</span>`}
             <${Action} variant="minimal" symbol="chevron-left" disabled=${position <= 0} title=${t("Previous run")} aria-label=${t("Previous run")} onClick=${() => step(-1)}/>
@@ -171,6 +171,8 @@ export function RunHead({run, workflows, position, count, step, back, toEditor, 
             ${run.targetCommit && html`<${Chip} symbol="git-branch">${run.targetBranch} · ${run.targetCommit.slice(0, 10)}<//>`}
             <${Chip} symbol="clock" title=${when(at(run.createdAt))}>${ago(at(run.createdAt), now)} · ${lasted(run, now)}<//>
             ${run.concurrencyKey && html`<${Chip} symbol="key-round" title=${t("Concurrency key")}>${run.concurrencyKey}<//>`}
+            ${Object.entries(run.inputs ?? {}).filter(([, value]) => value).map(([name, value]) => html`<${Chip} key=${"input/" + name} symbol="text-cursor-input" mono
+                title=${t("Input {name} of the run", {name})}>${name} = ${value}<//>`)}
         </div>`;
 }
 // The output of a block to read: its text as Markdown, the output of a command as text, and the JSON on request.
@@ -286,7 +288,7 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
     return html`<div className="ff-backdrop" onClick=${close}></div>
         <section ref=${box} className="ff-dialog ff-stepview" role="dialog" aria-label=${block.block} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
         <header className="ff-stepview-head">
-            <div className="ff-stepview-title"><h2>${block.block}</h2><${StateTag} status=${block.status}>${block.port ? " → " + block.port : ""}<//>
+            <div className="ff-stepview-title"><h2>${block.block}</h2><${StateTag} status=${block.status}>${block.port && spec?.type !== "end" ? " → " + block.port : ""}<//>
                 ${spec?.use && html`<${Chip} symbol="bot" title=${t("The version of the preset this run started with")}>${t("Preset {name}", {name: spec.use})}${spec.useVersion ? " · " + spec.useVersion : ""}<//>`}
                 <span className="ff-hint">${headline(run)}${block.round > 0 ? " · " + t("Round {round}", {round: block.round + 1}) : ""}</span></div>
             <div className="ff-actions">
@@ -308,7 +310,11 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
             ${gates && (block.status === "done" || block.status === "failed") && output?.text ? html`<${ChecksResult} text=${output.text} run=${run} block=${block} definition=${definition}/>`
                 : block.status === "done" && (output ? html`<${Output} text=${output.text} shortened=${output.shortened}/>` : html`<${Spinner} size=${20}/>`)}
             ${block.status === "failed" && html`<div className="ff-foot"><div className="ff-actions"><${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
-                onClick=${async () => { if (await invoke("runs.retry", {runId: run.id, block: block.block})) close(); }} text=${t("Retry")}/></div></div>`}
+                title=${t("Goes on from the failure: what the block did before, such as a comment it posted, is not done again.")}
+                onClick=${async () => { if (await invoke("runs.retry", {runId: run.id, block: block.block})) close(); }} text=${t("Retry")}/>
+                <${Action} variant="minimal" symbol="skip-back" iconSize=${13} disabled=${busy}
+                title=${t("Runs every step of the block again, also those that had a result.")}
+                onClick=${async () => { if (await invoke("runs.retry", {runId: run.id, block: block.block, fromStart: true})) close(); }} text=${t("Run again from the start")}/></div></div>`}
         </div></div>
     </section>`;
 }
@@ -336,14 +342,15 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
     const typeOf = id => definition?.blocks.find(b => b.id === id)?.type;
     const source = run.source && run.source.kind !== "text" ? run.source : null;
     const state = runState(run);
+    const outcome = outcomeOf(run);
     // The step a click on the board points at: the newest of the block, or of the blocks of a subflow.
     const pointed = highlight ? [...run.blocks].reverse().find(b => b.block === highlight || b.block.startsWith(highlight + ".")) : null;
     const flow = flowOf(run, workflows);
 
     const steps = html`
         ${run.error && html`<p className="ff-reason" style=${{marginBottom: 8}}>${said(run.error)}</p>`}
-        <${Callout} compact className="ff-now" intent=${intents[state] ?? "none"} icon=${null} title=${t("Now")}>
-            ${run.status === "finished" ? html`<p>${icon("circle-check", 14)}${t("Finished after {time}", {time: lasted(run, now)})}</p>`
+        <${Callout} compact className="ff-now" intent=${outcome ? outcomeIntents[outcome] : intents[state] ?? "none"} icon=${null} title=${t("Now")}>
+            ${run.status === "finished" ? html`<p>${icon(outcome === "failed" ? "circle-x" : outcome === "stopped" ? "circle-slash" : "circle-check", 14)}${t("Finished after {time}", {time: lasted(run, now)})}${outcome ? " · " + t(outcomes[outcome]) : ""}</p>`
             : run.status === "cancelled" ? html`<p>${icon("circle-slash", 14)}${t("Cancelled after {time}", {time: lasted(run, now)})}</p>`
             : run.blocks.filter(block => live.includes(block.status) || block.status === "failed").map(block => html`<p key=${block.block + "#" + block.round}>
                 ${block.status === "running" ? html`<${Spinner} size=${12}/>` : icon(block.status === "failed" ? "circle-x" : "circle-help", 14)}
@@ -358,7 +365,7 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
             const time = block.status === "cancelled" ? "" : block.endedAt ? t("took {time}", {time: span(at(block.startedAt), at(block.endedAt))}) : block.status === "failed" ? "" : t("for {time}", {time: span(at(block.startedAt), now)});
             return html`<div key=${key} className=${"ff-tl ff-" + block.status + (block === pointed ? " ff-hl" : "") + (key === reading ? " ff-reading-now" : "")}>
                 <section className="alta-card bp6-card ff-step">
-                <header><strong title=${block.block}>${block.block}</strong><${StateTag} status=${block.status}>${block.port ? " → " + block.port : ""}<//></header>
+                <header><strong title=${block.block}>${block.block}</strong><${StateTag} status=${block.status}>${block.port && typeOf(block.block) !== "end" ? " → " + block.port : ""}<//></header>
                 <p className="ff-hint">${[block.round > 0 ? t("Round {round}", {round: block.round + 1}) : "", time].filter(Boolean).join(" · ")}</p>
                 ${line && html`<p className="ff-step-line">${line}</p>`}
                 ${block.reason && html`<p className="ff-reason ff-step-line">${said(block.reason)}</p>`}
@@ -377,6 +384,8 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
     const details = html`
         ${fact(t("Task"), html`<p className="ff-prose-text">${run.task}</p>`)}
         ${fact(t("Source"), html`<${SourceChip} run=${run}/>${source?.title ? " " + source.title : ""}`)}
+        ${fact(t("Outcome"), run.status === "finished" && outcomes[run.outcome] && html`<${Tag} minimal round intent=${outcomeIntents[run.outcome]}>${t(outcomes[run.outcome])}<//>`)}
+        ${fact(t("Inputs"), Object.keys(run.inputs ?? {}).length > 0 && html`<div className="ff-mono">${Object.entries(run.inputs).map(([name, value]) => html`<div key=${name}>${name} = ${value || html`<span className="ff-hint">—</span>`}</div>`)}</div>`)}
         ${fact(t("Started by"), originOf(run) && html`<span title=${originOf(run).title}>${originOf(run).text}</span>
             ${run.origin.kind === "agent" && run.origin.id && html` <${Action} variant="minimal" symbol="message-square" iconSize=${13} onClick=${() => openSession(run.origin.id)} text=${t("Open session")}/>`}`)}
         ${fact(t("Workflow"), html`${displayOf(flow, workflows)} <span className="ff-hint">· ${t("version of the run")}</span>`)}

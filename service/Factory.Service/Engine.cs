@@ -32,7 +32,9 @@ public sealed class FactoryException(Message text) : InvalidOperationException(t
 public interface IBlockResults
 {
     Task Completed(BlockExecution execution, string port, JsonElement output);
-    Task Failed(BlockExecution execution, Message reason);
+    // orError: the failure follows the error port of the block when it has one; not so for an interruption, which a
+    // person looks at first.
+    Task Failed(BlockExecution execution, Message reason, bool orError = true);
     // An agent of the block has its session. The request that creates the worktree of the run reports it here.
     Task Session(BlockExecution execution, AgentSession session);
     // The agent of the block asks the person something in its session, or (null) works again.
@@ -52,6 +54,8 @@ public interface IBlockResults
     Task<string> Worktree(string runId, string request, CancellationToken cancellation);
     // The request that was to create the worktree failed before there was one: another one may try.
     Task ReleaseWorktree(string runId, string request);
+    // The request that was to create the worktree made it itself, with git, on the branch it names.
+    Task WorktreeMade(string runId, string request, string path, string branch);
 }
 
 // Keeps the runs: asks Elsa for the next blocks, saves where a run stands together with the output that
@@ -114,6 +118,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         }
         var branch = string.IsNullOrWhiteSpace(request.TargetBranch) ? null : request.TargetBranch.Trim();
         var language = request.Language == "de" ? "de" : "en";
+        var inputs = definition.InputsOf(request.Inputs);
+        var inputsJson = inputs.Count == 0 ? null : JsonSerializer.Serialize(inputs, WorkflowDefinition.Json);
         if (concurrencyKey != null)
         {
             await using var db = store.Open();
@@ -151,7 +157,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 Space = request.Space, Language = language, ConcurrencyKey = concurrencyKey,
                 Source = request.Source == null ? null : JsonSerializer.Serialize(request.Source, WorkflowDefinition.Json), SourceKey = sourceKey,
                 TargetBranch = branch, TargetCommit = commit, QuestionTag = definition.QuestionLabel,
-                Origin = request.Origin is { } origin ? JsonSerializer.Serialize(origin, WorkflowDefinition.Json) : null
+                Origin = request.Origin is { } origin ? JsonSerializer.Serialize(origin, WorkflowDefinition.Json) : null,
+                Inputs = inputsJson
             };
             db.Runs.Add(run);
             db.States.Add(new RunStateRow { RunId = id, State = position.State });
@@ -170,7 +177,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             // Keep the original same-workflow behavior for callers using the implicit source key.
             // On a named key, only an equivalent manual start reuses the active run.
             if (active.Workflow == request.Workflow
-                && (configuredKey == null || (active.Task, active.TargetBranch, active.Space, active.Language) == (request.Task, branch, request.Space, language)))
+                && (configuredKey == null || (active.Task, active.TargetBranch, active.Space, active.Language, active.Inputs) == (request.Task, branch, request.Space, language, inputsJson)))
                 return Get(active.Id, true);
             throw new FactoryException(M(
                 $"Den Schlüssel '{concurrencyKey}' hält bereits der Workflow '{active.Workflow}' (Lauf {active.Id}).",
@@ -203,7 +210,17 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             }
         }
         SetStatus(run, rows, position.Finished, position.Incident);
+        if (position.Finished) run.Outcome = OutcomeOf(definition, rows);
         return started;
+    }
+
+    // How a finished run ended: as its end blocks say, the worst of them when parallel branches reached several; success
+    // for the end of the workflow.
+    private static string OutcomeOf(WorkflowDefinition definition, List<BlockRow> rows)
+    {
+        var reached = rows.Where(r => r.Status == BlockStatus.Done).Select(r => definition.Blocks.FirstOrDefault(b => b.Id == r.BlockId))
+            .Where(b => b?.Type == "end").Select(b => b!.Outcome ?? "success").ToList();
+        return reached.Contains("failed") ? "failed" : reached.Contains("stopped") ? "stopped" : "success";
     }
 
     // What a block is while it has not ended: a wait block waits for a person, the others work.
@@ -238,7 +255,17 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             var definition = Definition(run);
             var state = (await db.States.FindAsync(execution.RunId))!;
             var position = new FlowPosition(state.State, rows.Where(r => r.Status != BlockStatus.Done).Select(r => r.BlockId).ToArray(), false, null);
-            if (!definition.Connects(execution.BlockId, port))
+            var type = definition.Block(execution.BlockId).Type;
+            // A port without a connection stops the run, or follows the error port when the block has one. An end block
+            // has none: Elsa ends its branch.
+            if (!definition.Connects(execution.BlockId, port) && type != "end" && port != WorkflowDefinition.ErrorPort
+                && definition.Connects(execution.BlockId, WorkflowDefinition.ErrorPort))
+            {
+                var said = M($"Der Baustein hat den Port '{port}' gewählt, der keine Verbindung hat.", $"The block chose the port '{port}', which has no connection.").In(run.Language);
+                output = JsonSerializer.SerializeToElement(new { summary = said, port, output }, WorkflowDefinition.Json);
+                port = WorkflowDefinition.ErrorPort;
+            }
+            if (!definition.Connects(execution.BlockId, port) && type != "end")
             {
                 // Elsa would end this branch without a word; a missing connection is a fault of the workflow. What the
                 // block found is kept, and its summary goes with the reason: a command or check that failed says why.
@@ -278,8 +305,18 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         }
     }
 
-    public async Task Failed(BlockExecution execution, Message reason)
+    public async Task Failed(BlockExecution execution, Message reason, bool orError = true)
     {
+        if (orError)
+        {
+            await using var read = store.Open();
+            if (await read.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == execution.RunId) is { } of
+                && Definition(of).Connects(execution.BlockId, WorkflowDefinition.ErrorPort))
+            {
+                await Completed(execution, WorkflowDefinition.ErrorPort, JsonSerializer.SerializeToElement(new { summary = reason.In(of.Language) }, WorkflowDefinition.Json));
+                return;
+            }
+        }
         List<(RunRow, string, Message)> attention = [];
         var gate = gates.GetOrAdd(execution.RunId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
@@ -316,6 +353,9 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             var said = Message.FromWire(error);
             told.Add((run, "", M("Angehalten: " + said.De, "Stopped: " + said.En)));
         }
+        // A run that ended as failed is a problem as one that stopped.
+        if (before != RunStatus.Finished && run.Status == RunStatus.Finished && run.Outcome == "failed")
+            told.Add((run, "", M("Beendet als gescheitert.", "Ended as failed.")));
         return told;
     }
 
@@ -450,6 +490,22 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         finally { gate.Release(); }
     }
 
+    public async Task WorktreeMade(string runId, string request, string path, string branch)
+    {
+        var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
+        {
+            await using var db = store.Open();
+            var run = await db.Runs.FindAsync(runId);
+            if (run == null || run.Worktree != null || run.WorktreeOwner != request) return;
+            (run.Worktree, run.WorktreeBranch) = (path, branch);
+            await db.SaveChangesAsync();
+            changed?.Invoke(run.Connection, run.Id, run.Project);
+        }
+        finally { gate.Release(); }
+    }
+
     // A person chooses the port of a block that waits for them.
     // round: the round the person decides on, as they saw it; null takes the round that waits longest.
     public async Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null)
@@ -474,8 +530,10 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         return await Get(runId, true);
     }
 
-    // Runs a block again that failed or was interrupted. Calls that have a result keep it.
-    public async Task<RunInfo> Retry(string runId, string block)
+    // Runs a block again that failed or was interrupted. Calls that have a result keep it, so that what a block did
+    // before it failed, such as a comment it posted, is not done twice. fromStart: every call runs again, for a block that
+    // would fail the same way with the results it recorded.
+    public async Task<RunInfo> Retry(string runId, string block, bool fromStart = false)
     {
         BlockExecution execution;
         var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
@@ -494,11 +552,10 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             var asking = row.Status == BlockStatus.Asking;
             execution = new BlockExecution(runId, block, row.Round);
             var prefix = execution.Key + "/";
-            // After an interruption only the call that was cut off runs again. A block that failed by itself starts
-            // anew: with the results it recorded it would fail the same way. One that asked starts anew in a new session.
+            // Only the calls that did not succeed run again: the one that was cut off or failed, and a command that ended
+            // with an error. A block that asked starts anew in a new session.
             var calls = await db.Calls.Where(c => c.RunId == runId && c.Key.StartsWith(prefix)).ToListAsync();
-            var interrupted = calls.Where(c => c.Result == null).ToList();
-            db.Calls.RemoveRange(interrupted.Count > 0 && !asking ? interrupted : calls);
+            db.Calls.RemoveRange(fromStart || asking ? calls : calls.Where(c => !Succeeded(c)));
             row.Status = Idle(Definition(run), block);
             row.Reason = null;
             row.Question = null;
@@ -511,6 +568,16 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         finally { gate.Release(); }
         Runner.Start(execution);
         return await Get(runId, true);
+    }
+
+    // A call that a retry keeps: one with a result, and for a command one that ended with 0.
+    private static bool Succeeded(CallRow call)
+    {
+        if (call.Result == null) return false;
+        if (call.Name != "cli.run") return true;
+        using var result = JsonDocument.Parse(call.Result);
+        return result.RootElement.ValueKind == JsonValueKind.Object && result.RootElement.TryGetProperty("exitCode", out var code)
+            && code.ValueKind == JsonValueKind.Number && code.GetInt32() == 0;
     }
 
     // A person ends a run that is on its way: what works is stopped, and nothing more starts.
@@ -636,7 +703,10 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
             b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief)).ToArray(),
         run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"), run.ConcurrencyKey, run.QuestionTag,
-        run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json));
+        run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json), run.Outcome, InputsOf(run));
+
+    internal static Dictionary<string, string> InputsOf(RunRow run) =>
+        run.Inputs == null ? [] : JsonSerializer.Deserialize<Dictionary<string, string>>(run.Inputs, WorkflowDefinition.Json) ?? [];
 
     internal static RunSource? SourceOf(RunRow run) =>
         run.Source == null ? null : JsonSerializer.Deserialize<RunSource>(run.Source, WorkflowDefinition.Json);

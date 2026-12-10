@@ -10,6 +10,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Cocoar.SignalARRR.Client;
+using CodeAlta.Catalog.Secrets;
 using CodeAlta.Plugins.Abstractions;
 using Factory.Contracts;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -379,14 +380,17 @@ public sealed partial class FactoryPlugin : PluginBase
         public Task<RunSource?> ReadSource(RunSource source) => bridge.ReadSource(source);
         public Task<SourceQuestion?> PostQuestion(RunSource source, string runId, string block, string question, string language, string? questionTag = null) =>
             bridge.PostQuestion(source, runId, block, question, language, questionTag);
-        public Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question, string? questionTag = null) =>
-            bridge.ReadAnswer(source, question, questionTag);
-        public Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null) =>
-            bridge.SettleQuestion(source, question, answeredInSession, questionTag);
+        public Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question, string? questionTag = null, bool keepTag = false) =>
+            bridge.ReadAnswer(source, question, questionTag, keepTag);
+        public Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null, bool keepTag = false) =>
+            bridge.SettleQuestion(source, question, answeredInSession, questionTag, keepTag);
         public Task<bool> UpdateSourceTags(RunSource source, string[] add, string[] remove) =>
             bridge.UpdateSourceTags(source, add, remove);
         public Task<string?> PostSourceComment(RunSource source, string? marker, string body) =>
             bridge.PostSourceComment(source, marker, body);
+
+        public Task<EnvironmentValues> ResolveEnvironment(string project, string? space, Dictionary<string, string> environment, string use) =>
+            Task.FromResult(bridge.ResolveEnvironment(project, space, environment, use));
 
         // A session that is busy again, or gone, stays as it is; one that is not the Factory's, by its title, too.
         public async Task ArchiveSessions(string project, string[] sessions)
@@ -399,6 +403,23 @@ public sealed partial class FactoryPlugin : PluginBase
                 catch (Exception error) when (error is IOException or InvalidOperationException) { }
             }
         }
+    }
+
+    // The environment of a block of a run, with the references of CodeAlta put in as for a shell of the project: a secret
+    // limited to other projects, kept for the host, or in a vault that is locked gives the problem instead. Every value
+    // of a secret is masked by CodeAlta from now on, and named to the service, which blacks it out of what it keeps.
+    internal EnvironmentValues ResolveEnvironment(string project, string? space, Dictionary<string, string> environment, string use)
+    {
+        var secrets = new List<string>();
+        var resolver = SecretReferenceResolver.ForScope(Context.Host.UserDataDirectory, new SecretScope(space, project, null), shell: true, used: null,
+            issued: value => { Services.Secrets.Mask(value); lock (secrets) secrets.Add(value); }, bound: Services.Secrets.BoundSecrets, use: use);
+        var values = new Dictionary<string, string>();
+        foreach (var (name, text) in environment)
+        {
+            if (!resolver.TryResolve(text, out var value, out var problem)) return new EnvironmentValues(null, [], name + ": " + problem);
+            values[name] = value;
+        }
+        lock (secrets) return new EnvironmentValues(values, secrets.Distinct().ToArray());
     }
 
     // The label every session of an agent of a run gets, so that the window groups them and an archive policy of
@@ -587,18 +608,21 @@ public sealed partial class FactoryPlugin : PluginBase
             workflow: { type: "string", description: "The workflow to start: its name, or shared/<name>." },
             task: { type: "string", description: "What the run is to do, for an automation on a schedule.", optional: true },
             event: { type: "object", description: "What started the run: the issue or pull request, as an automation gives it.", optional: true },
+            inputs: { type: "object", description: "The values of the inputs of the workflow, by name.", optional: true },
           },
         };
 
         const event = args.event;
+        const inputs = args.inputs && typeof args.inputs === "object" && Object.keys(args.inputs).length > 0
+          ? { inputs: JSON.stringify(Object.fromEntries(Object.entries(args.inputs).map(([name, value]) => [name, String(value)]))) } : {};
         if (Number.isInteger(event?.number)) {
           const pull = /pull/i.test(event.kind ?? "");
-          const run = await alta.factory.start({ workflow: args.workflow, ...(pull ? { pr: String(event.number) } : { issue: String(event.number) }) });
+          const run = await alta.factory.start({ workflow: args.workflow, ...inputs, ...(pull ? { pr: String(event.number) } : { issue: String(event.number) }) });
           return { workflow: args.workflow, source: (pull ? "PR #" : "issue #") + event.number, label: event.label ?? null, run };
         }
         if (typeof args.task !== "string" || !args.task.trim())
           throw new Error("factory/start needs an issue or pull request that started the automation, or a task in its arguments for a schedule.");
-        const run = await alta.factory.start({ workflow: args.workflow, stdin: args.task });
+        const run = await alta.factory.start({ workflow: args.workflow, ...inputs, stdin: args.task });
         return { workflow: args.workflow, task: args.task, run };
         """;
 
@@ -756,7 +780,7 @@ public sealed partial class FactoryPlugin : PluginBase
             ? workflow : "shared/" + workflow;
 
     private async Task<RunInfo> StartRun(IFactoryService factory, string project, string? space, string language, string workflow,
-        string? kind, string? id, string? task, string? targetBranch, string? concurrencyKey, RunOrigin origin, CancellationToken token)
+        string? kind, string? id, string? task, string? targetBranch, string? concurrencyKey, RunOrigin origin, CancellationToken token, Dictionary<string, string>? inputs = null)
     {
         var directory = await ProjectDirectory(project, token);
         var name = Path.GetFileName(directory);
@@ -766,7 +790,7 @@ public sealed partial class FactoryPlugin : PluginBase
         var source = await Source(project, kind, id, task, targetBranch, language, token);
         var named = WorkflowName(directory, workflow);
         var address = named.Contains('/') ? named : $"projects/{name}/{named}";
-        return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch, concurrencyKey, origin));
+        return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch, concurrencyKey, origin, inputs));
     }
 
     private static string Markdown(RunReport report, string language)
@@ -805,6 +829,21 @@ public sealed partial class FactoryPlugin : PluginBase
         start.Add("target-branch=", "The branch of origin to work from. For an issue it defaults to the default branch of the project.", value => target = value);
         start.Add("concurrency-key=", "Override the workflow's key. Only one active run may hold the key per project and source.", value => concurrencyKey = value);
         start.Add("stdin", "Read the task, or what to add to the issue, PR or work item, from standard input.", _ => stdin = true);
+        var inputs = new Dictionary<string, string>();
+        start.Add("input=", "A value of an input of the workflow, as name=value; once per input.", value =>
+        {
+            var equals = value?.IndexOf('=') ?? -1;
+            if (value == null || equals <= 0) throw new InvalidOperationException("Give an input as name=value.");
+            inputs[value[..equals].Trim()] = value[(equals + 1)..];
+        });
+        start.Add("inputs=", "The values of inputs of the workflow as one JSON object of names and texts, as a script gives them.", value =>
+        {
+            Dictionary<string, string>? given;
+            try { given = JsonSerializer.Deserialize<Dictionary<string, string>>(value ?? ""); }
+            catch (JsonException) { given = null; }
+            foreach (var (name, text) in given ?? throw new InvalidOperationException("Give --inputs as a JSON object of names and texts, such as {\"version\":\"1.2.0\"}."))
+                inputs[name] = text;
+        });
         start.Add((_, _) => Run(context, "start", async (factory, project, token) =>
         {
             if (string.IsNullOrWhiteSpace(workflow)) throw new InvalidOperationException("Name the workflow with --workflow.");
@@ -828,7 +867,8 @@ public sealed partial class FactoryPlugin : PluginBase
             var sourceKind = issue != null ? "issue" : pr != null ? "pr" : workItem != null ? "workItem" : "text";
             // A call from a session is an agent's; without one it comes from a terminal or from a script of an automation.
             var origin = context.SourceSessionId is { } session ? new RunOrigin("agent", session) : new RunOrigin("alta");
-            return Shown(await StartRun(factory, project, space, HostLanguage, workflow, sourceKind, issue ?? pr ?? workItem, task, target, concurrencyKey, origin, token));
+            return Shown(await StartRun(factory, project, space, HostLanguage, workflow, sourceKind, issue ?? pr ?? workItem, task, target, concurrencyKey, origin, token,
+                inputs.Count == 0 ? null : inputs));
         }, projectRef));
         root.Add(start);
 
@@ -878,11 +918,13 @@ public sealed partial class FactoryPlugin : PluginBase
         root.Add(answer);
 
         string? failed = null;
-        var retry = new AltaCommand("retry", "Run a block again that failed or was interrupted, or let a block at its round limit run once more.") { new CommandUsage(), new HelpOption() };
+        var fromStart = false;
+        var retry = new AltaCommand("retry", "Run a block again that failed or was interrupted, or let a block at its round limit run once more. What the block did before it failed, such as a comment it posted, is not done again.") { new CommandUsage(), new HelpOption() };
         retry.Add("<run-id>", "The id of the run.", value => runId = value);
         retry.Add("block=", "The block to run again.", value => failed = value);
+        retry.Add("from-start", "Run every step of the block again, also those that had a result.", _ => fromStart = true);
         retry.Add((_, _) => Run(context, "retry", async (factory, _, _) =>
-            Shown(await factory.Retry(Required(runId, "the id of the run"), Required(failed, "the block with --block")))));
+            Shown(await factory.Retry(Required(runId, "the id of the run"), Required(failed, "the block with --block"), fromStart))));
         root.Add(retry);
 
 
@@ -938,11 +980,11 @@ public sealed partial class FactoryPlugin : PluginBase
     // The commands answer in the language of the host. The canvas chooses the language of its window itself.
     private static string HostLanguage => System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de" ? "de" : "en";
 
-    private static object Summary(RunInfo run) => new { run.Id, run.Workflow, run.Status, run.Waiting, Error = run.Error?.In(HostLanguage), run.CreatedAt };
+    private static object Summary(RunInfo run) => new { run.Id, run.Workflow, run.Status, run.Outcome, run.Waiting, Error = run.Error?.In(HostLanguage), run.CreatedAt };
 
     private static object Shown(RunInfo run) => new
     {
-        run.Id, run.Workflow, run.Project, run.Status, Error = run.Error?.In(HostLanguage), run.Waiting, run.Task, run.CreatedAt, run.ConcurrencyKey, run.Origin,
+        run.Id, run.Workflow, run.Project, run.Status, run.Outcome, Error = run.Error?.In(HostLanguage), run.Waiting, run.Task, run.Inputs, run.CreatedAt, run.ConcurrencyKey, run.Origin,
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree,
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief })
     };

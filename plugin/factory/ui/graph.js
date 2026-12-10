@@ -6,6 +6,12 @@ export const emptyWorkflow = () => ({version: 2, blocks: [], connections: []});
 
 export const edgeKey = c => c.from + "|" + c.port + "|" + c.to;
 
+// The port a failure of a block follows when it has a connection, instead of stopping the run. It is no port of the
+// block: it never leads nowhere, and the board shows it only while a connection leaves by it.
+export const ERROR = "error";
+// Whether a block can fail and so have an error port: every block but those that only wait or end.
+export const canFail = block => block != null && !["wait", "end", "exit"].includes(block.type);
+
 export function portsOf(id, definition) {
     if (id === START) return ["next"];
     if (id === END) return [];
@@ -13,13 +19,21 @@ export function portsOf(id, definition) {
     if (!block) return [];
     if (fixedPorts(block.type)) return ["pass", "fail"];
     if (block.type === "labels" || block.type === "comment") return ["next"];
+    if (block.type === "end") return [];
     if (block.ports) return block.ports;
     if (block.type === "wait") return [];
     if (block.type === "agent") return ["next"];
     if (block.type === "flow") return block.ports ?? [];
     if (block.type === "exit") return [];
-    // A script of the first stage names no ports: it has the ones its connections use.
-    return [...new Set(definition.connections.filter(c => c.from === id).map(c => c.port))];
+    // A script of the first stage names no ports: it has the ones its connections use, but its error port.
+    return [...new Set(definition.connections.filter(c => c.from === id && c.port !== ERROR).map(c => c.port))];
+}
+
+// The ports of a block on the board: its ports, and its error port while a connection leaves by it.
+export function handlesOf(id, definition) {
+    const ports = portsOf(id, definition);
+    const block = definition.blocks.find(b => b.id === id);
+    return canFail(block) && !ports.includes(ERROR) && definition.connections.some(c => c.from === id && c.port === ERROR) ? [...ports, ERROR] : ports;
 }
 
 export const incoming = (definition, id) => definition.connections.filter(c => c.to === id).length;
@@ -240,7 +254,7 @@ export function routesOf(definition, layout, size = () => BLOCK) {
     const placed = {};
     for (const id of ids) {
         const rect = rects[id];
-        const outs = portsOf(id, definition).map(port => ({id: port, side: outputs[id]?.[port] ?? Object.values(outputs[id] ?? {})[0] ?? "right"}));
+        const outs = handlesOf(id, definition).map(port => ({id: port, side: outputs[id]?.[port] ?? Object.values(outputs[id] ?? {})[0] ?? "right"}));
         const ins = (entering[id] ?? []).map(({c, route}) => {
             const points = pointsOf(route, rects[c.from], rect);
             const from = points[Math.max(0, points.length - 3)];
@@ -292,6 +306,7 @@ export function addBlock(definition, type, preset = null, place = null, fields =
         : type === "agent" ? {id, type, prompt: "", ports: ["next"]}
         : type === "flow" ? {id, type, flow: "", ports: []}
         : type === "exit" ? {id, type}
+        : type === "end" ? {id, type, outcome: "stopped"}
         : type === "labels" ? {id, type, add: [], remove: [], ...fields}
         : type === "comment" ? {id, type, body: "", ...fields}
         : type === "git" || type === "github" ? {id, type, args: "", ...fields}
@@ -476,10 +491,10 @@ export function updateBlock(definition, id, patch) {
         return next;
     });
     const next = {...definition, blocks};
-    // A port that is gone takes its connections with it.
+    // A port that is gone takes its connections with it; the error port is none of its ports and stays.
     const ports = portsOf(id, next);
-    const named = blocks.find(b => b.id === id)?.ports;
-    return named ? {...next, connections: next.connections.filter(c => c.from !== id || ports.includes(c.port))} : next;
+    const block = blocks.find(b => b.id === id);
+    return block?.ports ? {...next, connections: next.connections.filter(c => c.from !== id || ports.includes(c.port) || c.port === ERROR && canFail(block))} : next;
 }
 
 // What the workflow says besides its blocks. A value that is empty is left out of the file.
@@ -538,9 +553,10 @@ export function latestBlocks(run) {
     for (const block of run?.blocks ?? []) if (!latest[block.block] || latest[block.block].round <= block.round) latest[block.block] = block;
     return latest;
 }
-// What a git or gh block, or a comment, names in braces: the values of the run, and in a comment also the fields of
-// the output of a block ({review.findings}) and the report so far. The service fills them in.
+// What a git or gh block, or a comment, names in braces: the values of the run, its inputs ({input.version}), the
+// fields of the output of a block ({review.findings}), and in a comment also the report so far. The service fills them in.
 export const runPlaceholders = ["number", "repo", "url", "base", "target"];
+export const INPUT = "input";
 export const placeholdersOf = text => [...String(text ?? "").matchAll(/\{([A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*)\}/g)].map(m => m[1]);
 
 // The values of the run for its placeholders, as the service has them; none where the run has no such thing.
@@ -551,15 +567,41 @@ export function runValues(run) {
         url: source && source.kind !== "text" ? source.url : null, base: run?.targetCommit ?? null, target: run?.targetBranch ?? null};
 }
 
+// A field of the latest output of a block in a run, as the service reads it: a text without the line break that ends
+// it, anything else as JSON; null when the run has no such output here (a list of runs leaves the outputs out). The block
+// is the longest start of the name that is one, so that a block inside a subflow (gates.plan) is found too.
+export function outputOf(name, run) {
+    const latest = latestBlocks(run);
+    const parts = name.split(".");
+    for (let length = parts.length - 1; length >= 1; length--) {
+        const block = latest[parts.slice(0, length).join(".")];
+        if (!block) continue;
+        let value;
+        try { value = JSON.parse(block.output); } catch { return null; }
+        for (const part of parts.slice(length)) {
+            if (value == null || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, part)) return null;
+            value = value[part];
+        }
+        return typeof value === "string" ? value.replace(/[\r\n]+$/, "") : value === null ? "" : JSON.stringify(value);
+    }
+    return null;
+}
+
+// The value of a placeholder in a run: an input, a field of an output, or a value of the run; null where it has none.
+export function placeholderValue(name, run) {
+    if (name.startsWith(INPUT + ".")) return run?.inputs?.[name.slice(INPUT.length + 1)] ?? null;
+    if (name.includes(".")) return outputOf(name, run);
+    return runValues(run)[name] ?? null;
+}
+
 // A value for the shell as the service quotes it: plain characters as they are, anything else in quotes.
 export const quoted = value => /^[A-Za-z0-9._/:@%+=,-]+$/.test(value) ? value : "'" + value.replace(/'/g, "'\\''") + "'";
 
 // The command line a git or gh block runs in a run, or null when the run has no value for one of its placeholders.
 export function commandOf(block, run) {
-    const values = runValues(run);
     let missing = false;
     const args = String(block.args ?? "").replace(/\{([A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*)\}/g, (_, name) => {
-        const value = values[name];
+        const value = placeholderValue(name, run);
         if (value == null) { missing = true; return ""; }
         return quoted(String(value));
     });

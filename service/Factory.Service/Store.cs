@@ -36,6 +36,10 @@ public sealed class RunRow
     // How the run was started: the RunOrigin as JSON.
     public string? Origin { get; set; }
     public string? QuestionTag { get; set; }
+    // How a finished run ended: success, stopped or failed, as its end blocks say.
+    public string? Outcome { get; set; }
+    // The values of the inputs of the run, as a JSON object by name.
+    public string? Inputs { get; set; }
 }
 
 public sealed class RunStateRow
@@ -163,7 +167,11 @@ public sealed class FactoryStore
         // A clean-up deletes only the branch a run's worktree was made with.
         ["ALTER TABLE runs ADD COLUMN WorktreeBranch TEXT NULL"],
         // Archiving the sessions of a finished run waits for its CodeAlta when it was away.
-        ["ALTER TABLE runs ADD COLUMN ArchivePending INTEGER NOT NULL DEFAULT 0"]
+        ["ALTER TABLE runs ADD COLUMN ArchivePending INTEGER NOT NULL DEFAULT 0"],
+        // End blocks say how a run ended.
+        ["ALTER TABLE runs ADD COLUMN Outcome TEXT NULL", "UPDATE runs SET Outcome = 'success' WHERE Status = 'finished'"],
+        // A run starts with the values of the inputs of its workflow.
+        ["ALTER TABLE runs ADD COLUMN Inputs TEXT NULL"]
     ];
 
     private readonly DbContextOptions<FactoryDb> options;

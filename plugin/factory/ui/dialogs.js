@@ -3,7 +3,7 @@ import {language, t} from "./i18n.js";
 import {useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, TextArea} from "@blueprintjs/core";
 import {html} from "codealta";
-import {at, displayOf} from "./runs.js";
+import {at, displayOf, inputError, inputsOf} from "./runs.js";
 import {Action, Field, Segmented, Select, Text, useDialog} from "./controls.js";
 
 // The form that starts a run, over the canvas: of the workflow in the editor, or of one to choose.
@@ -17,6 +17,12 @@ export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, bus
     const [branch, setBranch] = useState("");
     const [concurrencyKey, setConcurrencyKey] = useState("");
     const [items, setItems] = useState(null);
+    // The inputs the saved workflow names, each with its default to begin with.
+    const inputs = workflows.find(w => w.name === flow)?.inputs ?? [];
+    const defaults = () => Object.fromEntries(inputs.map(input => [input.name, input.default ?? ""]));
+    const [values, setValues] = useState(defaults);
+    useEffect(() => { setValues(defaults()); }, [flow, JSON.stringify(inputs)]);
+    const wrong = inputs.map(input => inputError(input, values[input.name])).find(Boolean);
     const choose = async kind => {
         setSource(kind);
         setSourceId("");
@@ -28,9 +34,12 @@ export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, bus
     const ready = readyOf(flow);
     const filled = source === "text" ? task.trim().length > 0 : sourceId.trim().length > 0;
     const known = keyOf(flow);
+    // Why the run cannot start yet, said beside the button.
+    const why = !ready ? t("Save the workflow without faults to start a run.") : wrong ? t(wrong.message, wrong.params)
+        : !filled ? (source === "text" ? t("Enter the task.") : t("Choose the source of the task.")) : null;
     const start = async () => {
         const run = await invoke("runs.start", {name: flow, task: task.trim(), sourceKind: source, sourceId: source === "text" ? null : sourceId.trim(),
-            targetBranch: branch.trim() || null, concurrencyKey: concurrencyKey.trim() || null, language: language()});
+            targetBranch: branch.trim() || null, concurrencyKey: concurrencyKey.trim() || null, language: language(), inputs: inputsOf(inputs, values)});
         if (run) started(run);
     };
     // Not aria-modal: the dialog covers only this canvas, and CodeAlta holds every tab of the window while a modal dialog is open.
@@ -52,17 +61,29 @@ export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, bus
                     <${Text} inputMode="numeric" value=${sourceId} placeholder="12" change=${setSourceId}/><//>`}
                 <${Field} label=${source === "text" ? t("Task") : t("Additional instructions (optional)")}>
                     <${TextArea} fill autoFocus className="ff-prose" value=${task} placeholder=${source === "text" ? t("What should this run do?") : ""} onChange=${e => setTask(e.target.value)}/><//>
+                ${inputs.map(input => {
+                    const label = (input.label || input.name) + (input.required === true ? " *" : "");
+                    const value = values[input.name] ?? "";
+                    const set = next => setValues(current => ({...current, [input.name]: next}));
+                    const bad = value.trim() !== "" && inputError(input, value) != null;
+                    return html`<${Field} key=${input.name} label=${label}>
+                        ${input.choices?.length > 0 ? html`<${Select} value=${value} change=${set} aria-required=${input.required === true}
+                            options=${[{value: "", label: input.required === true && !input.default ? t("Choose…") : t("None")}, ...input.choices.map(choice => ({value: choice, label: choice}))]}/>`
+                        : html`<${Text} value=${value} change=${set} spellCheck=${false} intent=${bad ? "danger" : "none"} aria-required=${input.required === true}
+                            placeholder=${input.pattern ? t("Form {pattern}", {pattern: input.pattern}) : ""}/>`}
+                        ${input.description && html`<span className="ff-hint">${input.description}</span>`}<//>`;
+                })}
                 <${Field} label=${t("Target branch (optional)")}>
                     <${Text} value=${branch} placeholder=${t("default branch")} spellCheck=${false} change=${setBranch}/><//>
                 <${Field} label=${t("Concurrency key (optional)")}>
                     <${Text} value=${concurrencyKey} placeholder=${known ?? (known === null && source !== "text" ? "default" : "")} spellCheck=${false} maxLength=${128} change=${setConcurrencyKey}/><//>
                 <p className="ff-hint" style=${{marginTop: 4}}>${t("Runs of one source with the same key never run at the same time; different keys run in parallel.")}</p>
-                ${!ready && html`<p className="ff-reason">${t("Save the workflow without faults to start a run.")}</p>`}
+                ${why && (!ready || wrong) && html`<p className="ff-reason">${why}</p>`}
                 ${failure && html`<${Callout} compact intent="danger" style=${{marginTop: 10}} role="alert">${failure}<//>`}
             </div>
             <footer className="ff-dialog-foot">
                 <${Action} variant="minimal" onClick=${close} text=${t("Cancel")}/>
-                <${Action} intent="primary" symbol="play" disabled=${!ready || !filled || busy} onClick=${start} text=${t("Start run")}/></footer>
+                <${Action} intent="primary" symbol="play" disabled=${why != null || busy} title=${why ?? undefined} onClick=${start} text=${t("Start run")}/></footer>
         </section>`;
 }
 // Removes the finished and cancelled runs of the project that ended more than so many days ago, with their worktrees.

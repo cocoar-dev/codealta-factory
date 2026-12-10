@@ -11,7 +11,7 @@ The **Factory** canvas of a project builds its workflows and follows their runs.
 ### Building
 
 - **New workflow** in the bar makes one; the bar chooses among the workflows of the project and the shared ones (`shared/<name>`).
-- **Palette:** drag a block onto the board, or click it to add it after the selected block, joined to its first port that leads nowhere. Its groups open and close, and its search also finds templates: **Agents** (the general agent and the [presets](workflow-reference.md#agent-presets), each with its description and whether it is the project's or shared), **Steps** (script, command line, Quality gates, wait, subflow and its exit), **Git** (the repository of the run) and **GitHub** (labels, comments and `gh` on the issue or pull request of the run). Templates add a block filled in, such as *Replace a label* or *Diff against the base*.
+- **Palette:** drag a block onto the board, or click it to add it after the selected block, joined to its first port that leads nowhere. Its groups open and close, and its search also finds templates: **Agents** (the general agent and the [presets](workflow-reference.md#agent-presets), each with its description and whether it is the project's or shared), **Steps** (script, command line, Quality gates, wait, subflow and its exit, end), **Git** (the repository of the run) and **GitHub** (labels, comments and `gh` on the issue or pull request of the run). Templates add a block filled in, such as *Replace a label* or *Diff against the base*.
 - **Connecting:** drag from a port's handle onto a block, click the port and then the block, or choose the block for a port in the inspector under **Ports & connections**.
 - **Outline:** lists `start`, the blocks in the order of `workflow.json`, and `end`, with the problems of each; a click selects one and brings it into view.
 - **Copy, cut and paste:** select blocks and use Cmd/Ctrl+C, X and V, or the buttons of the header. Connections between the selected blocks and their layout stay; an id that exists gets a suffix (`lint-2`). The clipboard stays when you switch workflows, so blocks move between a workflow and a subflow (save after cutting). A script block pastes only into its own workflow, since its file lies in its folder.
@@ -20,11 +20,15 @@ The **Factory** canvas of a project builds its workflows and follows their runs.
 
 ### Reading the graph
 
-Each line is named after its port beside the handle it leaves, when its block has several ports. A line that leads back runs dashed and orange: between two rows of blocks it goes through the gap between them, otherwise in a lane around the blocks, never behind one. A port that leads nowhere shows as a red stub with **+ port · connect**. The legend on the board explains the lines and the badge of a block that waits for all its incoming branches.
+Each line is named after its port beside the handle it leaves, when its block has several ports. A line that leads back runs dashed and orange: between two rows of blocks it goes through the gap between them, otherwise in a lane around the blocks, never behind one. A port that leads nowhere shows as a red stub with **+ port · connect**. The way a failure takes (the `error` port) runs red and dash-dotted, named `error`. The legend on the board explains the lines and the badge of a block that waits for all its incoming branches.
 
 ### Inspector
 
 The panel on the right edits the selected block: its id (click to rename), what it does, its preset with the start of its task, its ports, outputs and version, the task or the instructions it adds, **Ports & connections**, its model, and rarer switches under **More**. An agent block shows what the Factory tells it before its task (see [Agents](workflow-reference.md#agents)).
+
+- **error** in **Ports & connections** of a block that can fail chooses where the run goes when it fails; empty, the run stops there (see [Ports and connections](workflow-reference.md#ports-and-connections)).
+- An **end** block chooses its **Outcome**: success, stopped or failed (see [How a run ends](workflow-reference.md#how-a-run-ends)).
+- **Environment** of a command, Quality gates, git, gh or script block lists the variables of its commands. Reference a secret as `${secret:NAME}`, never write its value: CodeAlta keeps the secrets under **Settings > Secrets and environment** (see [Environment and secrets](workflow-reference.md#environment-and-secrets)).
 
 With nothing selected, it shows the settings of the workflow:
 
@@ -33,6 +37,7 @@ With nothing selected, it shows the settings of the workflow:
 | General | Display name; the context every agent gets first. |
 | Agents | Default model profile, **Model profiles…**; **The workflow runs the checks** (`runsChecks`); the label for questions. |
 | Runs | A git worktree for each run; keep the worktree, keep the sessions when a run finishes; round limit; days to keep finished runs; concurrency key. |
+| Inputs | The values a run starts with: name, label, required, choices, pattern, default and description of each (see [Inputs](workflow-reference.md#inputs)). |
 | Automations | The CodeAlta automations that start this workflow, with **New automation…** (see [Automations](automations.md)). |
 | Latest runs | The last runs of the workflow; **All →** opens the Runs view filtered to it. |
 | Script API | The declarations a script can import. |
@@ -54,12 +59,12 @@ The **⋯** menu beside the workflow in the bar renames it (also between the pro
 
 - **Tiles** count the runs that **need you** (an agent asks, a decision waits, or a block failed), that run, that failed and that finished; a tile filters the list. The **Runs** tab of the header shows the count of those that need you.
 - **Search** by task, issue or run id, **filter** by workflow, and **group** by state, day, source, issue or pull request, workflow, or concurrency key. While a filter is on, a line above the list says which and how many of the runs it shows, with **Show all**.
-- **Each row** shows how the run started (**Canvas**; **Agent**, for `alta factory start` in a session, whose **Open session** in the details opens it; **alta command**, from a terminal or an automation; **Trigger**, for runs of earlier versions), where it stands, and the action it needs: **Answer**, **Decide…**, **Retry**, or cancel.
+- **Each row** shows how the run started (**Canvas**; **Agent**, for `alta factory start` in a session, whose **Open session** in the details opens it; **alta command**, from a terminal or an automation; **Trigger**, for runs of earlier versions), where it stands (a finished run that ended as stopped or failed says so beside **finished**), and the action it needs: **Answer**, **Decide…**, **Retry**, or cancel. **Retry** goes on from the failure; **Run again from the start** in the step of a failed block runs all of it again (see [Calls are recorded](workflow-reference.md#calls-are-recorded)).
 - **New run…** chooses a workflow and starts it; **Clean up…** removes the finished and cancelled runs that ended more than a number of days ago (see [The life of a run](operations.md#the-life-of-a-run)).
 
 ### Starting a run
 
-The dialog takes the source of the task (text, a GitHub issue, a pull request, or a work item of the project), instructions to add, the target branch, and the [concurrency key](automations.md#concurrency-keys).
+The dialog takes the source of the task (text, a GitHub issue, a pull request, or a work item of the project), instructions to add, the [inputs](workflow-reference.md#inputs) of the workflow (a list for one with choices, its default filled in, a required one marked `*`), the target branch, and the [concurrency key](automations.md#concurrency-keys). **Start run** says why it cannot start yet, such as a required input without a value.
 
 ![The Start a run dialog: the workflow, free text as the source of the task, the target branch main, and the concurrency key](img/factory-start-dialog-dark.webp)
 
@@ -68,7 +73,7 @@ The dialog takes the source of the task (text, a GitHub issue, a pull request, o
 Click a run to open it. Its graph changes as each block runs, and the side panel has three tabs:
 
 - **Steps** lists the steps, newest first, as short cards; a click on a block of the graph goes to its step. **Answer…**, **Decide…**, **Read** or **Show output** opens the step in a large dialog over the canvas, whose arrows go to the step before or after: the questions of its agent with their answers, its result as Markdown, the output of its command, or the decision. **Open session** on the card, or **View in session** in the dialog, opens the whole conversation of an agent; a session that was archived when the run finished comes back to be read.
-- **Details** holds the task, the source, the base commit, the worktree and the concurrency key, and, once the run finished or was cancelled, **Remove worktree** (only when clean) and **Delete run**.
+- **Details** holds the task, the source, the outcome and the inputs, the base commit, the worktree and the concurrency key, and, once the run finished or was cancelled, **Remove worktree** (only when clean) and **Delete run**.
 - **Report** shows the completion report, also as Markdown to copy.
 
 A `flow` block shows the most urgent state inside it (such as `running · tests`); a click on it opens the subflow with the states of its blocks.

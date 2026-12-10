@@ -146,6 +146,8 @@ public static class Presets
                 Reasoning = block.Reasoning ?? preset.Reasoning,
                 Report = block.Report ?? preset.Report,
                 SubSessions = block.SubSessions ?? preset.SubSessions,
+                // What the block adds to the prompt leaves the fields the preset declares.
+                Outputs = preset.Outputs,
                 UseVersion = preset.Version
             };
         }).ToArray();

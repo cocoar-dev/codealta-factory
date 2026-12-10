@@ -433,14 +433,33 @@ public class AgentTests
     }
 
     [Fact]
-    public async Task A_command_before_the_first_agent_of_a_worktree_run_says_that_there_is_none_yet()
+    public async Task A_command_before_the_first_agent_gets_a_worktree_the_Factory_makes_and_the_agent_works_there()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("early", new { worktree = true }, [Command("install", "echo install")], ["start.next -> install", "install.pass -> end"]);
+        Git(factory.Project, "init", "--quiet");
+        Git(factory.Project, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "init");
+        factory.Alta.Answer = _ => Result("next");
+        factory.Workflow("early", new { worktree = true, keepWorktree = true }, [Command("install", "git branch --show-current"), Agent("build", "Baue.")],
+            ["start.next -> install", "install.pass -> build", "build.next -> end"]);
         var run = await factory.Start("early");
-        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the command stops");
-        Assert.Contains("no worktree yet", run.Error!.En);
-        Assert.Contains("noch keinen Worktree", run.Error.De);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+
+        Assert.Contains($"factory/{run.Id}", run.Blocks.Single(b => b.Block == "install").Output);
+        Assert.StartsWith(Path.Combine(factory.Core.Home, "worktrees"), run.Worktree);
+        Assert.Equal(run.Worktree, Assert.Single(factory.Alta.Sent).Request.Worktree);
+
+        // The clean-up removes it, as one an agent made, and its branch, which has no commit of its own.
+        await factory.Core.Engine.CleanupWorktree(run.Id);
+        Assert.False(Directory.Exists(run.Worktree));
+        Assert.Equal("", Git(factory.Project, "branch", "--list", $"factory/{run.Id}").Trim());
+
+        // A branch with a commit of its own stays.
+        factory.Workflow("commits", new { worktree = true, keepWorktree = true },
+            [Command("work", "git -c user.name=t -c user.email=t@example.invalid commit --quiet --allow-empty -m own")], ["start.next -> work", "work.pass -> end"]);
+        var own = await factory.Start("commits");
+        own = await factory.Until(own.Id, r => r.Status == RunStatus.Finished, "the run commits");
+        await factory.Core.Engine.CleanupWorktree(own.Id);
+        Assert.Contains($"factory/{own.Id}", Git(factory.Project, "branch", "--list", $"factory/{own.Id}"));
     }
 
     [Fact]
@@ -549,6 +568,34 @@ public class AgentTests
         Assert.Equal(["session-1", "session-1"], factory.Alta.Prompts.Select(p => p.Session));
         Assert.Equal(reply, factory.Alta.Prompts.Last().Prompt);
         Assert.Empty(factory.Alta.Settled);
+    }
+
+    [Fact]
+    public async Task The_label_of_questions_stays_while_another_block_still_asks_on_the_issue()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Issue = Issue;
+        factory.Alta.Answer = _ => Asked;
+        factory.Workflow("both", [Agent("triage", "Ordne ein."), Agent("plan", "Plane.")],
+            ["start.next -> triage", "start.next -> plan", "triage.next -> end", "plan.next -> end"]);
+        var run = await factory.Core.Engine.Start(factory.Load("both"), factory.Request("both") with { Source = Issue }, "alta-1");
+        await factory.Until(run.Id, r => r.Blocks.All(b => b.Status == BlockStatus.Asking), "both agents ask");
+        var checks = factory.Alta.AnswerChecks.Count;
+        await factory.Until(() => factory.Alta.AnswerChecks.Count > checks + 2, "the issue is checked for both answers");
+        Assert.All(factory.Alta.KeptTags.Skip(checks), Assert.True);
+
+        // One answer in its session: the other question still waits, and the label stays for it.
+        var plan = factory.Alta.Sent.First(s => s.Request.Title.Contains("plan")).Request.Id;
+        factory.Alta.Answer = _ => Result("next");
+        factory.Alta.Say(plan, Result("next"), prompt: "Den Einstellungen-Screen.");
+        await factory.Until(() => factory.Alta.Settled.Count == 1, "the answer in the session is settled");
+        Assert.True(Assert.Single(factory.Alta.SettleKeptTags));
+        await factory.Until(run.Id, r => r.Blocks.Single(b => b.Block == "plan").Status == BlockStatus.Done, "plan goes on");
+
+        // The last open question takes the label off.
+        checks = factory.Alta.KeptTags.Count;
+        await factory.Until(() => factory.Alta.KeptTags.Count > checks, "the issue is checked for the last answer");
+        Assert.False(factory.Alta.KeptTags.Last());
     }
 
     [Fact]

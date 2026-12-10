@@ -1,5 +1,5 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
-import {END, START, addBlock, connect, copyOf, disconnect, withPresets, edgeKey, emptyWorkflow, extract, latestBlocks, layoutOf, openPorts, paste, placeAfter, portsOf, problemsOf, removeBlock, routesOf, subflowState, viewOf, arrange} from "./graph.js";
+import {END, ERROR, START, addBlock, connect, copyOf, disconnect, withPresets, edgeKey, emptyWorkflow, extract, latestBlocks, layoutOf, openPorts, paste, placeAfter, portsOf, problemsOf, removeBlock, routesOf, subflowState, viewOf, arrange} from "./graph.js";
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {Callout, NonIdealState, Spinner, Tag} from "@blueprintjs/core";
 import {Background, Controls, MarkerType, ReactFlow} from "@xyflow/react";
@@ -349,10 +349,13 @@ export default function FactoryFlow() {
         // A subflow ends at its exits: its end is shown only when something leads there.
         const ending = !drawn.blocks.some(b => b.type === "exit") || drawn.connections.some(c => c.to === END) ? [END] : [];
         const ids = [START, ...drawn.blocks.map(b => b.id), ...ending];
+        // The end of the workflow is reached when a run finished there, not at an end block of its own.
+        const ended = shown?.status === "finished" && base.connections.some(c => c.to === END
+            && (c.from === START || latestHere[c.from]?.status === "done" && latestHere[c.from]?.port === c.port));
         const stateOf = (id, block) => {
             if (!shown) return {};
             if (id === START) return {status: "done"};
-            if (id === END) return {status: shown.status === "finished" ? "done" : undefined};
+            if (id === END) return {status: ended ? "done" : undefined};
             if (block?.type === "flow") {
                 // A subflow stands where the most urgent of its blocks stands, and names that block unless all are done.
                 const sub = subflowOf(id);
@@ -367,7 +370,7 @@ export default function FactoryFlow() {
             const block = drawn.blocks.find(b => b.id === id);
             const {status, inner, named} = stateOf(id, block);
             const stands = !shown ? undefined : block?.type === "flow" ? {reached: inner != null, round: 0, block: named, since: null}
-                : {reached: status != null, port: latestHere[id]?.port, round: latestHere[id]?.round ?? 0, since: latestHere[id]?.status === "running" ? span(at(latestHere[id].startedAt), now) : null};
+                : {reached: status != null, port: block?.type === "end" ? undefined : latestHere[id]?.port, round: latestHere[id]?.round ?? 0, since: latestHere[id]?.status === "running" ? span(at(latestHere[id].startedAt), now) : null};
             const open = editable ? openPorts(drawn, id) : [];
             const wrong = editable ? problems.filter(problem => problem.block === id).length : 0;
             // React Flow is told where the handles are: it does not measure a port that is added to a block it has measured.
@@ -386,11 +389,11 @@ export default function FactoryFlow() {
         // In a run: every connection it took stands out, and the one into the block where it stands now moves.
         const originals = Object.fromEntries(base.connections.map(c => [edgeKey(c), c]));
         const typeOf = id => base.blocks.find(b => b.id === id)?.type;
-        const reached = id => id === END ? shown.status === "finished" : typeOf(id) === "exit" ? true
+        const reached = id => id === END ? ended : typeOf(id) === "exit" ? true
             : typeOf(id) === "flow" ? subflowOf(id) != null && subflowState(subflowOf(id), latest) != null : latestHere[id] != null;
         const takenOf = c => shown != null && (c.from === START || shown.blocks.some(b => b.block === full(c.from) && b.status === "done" && b.port === c.port)) && reached(c.to);
         const currentOf = c => takenOf(c) && live.includes(latestHere[c.to]?.status) && (c.from === START || latestHere[c.from]?.status === "done" && latestHere[c.from]?.port === c.port);
-        // A port is named next to its handle when its block has a choice, on its first connection.
+        // A port is named next to its handle when its block has a choice, on its first connection; the error port always.
         const named = new Set();
         const edges = drawn.connections.map(c => {
             const key = edgeKey(c);
@@ -399,13 +402,14 @@ export default function FactoryFlow() {
             // A connection of a subflow in a run stands for the connections of its blocks it merges.
             const parts = (merged[key] ?? [key]).map(k => originals[k]).filter(Boolean);
             const taken = parts.some(takenOf), current = parts.some(currentOf);
-            const tag = portsOf(c.from, drawn).length > 1 && !named.has(c.from + "|" + c.port) ? c.port : null;
+            const error = c.port === ERROR;
+            const tag = (error || portsOf(c.from, drawn).length > 1) && !named.has(c.from + "|" + c.port) ? c.port : null;
             named.add(c.from + "|" + c.port);
-            // A connection back to a block nearer the start is dashed and orange.
-            const color = taken ? "var(--accent)" : route.back ? "var(--orange)" : "var(--sub)";
+            // A connection back to a block nearer the start is dashed and orange; the way of a failure dashed and red.
+            const color = taken ? "var(--accent)" : error ? "var(--red)" : route.back ? "var(--orange)" : "var(--sub)";
             return {id: key, source: c.from, sourceHandle: c.port, target: c.to, targetHandle: route.target, type: "line", data: {route, tag},
                 deletable: editable, reconnectable: editable, markerEnd: {type: MarkerType.ArrowClosed, color, width: 15, height: 15},
-                style: {stroke: color, strokeWidth: taken ? 2.4 : 1.6, strokeDasharray: route.back ? "5 4" : undefined, opacity: shown && !taken ? .45 : undefined},
+                style: {stroke: color, strokeWidth: taken ? 2.4 : 1.6, strokeDasharray: error ? "8 3 2 3" : route.back ? "5 4" : undefined, opacity: shown && !taken ? .45 : undefined},
                 animated: current};
         }).filter(Boolean);
         return {nodes, edges};

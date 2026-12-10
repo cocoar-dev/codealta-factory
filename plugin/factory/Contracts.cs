@@ -82,9 +82,21 @@ public sealed record SourceAnswer(RunSource Source, string[] Replies);
 // automation that runs without a model). Runs of earlier versions may say trigger, for a rule of triggers.json.
 public sealed record RunOrigin(string Kind, string? Id = null);
 
+// Inputs: the values of the inputs the workflow names, by name.
 public sealed record StartRunRequest(string Workflow, string Project, string ProjectDirectory, string Task,
     string? Space = null, string Language = "en", RunSource? Source = null, string? TargetBranch = null, string? ConcurrencyKey = null,
-    RunOrigin? Origin = null);
+    RunOrigin? Origin = null, Dictionary<string, string>? Inputs = null);
+
+// A named value a run of a workflow starts with: asked for in the start dialog, given with --input name=value, and in
+// the run {input.name} in arguments and comments, INPUT_NAME in the environment of its commands, run.Inputs in scripts.
+// Pattern: a regular expression the whole value matches; Choices: the values it can have.
+public sealed record WorkflowInput(string Name, string? Label = null, string? Description = null, bool? Required = null, string? Pattern = null,
+    string[]? Choices = null, string? Default = null);
+
+// The environment a block gives its commands, with the references of CodeAlta in its values put in (${secret:NAME},
+// ${var:NAME}, ${env:NAME}); null with the problem when one has no value here. Secrets: the values of the secrets among
+// them, which the service blacks out of what it keeps.
+public sealed record EnvironmentValues(Dictionary<string, string>? Values, string[] Secrets, string? Problem = null);
 
 // Status is running, asking (an agent needs an answer: Question, in its Session, and at QuestionUrl when it was put
 // to the source of the run), waiting (for a decision), failed, done, or cancelled (with its run).
@@ -98,10 +110,11 @@ public sealed record BlockInfo(string Block, int Round, string Status, string? P
 public sealed record DialogEntry(string Question, string? QuestionUrl, string AskedAt, string? Answer = null, string? AnsweredIn = null, string? AnsweredAt = null);
 
 // Definition is the workflow as it was when the run started, without the text of its scripts; a list of runs leaves it out.
+// Outcome: how a finished run ended, success, stopped or failed, as its end blocks say.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
     string CreatedAt, string Task, string? Definition, RunSource? Source = null, string? Worktree = null,
     string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null, string? QuestionTag = null,
-    RunOrigin? Origin = null);
+    RunOrigin? Origin = null, string? Outcome = null, Dictionary<string, string>? Inputs = null);
 
 // The version of the plugin and of the service, which are built from one checkout: a service that says another one
 // is older or newer than the plugin, and a restart brings the one that was installed with the plugin.
@@ -124,7 +137,7 @@ public sealed record ReportSection(Message Heading, string[] Lines);
 public sealed record RunReport(string Title, ReportSection[] Sections);
 
 // Exits: the blocks of type "exit" of a workflow, the ports it has as a subflow.
-public sealed record WorkflowSummary(string Name, string? DisplayName, int Errors, string[]? Exits = null, string[]? Sources = null);
+public sealed record WorkflowSummary(string Name, string? DisplayName, int Errors, string[]? Exits = null, string[]? Sources = null, WorkflowInput[]? Inputs = null);
 
 // An agent preset the editor offers: its name as a block uses it, where it lies (project or shared) and its file, the
 // version of its file, and what it sets. Prompt is its task.
@@ -154,14 +167,18 @@ public interface IFactoryClient
     // Puts the question of an agent to the source; null when that failed. language: the language of the run, de or en.
     Task<SourceQuestion?> PostQuestion(RunSource source, string runId, string block, string question, string language, string? questionTag = null);
     // The answer once a person has said that the question is answered; null while it is open.
-    Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question, string? questionTag = null);
+    // keepTag: another question of the Factory on the same issue or pull request is still open, so its label stays.
+    Task<SourceAnswer?> ReadAnswer(RunSource source, SourceQuestion question, string? questionTag = null, bool keepTag = false);
     // The question was answered in the session: the source no longer waits, and keeps answeredInSession as a comment.
-    Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null);
+    Task SettleQuestion(RunSource source, SourceQuestion question, string? answeredInSession, string? questionTag = null, bool keepTag = false);
     // Changes the labels of the issue or pull request of a run; false when that failed.
     Task<bool> UpdateSourceTags(RunSource source, string[] add, string[] remove);
     Task<string?> PostSourceComment(RunSource source, string? marker, string body);
     // Archives the sessions of a run that finished: they leave the lists of the window and keep their history.
     Task ArchiveSessions(string project, string[] sessions);
+    // Puts the references of CodeAlta into the environment of a block of a run in project and space, for its commands.
+    // use: what gets the values, as CodeAlta records their use.
+    Task<EnvironmentValues> ResolveEnvironment(string project, string? space, Dictionary<string, string> environment, string use);
 }
 
 // What CodeAlta asks of the service.
@@ -177,7 +194,8 @@ public interface IFactoryService
     Task<string?> GetBlockOutput(string runId, string block, int round);
     // round: the round the person saw; null for the round that waits longest (the CLI).
     Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null);
-    Task<RunInfo> Retry(string runId, string block);
+    // fromStart: every call of the block runs again; else those with a result keep it.
+    Task<RunInfo> Retry(string runId, string block, bool fromStart = false);
     Task<RunInfo> Cancel(string runId);
     Task<RunInfo> CleanupWorktree(string runId);
     Task DeleteRun(string runId);

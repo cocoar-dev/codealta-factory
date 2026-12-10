@@ -181,6 +181,25 @@ public class IssueChannelTests
     }
 
     [Fact]
+    public async Task The_label_stays_while_another_question_is_open()
+    {
+        var (plugin, github) = Channel();
+        var triage = (await plugin.PostQuestion(Source, "run1", "triage", "Welche iOS-Version?", "en"))!;
+        var plan = (await plugin.PostQuestion(Source, "run1", "plan", "Which screen?", "en"))!;
+        github.Write("anna", "The settings screen.\n/factory continue plan");
+
+        // The service says that triage still asks: the answer to plan leaves the label, which triage waits for.
+        Assert.NotNull(await plugin.ReadAnswer(Source, plan, keepTag: true));
+        Assert.Equal(["needs-info"], github.Labels);
+        Assert.Null(await plugin.ReadAnswer(Source, triage));
+        await plugin.SettleQuestion(Source, triage, "iOS 18", keepTag: true);
+        Assert.Equal(["needs-info"], github.Labels);
+        // The last open question takes it off.
+        await plugin.SettleQuestion(Source, triage, "iOS 18");
+        Assert.Empty(github.Labels);
+    }
+
+    [Fact]
     public async Task Factory_continue_answers_the_question_removes_the_label_and_is_left_out_of_the_reply()
     {
         var (plugin, github) = Channel();

@@ -34,6 +34,29 @@ public class CommandTests
     }
 
     [Fact]
+    public async Task A_start_gives_the_inputs_of_the_workflow_as_name_value_or_as_JSON()
+    {
+        await using var bridge = await WithWorkflow();
+        var folder = Path.Combine(bridge.Here.Path, ".alta", "factory", "workflows", "release");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "workflow.json"), """
+            { "version": 2, "inputs": [{ "name": "version", "required": true }, { "name": "environment", "choices": ["staging", "production"] }],
+              "blocks": [{ "id": "hold", "type": "wait", "ports": ["go"] }],
+              "connections": [{ "from": "start", "port": "next", "to": "hold" }, { "from": "hold", "port": "go", "to": "end" }] }
+            """);
+
+        var started = await bridge.Session(bridge.Here.Id, "Release", null, "start", "--workflow", "release", "--stdin", "--input", "version=1.2.0", "--input", "environment=production");
+        Assert.Equal(0, started.ExitCode);
+        Assert.Equal("1.2.0", started.Result["inputs"]!["version"]!.GetValue<string>());
+        Assert.Equal("production", started.Result["inputs"]!["environment"]!.GetValue<string>());
+
+        // As the script of an automation gives them; a value that does not fit refuses the start.
+        var scripted = await bridge.Session(bridge.Here.Id, "Release 2", null, "start", "--workflow", "release", "--stdin", "--inputs", """{"version":"2.0.0","environment":"test"}""");
+        Assert.Equal(1, scripted.ExitCode);
+        Assert.Contains("'environment' is one of: staging, production.", scripted.Error);
+    }
+
+    [Fact]
     public async Task A_start_passes_the_concurrency_key_to_the_service()
     {
         await using var bridge = await WithWorkflow();

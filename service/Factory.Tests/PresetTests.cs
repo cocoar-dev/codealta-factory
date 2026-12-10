@@ -49,6 +49,20 @@ public class PresetTests
     }
 
     [Fact]
+    public async Task A_field_of_a_block_from_a_preset_is_one_the_preset_declares()
+    {
+        await using var factory = new TestFactory();
+        Preset(Local(factory), "triage", Triage);
+        factory.Workflow("fix", [Uses("triage", "triage"), new { id = "post", type = "comment", body = "{triage.criteria} {triage.summary} {triage.steps}" }],
+            ["start.next -> triage", "triage.next -> post", "triage.unclear -> end", "post.next -> end"]);
+        var errors = Assert.Throws<WorkflowException>(() => factory.Load("fix")).Message;
+        Assert.Contains("post: {triage.steps}: the result of 'triage' has no field 'steps' (it has summary, criteria, affected)", errors);
+        Assert.DoesNotContain("triage.criteria", errors);
+        // The fields come from the preset, never from the file.
+        Assert.DoesNotContain("outputs", File.ReadAllText(Path.Combine(factory.Project, ".alta", "factory", "workflows", "fix", "workflow.json")));
+    }
+
+    [Fact]
     public async Task A_block_that_uses_a_preset_is_made_whole_from_it_and_keeps_what_it_sets_itself()
     {
         await using var factory = new TestFactory();

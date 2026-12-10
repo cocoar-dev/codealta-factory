@@ -45,6 +45,7 @@ The canvas writes it, an agent with the skill `codealta-factory` writes it, and 
 | `concurrencyKey` | Runs of one source with the same key never run at the same time (see [Concurrency keys](automations.md#concurrency-keys)). |
 | `questionTag` | The label a question of an agent puts on the issue or pull request of the run until it is answered (default `needs-info`). |
 | `runsChecks` | `true`: the workflow runs the checks of the work itself, and every agent is told not to run them (see [Agents](#agents)). |
+| `inputs` | The named values a run starts with, such as a version (see [Inputs](#inputs)). |
 | `keepRuns` | Days a finished or cancelled run is kept (default `30`, `0` for good). |
 | `keepWorktree` | `true`: a run that finished keeps its worktree, and its branch. |
 | `keepSessions` | `true`: the sessions of the agents of a run that finished stay in the lists instead of being archived. |
@@ -67,30 +68,69 @@ What `keepRuns`, `keepWorktree` and `keepSessions` do is described in [The life 
 | `comment` | `body`: Markdown posted on the issue or pull request of the run, with placeholders; `marker`: optional, writes `<!-- factory:<marker> run=<id> -->` at its top, so that a later run finds it | `next`, as for `labels` |
 | `flow` | `flow`: another workflow, run as a [subflow](#subflows) (`<name>` or `shared/<name>`); `ports`: its exits | The `exit` blocks of the subflow |
 | `exit` | none; its `id` is the port of the subflow | none |
+| `end` | `outcome`: `success` (the default), `stopped` or `failed`, what the run ended as (see [How a run ends](#how-a-run-ends)) | none |
 
 The command lines of `command` and `checks` blocks and of `cli.Run` run in `/bin/sh -c` on macOS and Linux and in `cmd.exe /c` on Windows, whatever shell you work in; `git` and `github` blocks start `git` and `gh` without a shell. The programs they call (`git`, `gh`, `dotnet`, `pnpm` …) must be on the `PATH` of CodeAlta, which starts the service.
 
 A `command`, `checks`, `git` or `github` block may set `timeout`, in seconds or `hh:mm:ss`: past it the command and what it started are ended, and the block ends through `fail` with exit code 124 and the reason; in a Quality gates block it holds for each check. On an `agent` block it limits each turn of the agent: past it the session is no longer watched and the block fails, for a Retry; the time a person takes to answer a question does not count. Without it a command may run as long as it runs, which a run that no one watches, such as `gh pr checks --watch`, should not.
 
+A `command`, `checks`, `git`, `github` or `script` block may set `env`, the environment of its commands (see [Environment and secrets](#environment-and-secrets)).
+
 ### Ports and connections
 
 - Every port of a block must lead somewhere, except `fail` of a `checks`, `command`, `git` or `github` block: one that fails with no `fail` connection stops the run with the reason, and keeps what it found.
+- **The error port:** every block but `wait`, `end` and `exit` may connect the port `error`. A block that fails, or chooses a port without a connection, then goes on there instead of stopping the run; its output is `{ summary }` with the reason (and `port` and `output` for a port without a connection), and the agent it leads to is told that it handles that failure. A service that ended while a call was under way still stops the run, for a person to look at. The `error` of a `flow` block is that of every block of its subflow without one of its own.
 - Two connections from one port run both blocks at the same time. `"join": "all"` makes a block wait for all its incoming branches.
-- `start` and `end` are reserved ids.
+- `start` and `end` are reserved ids, and `input` in a workflow with inputs.
 - A connection back to an earlier block makes a loop, such as `review.rework → implement`. Each time a block runs again is a round; `maxRounds` limits them.
 
 ### Placeholders
 
-`git` and `github` arguments and the `body` of a comment name values in braces. A name the workflow cannot have is a fault of the workflow; one the run has no value for, such as `{number}` in a run without an issue or pull request, fails the block with the reason.
+`git` and `github` arguments and the `body` of a comment name values in braces. A name the workflow cannot have is a fault of the workflow, and so is a field that the type of a block, or the preset of an agent, does not give (`{build.output}` of a command, which has `exitCode`, `stdout` and `stderr`); one the run has no value for, such as `{number}` in a run without an issue or pull request, fails the block with the reason.
 
 | Placeholder | Value |
 | --- | --- |
 | `{number}`, `{repo}`, `{url}` | The issue or pull request of the run: its number, `owner/name` and address |
 | `{base}`, `{target}` | The commit the run started from, and its target branch |
-| `{<block>.<field>}` | In a comment only: a field of the latest output of a block, such as `{review.findings}` or `{fetch-diff.stdout}` |
+| `{input.<name>}` | An [input](#inputs) of the run |
+| `{<block>.<field>}` | A field of the latest output of a block, such as `{review.findings}`, `{fetch-diff.stdout}` or `{publish.pullRequest}` |
 | `{report}` | In a comment only: the completion report of the steps so far |
 
 `git` and `gh` run without a shell: their arguments are split into words as a shell splits them (`'…'` and `"…"` keep a word together), and a value goes into its word as it is, so that a branch name cannot run anything; a value that starts with `-` is refused, since it would be read as an option. Pipes, `&&` and redirection are not there: use a `command` block for those. `{"id": "fetch-diff", "type": "github", "args": "pr diff {number}"}` loads the diff of the pull request; `{"id": "mark", "type": "labels", "add": ["reviewing"], "remove": ["review"]}` marks it.
+
+## Inputs
+
+A workflow can name the values a run starts with, such as the version of a release:
+
+```json
+"inputs": [
+  { "name": "version", "label": "Version", "required": true, "pattern": "\\d+\\.\\d+\\.\\d+" },
+  { "name": "environment", "choices": ["staging", "production"], "default": "staging" }
+]
+```
+
+- **Fields:** `name` (letters, digits, `-`, `_`), `label`, `description`, `required`, `pattern` (a regular expression the whole value matches), `choices`, `default`.
+- **At the start:** the start dialog of the canvas has a field for each; `alta factory start --input version=1.2.0 --input environment=production` gives them, also from the script of an automation. A required input without a value, a value that does not fit, or a name the workflow does not have refuses the start. An optional input without a value is empty.
+- **In the run:** `{input.version}` in arguments and comments, `INPUT_VERSION` in the environment of every command (the name in capitals, `-` as `_`), `run.Inputs` in scripts, a line of the prompt of every agent, and a section of the completion report. A run keeps the values it started with.
+- **Not for secrets:** a run keeps its inputs and shows them. A token goes into the [environment](#environment-and-secrets) as a reference.
+
+## Environment and secrets
+
+A `command`, `checks`, `git`, `github` or `script` block gives its commands variables of its own with `env`:
+
+```json
+{ "id": "publish", "type": "command", "command": "npm publish",
+  "env": { "NODE_AUTH_TOKEN": "${secret:NPM_TOKEN}", "REGISTRY": "${var:NPM_REGISTRY}", "MODE": "release" } }
+```
+
+- **References, never values:** `${secret:NAME}`, `${var:NAME}` and `${env:NAME}` name the secrets, variables and environment of CodeAlta (**Settings > Secrets and environment**). Never write a secret into the workflow: `workflow.json` is part of the repository.
+- **When the block runs**, the CodeAlta of the run puts the values in, as for a shell of the project: a secret limited to other projects, one for the host only, or one in a vault that is locked fails the block with the reason, and a **Retry** tries again.
+- **Nothing is kept:** the service holds the values only while the command runs. What a command prints of a secret is blacked out (`***`) before its output is kept, and CodeAlta masks it in what its sessions show. An agent never gets the environment.
+- `INPUT_` names are the inputs': a block's `env` cannot set them.
+
+## How a run ends
+
+A run that reaches `end` ended as `success`. An `end` block ends it as its `outcome` says: a workflow may have several, such as `stopped` after `approval.stop` and `failed` after a rollback. When parallel branches end differently, the run ended as the worst of them (`failed`, then `stopped`). The list of runs and the run show it beside `finished`, `alta factory show` gives it as `outcome`, the completion report names a `stopped` or `failed` one, and a run that ended as `failed` brings a notification, as one that stopped does.
 
 ## Subflows
 
@@ -113,7 +153,7 @@ An agent block sends its prompt to a CodeAlta session: first a paragraph of the 
 
 **When the workflow runs the checks** (`runsChecks`, the switch **The workflow runs the checks** in its settings and in the inspector of a Quality gates block), every agent also gets the checks of its Quality gates blocks with their commands, or "its build, lint and test suites" when it has none of its own, such as a workflow that checks in a subflow. It is told not to run them, not even at the end to confirm, only the tests it writes or changes. That holds whichever way a run takes after the agent, since that is decided later. When `fail` of a Quality gates block leads back to the agent, it is told that it comes back with the output of the check that failed. So a project's `AGENTS.md` can list its gates for everyone, and a workflow still runs them once, in its own step.
 
-**Why it runs.** Before the results of the run, the prompt says why the agent runs: when the port a person chose at a `wait` block leads to it, the note the person wrote ("A person chose 'rework' at the block 'approval', which leads to you, and wrote: …"); in a later round, which block sent the work back with which port and what it gave, such as the findings of a review or the output of a check that failed. Only the last block that led to the agent counts; older notes and findings are in the results as history.
+**Why it runs.** Before the results of the run, the prompt says why the agent runs: when the port a person chose at a `wait` block leads to it, the note the person wrote ("A person chose 'rework' at the block 'approval', which leads to you, and wrote: …"); when the [error port](#ports-and-connections) of a block leads to it, that the block failed and why; in a later round, which block sent the work back with which port and what it gave, such as the findings of a review or the output of a check that failed. Only the last block that led to the agent counts; older notes and findings are in the results as history.
 
 **The result.** The agent ends its turn with a fenced JSON block whose `port` chooses the way on; the other fields are the output of the block:
 
@@ -126,7 +166,7 @@ The test reproduces the issue and the fix is minimal.
 
 - **A question:** an answer without a valid JSON block is a question for the person; the block waits in `asking` until a later turn ends with the JSON block (see [Questions](#questions)).
 - **One session per block:** when a loop comes back to the same agent block, its next prompt goes to the session it has.
-- **Worktree:** with `"worktree": true`, the first agent session makes the worktree of the run, at its pinned commit; later sessions and commands work in it. A command before the first agent fails with the reason.
+- **Worktree:** with `"worktree": true`, the run works in a worktree of its own, at its pinned commit. The first block that needs it makes it: an agent through its session (branch `alta/…`), any other block through the Factory (branch `factory/<run-id>`, under `~/.alta/factory/worktrees/`). Later sessions and commands work in it. Its clean-up deletes a `factory/` branch that has no commit of its own.
 - **Completion report (`report: true`):** the agent also gives `rootCause`, `fixLocation`, `changedFiles`, `checks`, `missingPrerequisites`, `upstreamFollowUp`, `committed` and `pushed`. The report lists every `summary`, the exit codes of commands, and the decisions of people.
 
 ## Agent presets
@@ -211,7 +251,7 @@ Saving a workflow writes the declarations of the modules to `modules.d.ts` and a
 
 ### `cli`
 
-- `cli.Run(command)` returns `{ exitCode, stdout, stderr }`. The command runs in the system shell (`/bin/sh -c`, or `cmd.exe /c`), in the worktree of the run, and fails before the first agent has made it; in a workflow without a worktree it runs in the project.
+- `cli.Run(command)` returns `{ exitCode, stdout, stderr }`. The command runs in the system shell (`/bin/sh -c`, or `cmd.exe /c`), with the `env` of the block and the inputs of the run, in the worktree of the run, which the Factory makes when no agent has made it yet; in a workflow without a worktree it runs in the project.
 - `stdout` and `stderr` keep their last 256 KiB.
 
 ### `agent`
@@ -230,6 +270,7 @@ What the script knows of its run, to read:
 | `run.Worktree` | The worktree of the run, or `null` |
 | `run.TargetBranch`, `run.TargetCommit` | The target branch and the commit the run started from, or `null` |
 | `run.Source` | `{ kind, id, title, url, body, labels, comments }` with `kind` `text`, `workItem`, `issue` or `pr`, or `null` |
+| `run.Inputs` | The values of the [inputs](#inputs) of the run, by name |
 | `run.Outputs` | The latest output of every block done, by id (`run.Outputs["gates.test"]` inside a subflow) |
 
 ### `source`
@@ -250,4 +291,6 @@ export const result = { port: 'next', output: { summary: url ? `Plan posted: ${u
 
 ### Calls are recorded
 
-`cli.Run`, `agent.Work`, `agent.Ask`, `source.Comment` and `source.UpdateTags` are recorded. When the service restarts, a call that finished returns its recorded result, and an agent that works or asks is followed on; a `cli.Run`, `source.Comment` or `source.UpdateTags` that was under way is not run again by itself: the block pauses until **Retry**, which repeats only that call. A script that failed starts over on **Retry**. So a script must make the same calls in the same order for the same state; one that does otherwise stops with the reason.
+`cli.Run`, `agent.Work`, `agent.Ask`, `source.Comment` and `source.UpdateTags` are recorded. When the service restarts, a call that finished returns its recorded result, and an agent that works or asks is followed on; a `cli.Run`, `source.Comment` or `source.UpdateTags` that was under way is not run again by itself: the block pauses until **Retry**. So a script must make the same calls in the same order for the same state; one that does otherwise stops with the reason.
+
+**Retry** goes on from the failure: a call that succeeded keeps its result, so a comment that was posted is not posted again and an agent that answered is not asked again; the call that failed, and a `cli.Run` that ended with an exit code other than 0, run again. When the script would fail the same way on what it kept, such as an answer of an agent it refuses, **Run again from the start** in the step (`alta factory retry <run-id> --block <id> --from-start`) runs every call again.

@@ -6,8 +6,8 @@ using Factory.Contracts;
 namespace Factory.Service;
 
 // What a git or gh block names in braces in its arguments, and a comment in its text: the values of the run ({base},
-// {target}, {number}, {repo}, {url}), and in a comment also a field of the output of a block ({review.findings}) and
-// the report of the steps so far ({report}).
+// {target}, {number}, {repo}, {url}), an input of the run ({input.version}), a field of the output of a block
+// ({publish.pullRequest}), and in a comment also the report of the steps so far ({report}).
 public static partial class Placeholders
 {
     public static readonly string[] OfRun = ["base", "target", "number", "repo", "url"];
@@ -21,11 +21,40 @@ public static partial class Placeholders
 
     public static IEnumerable<string> Names(string? text) => text == null ? [] : Token().Matches(text).Select(m => m.Groups[1].Value);
 
-    // The names a text uses that it cannot have: arguments know the values of the run; a comment also the report and
-    // the fields of the blocks of its workflow.
-    public static string[] Unknown(string? text, bool comment, IReadOnlySet<string> blocks) =>
-        Names(text).Where(name => !OfRun.Contains(name) && !(comment && (name == Report || name.Contains('.') && blocks.Contains(name.Split('.')[0]))))
+    // The names a text uses that it cannot have: the values of the run, its inputs and the fields of the blocks of its
+    // workflow; a comment also the report.
+    public static string[] Unknown(string? text, bool comment, IReadOnlySet<string> blocks, IReadOnlySet<string>? inputs = null) =>
+        Names(text).Where(name => !OfRun.Contains(name) && !(comment && name == Report) && !(name.Contains('.') && blocks.Contains(name.Split('.')[0]))
+            && !(name.StartsWith(WorkflowDefinition.InputPrefix + ".", StringComparison.Ordinal) && inputs?.Contains(name[(WorkflowDefinition.InputPrefix.Length + 1)..]) == true))
             .Distinct().ToArray();
+
+    // A value of a git or gh block or a comment: an input of the run ({input.version}), a field of the output of a block,
+    // or a value of the run.
+    public static string? Of(string name, IReadOnlyDictionary<string, string> inputs, IReadOnlyDictionary<string, string> outputs, RunSource? source,
+        string? targetCommit, string? targetBranch) =>
+        name.StartsWith(WorkflowDefinition.InputPrefix + ".", StringComparison.Ordinal) ? inputs.GetValueOrDefault(name[(WorkflowDefinition.InputPrefix.Length + 1)..])
+        : name.Contains('.') ? OfOutput(name, outputs)
+        : OfRunValue(name, source, targetCommit, targetBranch);
+
+    // Text with the values of secrets in it blacked out, the longest first, so that what is kept of a command holds none.
+    public static string Redact(string text, IReadOnlyCollection<string> secrets)
+    {
+        foreach (var secret in secrets.Where(s => s.Length >= 4).OrderByDescending(s => s.Length)) text = text.Replace(secret, "***", StringComparison.Ordinal);
+        return text;
+    }
+
+    // The fields the output of a block has, by its type or the preset it uses; null where only its run knows them, as for
+    // a script, an agent without declared fields, or a subflow.
+    public static string[]? FieldsOf(BlockDefinition block) => block.Type switch
+    {
+        "command" or "git" or "github" => ["exitCode", "stdout", "stderr"],
+        "checks" => ["summary", "failed", "checks"],
+        "labels" => ["summary", "added", "removed"],
+        "comment" => ["summary", "url"],
+        "wait" => ["port", "note"],
+        "agent" when block.Outputs is { Length: > 0 } declared => ["summary", .. declared],
+        _ => null,
+    };
 
     // The values of the run: none where the run has no such thing, such as a run without a pull request.
     public static string? OfRunValue(string name, RunSource? source, string? targetCommit, string? targetBranch) => name switch

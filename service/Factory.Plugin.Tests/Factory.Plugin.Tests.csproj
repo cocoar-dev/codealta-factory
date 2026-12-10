@@ -34,6 +34,8 @@
     <!-- Contracts.cs comes with the service, which compiles it too. -->
     <Compile Include="../../plugin/factory/plugin.cs;../../plugin/factory/Canvas.cs;../../plugin/factory/Issues.cs;../../plugin/factory/Samples.cs;../../plugin/factory/Settings.cs" LinkBase="plugin" />
     <Reference Include="CodeAlta.Plugins.Abstractions" HintPath="$(CodeAltaHome)/CodeAlta.Plugins.Abstractions.dll" />
+    <Reference Include="CodeAlta.Catalog" HintPath="$(CodeAltaHome)/CodeAlta.Catalog.dll" />
+    <Reference Include="CodeAlta.Agent" HintPath="$(CodeAltaHome)/CodeAlta.Agent.dll" />
     <Reference Include="XenoAtom.CommandLine" HintPath="$(CodeAltaHome)/XenoAtom.CommandLine.dll" />
     <Reference Include="XenoAtom.Logging" HintPath="$(CodeAltaHome)/XenoAtom.Logging.dll" />
     <ProjectReference Include="../Factory.Service/Factory.Service.csproj" />

@@ -35,6 +35,8 @@ The canvas finds an automation of a workflow by its script, `factory/start`, and
 - for an issue or pull request event, it starts the workflow on that issue or pull request (`--issue` or `--pr`);
 - on a schedule, it starts the workflow with the `task` as its text.
 
+`inputs`, such as `{"workflow":"release","task":"Weekly release","inputs":{"environment":"staging"}}`, gives the [inputs](workflow-reference.md#inputs) of the workflow, as `--input` does (the script passes them as `--inputs '{…}'`).
+
 The run shows **alta command** as its origin in the Runs view. Its result names the run, and the run of the automation fails with the reason when the Factory refuses to start one, such as when another run holds the [concurrency key](#concurrency-keys).
 
 ### When a label starts a run
@@ -84,7 +86,7 @@ The Factory admits one active run for each project, source and key. A run holds 
 - Issues, pull requests and work items use the key `default`, unless the workflow sets `concurrencyKey` (**Concurrency key** in its settings). A start by hand can give another one, in the dialog or with `--concurrency-key`.
 - Give workflows that write to the same source the same key. Different keys, such as `analysis:opus` and `analysis:fable`, let separate analyses run at the same time. Keys are case-sensitive; spaces around them are dropped.
 - Runs of text, such as those of a schedule, overlap unless the workflow sets a key, which then groups the runs of the project that have no source.
-- With the key `default`, starting the same workflow again returns the run that is active. With a key the workflow sets, the same workflow, task, target branch, space and language return the active run. Any other start on a key that is held is refused with the run that holds it.
+- With the key `default`, starting the same workflow again returns the run that is active. With a key the workflow sets, the same workflow, task, target branch, space, language and inputs return the active run. Any other start on a key that is held is refused with the run that holds it.
 
 To compare models on one pull request, give each workflow its model profile and a key of its own:
 

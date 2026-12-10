@@ -2,9 +2,12 @@ using Factory.Contracts;
 
 namespace Factory.Service;
 
-// How the service works, from its configuration (Factory:QuestionPoll).
+// How the service works, from its configuration (Factory:QuestionPoll). WorktreesRoot: where the Factory makes the
+// worktree of a run whose first block that needs one is no agent.
 public sealed record FactoryOptions(TimeSpan QuestionPoll)
 {
+    public string? WorktreesRoot { get; init; }
+
     public static readonly FactoryOptions Default = new(TimeSpan.FromMinutes(3));
 }
 
@@ -27,7 +30,8 @@ public sealed class FactoryCore : IAsyncDisposable
     public FactoryCore(string databasePath, IClientTransport transport, FactoryOptions? options = null, TimeProvider? clock = null)
     {
         Home = Path.GetDirectoryName(Path.GetFullPath(databasePath))!;
-        Options = options ?? FactoryOptions.Default;
+        var given = options ?? FactoryOptions.Default;
+        Options = given.WorktreesRoot == null ? given with { WorktreesRoot = Path.Combine(Home, "worktrees") } : given;
         Store = new FactoryStore(databasePath);
         Agents = new AgentGateway(transport);
         Models = new ModelProfiles(Store);

@@ -49,6 +49,8 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     public string WorkflowName => run.Workflow.Split('/')[^1];
     public string? TargetBranch => run.TargetBranch;
     public string? TargetCommit => run.TargetCommit;
+    // The values of the inputs of the run, by name.
+    public IReadOnlyDictionary<string, string> Inputs { get; } = RunEngine.InputsOf(run);
     public IReadOnlyDictionary<string, string> Outputs => inputs ?? outputs;
     public CancellationToken Cancellation => cancellation;
 
@@ -95,6 +97,17 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
             .Select(b => b.Question).SingleOrDefaultAsync();
     }
 
+    // Whether another block asks a question that was put to the same issue or pull request, in this run or another run
+    // on its way: the label of questions stays until the last of them is answered.
+    public async Task<bool> OtherQuestionsOpen()
+    {
+        if (run.SourceKey == null) return false;
+        await using var db = store.Open();
+        var runs = db.Runs.Where(r => r.Project == run.Project && r.SourceKey == run.SourceKey && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked)).Select(r => r.Id);
+        return await db.Blocks.AnyAsync(b => runs.Contains(b.RunId) && b.Status == BlockStatus.Asking && b.QuestionUrl != null
+            && !(b.RunId == execution.RunId && b.BlockId == execution.BlockId && b.Round == execution.Round));
+    }
+
     // The report of the steps of the run that are done, as Markdown.
     public async Task<string> ReportMarkdown()
     {
@@ -110,15 +123,67 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
         return db.Runs.AsNoTracking().Where(r => r.Id == execution.RunId).Select(r => r.Worktree).Single();
     }
 
-    // Where the commands of the block run: in the worktree of a run that has one, else in the folder of the project.
+    // Where the commands of the block run: in the worktree of a run that works in one, else in the folder of the project.
+    // A run whose first block that needs the worktree is no agent gets it from the Factory: at the commit the run is
+    // pinned to, else where the project stands, on the branch factory/<run>. An agent that comes later works there too.
     public async Task<string> WorkDirectory()
     {
         if (definition.Worktree != true) return run.ProjectDirectory;
-        await using var db = store.Open();
-        return await db.Runs.AsNoTracking().Where(r => r.Id == execution.RunId).Select(r => r.Worktree).SingleAsync(cancellation)
-            ?? throw new FactoryException(new("Der Lauf hat noch keinen Worktree: Ihn legt der erste Agent an. Ein Kommando kann erst danach laufen.",
-                "The run has no worktree yet: the first agent creates it. A command can only run after that."));
+        var request = "factory-" + execution.Key.Replace('/', '-');
+        var claim = await results.Worktree(execution.RunId, request, cancellation);
+        if (claim != "new") return claim;
+        var branch = "factory/" + execution.RunId;
+        var path = System.IO.Path.Combine(options.WorktreesRoot!, System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(run.ProjectDirectory)) + "-" + execution.RunId);
+        try { await Git.AddWorktree(run.ProjectDirectory, path, branch, run.TargetCommit); }
+        catch (Exception)
+        {
+            await results.ReleaseWorktree(execution.RunId, request);
+            throw;
+        }
+        await results.WorktreeMade(execution.RunId, request, path, branch);
+        return path;
     }
+
+    // The environment of the commands of the block: INPUT_<NAME> of every input, and the block's own env with the
+    // references of CodeAlta put in by the CodeAlta of the run, once per block, only when a command runs. Secrets: the values
+    // to black out of what is kept.
+    private Task<(Dictionary<string, string> Values, string[] Secrets)>? environment;
+
+    public Task<(Dictionary<string, string> Values, string[] Secrets)> Environment() => environment ??= MakeEnvironment();
+
+    private async Task<(Dictionary<string, string> Values, string[] Secrets)> MakeEnvironment()
+    {
+        var values = (definition.Inputs ?? []).ToDictionary(WorkflowDefinition.VariableOf, input => Inputs.GetValueOrDefault(input.Name) ?? "");
+        if (definition.Blocks.FirstOrDefault(b => b.Id == execution.BlockId)?.Env is not { Count: > 0 } own) return (values, []);
+        if (!own.Values.Any(value => value.Contains("${", StringComparison.Ordinal)))
+        {
+            foreach (var (name, value) in own) values[name] = value;
+            return (values, []);
+        }
+        var answer = await agents.ResolveEnvironment(run.Connection, run.Project, run.Space, own, $"Factory run {execution.RunId} · {execution.BlockId}", cancellation);
+        if (answer?.Values == null)
+            throw new FactoryException(new($"Die Umgebung von '{execution.BlockId}' ließ sich nicht auflösen: {answer?.Problem ?? "CodeAlta hat nicht geantwortet."}",
+                $"The environment of '{execution.BlockId}' could not be resolved: {answer?.Problem ?? "CodeAlta did not answer."}"));
+        foreach (var (name, value) in answer.Values) values[name] = value;
+        return (values, answer.Secrets);
+    }
+
+    // Runs a command line of the block with its environment; what it prints keeps no secret.
+    public async Task<CliResult> RunCommand(string directory, string command, TimeSpan? limit)
+    {
+        var (values, secrets) = await Environment();
+        return Redacted(await Cli.RunAsync(directory, command, cancellation, limit, values), secrets);
+    }
+
+    // Runs git or gh with the environment of the block, without a shell.
+    public async Task<CliResult> RunProgram(string directory, string program, IEnumerable<string> arguments, TimeSpan? limit)
+    {
+        var (values, secrets) = await Environment();
+        return Redacted(await Cli.RunProgramAsync(directory, program, arguments, cancellation, limit, values), secrets);
+    }
+
+    private static CliResult Redacted(CliResult result, string[] secrets) =>
+        secrets.Length == 0 ? result : result with { Stdout = Placeholders.Redact(result.Stdout, secrets), Stderr = Placeholders.Redact(result.Stderr, secrets) };
 
     // Makes a call with an effect outside the service exactly once for this block.
     // The intent is saved before the call and the result after it. When the block runs again after a
@@ -233,7 +298,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             catch (Exception error) when (!stop.IsCancellationRequested)
             {
                 // What the service says itself has both languages; what a script or a tool threw is passed on as it is.
-                await results.Failed(execution, error is IHasText own ? own.Text : Message.Same(error.Message));
+                await results.Failed(execution, error is IHasText own ? own.Text : Message.Same(error.Message), orError: error is not InterruptedException);
             }
             catch (Exception) { /* What a block throws while it is being stopped says nothing about its work. */ }
             finally
@@ -290,21 +355,25 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                         "The summary for the decision failed: " + error.Message));
                 }
                 return;
+            case "end":
+                // Elsa ends the branch; the outcome is what the run will say it ended as.
+                await results.Completed(execution, "end", JsonSerializer.SerializeToElement(new { outcome = block.Outcome ?? "success" }, WorkflowDefinition.Json));
+                return;
             case "exit":
                 // A subflow run on its own ends at its exit as at the end, and says which exit it was.
                 await results.Completed(execution, "next", JsonSerializer.SerializeToElement(new { exit = block.Id }, WorkflowDefinition.Json));
                 return;
             case "command":
-                var tool = await context.Recorded("cli.run", block.Command!, async _ => await Cli.RunAsync(await context.WorkDirectory(), block.Command!, context.Cancellation, block.TimeLimit));
+                var tool = await context.Recorded("cli.run", block.Command!, async _ => await context.RunCommand(await context.WorkDirectory(), block.Command!, block.TimeLimit));
                 await results.Completed(execution, tool.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(tool, WorkflowDefinition.Json));
                 return;
             case "git":
             case "github":
                 // git and gh run without a shell, with the values of the run in their words: a branch name cannot run anything.
                 var program = block.Type == "git" ? "git" : "gh";
-                var arguments = Placeholders.Arguments(block.Args!, name => Placeholders.OfRunValue(name, context.Source, context.TargetCommit, context.TargetBranch));
+                var arguments = Placeholders.Arguments(block.Args!, name => Placeholders.Of(name, context.Inputs, context.Outputs, context.Source, context.TargetCommit, context.TargetBranch));
                 var ran = await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend(program)),
-                    async _ => await Cli.RunProgramAsync(await context.WorkDirectory(), program, arguments, context.Cancellation, block.TimeLimit));
+                    async _ => await context.RunProgram(await context.WorkDirectory(), program, arguments, block.TimeLimit));
                 await results.Completed(execution, ran.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(ran, WorkflowDefinition.Json));
                 return;
             case "labels":
@@ -375,7 +444,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 // The time limit of the block holds for each of its checks.
-                var result = await Cli.RunAsync(directory, check.Command, context.Cancellation, block.TimeLimit);
+                var result = await context.RunCommand(directory, check.Command, block.TimeLimit);
                 return new CheckRun(result.ExitCode, Math.Round(clock.Elapsed.TotalSeconds, 1), CheckOutput(result));
             });
             if (run.ExitCode == 0)
@@ -406,9 +475,10 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         if (context.Source is not { Kind: "issue" or "pr" } source) return new { summary = NoSource.In(context.Language) };
         var add = (block.Add ?? []).Select(l => l.Trim()).ToArray();
         var remove = (block.Remove ?? []).Select(l => l.Trim()).ToArray();
-        var applied = await context.Recorded("source.tags", JsonSerializer.Serialize(new { add, remove }),
-            async _ => await context.Agents.UpdateSourceTags(context.Connection, source, add, remove, context.Cancellation));
-        if (!applied) throw new FactoryException(new($"Die Labels von {source.Url} ließen sich nicht ändern.", $"The labels of {source.Url} could not be changed."));
+        // A change that failed keeps no result: a retry tries it again.
+        await context.Recorded("source.tags", JsonSerializer.Serialize(new { add, remove }),
+            async _ => await context.Agents.UpdateSourceTags(context.Connection, source, add, remove, context.Cancellation) ? true
+                : throw new FactoryException(new($"Die Labels von {source.Url} ließen sich nicht ändern.", $"The labels of {source.Url} could not be changed.")));
         var summary = string.Join(" ", add.Select(l => "+" + l).Concat(remove.Select(l => "−" + l)));
         return new { summary, added = add, removed = remove };
     }
@@ -419,12 +489,11 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         if (context.Source is not { Kind: "issue" or "pr" } source) return new { summary = NoSource.In(context.Language) };
         var report = block.Body!.Contains("{" + Placeholders.Report + "}") ? await context.ReportMarkdown() : null;
         var body = Placeholders.Fill(block.Body!, name => name == Placeholders.Report ? report
-            : name.Contains('.') ? Placeholders.OfOutput(name, context.Outputs)
-            : Placeholders.OfRunValue(name, source, context.TargetCommit, context.TargetBranch));
+            : Placeholders.Of(name, context.Inputs, context.Outputs, source, context.TargetCommit, context.TargetBranch));
         var marker = string.IsNullOrWhiteSpace(block.Marker) ? null : $"{block.Marker.Trim()} run={context.Execution.RunId}";
         var url = await context.Recorded("source.comment", JsonSerializer.Serialize(new { marker, body }),
-            async _ => await context.Agents.PostSourceComment(context.Connection, source, marker, body, context.Cancellation));
-        if (url == null) throw new FactoryException(new($"Der Kommentar auf {source.Url} ließ sich nicht schreiben.", $"The comment on {source.Url} could not be posted."));
+            async _ => await context.Agents.PostSourceComment(context.Connection, source, marker, body, context.Cancellation)
+                ?? throw new FactoryException(new($"Der Kommentar auf {source.Url} ließ sich nicht schreiben.", $"The comment on {source.Url} could not be posted.")));
         return new { summary = url, url };
     }
 

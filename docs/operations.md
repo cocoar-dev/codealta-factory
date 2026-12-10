@@ -77,7 +77,7 @@ stateDiagram-v2
 ```
 
 - **Running:** a run waits in `running` while an agent asks or a decision waits; the Runs view counts it under **Need you**.
-- **When it finishes,** its worktree goes at once, unless the workflow keeps it (`keepWorktree`) or the worktree has changes not committed. Its branch goes with it once the target branch on `origin` has its work, merged in any way, a squash merge too: merging the branch there would change nothing. A branch with more work stays. The sessions of its agents are archived with their history, unless the workflow keeps them (`keepSessions`); **Open session** in the run brings one back to read it.
+- **When it finishes,** its worktree goes at once, unless the workflow keeps it (`keepWorktree`) or the worktree has changes not committed. Its branch goes with it once the target branch on `origin` has its work, merged in any way, a squash merge too: merging the branch there would change nothing. A `factory/<run-id>` branch, which the Factory makes for a run whose first block that needs the worktree is no agent, also goes when it has no commit of its own. A branch with more work stays. The sessions of its agents are archived with their history, unless the workflow keeps them (`keepSessions`); **Open session** in the run brings one back to read it.
 - **When it fails or is cancelled,** it keeps its worktree and sessions, to retry and to see what happened. **Cancel** (`alta factory cancel <run-id>`) stops its commands and starts nothing more.
 - **After `keepRuns` days** (30 unless the workflow says otherwise, `0` for good), a finished or cancelled run goes, with its worktree and its branch as above. The service checks when it starts and then every hour, with what the workflow file says now. A run whose worktree has changes not committed stays.
 - **By hand:** **Clean up…** in the Runs view (for the project) or on the settings page (for every project) removes the finished and cancelled runs that ended more than a number of days ago, by the same rules. In a run, **Remove worktree** (`alta factory cleanup <run-id>`) removes its worktree, only when clean and with `git worktree remove` without `--force`; **Delete run** removes the run and its history.
@@ -98,7 +98,8 @@ alta factory list [--project my-app]                                        The 
 alta factory show <run-id>                                                  Where it stands, the output of every block
 alta factory answer <run-id> --block <id> --stdin                           Answer the question of a block
 alta factory decide <run-id> --block approval --port merge --note "…"       Decide at a wait block
-alta factory retry <run-id> --block gates.checks                            Run a failed block again
+alta factory start --workflow release --input version=1.2.0 --stdin        With the inputs of the workflow
+alta factory retry <run-id> --block gates.checks [--from-start]             Run a failed block again, from the failure or the start
 alta factory cancel <run-id>
 alta factory cleanup <run-id>                                               Remove the worktree of a finished run
 alta factory report <run-id>                                                The completion report as Markdown
