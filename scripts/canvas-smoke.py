@@ -148,19 +148,21 @@ def main():
     profile, home = os.path.join(base, "profile"), os.path.join(base, "factory")
     mcp_port, service_port = free_port(), free_port()
     env = {**os.environ, "FACTORY_HOME": home, "FACTORY_PORT": str(service_port), "FACTORY_AUTOSTART": "1"}
-    project = prepare(base, args.agent)
-    if args.agent:
-        # Claude Code signs in through the claude CLI: the profile names the provider, and holds no credential.
-        os.makedirs(profile, exist_ok=True)
-        with open(os.path.join(profile, "config.toml"), "w") as f:
-            f.write('[providers.claude-code]\ntype = "claude-code"\n')
-    subprocess.run([os.path.join(ROOT, "scripts", "install-plugin.sh")], env={**env, "ALTA_PLUGINS": os.path.join(profile, "plugins")},
-                   check=True, stdout=subprocess.DEVNULL)
-    log = open(os.path.join(base, "alta.log"), "w")
-    subprocess.Popen([args.alta, "--profile", profile, "--automated", "--mcp-port", str(mcp_port), project],
-                     env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     window = Window(mcp_port)
+    # Everything from here on is undone at the end, also after a failure before CodeAlta Desktop runs.
     try:
+        project = prepare(base, args.agent)
+        if args.agent:
+            # Claude Code signs in through the claude CLI: the profile names the provider, and holds no credential.
+            os.makedirs(profile, exist_ok=True)
+            with open(os.path.join(profile, "config.toml"), "w") as f:
+                f.write('[providers.claude-code]\ntype = "claude-code"\n')
+        # The tool of this checkout installs the plugin and the service, as the install scripts do, on every system.
+        subprocess.run(["dotnet", "run", "--project", os.path.join(ROOT, "service", "Factory.Installer"), "-c", "Release", "-v", "q", "--", "install"],
+                       env={**env, "ALTA_PLUGINS": os.path.join(profile, "plugins")}, check=True, stdout=subprocess.DEVNULL)
+        log = open(os.path.join(base, "alta.log"), "w")
+        subprocess.Popen([args.alta, "--profile", profile, "--automated", "--mcp-port", str(mcp_port), project],
+                         env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         deadline = time.time() + 90
         while True:
             try:
