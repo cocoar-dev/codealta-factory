@@ -326,8 +326,21 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
     // A check that ran, as it is kept: its exit code, how long it took, and what it printed.
     private sealed record CheckRun(int ExitCode, double Seconds, string Output);
 
-    // The end of the output of a check that failed: what the block it leads to reads.
-    private const int FailedOutput = 12000;
+    // What a check that failed keeps of its output, for the block it leads to: the end of stderr and of stdout, each
+    // in its share and named, together under what a prompt keeps of one text, so that nothing is cut twice.
+    private const int FailedOutput = 7600;
+
+    internal static string CheckOutput(CliResult result)
+    {
+        static string Tail(string text, int room) => text.Length <= room ? text : "…" + text[^room..];
+        var (stdout, stderr) = (result.Stdout.TrimEnd(), result.Stderr.TrimEnd());
+        if (stderr.Length == 0) return Tail(stdout, FailedOutput);
+        if (stdout.Length == 0) return Tail(stderr, FailedOutput);
+        // Each stream gets half, and what one does not need goes to the other.
+        var errRoom = Math.Max(FailedOutput / 2, FailedOutput - stdout.Length);
+        var outRoom = Math.Max(FailedOutput / 2, FailedOutput - stderr.Length);
+        return "stderr:\n" + Tail(stderr, Math.Min(errRoom, stderr.Length)) + "\n\nstdout:\n" + Tail(stdout, Math.Min(outRoom, stdout.Length));
+    }
 
     // Runs the checks of a Quality gates block in order, in the worktree of the run. Unless it runs all, the first that
     // fails stops the others. Each check is recorded: after a restart a check that has a result does not run again.
@@ -349,8 +362,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 // The time limit of the block holds for each of its checks.
                 var result = await Cli.RunAsync(directory, check.Command, context.Cancellation, block.TimeLimit);
-                var output = (result.Stdout + (result.Stderr.Length > 0 ? "\n" + result.Stderr : "")).TrimEnd();
-                return new CheckRun(result.ExitCode, Math.Round(clock.Elapsed.TotalSeconds, 1), output.Length > FailedOutput ? output[^FailedOutput..] : output);
+                return new CheckRun(result.ExitCode, Math.Round(clock.Elapsed.TotalSeconds, 1), CheckOutput(result));
             });
             if (run.ExitCode == 0)
             {

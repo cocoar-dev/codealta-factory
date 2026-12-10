@@ -40,6 +40,17 @@ public class BlockTypeTests
     }
 
     [Fact]
+    public void A_failed_check_keeps_the_end_of_each_stream_in_its_share()
+    {
+        Assert.Equal("only out", BlockRunner.CheckOutput(new CliResult(1, "only out\n", "")));
+        Assert.Equal("stderr:\nbad\n\nstdout:\nok", BlockRunner.CheckOutput(new CliResult(1, "ok", "bad")));
+        var noisy = BlockRunner.CheckOutput(new CliResult(1, "error CS1002 at Program.cs:3\n" + new string('o', 20000), new string('e', 20000) + "\nlast error line"));
+        Assert.True(noisy.Length < 8192);
+        Assert.Contains("last error line", noisy);
+        Assert.Contains("stdout:\n…", noisy);
+    }
+
+    [Fact]
     public void Placeholders_go_into_their_own_words_without_a_shell()
     {
         var values = new Dictionary<string, string?> { ["target"] = "feat/$(rm -rf ~);x %PATH%", ["number"] = "42", ["bad"] = "--upload-pack=evil" };
