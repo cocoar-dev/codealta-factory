@@ -36,7 +36,7 @@ public class OutcomeTests
     public async Task Branches_that_end_differently_end_the_run_as_the_worst_of_them_and_a_failed_end_is_told()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("both", [Command("good", "true"), Command("bad", "true"), End("ok"), End("broken", "failed")],
+        factory.Workflow("both", [Command("good", "exit 0"), Command("bad", "exit 0"), End("ok"), End("broken", "failed")],
             ["start.next -> good", "start.next -> bad", "good.pass -> ok", "bad.pass -> broken"]);
         var run = await factory.Start("both");
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "both branches end");
@@ -66,7 +66,7 @@ public class OutcomeTests
     public async Task A_port_without_a_connection_follows_the_error_port_with_what_the_block_gave()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("strict", [Command("build", "echo broken >&2; exit 2"), Command("report", "true")],
+        factory.Workflow("strict", [Command("build", "echo broken >&2 && exit 2"), Command("report", "exit 0")],
             ["start.next -> build", "build.pass -> end", "build.error -> report", "report.pass -> end"]);
         var run = await factory.Start("strict");
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run reports the failure");
@@ -82,7 +82,7 @@ public class OutcomeTests
         await using var factory = new TestFactory();
         factory.Workflow("steps", [Script("fragile"), Exit("done")], ["start.next -> fragile", "fragile.next -> done"],
             ("fragile.ts", "throw new Error('broken');"));
-        factory.Workflow("outer", [Flow("check", "steps", "done"), Command("cleanup", "true")],
+        factory.Workflow("outer", [Flow("check", "steps", "done"), Command("cleanup", "exit 0")],
             ["start.next -> check", "check.done -> end", "check.error -> cleanup", "cleanup.pass -> end"]);
         var run = await factory.Start("outer");
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the failure inside leads out");
@@ -94,7 +94,7 @@ public class OutcomeTests
     public async Task Faults_of_end_blocks_and_error_ports_are_named()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("faults", [End("over", "maybe"), new { id = "work", type = "command", command = "true", outcome = "failed" }],
+        factory.Workflow("faults", [End("over", "maybe"), new { id = "work", type = "command", command = "exit 0", outcome = "failed" }],
             ["start.next -> work", "work.pass -> over"]);
         var errors = Assert.Throws<WorkflowException>(() => factory.Load("faults")).Message;
         Assert.Contains("over: the outcome is success, stopped or failed", errors);

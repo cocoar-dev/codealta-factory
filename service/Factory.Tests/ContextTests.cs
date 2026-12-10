@@ -58,7 +58,7 @@ public class ContextTests
     {
         await using var factory = new TestFactory();
         // Each command prints 7,000 characters: with the line around it three fit into 24 KiB, the two oldest do not.
-        var blocks = Enumerable.Range(1, 5).Select(i => Command("log" + i, $"printf '%07000d' {i}")).Append(Agent("judge", "Urteile.")).ToArray();
+        var blocks = Enumerable.Range(1, 5).Select(i => Command("log" + i, TestShell.Of($"printf '%07000d' {i}", $"powershell -NoProfile -Command \"'{i}'.PadLeft(7000, '0')\""))).Append(Agent("judge", "Urteile.")).ToArray();
         factory.Alta.Answer = _ => Result("next");
         factory.Workflow("budget", blocks, ["start.next -> log1", "log1.pass -> log2", "log2.pass -> log3", "log3.pass -> log4", "log4.pass -> log5", "log5.pass -> judge", "judge.next -> end"]);
         var run = await factory.Start("budget");
@@ -94,7 +94,7 @@ public class ContextTests
     public async Task Faults_of_source_and_reads_are_named()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("faults", [new { id = "a", type = "agent", prompt = "A.", source = "short", reads = new[] { "nowhere" } }, new { id = "b", type = "command", command = "true", source = "full" }],
+        factory.Workflow("faults", [new { id = "a", type = "agent", prompt = "A.", source = "short", reads = new[] { "nowhere" } }, new { id = "b", type = "command", command = "exit 0", source = "full" }],
             ["start.next -> a", "a.next -> b", "b.pass -> end"]);
         var errors = Assert.Throws<WorkflowException>(() => factory.Load("faults")).Message;
         Assert.Contains("a: 'source' is full or summary.", errors);

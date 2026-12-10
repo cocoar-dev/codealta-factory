@@ -8,7 +8,7 @@ public class FlowTests
     private static WorkflowDefinition Definition(string[] blocks, params string[] connections) => new()
     {
         Version = 2,
-        Blocks = blocks.Select(b => new BlockDefinition { Id = b.TrimEnd('*'), Type = "command", Command = "true", Join = b.EndsWith('*') ? "all" : null }).ToArray(),
+        Blocks = blocks.Select(b => new BlockDefinition { Id = b.TrimEnd('*'), Type = "command", Command = "exit 0", Join = b.EndsWith('*') ? "all" : null }).ToArray(),
         Connections = connections.Select(c => c.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             .Select(p => new ConnectionDefinition(p[0].Split('.')[0], p[0].Split('.')[1], p[2])).ToArray()
     };
@@ -69,7 +69,7 @@ public class FlowTests
         var definition = new WorkflowDefinition
         {
             Version = 2,
-            Blocks = [new BlockDefinition { Id = "gates.build", Type = "command", Command = "true" }, new BlockDefinition { Id = "gates.tests", Type = "command", Command = "true" }],
+            Blocks = [new BlockDefinition { Id = "gates.build", Type = "command", Command = "exit 0" }, new BlockDefinition { Id = "gates.tests", Type = "command", Command = "exit 0" }],
             Connections = [new("start", "next", "gates.build"), new("gates.build", "pass", "gates.tests"), new("gates.tests", "fail", "gates.build"), new("gates.tests", "pass", "end")]
         };
         var position = await flow.Start("run", definition);

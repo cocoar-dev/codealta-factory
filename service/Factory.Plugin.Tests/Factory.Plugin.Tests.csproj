@@ -32,6 +32,7 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Contracts.cs comes with the service, which compiles it too. -->
+    <Compile Include="../Factory.Tests/TestShell.cs" Link="TestShell.cs" />
     <Compile Include="../../plugin/factory/plugin.cs;../../plugin/factory/Canvas.cs;../../plugin/factory/Issues.cs;../../plugin/factory/Samples.cs;../../plugin/factory/Settings.cs" LinkBase="plugin" />
     <Reference Include="CodeAlta.Plugins.Abstractions" HintPath="$(CodeAltaHome)/CodeAlta.Plugins.Abstractions.dll" />
     <Reference Include="CodeAlta.Catalog" HintPath="$(CodeAltaHome)/CodeAlta.Catalog.dll" />

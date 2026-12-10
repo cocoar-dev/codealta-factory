@@ -26,7 +26,7 @@ public class InputTests
     {
         await using var factory = new TestFactory();
         factory.Alta.Answer = _ => Result("next");
-        factory.Workflow("release", Release, [Command("tag", "echo \"$INPUT_VERSION on $INPUT_ENVIRONMENT\""), new { id = "show", type = "git", args = "--version {input.environment}" },
+        factory.Workflow("release", Release, [Command("tag", $"echo {TestShell.Variable("INPUT_VERSION")} on {TestShell.Variable("INPUT_ENVIRONMENT")}"), new { id = "show", type = "git", args = "--version {input.environment}" },
                 Agent("notes", "Write the release notes.")],
             ["start.next -> tag", "tag.pass -> show", "show.pass -> notes", "show.fail -> notes", "notes.next -> end"]);
 
@@ -42,7 +42,7 @@ public class InputTests
     public async Task A_start_without_a_required_input_or_with_a_value_that_does_not_fit_is_refused()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("release", Release, [Command("tag", "true")], ["start.next -> tag", "tag.pass -> end"]);
+        factory.Workflow("release", Release, [Command("tag", "exit 0")], ["start.next -> tag", "tag.pass -> end"]);
 
         var missing = await Assert.ThrowsAsync<WorkflowException>(() => Start(factory, "release", null));
         Assert.Contains("Enter 'Version'.", missing.Message);
@@ -59,7 +59,7 @@ public class InputTests
     {
         await using var factory = new TestFactory();
         factory.Alta.Secrets["NPM_TOKEN"] = "npm_s3cr3t_value";
-        factory.Workflow("publish", [new { id = "publish", type = "command", command = "echo token=$NPM_TOKEN mode=$MODE", env = new Dictionary<string, string> { ["NPM_TOKEN"] = "${secret:NPM_TOKEN}", ["MODE"] = "dry" } }],
+        factory.Workflow("publish", [new { id = "publish", type = "command", command = $"echo token={TestShell.Variable("NPM_TOKEN")} mode={TestShell.Variable("MODE")}", env = new Dictionary<string, string> { ["NPM_TOKEN"] = "${secret:NPM_TOKEN}", ["MODE"] = "dry" } }],
             ["start.next -> publish", "publish.pass -> end"]);
         var run = await factory.Start("publish");
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
@@ -76,7 +76,7 @@ public class InputTests
     public async Task A_secret_that_is_not_there_fails_the_block_with_the_reason()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("publish", [new { id = "publish", type = "command", command = "true", env = new Dictionary<string, string> { ["NPM_TOKEN"] = "${secret:NPM_TOKEN}" } }],
+        factory.Workflow("publish", [new { id = "publish", type = "command", command = "exit 0", env = new Dictionary<string, string> { ["NPM_TOKEN"] = "${secret:NPM_TOKEN}" } }],
             ["start.next -> publish", "publish.pass -> end"]);
         var run = await factory.Start("publish");
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the block fails");
@@ -99,7 +99,7 @@ public class InputTests
                     new { name = "mode", choices = new[] { "dry", "live" }, @default = "test" }
                 }
             },
-            [new { id = "input", type = "command", command = "true", env = new Dictionary<string, string> { ["INPUT_X"] = "1", ["TOKEN"] = "${secrets:X}", ["2BAD"] = "1" } },
+            [new { id = "input", type = "command", command = "exit 0", env = new Dictionary<string, string> { ["INPUT_X"] = "1", ["TOKEN"] = "${secrets:X}", ["2BAD"] = "1" } },
                 new { id = "ask", type = "agent", prompt = "Go.", env = new Dictionary<string, string> { ["A"] = "1" } }],
             ["start.next -> input", "input.pass -> ask", "ask.next -> end"]);
         var errors = Assert.Throws<WorkflowException>(() => factory.Load("faults")).Message;

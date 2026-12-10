@@ -104,7 +104,7 @@ public class PresetTests
     {
         await using var factory = new TestFactory();
         Preset(Local(factory), "broken", "---\nports: next\ncolour: blue\n---\nDo it.");
-        factory.Workflow("fix", [Uses("missing", "triage"), Uses("broken", "broken"), new { id = "script", type = "command", command = "true", use = "triage" }],
+        factory.Workflow("fix", [Uses("missing", "triage"), Uses("broken", "broken"), new { id = "script", type = "command", command = "exit 0", use = "triage" }],
             ["start.next -> missing", "missing.next -> broken", "broken.next -> script", "script.pass -> end"]);
 
         var (_, errors, _, _) = WorkflowFiles.Read(Path.Combine(factory.Project, ".alta", "factory", "workflows", "fix"), null, factory.Core.SharedWorkflowsRoot);

@@ -28,7 +28,7 @@ public class SubflowTests
         factory.Workflow("loop-a", [Flow("b", "loop-b", "out"), Exit("out")], ["start.next -> b", "b.out -> out"]);
         factory.Workflow("loop-b", [Flow("a", "loop-a", "out"), Exit("out")], ["start.next -> a", "a.out -> out"]);
         factory.Workflow("unnamed", [new { id = "gates", type = "flow" }], ["start.next -> gates"]);
-        factory.Workflow("joined", [Command("a", "true"), Command("b", "true"), new { id = "gates", type = "flow", flow = "quality-gates", ports = new[] { "pass", "fail" }, join = "all" }],
+        factory.Workflow("joined", [Command("a", "exit 0"), Command("b", "exit 0"), new { id = "gates", type = "flow", flow = "quality-gates", ports = new[] { "pass", "fail" }, join = "all" }],
             ["start.next -> a", "start.next -> b", "a.pass -> gates", "b.pass -> gates", "gates.pass -> end", "gates.fail -> end"]);
         factory.Workflow("self", [Flow("gates", "quality-gates", "pass", "fail")], ["start.next -> gates", "gates.pass -> end", "gates.fail -> gates"]);
 
@@ -120,8 +120,8 @@ public class SubflowTests
     public async Task A_failing_gate_in_a_subflow_leads_back_to_the_block_outside()
     {
         await using var factory = new TestFactory();
-        Gates(factory, build: "test -f fixed.txt");
-        factory.Workflow("fix", [Command("implement", "if [ -f tried.txt ]; then touch fixed.txt; else touch tried.txt; fi"), Flow("gates", "quality-gates", "pass", "fail")],
+        Gates(factory, build: TestShell.Exists("fixed.txt"));
+        factory.Workflow("fix", [Command("implement", TestShell.Of("if [ -f tried.txt ]; then touch fixed.txt; else touch tried.txt; fi", "if exist tried.txt (type nul > fixed.txt) else (type nul > tried.txt)")), Flow("gates", "quality-gates", "pass", "fail")],
             ["start.next -> implement", "implement.pass -> gates", "gates.pass -> end", "gates.fail -> implement"]);
 
         var run = await factory.Start("fix");
@@ -138,9 +138,9 @@ public class SubflowTests
     {
         await using var factory = new TestFactory();
         factory.Workflow("approved", [Script("fragile"), Wait("approval", "approve"), Exit("done")],
-            ["start.next -> fragile", "fragile.next -> approval", "approval.approve -> done"], ("fragile.ts", """
+            ["start.next -> fragile", "fragile.next -> approval", "approval.approve -> done"], ("fragile.ts", $$"""
                 import * as cli from 'cli';
-                const r = await cli.Run("test -f ready.txt");
+                const r = await cli.Run("{{TestShell.Exists("ready.txt")}}");
                 if (r.ExitCode !== 0) throw new Error("not ready");
                 export const result = { port: "next", output: "ready" };
                 """));

@@ -167,7 +167,7 @@ public class EngineTests
     public async Task Scripts_in_parallel_branches_wait_at_once_and_a_long_tool_blocks_nothing()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("parallel", [Script("security"), Script("usability"), Command("slow", "while [ ! -f go.txt ]; do sleep 0.1; done; echo slept"), Command("lint", "echo lint ok", join: "all")],
+        factory.Workflow("parallel", [Script("security"), Script("usability"), Command("slow", TestShell.Of("while [ ! -f go.txt ]; do sleep 0.1; done; echo slept", "powershell -NoProfile -Command \"while (-not (Test-Path go.txt)) { Start-Sleep -Milliseconds 100 }; 'slept'\"")), Command("lint", "echo lint ok", join: "all")],
             ["start.next -> security", "start.next -> usability", "start.next -> slow", "security.next -> lint", "usability.next -> lint", "slow.pass -> lint", "lint.pass -> end"],
             ("security.ts", AskAgent.Replace("NAME", "security")), ("usability.ts", AskAgent.Replace("NAME", "usability")));
         var run = await factory.Start("parallel");
@@ -189,7 +189,7 @@ public class EngineTests
     public async Task A_later_block_reads_the_outputs_of_the_blocks_before_it()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("outputs", [Command("count", "echo 3 failed; exit 1"), Script("judge")],
+        factory.Workflow("outputs", [Command("count", "echo 3 failed && exit 1"), Script("judge")],
             ["start.next -> count", "count.pass -> end", "count.fail -> judge", "judge.many -> end", "judge.few -> end"],
             ("judge.ts", """
                 import * as run from 'run';
@@ -245,7 +245,7 @@ public class EngineTests
     public async Task A_tool_that_was_running_when_the_service_ended_waits_for_a_deliberate_retry()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("tool", [Command("test", "echo ran >> marker.txt; echo $$ > pid.txt; test -f go.txt || sleep 30")], ["start.next -> test", "test.pass -> end"]);
+        factory.Workflow("tool", [Command("test", TestShell.Of("echo ran >> marker.txt; echo $$ > pid.txt; test -f go.txt || sleep 30", "powershell -NoProfile -Command \"Add-Content marker.txt ran; $PID | Set-Content pid.txt; if (-not (Test-Path go.txt)) { Start-Sleep 30 }\""))], ["start.next -> test", "test.pass -> end"]);
         var run = await factory.Start("tool");
         await factory.Until(() => File.Exists(factory.File("marker.txt")), "the tool runs");
 
@@ -300,9 +300,9 @@ public class EngineTests
     public async Task A_script_that_throws_stops_its_block_and_a_retry_runs_its_failed_command_again()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("throws", [Script("fragile")], ["start.next -> fragile", "fragile.next -> end"], ("fragile.ts", """
+        factory.Workflow("throws", [Script("fragile")], ["start.next -> fragile", "fragile.next -> end"], ("fragile.ts", $$"""
             import * as cli from 'cli';
-            const r = await cli.Run("test -f ready.txt");
+            const r = await cli.Run("{{TestShell.Exists("ready.txt")}}");
             if (r.ExitCode !== 0) throw new Error("not ready");
             export const result = { port: "next", output: "ready" };
             """));
@@ -393,7 +393,7 @@ public class EngineTests
     public async Task Every_change_of_a_run_is_announced_once_to_the_connection_that_started_it()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("announce", [Command("ok", "true"), Command("broken", "exit 3")], ["start.next -> ok", "ok.pass -> broken", "broken.pass -> end"]);
+        factory.Workflow("announce", [Command("ok", "exit 0"), Command("broken", "exit 3")], ["start.next -> ok", "ok.pass -> broken", "broken.pass -> end"]);
         var run = await factory.Start("announce");
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the second block fails");
         // The start, the first block done, the second block failed.

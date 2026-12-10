@@ -20,9 +20,9 @@ public class BlockTypeTests
     public async Task A_command_past_its_time_limit_is_ended_and_its_block_fails()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("slow", [new { id = "wait", type = "command", command = "echo started; sleep 30", timeout = "1" }],
+        factory.Workflow("slow", [new { id = "wait", type = "command", command = TestShell.PrintThenWait("started", 30), timeout = "1" }],
             ["start.next -> wait", "wait.pass -> end", "wait.fail -> end"]);
-        factory.Workflow("bad", [new { id = "wait", type = "command", command = "true", timeout = "soon" }, new { id = "hold", type = "wait", ports = new[] { "go" }, timeout = "5" }],
+        factory.Workflow("bad", [new { id = "wait", type = "command", command = "exit 0", timeout = "soon" }, new { id = "hold", type = "wait", ports = new[] { "go" }, timeout = "5" }],
             ["start.next -> wait", "wait.pass -> hold", "wait.fail -> end", "hold.go -> end"]);
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -191,7 +191,7 @@ public class BlockTypeTests
     {
         await using var factory = new TestFactory();
         // The value has a space and a quote: it stays one word, and no shell reads it.
-        factory.Workflow("word", [Command("name", "printf 'a b\"c'"), Tool("echo", "git", "check-ref-format --allow-onelevel {name.stdout}")],
+        factory.Workflow("word", [Command("name", TestShell.Of("printf 'a b\"c'", "echo a b\"c")), Tool("echo", "git", "check-ref-format --allow-onelevel {name.stdout}")],
             ["start.next -> name", "name.pass -> echo", "echo.pass -> end", "echo.fail -> end"]);
         var run = await StartOn(factory, "word", null);
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");

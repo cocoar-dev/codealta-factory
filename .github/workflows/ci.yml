@@ -49,3 +49,14 @@ jobs:
           token=$(sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' "$FACTORY_HOME/service.json")
           curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:5199/health || { cat "$RUNNER_TEMP/service.log"; exit 1; }
           curl -fsS -X POST -H "Authorization: Bearer $token" http://127.0.0.1:5199/stop
+
+  # The service runs commands through cmd.exe there: its tests run on Windows too.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+      - name: Run Factory service tests
+        run: dotnet test service/Factory.Tests/Factory.Tests.csproj --configuration Release --verbosity minimal
