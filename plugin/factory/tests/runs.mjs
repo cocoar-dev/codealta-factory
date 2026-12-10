@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {actionOf, countsOf, flowOf, groupRuns, headline, runState, sourceOf} from "../ui/runs.js";
+import {actionOf, countsOf, flowOf, groupRuns, headline, inputError, inputsOf, outcomeOf, runState, sourceOf} from "../ui/runs.js";
 
 const block = (name, status, more = {}) => ({block: name, round: 0, status, ...more});
 const run = (id, status, blocks, more = {}) => ({id, status, blocks, workflow: "projects/shop/issue-fix", task: "Task " + id,
@@ -65,3 +65,25 @@ assert.equal(headline(asking), "Tooltip stays open");
 assert.equal(headline(failed), "Task fail1");
 assert.equal(sourceOf(working), "Pull request #31");
 assert.equal(sourceOf(failed), null);
+
+// How a finished run ended: only stopped and failed are told apart from success.
+assert.equal(outcomeOf(run("a", "finished", [block("stop", "done")], {outcome: "stopped"})), "stopped");
+assert.equal(outcomeOf(run("a", "finished", [block("stop", "done")], {outcome: "failed"})), "failed");
+assert.equal(outcomeOf(run("a", "finished", [block("merge", "done")], {outcome: "success"})), null);
+assert.equal(outcomeOf(run("a", "running", [block("merge", "running")], {outcome: "failed"})), null);
+
+// The values of the inputs of a start, checked as the service checks them.
+const version = {name: "version", label: "Version", required: true, pattern: "v?\\d+\\.\\d+\\.\\d+"};
+const channel = {name: "channel", choices: ["beta", "stable"], default: "beta"};
+assert.deepEqual(inputError(version, " "), {message: "Enter {label}.", params: {label: "Version"}});
+assert.deepEqual(inputError(version, "1.2"), {message: "{label} does not have the form {pattern}.", params: {label: "Version", pattern: version.pattern}});
+assert.equal(inputError(version, "v1.2.3"), null);
+assert.equal(inputError({...version, default: "1.0.0"}, ""), null);
+assert.equal(inputError(channel, ""), null);
+assert.deepEqual(inputError(channel, "nightly"), {message: "{label} is one of: {choices}.", params: {label: "channel", choices: "beta, stable"}});
+assert.equal(inputError({name: "x", pattern: "(unclosed"}, "anything"), null);
+assert.equal(inputError({name: "x"}, "a\nb")?.message, "{label}: a value has at most 2000 characters and no line break.");
+// A start sends what was filled in; the service takes the defaults for the rest.
+assert.deepEqual(inputsOf([version, channel], {version: " v1.2.3 ", channel: ""}), {version: "v1.2.3"});
+assert.equal(inputsOf([version, channel], {}), null);
+console.log("PASS the runs of a project");

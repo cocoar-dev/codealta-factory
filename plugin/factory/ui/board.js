@@ -1,11 +1,11 @@
 // The board: a block and a line of the graph, their details, and the legend.
 import {t} from "./i18n.js";
-import {END, START, pathOf, pointsOf, tagOf} from "./graph.js";
+import {END, ERROR, START, pathOf, pointsOf, tagOf} from "./graph.js";
 import {useEffect} from "react";
 import {BaseEdge, EdgeLabelRenderer, Handle, useUpdateNodeInternals} from "@xyflow/react";
 import {html} from "codealta";
 import {icon} from "./controls.js";
-import {names, tones, symbols, StateTag, span} from "./catalog.js";
+import {names, outcomes, tones, symbols, StateTag} from "./catalog.js";
 
 // Where a handle sits along its side, as the routes placed it.
 export const offsetOf = handle => handle.side === "top" || handle.side === "bottom" ? {left: handle.offset} : {top: handle.offset};
@@ -42,7 +42,7 @@ export function Block({id, data, selected}) {
             onClick=${e => { e.stopPropagation(); peek(); }}>${icon("search", 13)}</button>`}
         ${status === "asking" && html`<span className="ff-badge ff-ask" title=${t("The agent asks something in its session")}>?</span>`}
         <div className="ff-node-row"><span className="ff-symbol">${icon(symbols[type], 17)}</span>
-            <div><strong title=${id}>${type === START || type === END ? t(names[type]) : label || id}</strong><${Detail} detail=${detail}/></div>
+            <div><strong title=${id}>${id === START || id === END ? t(names[type]) : label || id}</strong><${Detail} detail=${detail}/></div>
             ${join && html`<span className="ff-join" title=${t("Waits for all incoming branches")}>${icon("merge", 13)}</span>`}</div>
         ${(status || run?.round > 0) && html`<div className="ff-node-state">
             ${status && html`<${StateTag} status=${status}>${run?.port ? " → " + run.port : ""}${run?.block ? " · " + run.block : ""}${run?.since ? " · " + run.since : ""}<//>`}
@@ -63,7 +63,7 @@ export function Line({id, sourceX, sourceY, targetX, targetY, markerEnd, style, 
     const points = pointsOf({...data.route, start: [sourceX, sourceY], end: [targetX, targetY]});
     const [x, y] = data.tag ? tagOf(points) : [0, 0];
     return html`<${BaseEdge} id=${id} path=${pathOf(points)} markerEnd=${markerEnd} style=${style} interactionWidth=${16}/>
-        ${data.tag && html`<${EdgeLabelRenderer}><span className=${"ff-ptag" + (data.route.back ? " ff-ptag-back" : "")}
+        ${data.tag && html`<${EdgeLabelRenderer}><span className=${"ff-ptag" + (data.tag === ERROR ? " ff-ptag-error" : data.route.back ? " ff-ptag-back" : "")}
             style=${{transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`, opacity: style?.opacity}}>${data.route.back && icon("undo-2", 11)}${data.tag}</span><//>`}`;
 }
 export const lines = {line: Line};
@@ -71,6 +71,7 @@ export const lines = {line: Line};
 export const Legend = () => html`<div className="ff-legend" aria-label=${t("Legend")}>
     <span><svg viewBox="0 0 26 8" aria-hidden="true"><path d="M1 4h24" className="ff-l-next"/></svg>${t("next step")}</span>
     <span><svg viewBox="0 0 26 8" aria-hidden="true"><path d="M1 4h24" className="ff-l-back"/></svg>${t("loops back")}</span>
+    <span><svg viewBox="0 0 26 8" aria-hidden="true"><path d="M1 4h24" className="ff-l-error"/></svg>${t("on failure")}</span>
     <span><svg viewBox="0 0 26 8" aria-hidden="true"><path d="M1 4h24" className="ff-l-open"/></svg>${t("not connected")}</span>
     <span>${icon("merge", 13)}${t("waits for all")}</span>
     <span>${t("two lines from one port run both at once")}</span></div>`;
@@ -83,6 +84,7 @@ export function detailOf(id, definition, ran = null) {
     const line = text => text?.replace(/\s+/g, " ").trim();
     if (block.type === "flow") return {text: block.flow ? "↳ " + block.flow : t("Choose a workflow")};
     if (block.type === "exit") return {text: t("Exit of the subflow")};
+    if (block.type === "end") return {gate: t("Outcome"), text: t(outcomes[block.outcome ?? "success"] ?? block.outcome)};
     if (block.use) return block.preset === null ? {text: t("No preset {name}", {name: block.use}), missing: true} : {preset: block.preset?.displayName ?? block.use, extra: !!block.prompt?.trim()};
     if (block.type === "agent") return {text: line(block.prompt) || t("No task yet")};
     if (block.type === "script") return {text: block.file, mono: true};

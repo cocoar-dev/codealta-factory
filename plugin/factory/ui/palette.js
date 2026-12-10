@@ -10,7 +10,7 @@ import {types} from "./board.js";
 // The groups of the palette and the templates under their blocks: a template adds its block with fields filled in.
 export const paletteGroups = [
     {id: "agents", name: "Agents", symbol: "bot", tone: "rose"},
-    {id: "steps", name: "Steps", symbol: "terminal", tone: "blue", types: ["script", "command", "checks", "wait", "flow", "exit"]},
+    {id: "steps", name: "Steps", symbol: "terminal", tone: "blue", types: ["script", "command", "checks", "wait", "flow", "exit", "end"]},
     {id: "git", name: "Git", symbol: "git-compare", tone: "git", note: "The repository in the worktree of the run, whatever hosts it.", types: ["git"]},
     {id: "github", name: "GitHub", symbol: "github", tone: "hub", note: "The issue or pull request the run comes from.", types: ["labels", "comment", "github"]},
 ];

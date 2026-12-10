@@ -6,7 +6,8 @@ import {icon} from "./controls.js";
 
 export const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Wait",start:"Start",end:"End",flow:"Subflow",exit:"Exit",labels:"Labels",comment:"Comment",git:"Git",github:"GitHub CLI",checks:"Quality gates"};
 // What a block of a type is, in the palette, and what it does, under the head of the inspector.
-export const hints = {agent:"With a task of your own",script:"TypeScript or JavaScript",command:"Exit code 0 passes, else fail",wait:"A person chooses the port",flow:"Runs another workflow",exit:"Ends a subflow",
+// The type "end" is that of an end block and of the end of the workflow: they share name, color and symbol.
+export const hints = {agent:"With a task of your own",script:"TypeScript or JavaScript",command:"Exit code 0 passes, else fail",wait:"A person chooses the port",flow:"Runs another workflow",exit:"Ends a subflow",end:"Ends the run with an outcome",
     labels:"Add or remove labels",comment:"Post Markdown",git:"git with arguments of your own",github:"gh with arguments of your own",
     checks:"Checks the work in order; the first that fails stops"};
 export const does = {agent:"Gives its own task to an agent; the agent chooses one of the ports in its result.",script:"Runs a script of this workflow, TypeScript or JavaScript; its result names the port.",
@@ -15,6 +16,11 @@ export const does = {agent:"Gives its own task to an agent; the agent chooses on
     labels:"Changes the labels of the issue or pull request of the run, on GitHub, with your sign-in.",comment:"Posts a comment on the issue or pull request of the run, on GitHub, with your sign-in.",
     git:"Runs git in the worktree of the run. Exit code 0 passes, else fail.",github:"Runs the GitHub CLI with your sign-in, in the worktree of the run. Exit code 0 passes, else fail.",
     checks:"Runs the checks of the workflow in order, in the worktree of the run. The first that fails stops the others and takes fail."};
+// What an end block does, which the end of the workflow does not say.
+export const endBlockDoes = "Ends its branch: a run that reaches it is finished, with the outcome chosen here. When parallel branches reach several, the run says the worst.";
+// How a finished run ended, as its end blocks say: the names, and the tones of the window for them.
+export const outcomes = {success: "success", stopped: "stopped", failed: "failed"};
+export const outcomeIntents = {success: "success", stopped: "warning", failed: "danger"};
 // What a run does when it takes a port that leads nowhere, by the type of the block.
 export const stops = {agent:"A run whose agent chooses it would stop here.",script:"A run whose script chooses it would stop here.",command:"A run whose command passes would stop here.",
     wait:"A run where a person chooses it would stop here.",flow:"A run whose subflow ends there would stop here.",start:"A run could not begin.",
@@ -23,9 +29,10 @@ export const states = {running:"running",asking:"asks",waiting:"waiting",failed:
 export const tones = {start:"mint",end:"mint",agent:"rose",script:"violet",command:"blue",wait:"amber",flow:"indigo",exit:"mint",labels:"tracker",comment:"tracker",git:"git",github:"hub",checks:"gates"};
 export const symbols = {start:"play",end:"flag",agent:"bot",script:"file-code",command:"terminal",wait:"hand",flow:"workflow",exit:"log-out",labels:"tags",comment:"message-square-text",git:"git-compare",github:"github",checks:"shield-check"};
 export const intents = {running:"primary",asking:"warning",waiting:"warning",failed:"danger",blocked:"danger",done:"success",finished:"success",cancelled:"none"};
-// The state of a run or a block, as a tag of the window; what follows the state goes after it.
-export const StateTag = ({status, children}) => html`<${Tag} minimal round intent=${intents[status] ?? "none"}
-    icon=${status === "running" ? html`<${Spinner} size=${10}/>` : undefined}>${t(states[status])}${children}<//>`;
+// The state of a run or a block, as a tag of the window; what follows the state goes after it. outcome: how a finished
+// run ended when that is not success, which gives the tag its tone.
+export const StateTag = ({status, outcome, children}) => html`<${Tag} minimal round intent=${outcome ? outcomeIntents[outcome] : intents[status] ?? "none"}
+    icon=${status === "running" ? html`<${Spinner} size=${10}/>` : undefined}>${t(states[status])}${outcome ? " · " + t(outcomes[outcome]) : ""}${children}<//>`;
 export const workflowName = /^(?:shared\/)?[A-Za-z0-9][A-Za-z0-9_-]*$/;
 export const fitOptions = {maxZoom: 1, padding: .15};
 export const attempts = 4;

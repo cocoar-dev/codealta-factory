@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {addBlock, arrange, briefingOf, checksOf, loopsOf, openPorts, pathOf, placeAfter, problemsOf, tagOf, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, pointsOf, crosses, portsOf, removeBlock, renameBlock, routesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
+import {ERROR, canFail, commandOf, handlesOf, outputOf, placeholderValue, addBlock, arrange, briefingOf, checksOf, loopsOf, openPorts, pathOf, placeAfter, problemsOf, tagOf, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, pointsOf, crosses, portsOf, removeBlock, renameBlock, routesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
 
 // An agent block has one port until it is given others; what the workflow says for all agents is left out when it is empty.
 const withAgent = addBlock(emptyWorkflow(), "agent");
@@ -259,5 +259,58 @@ assert.equal(briefingOf(told, "feature", "implement", "r1").text, "You work in a
     + "Do not run them yourself, not even at the end to confirm; while you work, run only the tests you write or change. If a check fails, you come back with its output.");
 assert.ok(briefingOf(told, "feature", "review").checks && !briefingOf(told, "feature", "review").text.includes("come back"));
 assert.deepEqual(addBlock(emptyWorkflow(), "checks").definition.blocks[0], {id: "checks-1", type: "checks", checks: [{name: "check", command: ""}]});
+
+// An end block ends its branch with an outcome; a new one stops the run, and it has no port.
+const ending = addBlock(emptyWorkflow(), "end");
+assert.deepEqual(ending.definition.blocks[0], {id: "end-1", type: "end", outcome: "stopped"});
+assert.deepEqual(portsOf("end-1", ending.definition), []);
+assert.deepEqual(openPorts(ending.definition, "end-1"), []);
+assert.deepEqual(handlesOf("end-1", connect(ending.definition, "end-1", ERROR, "end")), []);
+assert.equal(canFail(ending.definition.blocks[0]), false);
+
+// The error port of a block that can fail: none of its ports, never open, shown on the board only while it leads somewhere.
+let failing = {blocks: [{id: "lint", type: "command", command: "make lint"}, {id: "fix", type: "agent", prompt: "", ports: ["next"]},
+    {id: "approval", type: "wait", ports: ["approve"]}, {id: "probe", type: "script", file: "probe.ts"}, {id: "stop", type: "end", outcome: "failed"}],
+    connections: [{from: "start", port: "next", to: "lint"}, {from: "lint", port: "pass", to: "approval"}, {from: "approval", port: "approve", to: "end"}]};
+assert.deepEqual(handlesOf("lint", failing), ["pass", "fail"]);
+failing = connect(failing, "lint", ERROR, "stop");
+failing = connect(failing, "fix", ERROR, "stop");
+failing = connect(failing, "probe", "next", "end");
+failing = connect(failing, "probe", ERROR, "fix");
+assert.deepEqual(portsOf("lint", failing), ["pass", "fail"]);
+assert.deepEqual(handlesOf("lint", failing), ["pass", "fail", ERROR]);
+// A script of the first stage has the ports its connections use, but not its error port.
+assert.deepEqual(portsOf("probe", failing), ["next"]);
+assert.deepEqual(handlesOf("probe", failing), ["next", ERROR]);
+assert.deepEqual(openPorts(failing, "fix"), ["next"]);
+assert.ok(!problemsOf(failing).some(p => p.port === ERROR));
+assert.deepEqual(problemsOf(failing).map(p => p.block + "." + p.port), ["fix.next"]);
+// A block that only waits or ends has no error port: a connection by it is no handle of its own.
+assert.equal(canFail(failing.blocks.find(b => b.id === "approval")), false);
+assert.deepEqual(handlesOf("approval", connect(failing, "approval", ERROR, "end")), ["approve"]);
+// A change of the ports keeps the error connections; a port that is gone takes its own.
+failing = connect(failing, "fix", "next", "lint");
+const reported = updateBlock(failing, "fix", {ports: ["done"]});
+assert.ok(reported.connections.some(c => c.from === "fix" && c.port === ERROR && c.to === "stop"));
+assert.ok(!reported.connections.some(c => c.from === "fix" && c.port === "next"));
+// The routes place a handle for the error port, which a connection leaves by.
+const routed = routesOf(failing, layoutOf(failing));
+assert.ok(routed.handles("lint").some(h => h.id === ERROR && !h.target));
+assert.ok(!routed.handles("approval").some(h => h.id === ERROR));
+assert.ok(routed.connections[edgeKey({from: "lint", port: ERROR, to: "stop"})]);
+
+// The command line of a git or gh block in a run: its values, its inputs and the fields of outputs it read.
+const ranWith = {source: {kind: "pr", id: "15", url: "https://github.com/acme/shop/pull/15"}, targetCommit: "abc123", targetBranch: "main",
+    inputs: {version: "1.2.0", note: "two words", empty: ""},
+    blocks: [{block: "publish", round: 0, status: "done", output: JSON.stringify({pullRequest: "https://github.com/acme/shop/pull/16", count: 3, stdout: "ok\n"})}]};
+assert.equal(commandOf({type: "github", args: "release create v{input.version} --notes {input.note} --target {target}"}, ranWith),
+    "gh release create v1.2.0 --notes 'two words' --target main");
+assert.equal(commandOf({type: "git", args: "tag {input.empty}"}, ranWith), "git tag ''");
+assert.equal(commandOf({type: "github", args: "pr view {publish.pullRequest} --json {publish.count}"}, ranWith), "gh pr view https://github.com/acme/shop/pull/16 --json 3");
+assert.equal(placeholderValue("publish.stdout", ranWith), "ok");
+assert.equal(outputOf("publish.missing", ranWith), null);
+// A run without the value, as a list of runs without outputs or a run without that input, shows no command line.
+assert.equal(commandOf({type: "git", args: "tag {input.other}"}, ranWith), null);
+assert.equal(commandOf({type: "github", args: "pr view {publish.pullRequest}"}, {...ranWith, blocks: [{block: "publish", round: 0, status: "done"}]}), null);
 
 console.log("PASS editing a workflow definition");

@@ -227,6 +227,9 @@ export const styles = `
 .ff-port {display:inline-flex;align-items:center;gap:4px;min-width:0;justify-self:start;max-width:100%;padding:2px 7px;border:1px solid var(--line-strong);border-radius:999px;font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ff-port-back {border-color:color-mix(in srgb,var(--orange) 60%,transparent);color:var(--orange)}
 .ff-port-open {border-color:var(--red);color:var(--red)}
+.ff-port-error,.ff-ptag-error {border-color:color-mix(in srgb,var(--red) 60%,transparent);color:var(--red)}
+.ff-env-row {display:grid;grid-template-columns:minmax(0,2fr) 10px minmax(0,3fr) 26px;gap:6px;align-items:center;margin-top:8px}
+.ff-env-row>span {color:var(--sub);text-align:center}
 .ff-app .ff-conn .ff-bad select {box-shadow:0 0 0 1px var(--red);border-color:var(--red)}
 .ff-loops {display:inline-flex;align-items:center;gap:4px;padding:0 7px;border-radius:999px;background:color-mix(in srgb,var(--orange) 16%,transparent);color:var(--orange);font-size:11px}
 .ff-add-port {display:grid;grid-template-columns:1fr auto;gap:6px;margin-top:10px}
@@ -377,7 +380,7 @@ export const styles = `
 @container (max-width: 460px) {.ff-legend {display:none}}
 .ff-legend svg {width:26px;height:8px}
 .ff-legend path {fill:none;stroke-width:1.6}
-.ff-l-next {stroke:var(--sub)}.ff-l-back {stroke:var(--orange);stroke-dasharray:5 4}.ff-l-open {stroke:var(--red);stroke-dasharray:3 3}
+.ff-l-next {stroke:var(--sub)}.ff-l-back {stroke:var(--orange);stroke-dasharray:5 4}.ff-l-open {stroke:var(--red);stroke-dasharray:3 3}.ff-l-error {stroke:var(--red);stroke-dasharray:8 3 2 3}
 .ff-pending {position:absolute;z-index:5;left:50%;top:12px;transform:translateX(-50%);padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);box-shadow:0 6px 18px -12px #000;font-size:12px}
 .ff-node-state {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
 .ff-node-state .bp6-tag {max-width:100%}
@@ -484,7 +487,7 @@ export const styles = `
 .ff-menu-sep {height:1px;margin:4px 2px;background:var(--line)}
 .ff-auto {display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:5px 0;border-bottom:1px solid var(--line)}
 .ff-auto .ff-hint {flex-basis:100%}
-.ff-auto-form {margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:7px;background:var(--panel2)}
+.ff-auto-form,.ff-input-card {margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:7px;background:var(--panel2)}
 .ff-app .ff-narrow-wide {max-width:180px}
 .ff-filtered {display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:6px 10px;border-radius:6px;background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--ink);font-size:12.5px}
 .ff-filtered svg {color:var(--accent)}
