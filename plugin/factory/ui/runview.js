@@ -194,7 +194,7 @@ export function Dialog({run, block, source, invoke, busy, sent}) {
     // A run of a service before the dialog was kept has only the open question.
     const entries = block.dialog?.length ? block.dialog : block.question ? [{question: block.question}] : [];
     if (entries.length === 0) return null;
-    const send = async () => { if (await invoke("runs.answer", {runId: run.id, block: block.block, answer})) { setAnswer(""); sent?.(); } };
+    const send = async () => { if (await invoke("runs.answer", {runId: run.id, block: block.block, round: block.round, answer})) { setAnswer(""); sent?.(); } };
     return html`<div className="ff-qa-list">${entries.map((entry, index) => html`<div key=${index} className="ff-qa">
             <div className="ff-q"><span className="ff-label">${t("Question")}</span><div className="ff-md"><${Markdown} source=${entry.question}/></div></div>
             ${entry.answer != null && html`<div className="ff-a"><span className="ff-label">${t(answeredIn[entry.answeredIn] ?? "Answer in the session")}</span>
@@ -225,7 +225,7 @@ export function Decision({run, block, definition, invoke, busy, decided}) {
         });
     }, [run.id, read]);
     const ports = definition ? portsOf(block.block, definition) : [];
-    const decide = async port => { if (await invoke("runs.decide", {runId: run.id, block: block.block, port, note: note || null})) decided?.(); };
+    const decide = async port => { if (await invoke("runs.decide", {runId: run.id, block: block.block, round: block.round, port, note: note || null})) decided?.(); };
     // With a brief, the outputs it was written from are folded; without one they are what the person decides on.
     const summing = spec?.summarize === true;
     const folded = summing && !showBasis;
@@ -298,8 +298,8 @@ export function StepView({run, block, definition, invoke, busy, close, go, openS
         </header>
         <div className="ff-stepview-body"><div className="ff-reading">
             ${block.reason && html`<p className="ff-reason">${said(block.reason)}</p>`}
-            <${Dialog} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy} sent=${close}/>
-            ${block.status === "waiting" && html`<${Decision} run=${run} block=${block} definition=${definition} invoke=${invoke} busy=${busy} decided=${close}/>`}
+            <${Dialog} key=${"q/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy} sent=${close}/>
+            ${block.status === "waiting" && html`<${Decision} key=${"d/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} definition=${definition} invoke=${invoke} busy=${busy} decided=${close}/>`}
             ${gates && (block.status === "done" || block.status === "failed") && output?.text ? html`<${ChecksResult} text=${output.text} run=${run} block=${block} definition=${definition}/>`
                 : block.status === "done" && (output ? html`<${Output} text=${output.text} shortened=${output.shortened}/>` : html`<${Spinner} size=${20}/>`)}
             ${block.status === "failed" && html`<div className="ff-foot"><div className="ff-actions"><${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}

@@ -580,7 +580,8 @@ public sealed partial class FactoryPlugin : PluginBase
     // Answers the question a block of a run asks: the text goes to the agent's session as its next prompt, as if the
     // person wrote it there, and the run goes on as after an answer in the session (a run from an issue or pull request
     // gets the answer there too).
-    internal async Task<RunInfo> AnswerQuestion(string runId, string block, string text, CancellationToken token)
+    // round: the round the person saw the question of; null for the block's latest (the CLI).
+    internal async Task<RunInfo> AnswerQuestion(string runId, string block, string text, CancellationToken token, int? round = null)
     {
         var factory = service ?? throw Refused("Der Factory-Service ist nicht verbunden.", "The Factory service is not connected.");
         if (string.IsNullOrWhiteSpace(text)) throw Refused("Eine Antwort eingeben.", "Enter an answer.");
@@ -588,6 +589,9 @@ public sealed partial class FactoryPlugin : PluginBase
         var asking = run.Blocks.LastOrDefault(b => b.Block == block);
         if (asking is not { Status: "asking" })
             throw Refused($"Der Baustein '{block}' wartet auf keine Antwort.", $"The block '{block}' does not wait for an answer.");
+        if (round != null && asking.Round != round)
+            throw Refused($"Die Frage von Runde {round + 1} von '{block}' ist nicht mehr offen. Den Lauf neu laden.",
+                $"The question of round {round + 1} of '{block}' is no longer open. Load the run again.");
         if (asking.Session is not { } session)
             throw Refused($"Der Baustein '{block}' hat keine Session für die Antwort.", $"The block '{block}' has no session for the answer.");
         canvasAnswers[session] = text.Trim();

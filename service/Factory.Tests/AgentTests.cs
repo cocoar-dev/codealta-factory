@@ -60,6 +60,22 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task A_decision_goes_to_the_round_the_person_saw_or_is_refused()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("release", [Wait("approval", "ship", "again")], ["start.next -> approval", "approval.again -> approval", "approval.ship -> end"]);
+        var run = await factory.Start("release");
+        await factory.Core.Engine.Decide(run.Id, "approval", "again", "Add the date.", round: 0);
+
+        // A canvas that still shows round 1 decides nothing for round 2.
+        var stale = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Decide(run.Id, "approval", "ship", "Old note", round: 0));
+        Assert.Contains("Round 1 of 'approval' no longer waits", stale.Message);
+        run = await factory.Core.Engine.Decide(run.Id, "approval", "ship", null, round: 1);
+        Assert.Equal(RunStatus.Finished, run.Status);
+        Assert.DoesNotContain("Old note", string.Join("", run.Blocks.Select(b => b.Output)));
+    }
+
+    [Fact]
     public async Task A_decision_that_waits_and_a_run_that_stops_are_told_once()
     {
         await using var factory = new TestFactory();

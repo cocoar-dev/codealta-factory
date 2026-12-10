@@ -306,7 +306,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<ModelProfile[]> SaveModelProfile(ModelProfile profile, string? previous) => Answer(() => core.Models.Save(profile, previous));
     public Task<ModelProfile[]> DeleteModelProfile(string name) => Answer(() => core.Models.Delete(name));
     public Task<RunReport> GetReport(string runId) => Answer(() => core.Engine.Report(runId));
-    public Task<RunInfo> Decide(string runId, string block, string port, string? note) => Answer(() => core.Engine.Decide(runId, block, port, note));
+    public Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null) => Answer(() => core.Engine.Decide(runId, block, port, note, round));
     public Task<RunInfo> Retry(string runId, string block) => Answer(() => core.Engine.Retry(runId, block));
     public Task<RunInfo> Cancel(string runId) => Answer(() => core.Engine.Cancel(runId));
     public Task<RunInfo> CleanupWorktree(string runId) => Answer(() => core.Engine.CleanupWorktree(runId));

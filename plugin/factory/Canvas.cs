@@ -227,9 +227,9 @@ public sealed partial class FactoryPlugin
                 // The sessions of the run belong to the space of this tab, and its agents are written to in the language of the window.
                 Handle("runs.start", (factory, _, request, token) => StartRun(factory, project, canvas.SpaceId, request.Language == "de" ? "de" : "en",
                     request.Name ?? "", request.SourceKind, request.SourceId, request.Task, request.TargetBranch, request.ConcurrencyKey, new RunOrigin("canvas"), token));
-                Handle("runs.decide", (factory, _, request, _) => factory.Decide(request.RunId ?? "", request.Block ?? "", request.Port ?? "", request.Note));
+                Handle("runs.decide", (factory, _, request, _) => factory.Decide(request.RunId ?? "", request.Block ?? "", request.Port ?? "", request.Note, request.Round));
                 Handle("runs.retry", (factory, _, request, _) => factory.Retry(request.RunId ?? "", request.Block ?? ""));
-                Handle("runs.answer", (_, _, request, token) => AnswerQuestion(request.RunId ?? "", request.Block ?? "", request.Answer ?? "", token));
+                Handle("runs.answer", (_, _, request, token) => AnswerQuestion(request.RunId ?? "", request.Block ?? "", request.Answer ?? "", token, request.Round));
                 Handle("runs.cancel", (factory, _, request, _) => factory.Cancel(request.RunId ?? ""));
                 Handle("runs.cleanup", (factory, _, request, _) => factory.CleanupWorktree(request.RunId ?? ""));
                 Handle("runs.delete", async (factory, _, request, _) => { await factory.DeleteRun(request.RunId ?? ""); return true; });

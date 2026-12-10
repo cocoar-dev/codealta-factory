@@ -434,14 +434,19 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     }
 
     // A person chooses the port of a block that waits for them.
-    public async Task<RunInfo> Decide(string runId, string block, string port, string? note)
+    // round: the round the person decides on, as they saw it; null takes the round that waits longest.
+    public async Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null)
     {
         BlockExecution execution;
         await using (var db = store.Open())
         {
             var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
-            var row = await db.Blocks.Where(b => b.RunId == runId && b.BlockId == block && b.Status == BlockStatus.Waiting).OrderBy(b => b.Round).FirstOrDefaultAsync()
-                ?? throw new FactoryException(M($"'{block}' wartet nicht auf eine Entscheidung.", $"'{block}' does not wait for a decision."));
+            var row = await db.Blocks.Where(b => b.RunId == runId && b.BlockId == block && b.Status == BlockStatus.Waiting && (round == null || b.Round == round))
+                .OrderBy(b => b.Round).FirstOrDefaultAsync()
+                ?? throw new FactoryException(round == null
+                    ? M($"'{block}' wartet nicht auf eine Entscheidung.", $"'{block}' does not wait for a decision.")
+                    : M($"Runde {round + 1} von '{block}' wartet nicht mehr auf eine Entscheidung. Den Lauf neu laden.",
+                        $"Round {round + 1} of '{block}' no longer waits for a decision. Load the run again."));
             var ports = Definition(run).Block(block).Ports!;
             if (!ports.Contains(port)) throw new FactoryException(M($"'{block}' bietet {string.Join(", ", ports)}.", $"'{block}' offers {string.Join(", ", ports)}."));
             execution = new BlockExecution(runId, block, row.Round);

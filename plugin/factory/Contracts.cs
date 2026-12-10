@@ -162,7 +162,8 @@ public interface IFactoryService
     Task<RunInfo[]> ListRuns(string project);
     Task<RunInfo> GetRun(string runId, bool includeOutputs);
     Task<string?> GetBlockOutput(string runId, string block, int round);
-    Task<RunInfo> Decide(string runId, string block, string port, string? note);
+    // round: the round the person saw; null for the round that waits longest (the CLI).
+    Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null);
     Task<RunInfo> Retry(string runId, string block);
     Task<RunInfo> Cancel(string runId);
     Task<RunInfo> CleanupWorktree(string runId);
