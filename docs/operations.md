@@ -12,10 +12,7 @@ Installing is in [INSTALL.md](../INSTALL.md). This page covers what comes after:
 - **Model profiles:** the [model profiles](workflow-reference.md#model-profiles) of this computer.
 - **Skill for agents:** whether the skill `codealta-factory` is there.
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="img/factory-settings-light.webp">
-  <img alt="The Factory page of the settings of CodeAlta: the service with its version, address and data, Restart, Stop, Open log and Open folder, and the samples to install" src="img/factory-settings-dark.webp">
-</picture>
+![The Factory page of the settings of CodeAlta: the service with its version, address and data, Restart, Stop, Open log and Open folder, and the samples to install](img/factory-settings-dark.webp)
 
 `/factory-status` in a session says whether the plugin is connected to the service.
 

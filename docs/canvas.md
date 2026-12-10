@@ -6,10 +6,7 @@ The **Factory** canvas of a project builds its workflows and follows their runs.
 
 ## Editor
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="img/factory-editor-light.webp">
-  <img alt="The Editor view: the palette of agents and steps on the left, the issue-to-merge workflow with its loops in the middle, and the inspector of the review block from a preset on the right" src="img/factory-editor-dark.webp">
-</picture>
+![The Editor view: the palette of agents and steps on the left, the issue-to-merge workflow with its loops in the middle, and the inspector of the review block from a preset on the right](img/factory-editor-dark.webp)
 
 ### Building
 
@@ -51,10 +48,7 @@ The **⋯** menu beside the workflow in the bar renames it (also between the pro
 
 ## Runs
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="img/factory-run-running-light.webp">
-  <img alt="A run of issue-to-merge while its implement block runs: the blocks still to come are dimmed, and the Steps tab lists the steps, newest first" src="img/factory-run-running-dark.webp">
-</picture>
+![A run of issue-to-merge while its implement block runs: the blocks still to come are dimmed, and the Steps tab lists the steps, newest first](img/factory-run-running-dark.webp)
 
 ### The list
 
@@ -67,10 +61,7 @@ The **⋯** menu beside the workflow in the bar renames it (also between the pro
 
 The dialog takes the source of the task (text, a GitHub issue, a pull request, or a work item of the project), instructions to add, the target branch, and the [concurrency key](automations.md#concurrency-keys).
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="img/factory-start-dialog-light.webp">
-  <img alt="The Start a run dialog: the workflow, free text as the source of the task, the target branch main, and the concurrency key" src="img/factory-start-dialog-dark.webp">
-</picture>
+![The Start a run dialog: the workflow, free text as the source of the task, the target branch main, and the concurrency key](img/factory-start-dialog-dark.webp)
 
 ### Following a run
 
@@ -84,10 +75,7 @@ A `flow` block shows the most urgent state inside it (such as `running · tests`
 
 ### Answering and deciding
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="img/factory-run-waiting-light.webp">
-  <img alt="The decision at the approval block of issue-to-merge: what the workflow asks, the summary of the run, a note for the blocks that follow, and the buttons merge, rework and stop" src="img/factory-run-waiting-dark.webp">
-</picture>
+![The decision at the approval block of issue-to-merge: what the workflow asks, the summary of the run, a note for the blocks that follow, and the buttons merge, rework and stop](img/factory-run-waiting-dark.webp)
 
 - **A question** of an agent shows on its step card, and CodeAlta sends a notification. **Answer…** opens the step with an answer field; the answer goes to the agent's session as its next prompt. For a run from an issue or pull request, it is posted there too. See [Questions](workflow-reference.md#questions).
 - **A decision** shows what the block asks (its `prompt`), a summary of the run when the block has one, the outputs of the blocks that lead to it, a note, and a button for each port. The note goes to an agent that the chosen port leads to, such as `implement` after **rework** (see [Decisions](workflow-reference.md#decisions)).
