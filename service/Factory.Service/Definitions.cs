@@ -168,6 +168,7 @@ public sealed partial record WorkflowDefinition
     public const int DefaultMaxRounds = 3;
     public const int DefaultKeepRuns = 30;
     public const string DefaultQuestionTag = "needs-info";
+    [JsonIgnore]
     public string QuestionLabel => string.IsNullOrWhiteSpace(QuestionTag) ? DefaultQuestionTag : QuestionTag.Trim();
     public static readonly string[] Tiers = ["quick", "standard", "complex"];
     public static readonly string[] Efforts = ["minimal", "none", "low", "medium", "high", "xhigh", "max"];

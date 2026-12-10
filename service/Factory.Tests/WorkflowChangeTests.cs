@@ -18,6 +18,15 @@ public class WorkflowChangeTests
         run = await factory.Until(run.Id, r => r.Blocks.Any(b => b.Block == "hold" && b.Status == BlockStatus.Waiting), "the run waits for the decision");
         Assert.False(await factory.Core.WorkflowChanged(run.Id));
 
+        // A run kept by an older service, which wrote fields it works out, such as questionLabel, has not changed.
+        await using (var db = factory.Core.Store.Open())
+        {
+            var row = db.Runs.Single(r => r.Id == run.Id);
+            row.Definition = row.Definition.Insert(1, "\"questionLabel\":\"needs-info\",");
+            await db.SaveChangesAsync();
+        }
+        Assert.False(await factory.Core.WorkflowChanged(run.Id));
+
         // The command of the check changes while the run waits.
         factory.Workflow("hold", [Command("check", "echo second"), Wait("hold", "go")], Connections);
         Assert.True(await factory.Core.WorkflowChanged(run.Id));

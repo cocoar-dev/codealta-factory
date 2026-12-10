@@ -36,6 +36,8 @@ public class WorkflowFileTests
         var written = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "workflow.json"))).RootElement;
         Assert.Equal(220, written.GetProperty("layout").GetProperty("judge")[0].GetDouble());
         Assert.False(written.GetProperty("blocks")[0].TryGetProperty("script", out _));
+        // What the service works out of the settings, such as the label of questions, is not written.
+        Assert.False(written.TryGetProperty("questionLabel", out _));
         // The new script block got its file, and the declarations of the modules lie beside the workflows.
         Assert.Contains("port: \"many\"", File.ReadAllText(Path.Combine(folder, "judge.ts")));
         Assert.Contains("declare module 'cli'", File.ReadAllText(Path.Combine(WorkflowFiles.Root(factory.Project), "modules.d.ts")));
