@@ -161,7 +161,7 @@ export const styles = `
 .ff-outline-row .ff-bad {margin-left:auto;display:inline-flex;align-items:center;gap:3px;color:var(--red);font-size:11px;flex:none}
 .ff-panel {width:352px;flex:none;padding:12px 14px;border-left:1px solid var(--line);background:var(--sheet);overflow:auto}
 .ff-panel-head {display:flex;align-items:center;gap:8px;margin:10px 0 4px}
-.ff-board {position:relative;flex:1;min-width:0}
+.ff-board {position:relative;flex:1;min-width:0;container-type:inline-size}
 
 /* Fields: a label above its control. */
 .ff-app .ff-field {display:flex;flex-direction:column;align-items:stretch;gap:4px;margin-top:12px;color:var(--sub);font-size:12px}
@@ -370,7 +370,9 @@ export const styles = `
 .ff-tip {position:absolute;left:calc(100% + 10px);top:-8px;width:210px;padding:6px 9px;border-radius:6px;background:var(--ink);color:var(--sheet);font-size:11.5px;font-weight:400;line-height:1.35;white-space:normal;text-align:left;box-shadow:0 6px 18px -12px #000;pointer-events:none}
 .ff-tip::before {content:"";position:absolute;left:-5px;top:12px;border:5px solid transparent;border-left:0;border-right-color:var(--ink)}
 .ff-legend {position:absolute;z-index:5;right:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;max-width:calc(100% - 80px);padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);color:var(--sub);font-size:11.5px}
-.ff-legend span {display:inline-flex;align-items:center;gap:6px}
+.ff-legend span {display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+/* A board too narrow for the legend shows the graph alone; a word never breaks letter by letter. */
+@container (max-width: 460px) {.ff-legend {display:none}}
 .ff-legend svg {width:26px;height:8px}
 .ff-legend path {fill:none;stroke-width:1.6}
 .ff-l-next {stroke:var(--sub)}.ff-l-back {stroke:var(--orange);stroke-dasharray:5 4}.ff-l-open {stroke:var(--red);stroke-dasharray:3 3}
