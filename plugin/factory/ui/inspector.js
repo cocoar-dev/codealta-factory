@@ -95,7 +95,7 @@ export function Reads({definition, id, block, preset, change}) {
     };
     const inherited = preset?.source;
     return html`<section className="ff-sec"><h3 className="ff-sec-title">${t("What it reads")}</h3>
-        <${Field} label=${t("Source in the prompt")}><${Segmented} fill label=${t("Source in the prompt")} value=${block.source ?? inherited ?? "full"}
+        <${Field} group label=${t("Source in the prompt")}><${Segmented} fill label=${t("Source in the prompt")} value=${block.source ?? inherited ?? "full"}
             change=${value => change({source: value === (inherited ?? "full") ? null : value})}
             options=${[{value: "full", label: t("Whole")}, {value: "summary", label: t("Summary")}]}/><//>
         <p className="ff-hint">${t("Summary: what the source is and where (number, title, address, labels), without its text and comments. Enough to publish, merge or decide.")}</p>
@@ -528,7 +528,7 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
             <${Field} label=${t("Approved commit (optional)")}><${Text} className="ff-mono" value=${block.head} spellCheck=${false}
                 placeholder="{publish.head}" change=${head => change({head: head.trim() || null})}/>
                 <span className="ff-hint">${t("Only this commit is merged: GitHub refuses when the branch has moved past it. Empty: whatever the branch holds.")}</span><//>
-            <${Field} label=${t("How it merges")}><${Segmented} fill label=${t("How it merges")} value=${block.method ?? "merge"} change=${method => change({method: method === "merge" ? null : method})}
+            <${Field} group label=${t("How it merges")}><${Segmented} fill label=${t("How it merges")} value=${block.method ?? "merge"} change=${method => change({method: method === "merge" ? null : method})}
                 options=${[{value: "merge", label: t("Merge commit")}, {value: "squash", label: t("Squash")}, {value: "rebase", label: t("Rebase")}]}/><//>
             <div className="ff-switch"><${Switch} checked=${block.deleteBranch !== false} label=${t("Delete the branch on GitHub")} onChange=${e => change({deleteBranch: e.target.checked ? null : false})}/>
                 <small>${t("After the merge. The local branch goes with the worktree of the run when it is cleaned up.")}</small></div>`}
@@ -545,7 +545,7 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
             <p className="ff-told-text">${briefing.text}</p>
             <p className="ff-hint ff-told-note">${briefing.checks ? t("Every agent of a run gets this first, written from the workflow. The second paragraph is there because the workflow runs the checks (its settings).")
                 : t("Every agent of a run gets this first, written from the workflow.")}</p><//>`}
-        ${block.type === "end" && html`<${Field} label=${t("Outcome")}><${Segmented} fill label=${t("Outcome")} value=${block.outcome ?? "success"} change=${outcome => change({outcome})}
+        ${block.type === "end" && html`<${Field} group label=${t("Outcome")}><${Segmented} fill label=${t("Outcome")} value=${block.outcome ?? "success"} change=${outcome => change({outcome})}
                 options=${Object.keys(outcomes).map(value => ({value, label: t(outcomes[value])}))}/><//>
             <p className="ff-hint">${t("Success: the run did what it is for. Stopped: it ended on purpose before that, as when there is nothing to do. Failed: it did not get there; you are told as of a run that stopped.")}</p>`}
         ${block.type === "command" && html`<${Field} label=${t("Command")}>

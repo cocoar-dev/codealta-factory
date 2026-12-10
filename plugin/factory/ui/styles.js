@@ -460,13 +460,13 @@ export const styles = `
 .ff-sfact>span {display:block;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--sub)}
 .ff-sfact>b {font-weight:550;overflow-wrap:anywhere}
 .ff-banner {display:flex;align-items:center;gap:8px;margin-top:10px;padding:8px 10px;border-radius:6px;background:color-mix(in srgb,var(--orange) 11%,transparent);color:var(--orange);font-size:12.5px}
-.ff-samples {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:10px}
+.ff-samples {display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-top:10px}
 .ff-sgroup {padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:var(--sheet)}
 .ff-sgroup-head {display:flex;align-items:center;gap:7px}
 .ff-sgroup-head .ff-n {margin-left:auto}
 .ff-sgroup p {margin:4px 0 6px;color:var(--sub);font-size:12px}
 .ff-app .ff-srow {display:flex;width:100%;align-items:center;gap:7px;padding:2px 0;font-size:12.5px;cursor:pointer}
-.ff-srow .ff-mono {font-size:12px}
+.ff-srow .ff-mono {font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .ff-state {margin-left:auto;padding-left:6px;font-size:11.5px;color:var(--sub);white-space:nowrap}
 .ff-state.ff-new {color:var(--green)}
 .ff-state.ff-exists {color:var(--orange)}

@@ -81,7 +81,7 @@ function Samples({info, invoke, busy}) {
     const toggle = item => setChosen(current => { const next = new Set(current); const key = item.kind + "/" + item.name; next.has(key) ? next.delete(key) : next.add(key); return next; });
     const row = item => html`<label key=${item.name} className="ff-srow">
         <input type="checkbox" checked=${choosable(item) && chosen?.has(item.kind + "/" + item.name)} disabled=${!choosable(item)} onChange=${() => toggle(item)}/>
-        <span className="ff-mono">${item.name}</span>${item.note && html`<span className="ff-chip">${t(item.note)}</span>`}
+        <span className="ff-mono" title=${item.name}>${item.name}</span>${item.note && html`<span className="ff-chip">${t(item.note)}</span>`}
         <span className=${"ff-state ff-" + item.state} title=${item.state === "outdated" ? t("Differs from the sample of this version. Choose it to replace it; your copy is backed up first.") : undefined}>
             ${item.state === "new" ? t("new") : item.state === "current" ? t("current") : item.state === "outdated" ? t("outdated") : t("exists")}</span></label>`;
     const group = (kind, symbol, title, text, extra) => {
