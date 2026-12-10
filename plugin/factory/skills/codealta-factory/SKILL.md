@@ -84,7 +84,7 @@ Ask the person before you: install samples, create an automation, change or dele
 | `checks` | **Quality gates**: `checks` `[{ "name", "command" }]`, any command lines, in order; `runAll: true` runs all after a failure | `pass`, `fail`; the block `fail` leads to gets the output of the check that failed |
 | `command` | `command`: a command line, in the worktree or the project; `timeout` (also on `checks`, `git`, `github`, and on `agent` for each turn): seconds or `hh:mm:ss`, then it ends with 124 | `pass` on exit code 0, else `fail` |
 | `script` | `file`: a `.ts` or `.js` file in the workflow folder; `ports` | as the script names them |
-| `wait` | `ports`: what a person chooses; `prompt`: what they decide; `summarize: true` has an agent sum up the run for the decision, on `tier`, `model` or `modelProfile` | `ports`; the agent a port leads to gets the person's note, as for a `rework` |
+| `wait` (in the palette **Human decision**, German *Entscheidung*) | `ports`: what a person chooses; `prompt`: what they decide; `summarize: true` has an agent sum up the run for the decision, on `tier`, `model` or `modelProfile` | `ports`; the agent a port leads to gets the person's note, as for a `rework` |
 | `git`, `github` | `args`: arguments of `git` or `gh`, with placeholders | `pass`, `fail` |
 | `labels` | `add`, `remove`: labels of the issue or pull request of the run | `next` |
 | `comment` | `body`: Markdown with placeholders; `marker`: finds the comment again | `next` |
