@@ -6,7 +6,7 @@ Steps for a person or an agent in a session of CodeAlta: run them in order, and 
 
 | Needs | Check | When it is missing |
 | --- | --- | --- |
-| CodeAlta Desktop, with `alta` | `alta --version` | Install CodeAlta first. |
+| CodeAlta Desktop 5.0 or later, with `alta` | `alta --version` | Install or update CodeAlta first. CodeAlta 4.x runs on .NET 10 and builds plugins with the .NET 10 SDK, which cannot build the Factory. |
 | .NET 11 SDK | `dotnet --list-sdks` lists an `11.` version | The installer of CodeAlta sets it up; otherwise install it from https://dotnet.microsoft.com/download. |
 | git | `git --version` | Install it: worktrees, branches and the checks of a run need it. |
 | GitHub CLI, signed in (for issues and pull requests) | `gh auth status` | Optional: without it, runs work from text and work items only. |
