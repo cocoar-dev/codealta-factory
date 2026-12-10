@@ -26,7 +26,7 @@ public class AgentTests
         // First the Factory says where the agent works, then the context of the workflow, the task of the block and of the run.
         Assert.StartsWith($"Factory {request.Id}\nYou work in a workflow of the CodeAlta Factory: “review” (review), run {run.Id}, block review, round 1. "
             + "The workflow decides what happens before and after you: do your part, no more.\n\nZiel ist develop.\n\nPrüfe den Arbeitsstand.\n\nTask: Tooltip bleibt offen\n", request.Prompt);
-        Assert.Contains("""{"port": "pass" or "rework", "summary": "…"}""", request.Prompt);
+        Assert.Contains("When you are done, end your answer with a JSON block whose `port` is `pass` or `rework`:\n```json\n{\"port\": \"pass\", \"summary\": \"…\"}\n```", request.Prompt);
         Assert.Equal("Tooltip bleibt offen · review · " + run.Id, request.Title);
         Assert.Equal([request.Id], factory.Alta.Stopped);
     }
@@ -57,6 +57,20 @@ public class AgentTests
         Assert.Equal("""{"summary":"iOS 18, Touch-Handler"}""", run.Blocks.Single().Output);
         Assert.Null(run.Blocks.Single().Question);
         Assert.Equal(1, factory.Alta.SessionCount);
+    }
+
+    [Fact]
+    public async Task A_result_block_that_does_not_fit_stays_in_the_canvas_and_is_not_posted_on_the_issue()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => "Fertig.\n```json\n{\"port\": \"done\", \"summary\": \"x\"}\n```";
+        factory.Workflow("fix", [Agent("fix", "Behebe es.", "pass", "rework")], ["start.next -> fix", "fix.pass -> end", "fix.rework -> end"]);
+        var run = await factory.Core.Engine.Start(factory.Load("fix"), factory.Request("fix") with { Source = Issue }, "alta-1");
+
+        run = await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the block waits for a correction");
+        Assert.Contains("'done'", run.Blocks.Single().Reason!.En);
+        await Task.Delay(200);
+        Assert.Empty(factory.Alta.Posted);
     }
 
     [Fact]

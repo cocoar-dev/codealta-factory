@@ -216,16 +216,18 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
                 }
                 // No result: the agent asks the person, and the turn after this one is read.
                 var question = text.Trim() is { Length: > QuestionLength } longer ? longer[..(QuestionLength - 1)] + "…" : text.Trim();
-                state = await Ask(block, call, new WorkState(turn.Turn, question), hint, turn.Session);
+                state = await Ask(block, call, new WorkState(turn.Turn, question), hint, turn.Session, toSource: hint == null);
             }
         }, resumable: true);
 
     // The agent asked something. The question waits in its session, and for a run from an issue also there: the
     // person answers in either place. session: the session to name in a notice; null for a question that was told already.
-    private static async Task<WorkState> Ask(BlockContext block, Call call, WorkState state, Message? hint, string? session)
+    // toSource: false for an answer that tried a result block that does not fit; it is for the person to correct in the
+    // canvas or the session, not a question for the people of the issue.
+    private static async Task<WorkState> Ask(BlockContext block, Call call, WorkState state, Message? hint, string? session, bool toSource = true)
     {
         if (state.Question == null) return state;
-        if (block.Source is { Kind: "issue" or "pr" } source)
+        if (toSource && block.Source is { Kind: "issue" or "pr" } source)
         {
             var posted = await block.Agents.PostQuestion(block.Connection, source, block.Execution.RunId, block.Execution.BlockId, state.Question, block.Language, block.QuestionTag, block.Cancellation);
             state = state with { Posted = posted };
@@ -299,11 +301,16 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
 
     // The result of an agent is the last JSON block of its answer that names one of the ports.
     // Output is that object without the port. Without such a block the answer is a question to the person.
+    // Hint: when the answer tried a result block that does not fit, what is wrong with it; then the answer is not a
+    // question for the people of an issue, but one for the person in the canvas or the session to correct.
     internal static (string? Port, string Output, Message? Hint) Read(string text, string[] ports)
     {
         Message? hint = null;
         var candidates = Fenced().Matches(text).Select(match => match.Groups[1].Value).Reverse().ToList();
         if (text.TrimStart().StartsWith('{')) candidates.Add(text);
+        if (candidates.Any(c => c.Contains("\"port\"", StringComparison.Ordinal)))
+            hint = M($"Der Ergebnisblock ließ sich nicht lesen. Ein gültiges JSON-Objekt mit \"port\": {string.Join(", ", ports)}.",
+                $"The result block could not be read. One valid JSON object with \"port\": {string.Join(", ", ports)}.");
         foreach (var candidate in candidates)
         {
             try
@@ -311,7 +318,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
                 if (JsonNode.Parse(candidate) is not JsonObject result || result["port"] is not JsonValue named || !named.TryGetValue<string>(out var port)) continue;
                 if (!ports.Contains(port))
                 {
-                    hint ??= M($"Der Ergebnisblock nennt den Port '{port}'. Möglich: {string.Join(", ", ports)}.", $"The result block names the port '{port}'. Possible: {string.Join(", ", ports)}.");
+                    hint = M($"Der Ergebnisblock nennt den Port '{port}'. Möglich: {string.Join(", ", ports)}.", $"The result block names the port '{port}'. Possible: {string.Join(", ", ports)}.");
                     continue;
                 }
                 result.Remove("port");
@@ -391,9 +398,10 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
                 ? $"Eine Person hat am Baustein '{wait}' „{port}“ gewählt, das zu dir führt, und dazu geschrieben: {note}\n"
                 : $"A person chose '{port}' at the block '{wait}', which leads to you, and wrote: {note}\n");
         if (!ending) return text.ToString();
-        var choice = string.Join(german ? " oder " : " or ", settings.Ports.Select(port => "\"" + port + "\""));
-        text.Append('\n').Append(german ? "Wenn du fertig bist, beende deine Antwort mit einem JSON-Block:" : "When you are done, end your answer with a JSON block:")
-            .Append("\n```json\n{\"port\": ").Append(choice).Append(", \"summary\": \"…\"}\n```\n");
+        // One valid object, with the ports beside it: an example an agent copies must parse.
+        var choice = string.Join(german ? " oder " : " or ", settings.Ports.Select(port => "`" + port + "`"));
+        text.Append('\n').Append(german ? $"Wenn du fertig bist, beende deine Antwort mit einem JSON-Block; `port` ist {choice}:" : $"When you are done, end your answer with a JSON block whose `port` is {choice}:")
+            .Append("\n```json\n{\"port\": \"").Append(settings.Ports[0]).Append("\", \"summary\": \"…\"}\n```\n");
         if (settings.Report) text.Append(CompletionReport.Instructions.In(block.Language)).Append('\n');
         text.Append(german
             ? "Brauchst du vorher eine Antwort der Person, stelle deine Frage und lass den Block weg."
