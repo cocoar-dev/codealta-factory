@@ -273,7 +273,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                 await results.Completed(execution, "next", JsonSerializer.SerializeToElement(new { exit = block.Id }, WorkflowDefinition.Json));
                 return;
             case "command":
-                var tool = await context.Recorded("cli.run", block.Command!, async _ => await Cli.RunAsync(await context.WorkDirectory(), block.Command!, context.Cancellation));
+                var tool = await context.Recorded("cli.run", block.Command!, async _ => await Cli.RunAsync(await context.WorkDirectory(), block.Command!, context.Cancellation, block.TimeLimit));
                 await results.Completed(execution, tool.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(tool, WorkflowDefinition.Json));
                 return;
             case "git":
@@ -282,7 +282,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                 var program = block.Type == "git" ? "git" : "gh";
                 var arguments = Placeholders.Arguments(block.Args!, name => Placeholders.OfRunValue(name, context.Source, context.TargetCommit, context.TargetBranch));
                 var ran = await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend(program)),
-                    async _ => await Cli.RunProgramAsync(await context.WorkDirectory(), program, arguments, context.Cancellation));
+                    async _ => await Cli.RunProgramAsync(await context.WorkDirectory(), program, arguments, context.Cancellation, block.TimeLimit));
                 await results.Completed(execution, ran.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(ran, WorkflowDefinition.Json));
                 return;
             case "labels":
@@ -338,7 +338,8 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             var run = await context.Recorded("cli.run", check.Command, async _ =>
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                var result = await Cli.RunAsync(directory, check.Command, context.Cancellation);
+                // The time limit of the block holds for each of its checks.
+                var result = await Cli.RunAsync(directory, check.Command, context.Cancellation, block.TimeLimit);
                 var output = (result.Stdout + (result.Stderr.Length > 0 ? "\n" + result.Stderr : "")).TrimEnd();
                 return new CheckRun(result.ExitCode, Math.Round(clock.Elapsed.TotalSeconds, 1), output.Length > FailedOutput ? output[^FailedOutput..] : output);
             });

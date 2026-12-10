@@ -47,6 +47,13 @@ public sealed record BlockDefinition
     // A checks block (Quality gates): its checks in order, and whether all run after one has failed.
     public CheckDefinition[]? Checks { get; init; }
     public bool? RunAll { get; init; }
+    // How long a command, a check, git or gh may run before it is ended and the block fails: seconds, or hh:mm:ss.
+    public string? Timeout { get; init; }
+
+    // The time limit of the block, or null for none or a text that is no time.
+    public TimeSpan? TimeLimit => Timeout is not { Length: > 0 } text ? null
+        : int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seconds) && seconds > 0 ? TimeSpan.FromSeconds(seconds)
+        : TimeSpan.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out var span) && span > TimeSpan.Zero ? span : null;
 }
 
 // A check of a Quality gates block: a name and a command line, as a command block has one.
@@ -277,6 +284,9 @@ public sealed partial record WorkflowDefinition
                     errors.Add(M($"{block.Id}: unbekannter Typ '{block.Type}'.", $"{block.Id}: unknown type '{block.Type}'."));
                     break;
             }
+            if (block.Timeout != null && (block.Type is not ("command" or "checks" or "git" or "github") || block.TimeLimit == null))
+                errors.Add(M($"{block.Id}: 'timeout' gibt es für Befehle, Prüfungen, git und gh, in Sekunden oder hh:mm:ss.",
+                    $"{block.Id}: 'timeout' is for commands, checks, git and gh, in seconds or hh:mm:ss."));
             if (block.Join is not (null or "all")) errors.Add(M($"{block.Id}: 'join' kann nur \"all\" sein.", $"{block.Id}: 'join' can only be \"all\"."));
             // A subflow is put in place of its block when a run starts, so the block is not there to wait for its branches.
             else if (block.Join != null && block.Type == "flow")

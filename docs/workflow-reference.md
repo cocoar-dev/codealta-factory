@@ -69,6 +69,8 @@ What `keepRuns`, `keepWorktree` and `keepSessions` do is described in [The life 
 
 The command lines of `command` and `checks` blocks and of `cli.Run` run in `/bin/sh -c` on macOS and Linux and in `cmd.exe /c` on Windows, whatever shell you work in; `git` and `github` blocks start `git` and `gh` without a shell. The programs they call (`git`, `gh`, `dotnet`, `pnpm` …) must be on the `PATH` of CodeAlta, which starts the service.
 
+A `command`, `checks`, `git` or `github` block may set `timeout`, in seconds or `hh:mm:ss`: past it the command and what it started are ended, and the block ends through `fail` with exit code 124 and the reason; in a Quality gates block it holds for each check. Without it a command may run as long as it runs, which a run that no one watches, such as `gh pr checks --watch`, should not.
+
 ### Ports and connections
 
 - Every port of a block must lead somewhere, except `fail` of a `checks`, `command`, `git` or `github` block: one that fails with no `fail` connection stops the run with the reason, and keeps what it found.

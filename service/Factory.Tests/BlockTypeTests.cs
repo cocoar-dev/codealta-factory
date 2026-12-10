@@ -16,6 +16,30 @@ public class BlockTypeTests
         factory.Core.Engine.Start(factory.Load(name), factory.Request(name) with { Source = source }, "alta-1");
 
     [Fact]
+    public async Task A_command_past_its_time_limit_is_ended_and_its_block_fails()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("slow", [new { id = "wait", type = "command", command = "echo started; sleep 30", timeout = "1" }],
+            ["start.next -> wait", "wait.pass -> end", "wait.fail -> end"]);
+        factory.Workflow("bad", [new { id = "wait", type = "command", command = "true", timeout = "soon" }, new { id = "hold", type = "wait", ports = new[] { "go" }, timeout = "5" }],
+            ["start.next -> wait", "wait.pass -> hold", "wait.fail -> end", "hold.go -> end"]);
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var run = await factory.Start("slow");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the command is ended");
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(15));
+        var block = run.Blocks.Single();
+        Assert.Equal("fail", block.Port);
+        Assert.Contains("\"exitCode\":124", block.Output);
+        Assert.Contains("started", block.Output);
+        Assert.Contains("the time limit of the block", block.Output);
+
+        var faults = Assert.Throws<WorkflowException>(() => factory.Load("bad")).Message;
+        Assert.Contains("wait: 'timeout' is for commands, checks, git and gh", faults);
+        Assert.Contains("hold: 'timeout' is for commands, checks, git and gh", faults);
+    }
+
+    [Fact]
     public void Placeholders_go_into_their_own_words_without_a_shell()
     {
         var values = new Dictionary<string, string?> { ["target"] = "feat/$(rm -rf ~);x %PATH%", ["number"] = "42", ["bad"] = "--upload-pack=evil" };

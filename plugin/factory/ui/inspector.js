@@ -380,6 +380,9 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
                 : t("Every agent of a run gets this first, written from the workflow.")}</p><//>`}
         ${block.type === "command" && html`<${Field} label=${t("Command")}>
             <${TextArea} fill className="ff-mono" value=${block.command ?? ""} onChange=${e => change({command: e.target.value})} spellCheck=${false}/><//>`}
+        ${["command", "checks", "git", "github"].includes(block.type) && html`<${Field} label=${t("Time limit (optional)")}>
+            <${Text} className="ff-mono ff-narrow-wide" value=${block.timeout} placeholder="600" spellCheck=${false} change=${value => change({timeout: value.trim() ? value.trim() : null})}/>
+            <span className="ff-hint">${t("Seconds, or hh:mm:ss. Past it the command is ended and the block fails; a check of a Quality gates block gets it each.")}</span><//>`}
         ${block.type === "script" && html`<${Field} label=${t("Script file")}>
             <${Text} value=${block.file} change=${value => change({file: value})} spellCheck=${false}/><//>
             <div className="ff-actions"><${Action} symbol="file-code" disabled=${!canOpen} onClick=${() => openScript(block.file)} text=${t("Open script")}/></div>
