@@ -152,6 +152,27 @@ public class CommandTests
     }
 
     [Fact]
+    public async Task Without_a_session_a_command_takes_the_project_of_project_or_needs_none()
+    {
+        await using var bridge = await WithWorkflow();
+        var started = await bridge.Session(bridge.Here.Id, "Hold.", null, "start", "--workflow", "hold", "--stdin");
+        Assert.Equal(0, started.ExitCode);
+        var id = started.Result["id"]!.GetValue<string>();
+
+        // A terminal, or a client of the MCP server of CodeAlta: no session calls, --project names the project.
+        var listed = await bridge.Flow(null, "list", "--project", "here");
+        Assert.Equal(0, listed.ExitCode);
+        Assert.Equal([id], Runs(listed));
+        // A command on a run by its id, or on the model profiles of this computer, needs no project.
+        Assert.Equal(0, (await bridge.Flow(null, "show", id)).ExitCode);
+        Assert.Equal(0, (await bridge.Flow(null, "models", "list")).ExitCode);
+
+        var unnamed = await bridge.Flow(null, "list");
+        Assert.Equal(1, unnamed.ExitCode);
+        Assert.Equal("Name the project with --project, or run this command from a session of a project.", unnamed.Error);
+    }
+
+    [Fact]
     public async Task An_unknown_project_is_named_in_the_error()
     {
         await using var bridge = await WithWorkflow();

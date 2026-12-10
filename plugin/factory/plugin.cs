@@ -443,7 +443,7 @@ public sealed partial class FactoryPlugin : PluginBase
         catch (IOException) { return false; }
     }
 
-    private async Task<JsonElement[]> Alta(string project, string type, string[] args, string? stdin, CancellationToken token)
+    private async Task<JsonElement[]> Alta(string? project, string type, string[] args, string? stdin, CancellationToken token)
     {
         var result = await Services.Alta.InvokeAsync(args, stdin, new PluginAltaInvocationOptions
         {
@@ -677,7 +677,7 @@ public sealed partial class FactoryPlugin : PluginBase
     }
 
     // --project names a project by id, slug or path; the service knows projects by id.
-    private async Task<string> ResolveProject(string caller, string reference, CancellationToken token)
+    private async Task<string> ResolveProject(string? caller, string reference, CancellationToken token)
     {
         var detail = (await Alta(caller, "alta.project.detail", ["project", "show", reference], null, token)).Single();
         var id = Field(detail, "projectId") ?? throw new IOException("alta project show returned no project id.");
@@ -912,7 +912,7 @@ public sealed partial class FactoryPlugin : PluginBase
         string? stopped = null;
         var cancel = new AltaCommand("cancel", "End a run that is on its way: its commands are stopped and nothing more starts. The sessions of its agents and its worktree stay.") { new CommandUsage(), new HelpOption() };
         cancel.Add("<run-id>", "The id of the run.", value => stopped = value);
-        cancel.Add((_, _) => Run(context, "cancel", async (factory, _, _) => Shown(await factory.Cancel(Required(stopped, "the id of the run")))));
+        cancel.Add((_, _) => Run(context, "cancel", async (factory, _, _) => Shown(await factory.Cancel(Required(stopped, "the id of the run"))), needsProject: false));
         root.Add(cancel);
 
         string? listed = null;
@@ -924,12 +924,12 @@ public sealed partial class FactoryPlugin : PluginBase
         string? runId = null;
         var show = new AltaCommand("show", "Show a run: where it stands and the output of every block.") { new CommandUsage(), new HelpOption() };
         show.Add("<run-id>", "The id of the run.", value => runId = value);
-        show.Add((_, _) => Run(context, "show", async (factory, _, _) => Shown(await factory.GetRun(Required(runId, "the id of the run"), true))));
+        show.Add((_, _) => Run(context, "show", async (factory, _, _) => Shown(await factory.GetRun(Required(runId, "the id of the run"), true)), needsProject: false));
         root.Add(show);
 
         var report = new AltaCommand("report", "Show the completion report of a run that has finished, as Markdown.") { new CommandUsage(), new HelpOption() };
         report.Add("<run-id>", "The id of the run.", value => runId = value);
-        report.Add((_, _) => Run(context, "report", async (factory, _, _) => Markdown(await factory.GetReport(Required(runId, "the id of the run")), HostLanguage)));
+        report.Add((_, _) => Run(context, "report", async (factory, _, _) => Markdown(await factory.GetReport(Required(runId, "the id of the run")), HostLanguage), needsProject: false));
         root.Add(report);
 
         string? block = null, port = null, note = null;
@@ -939,7 +939,7 @@ public sealed partial class FactoryPlugin : PluginBase
         decide.Add("port=", "The port to follow.", value => port = value);
         decide.Add("note=", "A note for the blocks that come after.", value => note = value);
         decide.Add((_, _) => Run(context, "decide", async (factory, _, _) =>
-            Shown(await factory.Decide(Required(runId, "the id of the run"), Required(block, "the block with --block"), Required(port, "the port with --port"), note))));
+            Shown(await factory.Decide(Required(runId, "the id of the run"), Required(block, "the block with --block"), Required(port, "the port with --port"), note)), needsProject: false));
         root.Add(decide);
 
         string? asked = null; var answerStdin = false;
@@ -951,7 +951,7 @@ public sealed partial class FactoryPlugin : PluginBase
         {
             if (!answerStdin) throw new InvalidOperationException("Give the answer with --stdin.");
             return Shown(await AnswerQuestion(Required(runId, "the id of the run"), Required(asked, "the block with --block"), await context.Stdin.ReadToEndAsync(cancellation), cancellation));
-        }));
+        }, needsProject: false));
         root.Add(answer);
 
         string? failed = null;
@@ -961,7 +961,7 @@ public sealed partial class FactoryPlugin : PluginBase
         retry.Add("block=", "The block to run again.", value => failed = value);
         retry.Add("from-start", "Run every step of the block again, also those that had a result.", _ => fromStart = true);
         retry.Add((_, _) => Run(context, "retry", async (factory, _, _) =>
-            Shown(await factory.Retry(Required(runId, "the id of the run"), Required(failed, "the block with --block"), fromStart))));
+            Shown(await factory.Retry(Required(runId, "the id of the run"), Required(failed, "the block with --block"), fromStart)), needsProject: false));
         root.Add(retry);
 
 
@@ -995,7 +995,7 @@ public sealed partial class FactoryPlugin : PluginBase
         // The model profiles of this computer, as the settings page and the canvas edit them: every project uses them.
         var models = new AltaCommand("models", "The model profiles of this computer: names that agent blocks, presets and workflows choose a model or a tier by. Every project of this computer uses them.") { new CommandUsage(), new HelpOption() };
         var modelList = new AltaCommand("list", "List the model profiles.") { new CommandUsage(), new HelpOption() };
-        modelList.Add((_, _) => Run(context, "models.list", async (factory, _, _) => await factory.ListModelProfiles()));
+        modelList.Add((_, _) => Run(context, "models.list", async (factory, _, _) => await factory.ListModelProfiles(), needsProject: false));
         string? profileName = null, profileModel = null, profileTier = null, profileReasoning = null, profileFrom = null;
         var modelSet = new AltaCommand("set", "Create a model profile, or change one: exactly one of --model and --tier, and --reasoning if wanted. Ask the person first: every project of this computer uses it.") { new CommandUsage(), new HelpOption() };
         modelSet.Add("<name>", "The name of the profile.", value => profileName = value);
@@ -1004,11 +1004,11 @@ public sealed partial class FactoryPlugin : PluginBase
         modelSet.Add("reasoning=", "The reasoning effort, such as low, medium or high.", value => profileReasoning = value);
         modelSet.Add("rename-from=", "The profile this one replaces under its new name; workflows that name the old name are not changed.", value => profileFrom = value);
         modelSet.Add((_, _) => Run(context, "models.set", async (factory, _, _) =>
-            await factory.SaveModelProfile(new ModelProfile(Required(profileName, "the name of the profile"), profileModel, profileTier, profileReasoning), profileFrom)));
+            await factory.SaveModelProfile(new ModelProfile(Required(profileName, "the name of the profile"), profileModel, profileTier, profileReasoning), profileFrom), needsProject: false));
         string? deletedProfile = null;
         var modelDelete = new AltaCommand("delete", "Delete a model profile. Ask the person first: workflows that name it no longer start until it is there again.") { new CommandUsage(), new HelpOption() };
         modelDelete.Add("<name>", "The name of the profile.", value => deletedProfile = value);
-        modelDelete.Add((_, _) => Run(context, "models.delete", async (factory, _, _) => await factory.DeleteModelProfile(Required(deletedProfile, "the name of the profile"))));
+        modelDelete.Add((_, _) => Run(context, "models.delete", async (factory, _, _) => await factory.DeleteModelProfile(Required(deletedProfile, "the name of the profile")), needsProject: false));
         models.Add(modelList);
         models.Add(modelSet);
         models.Add(modelDelete);
@@ -1029,7 +1029,7 @@ public sealed partial class FactoryPlugin : PluginBase
         string? cleaned = null;
         var cleanup = new AltaCommand("cleanup", "Remove the git worktree of a finished or cancelled run (only when clean), and its branch when the target branch of origin has its work.") { new CommandUsage(), new HelpOption() };
         cleanup.Add("<run-id>", "The id of the run.", value => cleaned = value);
-        cleanup.Add((_, _) => Run(context, "cleanup", async (factory, _, _) => Shown(await factory.CleanupWorktree(Required(cleaned, "the id of the run")))));
+        cleanup.Add((_, _) => Run(context, "cleanup", async (factory, _, _) => Shown(await factory.CleanupWorktree(Required(cleaned, "the id of the run"))), needsProject: false));
         root.Add(cleanup);
         return root;
     }
@@ -1069,14 +1069,17 @@ public sealed partial class FactoryPlugin : PluginBase
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief })
     };
 
+    // The project of a command is the one --project names, else the one of the calling session. A command that needs
+    // none, such as one on a run by its id, also runs where no session calls it, as from a terminal.
     private async ValueTask<int> Run(PluginAltaCommandContext context, string name, Func<IFactoryService, string, CancellationToken, Task<object>> action,
-        string? projectRef = null)
+        string? projectRef = null, bool needsProject = true)
     {
         try
         {
-            if (context.SourceProjectId is not string caller) throw new InvalidOperationException("Run this command from a session of a project.");
+            var caller = context.SourceProjectId;
             var factory = service ?? throw new InvalidOperationException("The Factory service is not connected: " + state + ".");
-            var project = string.IsNullOrWhiteSpace(projectRef) ? caller : await ResolveProject(caller, projectRef, context.CancellationToken);
+            var project = !string.IsNullOrWhiteSpace(projectRef) ? await ResolveProject(caller, projectRef, context.CancellationToken)
+                : caller ?? (needsProject ? throw new InvalidOperationException("Name the project with --project, or run this command from a session of a project.") : "");
             var result = await action(factory, project, context.CancellationToken);
             context.Stdout.WriteLine(result is string text ? text : JsonSerializer.Serialize(new { type = "factory." + name, result }, Web));
             return 0;

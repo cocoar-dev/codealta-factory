@@ -213,10 +213,11 @@ internal sealed class Bridge : IAsyncDisposable
         new { id, type = "agent", prompt, profile, model, tier, reasoning };
     public static string Result(string port, string summary = "erledigt") => $"Fertig.\n```json\n{{\"port\": \"{port}\", \"summary\": \"{summary}\"}}\n```";
 
-    // Runs alta factory <args> as a session of the project caller would; Session also with standard input and the id of that session.
-    public async Task<Output> Flow(string caller, params string[] args) => await Session(caller, null, null, args);
+    // Runs alta factory <args> as a session of the project caller would, or, with no caller, as a terminal or a client
+    // of the MCP server of CodeAlta would; Session also with standard input and the id of that session.
+    public async Task<Output> Flow(string? caller, params string[] args) => await Session(caller, null, null, args);
 
-    public async Task<Output> Session(string caller, string? stdin, string? session, params string[] args)
+    public async Task<Output> Session(string? caller, string? stdin, string? session, params string[] args)
     {
         using StringWriter stdout = new(), stderr = new();
         var contribution = Plugin.GetAltaCommands().Single();
