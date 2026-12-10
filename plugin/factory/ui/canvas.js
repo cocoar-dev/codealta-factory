@@ -14,6 +14,11 @@ import {Palette} from "./palette.js";
 import {RunsOverview, RunHead, StepView, RunPanel} from "./runview.js";
 import {StartDialog, CleanupDialog} from "./dialogs.js";
 
+// What the canvas lets the host open: a script of the workflow is a plain file name, a preset a Markdown file in a
+// folder of agents. Nothing else, such as a name with ../ in it, goes to the host.
+const scriptName = /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.(ts|js)$/;
+const presetPath = /[\\/]agents[\\/][^\\/]+\.md$/;
+
 // Where the canvas of a project was, kept on this computer.
 const viewKey = alta => "factory.view." + (alta.context?.projectId ?? "");
 // What is wrong with the workflow, in a list under the bar: a click shows the block.
@@ -689,9 +694,9 @@ export default function FactoryFlow() {
                         if (draft?.dirty) { setFailure(t("Save the workflow first.")); return; }
                         setTrail(current => [...current, name]); setName(flow); setDraft(null); select(null);
                     }}
-                    models=${models.data ?? []} profiles=${catalog.data?.profiles ?? []} openPreset=${path => alta.host.openFile(path)}
-                    canOpen=${files.includes(definition.blocks.find(b => b.id === selected)?.file)}
-                    openScript=${file => alta.host.openFile(name.startsWith("shared/") ? read.folder + "/" + file : ".alta/factory/workflows/" + name + "/" + file)}/>`
+                    models=${models.data ?? []} profiles=${catalog.data?.profiles ?? []} openPreset=${path => { if (presetPath.test(path ?? "")) alta.host.openFile(path); }}
+                    canOpen=${scriptName.test(definition.blocks.find(b => b.id === selected)?.file ?? "") && files.includes(definition.blocks.find(b => b.id === selected)?.file)}
+                    openScript=${file => { if (scriptName.test(file ?? "")) alta.host.openFile(name.startsWith("shared/") ? read.folder + "/" + file : ".alta/factory/workflows/" + name + "/" + file); }}/>`
                 : html`<${WorkflowSettings} name=${name} definition=${definition} edit=${edit} models=${models.data ?? []} automations=${automations} invoke=${invoke} busy=${busy}
                     manageModels=${() => setManaging("models")}
                     recent=${flowRuns.slice(0, 3)} openRun=${openRun}

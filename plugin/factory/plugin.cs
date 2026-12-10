@@ -14,6 +14,7 @@ using CodeAlta.Plugins.Abstractions;
 using Factory.Contracts;
 using Microsoft.AspNetCore.SignalR.Client;
 using XenoAtom.CommandLine;
+using XenoAtom.Logging;
 using AltaCommand = XenoAtom.CommandLine.Command;
 
 // The bridge between CodeAlta and the Factory service, which runs in a process of its own.
@@ -387,10 +388,12 @@ public sealed partial class FactoryPlugin : PluginBase
         public Task<string?> PostSourceComment(RunSource source, string? marker, string body) =>
             bridge.PostSourceComment(source, marker, body);
 
-        // A session that is busy again, or gone, stays as it is.
+        // A session that is busy again, or gone, stays as it is; one that is not the Factory's, by its title, too.
         public async Task ArchiveSessions(string project, string[] sessions)
         {
-            foreach (var session in sessions)
+            var ours = (await bridge.Alta(project, "alta.session.item", ["session", "list", "--project", project, "--state", "all", "--limit", "1000"], null, CancellationToken.None))
+                .Where(row => FactoryTitle().IsMatch(Field(row, "title") ?? "")).Select(row => Field(row, "sessionId") ?? Field(row, "id")).ToHashSet();
+            foreach (var session in sessions.Where(ours.Contains))
             {
                 try { await bridge.Alta(project, "alta.session.archived", ["session", "archive", session], null, CancellationToken.None); }
                 catch (Exception error) when (error is IOException or InvalidOperationException) { }
@@ -437,6 +440,11 @@ public sealed partial class FactoryPlugin : PluginBase
     private static string? Field(JsonElement row, string key) =>
         row.ValueKind == JsonValueKind.Object && row.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
+    // The titles the Factory gives its sessions: what the run is about, the block and the id of the run; or Factory and
+    // the id of a call, for a question of a script.
+    [GeneratedRegex(@"( · [0-9a-f]{12}$)|(^Factory [0-9a-f]{12}[/-])")]
+    private static partial Regex FactoryTitle();
+
     private static bool Busy(JsonElement status) =>
         status.GetProperty("isRunning").GetBoolean() || status.GetProperty("queuedPromptCount").GetInt32() > 0;
 
@@ -450,6 +458,12 @@ public sealed partial class FactoryPlugin : PluginBase
         string? session = null;
         try
         {
+            // Only a session of the Factory, by the title it gives: a request never reaches a session of the person.
+            if (!FactoryTitle().IsMatch(request.Title))
+            {
+                Logger.Warn("An agent request with a title the Factory does not give was refused: " + request.Title);
+                return;
+            }
             var known = (await Alta(request.Project, "alta.session.item", ["session", "list", "--project", request.Project, "--state", "all", "--limit", "1000"], null, stop.Token))
                 .FirstOrDefault(r => Field(r, "title") == request.Title);
             // A session that is gone while its agent waits for an answer is created again by the answer, with a
@@ -479,7 +493,8 @@ public sealed partial class FactoryPlugin : PluginBase
                 known = (await Alta(request.Project, "alta.session.created", create.ToArray(), null, stop.Token)).Single();
             }
             session = Field(known, "sessionId")!;
-            await Tell(factory => factory.AgentStarted(new AgentSession(request.Id, session, Field(known, "worktreeDirectory"))));
+            var worktree = Field(known, "worktreeDirectory");
+            await Tell(factory => factory.AgentStarted(new AgentSession(request.Id, session, worktree)));
 
             var marker = "Factory " + request.Id + "\n";
             string? unfinished = null;
@@ -520,7 +535,7 @@ public sealed partial class FactoryPlugin : PluginBase
                     }
                     var began = Field(last, "prompt");
                     var from = canvasAnswers.TryGetValue(session, out var sent) && began?.Trim() == sent ? "canvas" : null;
-                    var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status, began, from);
+                    var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status, began, from, worktree);
                     if (await Tell(factory => factory.AgentTurnEnded(turn))) watch.Reported = id;
                 }
                 await Task.Delay(TimeSpan.FromSeconds(2), stop.Token);

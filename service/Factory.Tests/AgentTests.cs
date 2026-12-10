@@ -60,6 +60,48 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task The_worktree_is_known_from_the_turn_when_the_message_that_the_session_started_is_lost()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => Result("next", "done");
+        factory.Alta.LoseStarted = true;
+        factory.Workflow("work", new { worktree = true }, [Agent("code", "Do it."), Command("look", "pwd")], ["start.next -> code", "code.next -> look", "look.pass -> end"]);
+        var run = await factory.Start("work");
+        run = await factory.Until(run.Id, r => r.Status != RunStatus.Running, "the run ends");
+
+        Assert.Equal(RunStatus.Finished, run.Status);
+        Assert.NotNull(run.Worktree);
+        Assert.Contains(Path.GetFileName(run.Worktree!), run.Blocks.Single(b => b.Block == "look").Output);
+    }
+
+    [Fact]
+    public async Task An_agent_past_the_time_limit_of_its_block_fails_it()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => null;
+        factory.Workflow("slow", [new { id = "think", type = "agent", prompt = "Think.", timeout = "1" }], ["start.next -> think", "think.next -> end"]);
+        var run = await factory.Start("slow");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the block fails at its time limit");
+        Assert.Contains("ended no turn within", run.Blocks.Single().Reason!.En);
+        Assert.Contains(factory.Alta.Ids.Single(), factory.Alta.Stopped);
+    }
+
+    [Fact]
+    public async Task Two_blocks_with_long_ids_of_the_same_start_get_sessions_of_their_own()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => Result("next", "done");
+        factory.Workflow("wide", [Agent("review-of-the-public-api-and-its-errors", "A."), Agent("review-of-the-public-api-and-its-tests", "B."),
+            new { id = "join", type = "command", command = "true", join = "all" }],
+            ["start.next -> review-of-the-public-api-and-its-errors", "start.next -> review-of-the-public-api-and-its-tests",
+             "review-of-the-public-api-and-its-errors.next -> join", "review-of-the-public-api-and-its-tests.next -> join", "join.pass -> end"]);
+        var run = await factory.Start("wide");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal(2, factory.Alta.SessionCount);
+        Assert.Equal(2, factory.Alta.Sent.Select(s => s.Request.Title).Distinct().Count());
+    }
+
+    [Fact]
     public async Task A_block_that_runs_again_is_told_first_why()
     {
         await using var factory = new TestFactory();

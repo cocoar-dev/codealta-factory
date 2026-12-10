@@ -135,11 +135,30 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         }, resumable: true);
     }
 
+    // The turn of an agent within the time limit of its block; past it the session is no longer watched and the block fails.
+    private static async Task<AgentTurn> Within(BlockContext block, Task<AgentTurn> next, TimeSpan limit, string id)
+    {
+        try { return await next.WaitAsync(limit, block.Cancellation); }
+        catch (TimeoutException)
+        {
+            block.Agents.Stop(id, block.Connection);
+            throw new FactoryException(M($"Der Agent hat in {limit:g}, dem Zeitlimit des Bausteins, keinen Turn beendet. Seine Session bleibt; Retry startet den Baustein neu.",
+                $"The agent ended no turn within {limit:g}, the time limit of the block. Its session stays; Retry starts the block again."));
+        }
+    }
+
     // Waits for the next turn of the session of a request. When the block is stopped meanwhile, because its run
     // was cancelled or the service ends, the session is no longer watched; a service that starts again asks anew.
     private static async Task<AgentTurn> Turn(BlockContext block, AgentRequest request)
     {
-        try { return await block.Agents.Turn(request, block.Connection, session => _ = block.Results.Session(block.Execution, session)).WaitAsync(block.Cancellation); }
+        try
+        {
+            var turn = await block.Agents.Turn(request, block.Connection, session => _ = block.Results.Session(block.Execution, session)).WaitAsync(block.Cancellation);
+            // The session and its worktree are kept before the turn counts: a message that the session started, which
+            // could be lost, is not all that tells the run where its worktree is.
+            if (turn.Session != null) await block.Results.Session(block.Execution, new AgentSession(request.Id, turn.Session, turn.Worktree));
+            return turn;
+        }
         catch (OperationCanceledException)
         {
             block.Agents.Stop(request.Id, block.Connection);
@@ -204,7 +223,9 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
                     await block.Results.Asking(block.Execution, null, null);
                     block.Agents.Resend(request with { Prompt = prompt, Reply = state.Reply });
                 }
-                var turn = await next;
+                // A time limit of the block holds for a turn of the agent, not for the answer of a person to its question.
+                var turn = state.After == null && block.Definition.Blocks.FirstOrDefault(b => b.Id == block.Execution.BlockId && b.Type == "agent")?.TimeLimit is { } limit
+                    ? await Within(block, next, limit, id) : await next;
                 // A turn after a question that no reply of the source began: its prompt is what the person answered.
                 if (state is { After: not null, Reply: null } && !string.IsNullOrWhiteSpace(turn.Prompt))
                     await block.Results.Answered(block.Execution, turn.Prompt, turn.PromptFrom == "canvas" ? "canvas" : "session");
