@@ -67,7 +67,8 @@ public static class FactoryApp
         builder.Services.AddSingleton<IClientTransport, SignalRClientTransport>();
         var options = FactoryOptions.Default with
         {
-            QuestionPoll = builder.Configuration.GetValue<TimeSpan?>("Factory:QuestionPoll") ?? FactoryOptions.Default.QuestionPoll
+            QuestionPoll = builder.Configuration.GetValue<TimeSpan?>("Factory:QuestionPoll") ?? FactoryOptions.Default.QuestionPoll,
+            KeepFacts = Math.Max(0, builder.Configuration.GetValue<int?>("Factory:KeepFacts") ?? FactoryOptions.Default.KeepFacts)
         };
         builder.Services.AddSingleton(services => new FactoryCore(Path.Combine(home, "factory.db"), services.GetRequiredService<IClientTransport>(), options));
 

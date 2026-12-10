@@ -160,6 +160,11 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             // The session and its worktree are kept before the turn counts: a message that the session started, which
             // could be lost, is not all that tells the run where its worktree is.
             if (turn.Session != null) await block.Results.Session(block.Execution, new AgentSession(request.Id, turn.Session, turn.Worktree));
+            // What the turn cost, and how much the Factory sent for it: the reply to a question, the short prompt of a
+            // later round, or the whole prompt. A turn a person began in the session was sent nothing.
+            if (turn.Session != null)
+                await block.Results.Usage(block.Execution, turn.Usage,
+                    request.After != null ? request.Reply?.Length ?? 0 : (request.Followup ?? request.Prompt).Length);
             return turn;
         }
         catch (OperationCanceledException)
@@ -430,6 +435,9 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         text.Append(german
             ? "Schreib, was Menschen lesen (`summary`, Fragen, Texte für Kommentare), auf Deutsch; JSON-Schlüssel und Ports bleiben, wie sie sind.\n"
             : "Write what people read (`summary`, questions, text for comments) in English; JSON keys and ports stay as they are.\n");
+        if (why?.HasOutput == true) text.Append(german
+            ? "Ergänze im JSON-Block `\"fault\"`, wo der Fehler lag, der die Arbeit zurückgebracht hat: `work` (in der Arbeit), `check` (die Prüfung oder Rückgabe selbst war falsch) oder `environment` (der Rechner oder etwas außerhalb der Arbeit).\n"
+            : "Add `\"fault\"` to the JSON block: where the fault lay that brought the work back: `work` (in the work), `check` (the check or the review itself was wrong) or `environment` (the machine, or something outside the work).\n");
         if (settings.Report) text.Append(CompletionReport.Instructions.In(block.Language)).Append('\n');
         text.Append(german
             ? "Brauchst du vorher eine Antwort der Person, stelle deine Frage und lass den Block weg."

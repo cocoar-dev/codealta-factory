@@ -1,0 +1,250 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Factory.Contracts;
+using Factory.Service;
+using static Factory.Tests.TestFactory;
+
+namespace Factory.Tests;
+
+// What a run leaves behind to learn from: what happened to it besides the results of its blocks, what led to each
+// round, what its agents cost, how it was judged, and the facts that stay when a clean-up removes it.
+public class EvidenceTests
+{
+    private static async Task<JsonNode> Stats(TestFactory factory, string? workflow = null, int days = 0) =>
+        JsonNode.Parse(await factory.Core.Engine.Stats("project-1", workflow, days))!;
+
+    private static JsonNode Of(JsonNode stats, string workflow) =>
+        stats["workflows"]!.AsArray().Single(w => w!["workflow"]!.GetValue<string>().EndsWith("/" + workflow))!;
+
+    [Fact]
+    public async Task A_block_that_fails_has_an_end_time_and_a_retry_keeps_why_it_failed()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("fails", [Command("work", "exit 1")], ["start.next -> work", "work.pass -> end"]);
+        var run = await factory.Start("fails");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the command fails");
+        var failed = run.Blocks.Single();
+        Assert.NotNull(failed.EndedAt);
+        Assert.Equal("failed", run.Events!.Single().Kind);
+
+        var before = DateTime.Parse(failed.StartedAt!, null, System.Globalization.DateTimeStyles.RoundtripKind);
+        await Task.Delay(20);
+        await factory.Core.Engine.Retry(run.Id, "work", by: new RunOrigin("canvas"));
+        run = await factory.Until(run.Id, r => r.Events!.Count(e => e.Kind == "failed") == 2, "the retry fails again");
+        // The retry is an event that says who retried and why the block had failed; the block counts its time anew.
+        var retry = run.Events!.Single(e => e.Kind == "retry");
+        Assert.Equal(new RunOrigin("canvas"), retry.By);
+        Assert.Contains("no connection", retry.Detail);
+        Assert.True(DateTime.Parse(run.Blocks.Single().StartedAt!, null, System.Globalization.DateTimeStyles.RoundtripKind) > before);
+        Assert.Equal(["failed", "retry", "failed"], run.Events!.Select(e => e.Kind));
+
+        var counts = Of(await Stats(factory), "fails")["counts"]!;
+        Assert.Equal(1, counts["unplanned"]!["retries"]!.GetValue<int>());
+        Assert.Equal(2, counts["unplanned"]!["failures"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task A_round_says_what_led_to_it_and_a_round_limit_is_not_a_round()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("loop", new { maxRounds = 2 }, [Command("work", "exit 1"), Command("fix", "exit 0")],
+            ["start.next -> work", "work.fail -> fix", "fix.pass -> work", "work.pass -> end"]);
+        var run = await factory.Start("loop");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the loop stops at its round limit");
+
+        BlockInfo Round(string block, int round) => run.Blocks.Single(b => b.Block == block && b.Round == round);
+        Assert.Null(Round("work", 0).Cause);
+        Assert.Equal(new BlockCause("work", "fail", 0), Round("fix", 0).Cause);
+        Assert.Equal(new BlockCause("fix", "pass", 0), Round("work", 1).Cause);
+        Assert.Contains(run.Events!, e => e is { Kind: "round-limit", Block: "work", Round: 2 });
+
+        var loop = Of(await Stats(factory), "loop");
+        // The row of the round limit is a round that never ran: it counts as a round limit, not as work.
+        Assert.Equal(1, loop["counts"]!["unplanned"]!["roundLimits"]!.GetValue<int>());
+        var work = loop["blocks"]!.AsArray().Single(b => b!["block"]!.GetValue<string>() == "work")!;
+        Assert.Equal(2, work["rounds"]!.GetValue<int>());
+        Assert.Equal(0, work["firstPass"]!.GetValue<double>());
+        var back = loop["rework"]!.AsArray().Single(r => r!["to"]!.GetValue<string>() == "work")!;
+        Assert.Equal(("fix", "pass", 1), (back["from"]!.GetValue<string>(), back["port"]!.GetValue<string>(), back["rounds"]!.GetValue<int>()));
+    }
+
+    [Fact]
+    public async Task A_wait_block_takes_no_decision_from_an_agent_unless_it_allows_it()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("hold", [Wait("hold", "go", "stop")], ["start.next -> hold", "hold.go -> end", "hold.stop -> end"]);
+        factory.Workflow("lenient", [new { id = "hold", type = "wait", ports = new[] { "go" }, agentDecides = true }], ["start.next -> hold", "hold.go -> end"]);
+        var run = await factory.Start("hold");
+        await factory.Until(run.Id, r => r.Waiting.Contains("hold"), "the block waits");
+
+        var refused = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Decide(run.Id, "hold", "go", null, by: new RunOrigin("agent", "session-7")));
+        Assert.Contains("A person decides", refused.Message);
+        Assert.Equal(RunStatus.Running, (await factory.Core.Engine.Get(run.Id, false)).Status);
+
+        await factory.Core.Engine.Decide(run.Id, "hold", "go", "Fine.", by: new RunOrigin("canvas"));
+        var decided = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run goes on");
+        // Who decided is kept with the decision.
+        using var output = JsonDocument.Parse(decided.Blocks.Single(b => b.Block == "hold").Output!);
+        Assert.Equal("canvas", output.RootElement.GetProperty("by").GetProperty("kind").GetString());
+        Assert.Contains(decided.Events!, e => e is { Kind: "decide", Block: "hold", Detail: "go", By.Kind: "canvas" });
+
+        var lenient = await factory.Start("lenient", "Another task");
+        await factory.Until(lenient.Id, r => r.Waiting.Contains("hold"), "the block waits");
+        await factory.Core.Engine.Decide(lenient.Id, "hold", "go", null, by: new RunOrigin("agent", "session-7"));
+        await factory.Until(lenient.Id, r => r.Status == RunStatus.Finished, "an agent decided where the block allows it");
+
+        var at = Of(await Stats(factory, "hold"), "hold")["decisions"]!.AsArray().Single()!;
+        Assert.Equal(1, at["by"]!["canvas"]!.GetValue<int>());
+        Assert.Equal(("go", 1, 1), (at["latest"]!.GetValue<string>(), at["latestInARow"]!.GetValue<int>(), at["withNote"]!.GetValue<int>()));
+    }
+
+    [Fact]
+    public async Task A_cancel_keeps_its_note_and_a_restart_says_what_it_replaces()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("hold", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        var first = await factory.Start("hold");
+        var cancelled = await factory.Core.Engine.Cancel(first.Id, "Wrong issue.", new RunOrigin("canvas"));
+        Assert.Contains(cancelled.Events!, e => e is { Kind: "cancel", Detail: "Wrong issue.", By.Kind: "canvas" });
+
+        var again = await factory.Core.Engine.Start(factory.Load("hold"), factory.Request("hold") with { RestartOf = first.Id, Origin = new RunOrigin("alta") }, "alta-1");
+        Assert.Equal(first.Id, again.RestartOf);
+        Assert.Contains(again.Events!, e => e.Kind == "restart" && e.Detail == first.Id);
+        var unplanned = Of(await Stats(factory), "hold")["counts"]!["unplanned"]!;
+        Assert.Equal((1, 1), (unplanned["cancels"]!.GetValue<int>(), unplanned["restarts"]!.GetValue<int>()));
+    }
+
+    [Fact]
+    public async Task What_the_turns_of_an_agent_cost_is_kept_with_its_round()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("ask", [Agent("work", "Do it.")], ["start.next -> work", "work.next -> end"]);
+        factory.Alta.Usage = new TurnUsage("model-a", 1000, 200, 800, 50, 0.25, "USD", 3, 4000);
+        factory.Alta.Answer = request => request.Reply == null ? "Which one?" : Result("next");
+        var run = await factory.Start("ask");
+        await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the agent asks");
+        await factory.Core.Engine.Get(run.Id, false);
+        factory.Alta.Say(factory.Alta.Ids.Single(), Result("next"), prompt: "The first one.");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the agent answers");
+
+        // Two turns, the question and the result, counted together; the prompt the Factory sent counts once.
+        var usage = run.Blocks.Single().Usage!;
+        Assert.Equal((2, 2000L, 400L, 0.5, "USD", 6), (usage.Turns, usage.InputTokens, usage.OutputTokens, usage.Cost, usage.CostUnit, usage.ToolCalls));
+        Assert.Equal(["model-a"], usage.Models);
+        Assert.True(usage.PromptChars > 0);
+        var counted = Of(await Stats(factory), "ask")["counts"]!["usage"]!;
+        Assert.Equal((2000L, 0.5), (counted["inputTokens"]!.GetValue<long>(), counted["cost"]!.GetValue<double>()));
+        Assert.Equal(1, Of(await Stats(factory), "ask")["counts"]!["unplanned"]!["questions"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task An_agent_that_runs_again_is_asked_where_the_fault_lay()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("review", [Agent("work", "Do it."), Agent("review", "Check it.", "pass", "rework")],
+            ["start.next -> work", "work.next -> review", "review.rework -> work", "review.pass -> end"]);
+        var rounds = 0;
+        factory.Alta.Answer = request => request.Title.Contains("review")
+            ? Result(Interlocked.Increment(ref rounds) == 1 ? "rework" : "pass")
+            : request.Followup == null ? Result("next") : "Done.\n```json\n{\"port\": \"next\", \"summary\": \"The review misread the file.\", \"fault\": \"check\"}\n```";
+        var run = await factory.Start("review");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the work passes the second review");
+
+        var prompts = factory.Alta.Sent.Select(s => s.Request).Where(r => r.Title.Contains("work")).ToList();
+        // Only the round that something sent back is asked; the first round has no fault to name.
+        Assert.DoesNotContain("\"fault\"", prompts.First().Prompt[..prompts.First().Prompt.IndexOf("```json", StringComparison.Ordinal)]);
+        Assert.Contains("`\"fault\"`", prompts.Last().Followup);
+        var back = Of(await Stats(factory), "review")["rework"]!.AsArray().Single()!;
+        Assert.Equal(("review", "rework", "work"), (back["from"]!.GetValue<string>(), back["port"]!.GetValue<string>(), back["to"]!.GetValue<string>()));
+        Assert.Equal(1, back["faults"]!["check"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task A_block_reports_a_verdict_and_numbers_and_a_person_can_judge_a_run_afterwards()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("judge", [Script("score")], ["start.next -> score", "score.next -> end"], ("score.ts", """
+            export const result = { port: "next", output: { summary: "Scored.", verdict: "acceptable", metrics: { documents: 150, rejected: 3, note: "no number" } } };
+            """));
+        var run = await factory.Start("judge");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal(1, Of(await Stats(factory), "judge")["counts"]!["verdicts"]!["acceptable"]!.GetValue<int>());
+
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.SetVerdict(run.Id, "great"));
+        var judged = await factory.Core.Engine.SetVerdict(run.Id, "bad", "Reverted the next day.", new RunOrigin("alta"));
+        Assert.Equal(("bad", "Reverted the next day."), (judged.Verdict!.Value, judged.Verdict.Note));
+        // What a person says afterwards counts over what a block said.
+        var verdicts = Of(await Stats(factory), "judge")["counts"]!["verdicts"]!.AsObject();
+        Assert.Equal(["bad"], verdicts.Select(v => v.Key));
+
+        await using var db = factory.Core.Store.Open();
+        var fact = Facts.Of((await db.Runs.FindAsync(run.Id))!, db.Blocks.Where(b => b.RunId == run.Id).ToList(), db.Events.Where(e => e.RunId == run.Id).ToList());
+        Assert.Equal(new Dictionary<string, double> { ["documents"] = 150, ["rejected"] = 3 }, fact.Blocks.Single().Metrics);
+        Assert.Equal("alta", fact.VerdictBy);
+    }
+
+    [Fact]
+    public async Task The_facts_of_a_run_stay_when_a_clean_up_removes_it_and_go_with_a_run_a_person_deletes()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("plain", [Command("work", "echo secret-output")], ["start.next -> work", "work.pass -> end"]);
+        async Task<string> Finished(int daysAgo)
+        {
+            var run = await factory.Start("plain", "A task of " + daysAgo);
+            await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+            await using var db = factory.Core.Store.Open();
+            var row = (await db.Runs.FindAsync(run.Id))!;
+            (row.CreatedAt, row.EndedAt) = (DateTime.UtcNow.AddDays(-daysAgo), DateTime.UtcNow.AddDays(-daysAgo));
+            await db.SaveChangesAsync();
+            return run.Id;
+        }
+        var old = await Finished(31);
+        var recent = await Finished(2);
+
+        Assert.Equal([old], (await factory.Core.Retention.Sweep()).Removed);
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Get(old, false));
+        // The run is gone; its facts still count, and hold nothing a command printed or a person wrote.
+        Assert.Equal(2, Of(await Stats(factory), "plain")["counts"]!["runs"]!.GetValue<int>());
+        Assert.Equal(1, Of(await Stats(factory, days: 7), "plain")["counts"]!["runs"]!.GetValue<int>());
+        await using (var db = factory.Core.Store.Open())
+        {
+            var kept = db.Facts.Single();
+            Assert.Equal(old, kept.RunId);
+            Assert.DoesNotContain("secret-output", kept.Facts);
+            Assert.DoesNotContain("A task of", kept.Facts);
+            // Facts are kept for a year by default; past that they go with the next clean-up.
+            kept.CreatedAt = DateTime.UtcNow.AddDays(-400);
+            await db.SaveChangesAsync();
+        }
+
+        await factory.Core.Engine.DeleteRun(recent);
+        Assert.Equal(1, Of(await Stats(factory), "plain")["counts"]!["runs"]!.GetValue<int>());
+        await factory.Core.Retention.Sweep();
+        Assert.Empty((await Stats(factory))["workflows"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task The_fingerprint_of_a_workflow_follows_what_a_run_does_not_how_it_is_drawn()
+    {
+        await using var factory = new TestFactory();
+        object[] blocks = [Agent("work", "Do it.")];
+        string[] connections = ["start.next -> work", "work.next -> end"];
+        factory.Workflow("one", blocks, connections);
+        var plain = Facts.Fingerprint(factory.Load("one"));
+        factory.Workflow("one", new { displayName = "One", keepRuns = 5, layout = new Dictionary<string, double[]> { ["work"] = [10, 20] } }, blocks, connections);
+        Assert.Equal(plain, Facts.Fingerprint(factory.Load("one")));
+        factory.Workflow("one", [Agent("work", "Do it well.")], connections);
+        Assert.NotEqual(plain, Facts.Fingerprint(factory.Load("one")));
+
+        // Runs of two versions are counted apart.
+        factory.Alta.Answer = _ => Result("next");
+        var first = await factory.Start("one");
+        await factory.Until(first.Id, r => r.Status == RunStatus.Finished, "the first run finishes");
+        factory.Workflow("one", [Agent("work", "Do it better.")], connections);
+        var second = await factory.Start("one", "Another task");
+        await factory.Until(second.Id, r => r.Status == RunStatus.Finished, "the second run finishes");
+        var versions = Of(await Stats(factory), "one")["versions"]!.AsArray();
+        Assert.Equal(2, versions.Count);
+        Assert.All(versions, v => Assert.Equal(1, v!["counts"]!["runs"]!.GetValue<int>()));
+    }
+}

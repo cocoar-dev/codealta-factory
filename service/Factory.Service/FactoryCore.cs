@@ -5,9 +5,11 @@ namespace Factory.Service;
 
 // How the service works, from its configuration (Factory:QuestionPoll). WorktreesRoot: where the Factory makes the
 // worktree of a run whose first block that needs one is no agent.
+// KeepFacts: how many days the facts of a run that a clean-up removed are kept for the counts of its workflow; 0 for good.
 public sealed record FactoryOptions(TimeSpan QuestionPoll)
 {
     public string? WorktreesRoot { get; init; }
+    public int KeepFacts { get; init; } = 365;
 
     public static readonly FactoryOptions Default = new(TimeSpan.FromMinutes(3));
 }
@@ -39,7 +41,7 @@ public sealed class FactoryCore : IAsyncDisposable
         Engine = new RunEngine(Store, Flow, transport.RunChanged);
         Runner = new BlockRunner(Store, Scripts, Agents, Models, Engine, Options);
         Engine.Runner = Runner;
-        Retention = new Retention(Store, Engine, transport, SharedWorkflowsRoot, clock ?? TimeProvider.System);
+        Retention = new Retention(Store, Engine, transport, SharedWorkflowsRoot, clock ?? TimeProvider.System, Options.KeepFacts);
         Engine.OnFinished = Retention.Finished;
         // A decision that waits and a run that stopped come to the person as a notification, as a question does.
         Engine.OnAttention = (run, block, body) => Agents.Notify(run.Connection, new AgentNotice(null, NoticeTitle(run.Task, block), body));

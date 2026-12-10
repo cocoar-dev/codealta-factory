@@ -33,6 +33,8 @@ public sealed record BlockDefinition
     public string? Flow { get; init; }
     // A wait block: an agent sums up for the person what the decision is about, from the run so far.
     public bool? Summarize { get; init; }
+    // A wait block: the session of an agent may decide here too. Without it only a person decides, in the canvas or a terminal.
+    public bool? AgentDecides { get; init; }
     // An agent block made from a preset (Presets.cs): its name, and in a run the version of the preset it started with.
     public string? Use { get; init; }
     public string? UseVersion { get; init; }

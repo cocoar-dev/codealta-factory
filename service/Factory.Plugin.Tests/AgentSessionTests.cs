@@ -44,6 +44,12 @@ public class AgentSessionTests
         var block = shown["blocks"]!.AsArray().Single()!;
         Assert.Equal(session.Id, block["session"]!.GetValue<string>());
         Assert.Equal("""{"summary":"Touch-Handler"}""", block["output"]!.GetValue<string>());
+        // What the turn cost comes with it: the model that answered, its tokens, its cost.
+        var usage = block["usage"]!;
+        Assert.Equal((1, 1200L, 300L, 1000L, 0.02, "USD", 4), (usage["turns"]!.GetValue<int>(), usage["inputTokens"]!.GetValue<long>(), usage["outputTokens"]!.GetValue<long>(),
+            usage["cachedInputTokens"]!.GetValue<long>(), usage["cost"]!.GetValue<double>(), usage["costUnit"]!.GetValue<string>(), usage["toolCalls"]!.GetValue<int>()));
+        Assert.Equal("fake-answered", usage["models"]!.AsArray().Single()!.GetValue<string>());
+        Assert.Equal(prompt.Length, usage["promptChars"]!.GetValue<long>());
     }
 
     [Fact]

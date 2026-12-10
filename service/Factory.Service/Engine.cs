@@ -57,6 +57,9 @@ public interface IBlockResults
     Task ReleaseWorktree(string runId, string request);
     // The request that was to create the worktree made it itself, with git, on the branch it names.
     Task WorktreeMade(string runId, string request, string path, string branch);
+    // A turn of an agent of the block ended: what it cost, added to what the round cost so far, and the size of what
+    // the Factory sent the agent for it.
+    Task Usage(BlockExecution execution, TurnUsage? usage, long promptChars);
 }
 
 // Keeps the runs: asks Elsa for the next blocks, saves where a run stands together with the output that
@@ -75,6 +78,14 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     public Action<RunRow, string, Message>? OnAttention { get; set; }
 
     private static Message M(string de, string en) => new(de, en);
+
+    // Keeps something that happened to a run besides the results of its blocks; saved with the change it belongs to.
+    private static void Record(FactoryDb db, string runId, string kind, string? block = null, int? round = null, RunOrigin? by = null, string? detail = null) =>
+        db.Events.Add(new EventRow
+        {
+            RunId = runId, At = DateTime.UtcNow, Kind = kind, BlockId = block, Round = round,
+            By = by == null ? null : JsonSerializer.Serialize(by, WorkflowDefinition.Json), Detail = detail
+        });
 
     public static string? SourceKeyOf(RunSource? source)
     {
@@ -145,6 +156,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 await using (var db = store.Open())
                 {
                     db.Runs.Add(queued);
+                    if (queued.RestartOf != null) Record(db, queued.Id, "restart", by: request.Origin, detail: queued.RestartOf);
                     await db.SaveChangesAsync();
                 }
                 changed?.Invoke(queued.Connection, queued.Id, queued.Project);
@@ -196,6 +208,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
 
             var run = NewRun(id, definition, request, connection, language, concurrencyKey, sourceKey, branch, commit, inputsJson);
             db.Runs.Add(run);
+            if (run.RestartOf != null) Record(db, run.Id, "restart", by: request.Origin, detail: run.RestartOf);
             db.States.Add(new RunStateRow { RunId = id, State = position.State });
             started = Apply(db, run, definition, position, []);
             await db.SaveChangesAsync();
@@ -218,7 +231,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         Source = request.Source == null ? null : JsonSerializer.Serialize(request.Source, WorkflowDefinition.Json), SourceKey = sourceKey,
         TargetBranch = branch, TargetCommit = commit, QuestionTag = definition.QuestionLabel,
         Origin = request.Origin is { } origin ? JsonSerializer.Serialize(origin, WorkflowDefinition.Json) : null,
-        Inputs = inputsJson
+        Inputs = inputsJson, RestartOf = string.IsNullOrWhiteSpace(request.RestartOf) ? null : request.RestartOf
     };
 
     // The starts of the runs of a project with one run at a time take turns, as do the runs that move up the line.
@@ -304,7 +317,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     }
 
     // Brings the rows of a run in line with where Elsa says it stands. Returns the executions that are new.
-    private static List<BlockExecution> Apply(FactoryDb db, RunRow run, WorkflowDefinition definition, FlowPosition position, List<BlockRow> rows)
+    // cause: the block and port whose result moved the run on, which is what led to the rounds that start now.
+    private static List<BlockExecution> Apply(FactoryDb db, RunRow run, WorkflowDefinition definition, FlowPosition position, List<BlockRow> rows, BlockCause? cause = null)
     {
         var started = new List<BlockExecution>();
         foreach (var waiting in position.Waiting.GroupBy(id => id))
@@ -319,12 +333,14 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 {
                     RunId = run.Id, BlockId = waiting.Key, Round = round, StartedAt = DateTime.UtcNow,
                     Status = over ? BlockStatus.Failed : Idle(definition, waiting.Key),
+                    Cause = cause == null ? null : JsonSerializer.Serialize(cause, WorkflowDefinition.Json), NotRun = over,
                     Reason = !over ? null : M($"Rundenlimit erreicht: Der Baustein ist in diesem Lauf {round}-mal gelaufen. Ein neuer Versuch erlaubt eine weitere Runde.",
                         $"Round limit reached: the block ran {round} times in this run. A retry allows one more round.").ToWire()
                 };
                 db.Blocks.Add(row);
                 rows.Add(row);
-                if (!over) started.Add(new BlockExecution(run.Id, row.BlockId, row.Round));
+                if (over) Record(db, run.Id, "round-limit", row.BlockId, row.Round);
+                else started.Add(new BlockExecution(run.Id, row.BlockId, row.Round));
             }
         }
         SetStatus(run, rows, position.Finished, position.Incident);
@@ -392,6 +408,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 row.Status = BlockStatus.Failed;
                 row.Output = output.GetRawText();
                 row.Reason = M($"Der Baustein hat den Port '{port}' gewählt, der keine Verbindung hat.{summary}", $"The block chose the port '{port}', which has no connection.{summary}").ToWire();
+                row.EndedAt = DateTime.UtcNow;
+                Record(db, run.Id, "failed", row.BlockId, row.Round, detail: row.Reason);
             }
             else
             {
@@ -407,7 +425,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             }
             // The output and the new state are saved together or not at all.
             var before = run.Status;
-            started = Apply(db, run, definition, position, rows);
+            started = Apply(db, run, definition, position, rows, row.Status == BlockStatus.Done ? new BlockCause(execution.BlockId, port, execution.Round) : null);
             if (run.Status == RunStatus.Finished) finishedRun = run;
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
@@ -432,6 +450,12 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             if (await read.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == execution.RunId) is { } of
                 && Definition(of).Connects(execution.BlockId, WorkflowDefinition.ErrorPort))
             {
+                // The failure goes on through the error port; that it happened is kept.
+                if (of.Status is not (RunStatus.Finished or RunStatus.Cancelled))
+                {
+                    Record(read, execution.RunId, "failed", execution.BlockId, execution.Round, detail: reason.ToWire());
+                    await read.SaveChangesAsync();
+                }
                 await Completed(execution, WorkflowDefinition.ErrorPort, JsonSerializer.SerializeToElement(new { summary = reason.In(of.Language) }, WorkflowDefinition.Json));
                 return;
             }
@@ -451,6 +475,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             row.Reason = reason.ToWire();
             row.Question = null;
             row.QuestionUrl = null;
+            row.EndedAt = DateTime.UtcNow;
+            Record(db, run.Id, "failed", row.BlockId, row.Round, detail: row.Reason);
             var before = run.Status;
             SetStatus(run, rows, false, null);
             await db.SaveChangesAsync();
@@ -551,6 +577,18 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
 
     public Task Brief(BlockExecution execution, string brief) => Change(execution, (_, row) => row.Brief = brief);
 
+    public Task Usage(BlockExecution execution, TurnUsage? usage, long promptChars) => Change(execution, (_, row) =>
+    {
+        var so = row.Usage == null ? new BlockUsage(0, [], 0, 0, 0, 0, null, null, 0, 0, 0) : JsonSerializer.Deserialize<BlockUsage>(row.Usage, WorkflowDefinition.Json)!;
+        var models = usage?.Model is { Length: > 0 } model && !so.Models.Contains(model) ? [.. so.Models, model] : so.Models;
+        // A cost in another unit than the one counted so far is left out, as CodeAlta leaves it out of its own totals.
+        var sameUnit = usage?.Cost != null && (so.CostUnit == null || so.CostUnit == usage.CostUnit);
+        row.Usage = JsonSerializer.Serialize(new BlockUsage(so.Turns + 1, models, so.InputTokens + (usage?.InputTokens ?? 0), so.OutputTokens + (usage?.OutputTokens ?? 0),
+            so.CachedInputTokens + (usage?.CachedInputTokens ?? 0), so.ReasoningTokens + (usage?.ReasoningTokens ?? 0),
+            sameUnit ? (so.Cost ?? 0) + usage!.Cost!.Value : so.Cost, sameUnit ? usage!.CostUnit : so.CostUnit,
+            so.ToolCalls + (usage?.ToolCalls ?? 0), so.DurationMs + (usage?.DurationMs ?? 0), so.PromptChars + promptChars), WorkflowDefinition.Json);
+    });
+
     private static List<DialogEntry> DialogOf(BlockRow row) =>
         row.Dialog == null ? [] : JsonSerializer.Deserialize<List<DialogEntry>>(row.Dialog, WorkflowDefinition.Json) ?? [];
 
@@ -627,12 +665,17 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
 
     // A person chooses the port of a block that waits for them.
     // round: the round the person decides on, as they saw it; null takes the round that waits longest.
-    public async Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null)
+    // by: who decides. A wait block is where a person decides: it takes no decision from the session of an agent, unless
+    // it says that an agent may decide there (agentDecides).
+    public async Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null, RunOrigin? by = null)
     {
         BlockExecution execution;
         await using (var db = store.Open())
         {
             var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
+            if (by?.Kind == "agent" && Definition(run).Blocks.FirstOrDefault(b => b.Id == block) is { Type: "wait", AgentDecides: not true })
+                throw new FactoryException(M($"Bei '{block}' entscheidet eine Person: im Canvas der Factory oder mit `alta factory decide` in einem Terminal. Die Session eines Agenten entscheidet hier nicht, solange der Baustein es nicht erlaubt (agentDecides).",
+                    $"A person decides at '{block}': in the Factory canvas, or with `alta factory decide` in a terminal. The session of an agent does not decide here unless the block allows it (agentDecides)."));
             var row = await db.Blocks.Where(b => b.RunId == runId && b.BlockId == block && b.Status == BlockStatus.Waiting && (round == null || b.Round == round))
                 .OrderBy(b => b.Round).FirstOrDefaultAsync()
                 ?? throw new FactoryException(round == null
@@ -642,8 +685,10 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             var ports = Definition(run).Block(block).Ports!;
             if (!ports.Contains(port)) throw new FactoryException(M($"'{block}' bietet {string.Join(", ", ports)}.", $"'{block}' offers {string.Join(", ", ports)}."));
             execution = new BlockExecution(runId, block, row.Round);
+            Record(db, runId, "decide", block, row.Round, by, port);
+            await db.SaveChangesAsync();
         }
-        await Completed(execution, port, JsonSerializer.SerializeToElement(new { port, note }, WorkflowDefinition.Json));
+        await Completed(execution, port, JsonSerializer.SerializeToElement(new { port, note, by }, WorkflowDefinition.Json));
         // The summary has nothing more to say once the person decided.
         Runner.Stop(execution);
         return await Get(runId, true);
@@ -652,7 +697,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     // Runs a block again that failed or was interrupted. Calls that have a result keep it, so that what a block did
     // before it failed, such as a comment it posted, is not done twice. fromStart: every call runs again, for a block that
     // would fail the same way with the results it recorded.
-    public async Task<RunInfo> Retry(string runId, string block, bool fromStart = false)
+    public async Task<RunInfo> Retry(string runId, string block, bool fromStart = false, RunOrigin? by = null)
     {
         BlockExecution execution;
         var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
@@ -675,7 +720,15 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             // with an error. A block that asked starts anew in a new session.
             var calls = await db.Calls.Where(c => c.RunId == runId && c.Key.StartsWith(prefix)).ToListAsync();
             db.Calls.RemoveRange(fromStart || asking ? calls : calls.Where(c => !Succeeded(c)));
+            // What the retry clears of the block stays as an event: why it had failed, and when that attempt ran.
+            Record(db, runId, "retry", block, row.Round, by, JsonSerializer.Serialize(new
+            {
+                reason = row.Reason == null ? null : Message.FromWire(row.Reason).En, was = row.Status, row.StartedAt, row.EndedAt, fromStart, roundLimit = row.NotRun
+            }, WorkflowDefinition.Json));
             row.Status = Idle(Definition(run), block);
+            row.StartedAt = DateTime.UtcNow;
+            row.EndedAt = null;
+            row.NotRun = false;
             row.Reason = null;
             row.Question = null;
             row.QuestionUrl = null;
@@ -701,7 +754,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
 
     // A person ends a run that is on its way: what works is stopped, and nothing more starts.
     // The sessions of its agents and its worktree stay as they are.
-    public async Task<RunInfo> Cancel(string runId)
+    // note: why, for whoever reads the record of the run later; by: who cancels.
+    public async Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null)
     {
         var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
@@ -721,6 +775,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             }
             run.Status = RunStatus.Cancelled;
             run.EndedAt = now;
+            Record(db, runId, "cancel", by: by, detail: string.IsNullOrWhiteSpace(note) ? null : note.Trim());
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
         }
@@ -758,8 +813,44 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         return await Get(runId, true);
     }
 
-    // Removes a finished or cancelled run and its recorded rows from the database.
-    public async Task DeleteRun(string runId)
+    // How the result of a run was judged afterwards, by a person or by a workflow that looks at what became of it.
+    public async Task<RunInfo> SetVerdict(string runId, string verdict, string? note = null, RunOrigin? by = null)
+    {
+        if (!RunVerdict.Values.Contains(verdict))
+            throw new FactoryException(M($"Ein Urteil ist {string.Join(", ", RunVerdict.Values)}.", $"A verdict is {string.Join(", ", RunVerdict.Values)}."));
+        var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
+        {
+            await using var db = store.Open();
+            var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
+            run.Verdict = JsonSerializer.Serialize(new RunVerdict(verdict, string.IsNullOrWhiteSpace(note) ? null : note.Trim(), by, DateTime.UtcNow.ToString("O")), WorkflowDefinition.Json);
+            Record(db, runId, "verdict", by: by, detail: verdict);
+            await db.SaveChangesAsync();
+            changed?.Invoke(run.Connection, run.Id, run.Project);
+        }
+        finally { gate.Release(); }
+        return await Get(runId, true);
+    }
+
+    // The counts of the runs of a project (Stats.cs), from the runs that are kept and from the facts of those a
+    // clean-up removed.
+    public async Task<string> Stats(string project, string? workflow = null, int days = 0)
+    {
+        await using var db = store.Open();
+        var runs = await db.Runs.AsNoTracking().Where(r => r.Project == project).ToListAsync();
+        var ids = runs.Select(r => r.Id).ToHashSet();
+        var blocks = (await db.Blocks.AsNoTracking().Where(b => ids.Contains(b.RunId)).ToListAsync()).ToLookup(b => b.RunId);
+        var events = (await db.Events.AsNoTracking().Where(e => ids.Contains(e.RunId)).ToListAsync()).ToLookup(e => e.RunId);
+        var facts = runs.Select(run => Facts.Of(run, blocks[run.Id].ToList(), events[run.Id].ToList())).ToList();
+        foreach (var kept in await db.Facts.AsNoTracking().Where(f => f.Project == project).ToListAsync())
+            if (!ids.Contains(kept.RunId) && JsonSerializer.Deserialize<RunFact>(kept.Facts, Facts.Json) is { } fact) facts.Add(fact);
+        return Service.Stats.Of(facts, string.IsNullOrWhiteSpace(workflow) ? null : workflow.Trim(), days, DateTime.UtcNow);
+    }
+
+    // Removes a finished or cancelled run and its recorded rows from the database. keepFacts: its facts stay (Facts.cs),
+    // as when a clean-up removes a run that is past its days; a run a person deletes goes with them.
+    public async Task DeleteRun(string runId, bool keepFacts = false)
     {
         var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
@@ -771,8 +862,19 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 throw new FactoryException(M("Ein laufender Lauf kann nicht gelöscht werden. Zuerst abbrechen.", "An active run cannot be deleted. Cancel it first."));
             var conn = run.Connection;
             var project = run.Project;
+            var blocks = await db.Blocks.Where(b => b.RunId == runId).ToListAsync();
+            var events = await db.Events.Where(e => e.RunId == runId).ToListAsync();
+            var known = await db.Facts.FindAsync(runId);
+            if (known != null) db.Facts.Remove(known);
+            if (keepFacts)
+                db.Facts.Add(new FactRow
+                {
+                    RunId = runId, Project = project, Workflow = run.Workflow, CreatedAt = run.CreatedAt,
+                    Facts = JsonSerializer.Serialize(Facts.Of(run, blocks, events), Facts.Json)
+                });
             db.Calls.RemoveRange(await db.Calls.Where(c => c.RunId == runId).ToListAsync());
-            db.Blocks.RemoveRange(await db.Blocks.Where(b => b.RunId == runId).ToListAsync());
+            db.Blocks.RemoveRange(blocks);
+            db.Events.RemoveRange(events);
             if (await db.States.FindAsync(runId) is { } state) db.States.Remove(state);
             db.Runs.Remove(run);
             await db.SaveChangesAsync();
@@ -804,7 +906,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         var run = await db.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == runId) ?? throw NoRun(runId);
         var definition = Definition(run);
         var shown = JsonSerializer.Serialize(definition with { Blocks = definition.Blocks.Select(b => b with { Script = null }).ToArray() }, WorkflowDefinition.Json);
-        return Describe(run, await db.Blocks.AsNoTracking().Where(b => b.RunId == runId).ToListAsync(), includeOutputs, shown);
+        return Describe(run, await db.Blocks.AsNoTracking().Where(b => b.RunId == runId).ToListAsync(), includeOutputs, shown,
+            await db.Events.AsNoTracking().Where(e => e.RunId == runId).OrderBy(e => e.Id).ToListAsync());
     }
 
     // What a run on its way started with, to compare with its workflow now; null for a run that has ended.
@@ -830,14 +933,18 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         return runs.Select(run => Describe(run, blocks.Where(b => b.RunId == run.Id).ToList(), false, null)).ToArray();
     }
 
-    private static RunInfo Describe(RunRow run, List<BlockRow> blocks, bool outputs, string? definition) => new(run.Id, run.Workflow, run.Project, run.Status,
+    private static RunInfo Describe(RunRow run, List<BlockRow> blocks, bool outputs, string? definition, List<EventRow>? events = null) => new(run.Id, run.Workflow, run.Project, run.Status,
         run.Error == null ? null : Message.FromWire(run.Error),
         blocks.Where(b => b.Status != BlockStatus.Done).Select(b => b.BlockId).Distinct().Order().ToArray(),
         blocks.OrderBy(b => b.Id).Select(b => new BlockInfo(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
             b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
-            b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief)).ToArray(),
+            b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief, Facts.Cause(b),
+            b.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(b.Usage, WorkflowDefinition.Json))).ToArray(),
         run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"), run.ConcurrencyKey, run.QuestionTag,
-        run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json), run.Outcome, InputsOf(run));
+        run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json), run.Outcome, InputsOf(run),
+        RestartOf: run.RestartOf, Verdict: run.Verdict == null ? null : JsonSerializer.Deserialize<RunVerdict>(run.Verdict, WorkflowDefinition.Json),
+        Events: events?.Select(e => new RunEvent(e.At.ToString("O"), e.Kind, e.BlockId, e.Round,
+            e.By == null ? null : JsonSerializer.Deserialize<RunOrigin>(e.By, WorkflowDefinition.Json), e.Detail)).ToArray());
 
     internal static Dictionary<string, string> InputsOf(RunRow run) =>
         run.Inputs == null ? [] : JsonSerializer.Deserialize<Dictionary<string, string>>(run.Inputs, WorkflowDefinition.Json) ?? [];

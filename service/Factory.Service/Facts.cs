@@ -1,0 +1,248 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Factory.Contracts;
+
+namespace Factory.Service;
+
+// The facts of a run: what the service observed of it, as names, numbers and choices from fixed lists, without what
+// agents, sources and people wrote. They are what the counts of a workflow are made of, and what stays of a run when a
+// clean-up removes it.
+public sealed record CheckFact(string Name, string Status, double? Seconds);
+
+// One round of a block. Seconds: how long it worked, without WaitedSeconds, the time it waited for a person (an answer
+// to a question, or the decision of a wait block). NotRun: the row of a round limit, a round that never ran.
+// Fault: where the agent of a later round saw the fault that sent the work back: work, check or environment.
+public sealed record BlockFact(string Block, string Type, string? Preset, string? PresetVersion, int Round, string Status, string? Port,
+    string? CauseBlock, string? CausePort, DateTime StartedAt, DateTime? EndedAt, double? Seconds, double WaitedSeconds, int Questions, string[] AnsweredIn,
+    string? DecidedBy, bool HadNote, string? Fault, string? Verdict, Dictionary<string, double>? Metrics, CheckFact[]? Checks, BlockUsage? Usage, bool NotRun);
+
+public sealed record EventFact(DateTime At, string Kind, string? Block, int? Round, string? By);
+
+// Groups: what runs can be compared by besides their workflow: the values of the inputs that have fixed choices.
+// Verdict: how the result was judged, by a person afterwards (VerdictBy: canvas, agent or alta) or else by the last
+// block that gave one (VerdictBy: block).
+public sealed record RunFact(string Id, string Project, string? Space, string Workflow, string Fingerprint, string SourceKind, string? SourceKey, string[] Labels,
+    Dictionary<string, string> Groups, string? Origin, string Status, string? Outcome, DateTime CreatedAt, DateTime? EndedAt, string? RestartOf, string? Verdict,
+    string? VerdictBy, BlockFact[] Blocks, EventFact[] Events);
+
+public static class Facts
+{
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
+    public static readonly string[] Faults = ["work", "check", "environment"];
+    private const int MetricsLimit = 20, MetricName = 40;
+
+    // The version of a workflow as far as it changes what a run does: its blocks, connections, subflows, presets, scripts
+    // and the commands of its checks. Where the canvas draws a block, what the workflow is called and how long its runs
+    // are kept change nothing a run does, and so do not change the fingerprint.
+    public static string Fingerprint(WorkflowDefinition definition)
+    {
+        var behaviour = definition with { Layout = null, DisplayName = null, KeepRuns = null, KeepWorktree = null, KeepSessions = null };
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(behaviour, WorkflowDefinition.Json))))[..12].ToLowerInvariant();
+    }
+
+    public static RunFact Of(RunRow run, IReadOnlyList<BlockRow> rows, IReadOnlyList<EventRow> events)
+    {
+        WorkflowDefinition? definition = null;
+        try { definition = JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json); }
+        catch (JsonException) { }
+        var source = RunEngine.SourceOf(run);
+        var inputs = RunEngine.InputsOf(run);
+        var groups = (definition?.Inputs ?? []).Where(input => input.Choices is { Length: > 0 } && inputs.TryGetValue(input.Name, out var value) && value.Length > 0)
+            .ToDictionary(input => input.Name, input => inputs[input.Name]);
+        var blocks = rows.OrderBy(row => row.Id).Select(row => Of(row, definition?.Blocks.FirstOrDefault(b => b.Id == row.BlockId))).ToArray();
+        var given = run.Verdict == null ? null : JsonSerializer.Deserialize<RunVerdict>(run.Verdict, WorkflowDefinition.Json);
+        var judged = blocks.LastOrDefault(b => b.Verdict != null);
+        return new RunFact(run.Id, run.Project, run.Space, run.Workflow, definition == null ? "" : Fingerprint(definition), source?.Kind ?? "text", run.SourceKey,
+            source?.Labels ?? [], groups, OriginKind(run.Origin), run.Status, run.Outcome, run.CreatedAt, run.EndedAt, run.RestartOf,
+            given?.Value ?? judged?.Verdict, given != null ? given.By?.Kind ?? "person" : judged != null ? "block" : null, blocks,
+            events.OrderBy(e => e.Id).Select(e => new EventFact(e.At, e.Kind, e.BlockId, e.Round, OriginKind(e.By))).ToArray());
+    }
+
+    private static string? OriginKind(string? origin)
+    {
+        if (origin == null) return null;
+        try { return JsonSerializer.Deserialize<RunOrigin>(origin, WorkflowDefinition.Json)?.Kind; }
+        catch (JsonException) { return null; }
+    }
+
+    private static BlockFact Of(BlockRow row, BlockDefinition? block)
+    {
+        string? fault = null, verdict = null, decidedBy = null;
+        var hadNote = false;
+        Dictionary<string, double>? metrics = null;
+        CheckFact[]? checks = null;
+        try
+        {
+            using var output = JsonDocument.Parse(row.Output ?? "null");
+            if (output.RootElement is { ValueKind: JsonValueKind.Object } result)
+            {
+                if (Text(result, "fault") is { } said && Faults.Contains(said)) fault = said;
+                if (Text(result, "verdict") is { } judged && RunVerdict.Values.Contains(judged)) verdict = judged;
+                if (result.TryGetProperty("metrics", out var numbers) && numbers.ValueKind == JsonValueKind.Object)
+                    metrics = numbers.EnumerateObject().Where(n => n.Value.ValueKind == JsonValueKind.Number && n.Name.Length <= MetricName)
+                        .Take(MetricsLimit).ToDictionary(n => n.Name, n => n.Value.GetDouble());
+                if (metrics is { Count: 0 }) metrics = null;
+                if (result.TryGetProperty("checks", out var ran) && ran.ValueKind == JsonValueKind.Array)
+                    checks = ran.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.Object && Text(c, "name") != null)
+                        .Select(c => new CheckFact(Text(c, "name")!, Text(c, "status") ?? "", c.TryGetProperty("seconds", out var took) && took.ValueKind == JsonValueKind.Number ? took.GetDouble() : null))
+                        .ToArray();
+                if (block?.Type == "wait")
+                {
+                    hadNote = !string.IsNullOrWhiteSpace(Text(result, "note"));
+                    if (result.TryGetProperty("by", out var who) && who.ValueKind == JsonValueKind.Object) decidedBy = Text(who, "kind");
+                }
+            }
+        }
+        catch (JsonException) { }
+        var dialog = row.Dialog == null ? [] : JsonSerializer.Deserialize<List<DialogEntry>>(row.Dialog, WorkflowDefinition.Json) ?? [];
+        // The time a question waited for its answer; an open one waits until the round ended.
+        var asked = dialog.Sum(entry => DateTime.TryParse(entry.AskedAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out var from)
+            ? Math.Max(0, ((DateTime.TryParse(entry.AnsweredAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out var to) ? to : row.EndedAt ?? from) - from).TotalSeconds) : 0);
+        var whole = row.EndedAt is { } ended ? Math.Max(0, (ended - row.StartedAt).TotalSeconds) : (double?)null;
+        // A wait block does nothing but wait for a person.
+        var waited = block?.Type == "wait" ? whole ?? 0 : asked;
+        return new BlockFact(row.BlockId, block?.Type ?? "", block?.Use, block?.UseVersion, row.Round, row.Status, row.Port, Cause(row)?.Block, Cause(row)?.Port,
+            row.StartedAt, row.EndedAt, whole is { } all ? Math.Round(Math.Max(0, all - waited), 1) : null, Math.Round(waited, 1), dialog.Count,
+            dialog.Where(d => d.AnsweredIn != null).Select(d => d.AnsweredIn!).Distinct().ToArray(), decidedBy, hadNote, fault, verdict, metrics, checks,
+            row.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(row.Usage, WorkflowDefinition.Json), row.NotRun);
+    }
+
+    internal static BlockCause? Cause(BlockRow row) => row.Cause == null ? null : JsonSerializer.Deserialize<BlockCause>(row.Cause, WorkflowDefinition.Json);
+
+    private static string? Text(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+}
+
+// The counts of the runs of a workflow, made from their facts without a model: how runs ended, where work went back,
+// which checks fail, what people decide, what it took and cost. Every number says what it is counted over.
+public static class Stats
+{
+    private static double? Median(IEnumerable<double> values)
+    {
+        var sorted = values.Order().ToArray();
+        return sorted.Length == 0 ? null : Math.Round(sorted.Length % 2 == 1 ? sorted[sorted.Length / 2] : (sorted[sorted.Length / 2 - 1] + sorted[sorted.Length / 2]) / 2, 1);
+    }
+
+    private static double? Share(int part, int whole) => whole == 0 ? null : Math.Round((double)part / whole, 2);
+
+    private static Dictionary<string, int> Count<T>(IEnumerable<T> items, Func<T, string?> key) =>
+        items.Select(key).Where(k => k != null).GroupBy(k => k!).OrderBy(g => g.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count());
+
+    // How a run ended, with what is on its way named as what it is.
+    private static string Ending(RunFact run) => run.Status switch
+    {
+        RunStatus.Finished => run.Outcome ?? "success",
+        var other => other
+    };
+
+    private static object? Usage(IEnumerable<BlockFact> blocks)
+    {
+        var used = blocks.Where(b => b.Usage != null).Select(b => b.Usage!).ToList();
+        if (used.Count == 0) return null;
+        var units = used.Where(u => u.Cost != null).Select(u => u.CostUnit).Distinct().ToList();
+        return new
+        {
+            rounds = used.Count, turns = used.Sum(u => u.Turns), inputTokens = used.Sum(u => u.InputTokens), outputTokens = used.Sum(u => u.OutputTokens),
+            cachedInputTokens = used.Sum(u => u.CachedInputTokens), reasoningTokens = used.Sum(u => u.ReasoningTokens),
+            // Costs in different units are not added up.
+            cost = units.Count == 1 ? Math.Round(used.Sum(u => u.Cost ?? 0), 4) : (double?)null, costUnit = units.Count == 1 ? units[0] : null,
+            toolCalls = used.Sum(u => u.ToolCalls), medianPromptChars = Median(used.Where(u => u.PromptChars > 0).Select(u => (double)u.PromptChars)),
+            models = Count(used.SelectMany(u => u.Models), model => model)
+        };
+    }
+
+    private static object Summary(IReadOnlyList<RunFact> runs)
+    {
+        var ended = runs.Where(r => r.EndedAt != null).ToList();
+        var ran = runs.SelectMany(r => r.Blocks).Where(b => !b.NotRun).ToList();
+        int Events(string kind) => runs.Sum(r => r.Events.Count(e => e.Kind == kind));
+        return new
+        {
+            runs = runs.Count,
+            first = runs.Min(r => r.CreatedAt).ToString("yyyy-MM-dd"), last = runs.Max(r => r.CreatedAt).ToString("yyyy-MM-dd"),
+            outcomes = Count(runs, Ending),
+            verdicts = Count(runs, r => r.Verdict) is { Count: > 0 } verdicts ? verdicts : null,
+            reworkRounds = ran.Count(b => b.Round > 0),
+            reworkRoundsPerRun = Math.Round((double)ran.Count(b => b.Round > 0) / runs.Count, 2),
+            // What a person had to do that the workflow did not plan: answer a question, retry, cancel, restart.
+            unplanned = new
+            {
+                questions = ran.Sum(b => b.Questions), retries = Events("retry"), cancels = Events("cancel"), restarts = runs.Count(r => r.RestartOf != null),
+                roundLimits = runs.Sum(r => r.Blocks.Count(b => b.NotRun)), failures = Events("failed")
+            },
+            medianMinutes = Median(ended.Select(r => (r.EndedAt!.Value - r.CreatedAt).TotalMinutes)),
+            medianWaitedMinutes = Median(ended.Select(r => r.Blocks.Sum(b => b.WaitedSeconds) / 60)),
+            usage = Usage(ran)
+        };
+    }
+
+    public static string Of(IEnumerable<RunFact> all, string? workflow, int days, DateTime now)
+    {
+        var chosen = all.Where(r => (workflow == null || r.Workflow == workflow || r.Workflow.EndsWith("/" + workflow, StringComparison.Ordinal))
+            && (days <= 0 || r.CreatedAt >= now.AddDays(-days))).ToList();
+        var workflows = chosen.GroupBy(r => r.Workflow).OrderBy(g => g.Key, StringComparer.Ordinal).Select(group =>
+        {
+            var runs = group.OrderBy(r => r.CreatedAt).ToList();
+            var rounds = runs.SelectMany(r => r.Blocks.Where(b => !b.NotRun).Select(b => (Run: r, Block: b))).ToList();
+            var blocks = rounds.GroupBy(x => x.Block.Block).Select(of =>
+            {
+                var perRun = of.GroupBy(x => x.Run.Id).ToList();
+                return new
+                {
+                    block = of.Key, type = of.First().Block.Type, runs = perRun.Count, rounds = of.Count(),
+                    // The runs in which the first round of the block was its last, of those that reached it.
+                    firstPass = Share(perRun.Count(g => g.Count() == 1), perRun.Count),
+                    medianSeconds = Median(of.Where(x => x.Block.Seconds != null).Select(x => x.Block.Seconds!.Value)),
+                    questions = of.Sum(x => x.Block.Questions), failed = of.Count(x => x.Block.Status == BlockStatus.Failed),
+                    faults = Count(of, x => x.Block.Fault) is { Count: > 0 } faults ? faults : null,
+                    usage = Usage(of.Select(x => x.Block))
+                };
+            }).ToList();
+            // A later round of a block, by what sent the work back to it: a block that first ran after it. The rounds
+            // that follow in the loop, such as the review after the reworked work, are not ways back.
+            var firstRan = runs.ToDictionary(r => r.Id, r => r.Blocks.Where(b => !b.NotRun).GroupBy(b => b.Block).ToDictionary(g => g.Key, g => g.Min(b => b.StartedAt)));
+            bool Back((RunFact Run, BlockFact Block) x) => x.Block.CauseBlock == x.Block.Block
+                || firstRan[x.Run.Id].TryGetValue(x.Block.CauseBlock!, out var from) && firstRan[x.Run.Id][x.Block.Block] < from;
+            var rework = rounds.Where(x => x.Block.Round > 0 && x.Block.CauseBlock != null && Back(x)).GroupBy(x => (x.Block.CauseBlock, x.Block.CausePort, x.Block.Block))
+                .Select(back => new
+                {
+                    from = back.Key.CauseBlock, port = back.Key.CausePort, to = back.Key.Block, rounds = back.Count(), runs = back.Select(x => x.Run.Id).Distinct().Count(),
+                    faults = Count(back, x => x.Block.Fault) is { Count: > 0 } faults ? faults : null
+                }).OrderByDescending(b => b.rounds).ToList();
+            var checks = rounds.Where(x => x.Block.Checks != null).SelectMany(x => x.Block.Checks!.Select(check => (x.Block, Check: check)))
+                .GroupBy(x => (x.Block.Block, x.Check.Name)).Select(check => new
+                {
+                    block = check.Key.Block, check = check.Key.Name, ran = check.Count(x => x.Check.Status is "pass" or "fail"),
+                    failed = check.Count(x => x.Check.Status == "fail"), failedInFirstRound = check.Count(x => x.Check.Status == "fail" && x.Block.Round == 0),
+                    skipped = check.Count(x => x.Check.Status == "skip"), medianSeconds = Median(check.Where(x => x.Check.Seconds != null).Select(x => x.Check.Seconds!.Value))
+                }).ToList();
+            var decisions = rounds.Where(x => x.Block.Type == "wait" && x.Block.Status == BlockStatus.Done).GroupBy(x => x.Block.Block).Select(at =>
+            {
+                var inOrder = at.OrderBy(x => x.Block.EndedAt).ToList();
+                var latest = inOrder[^1].Block.Port;
+                return new
+                {
+                    block = at.Key, decisions = inOrder.Count, ports = Count(inOrder, x => x.Block.Port), withNote = inOrder.Count(x => x.Block.HadNote),
+                    by = Count(inOrder, x => x.Block.DecidedBy ?? "unknown"),
+                    // How often the latest choice was made without another one in between.
+                    latest, latestInARow = inOrder.AsEnumerable().Reverse().TakeWhile(x => x.Block.Port == latest).Count(),
+                    medianWaitedMinutes = Median(inOrder.Select(x => x.Block.WaitedSeconds / 60))
+                };
+            }).ToList();
+            var versions = runs.GroupBy(r => r.Fingerprint).OrderBy(v => v.Min(r => r.CreatedAt)).Select(version => new { fingerprint = version.Key, counts = Summary(version.ToList()) }).ToList();
+            var groups = runs.SelectMany(r => r.Labels.Select(label => (Key: "label:" + label, Run: r)).Concat(r.Groups.Select(g => (Key: g.Key + ":" + g.Value, Run: r)))
+                    .Append((Key: "source:" + r.SourceKind, Run: r)))
+                .GroupBy(x => x.Key).Where(g => g.Count() < runs.Count).OrderBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => new { group = g.Key, counts = Summary(g.Select(x => x.Run).ToList()) }).ToList();
+            return new
+            {
+                workflow = group.Key, counts = Summary(runs),
+                // The same source started more than once, as when a run is started again after a failure.
+                repeatedSources = runs.Where(r => r.SourceKey != null).GroupBy(r => r.SourceKey).Count(g => g.Count() > 1),
+                blocks, rework, checks, decisions, versions, groups, runIds = runs.Select(r => r.Id).ToArray()
+            };
+        }).ToList();
+        return JsonSerializer.Serialize(new { days, runs = chosen.Count, workflows }, Facts.Json);
+    }
+}
