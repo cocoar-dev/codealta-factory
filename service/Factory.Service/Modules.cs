@@ -16,11 +16,26 @@ public static class Cli
     private const int Limit = 256 * 1024;
 
     // Runs a command line through the shell of the system, in the given folder.
-    public static async Task<CliResult> RunAsync(string directory, string command, CancellationToken cancellation)
+    public static Task<CliResult> RunAsync(string directory, string command, CancellationToken cancellation)
     {
         var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe") : new ProcessStartInfo("/bin/sh");
         start.ArgumentList.Add(OperatingSystem.IsWindows() ? "/c" : "-c");
         start.ArgumentList.Add(command);
+        return Run(start, directory, cancellation);
+    }
+
+    // Runs a program with its arguments as they are, without a shell: no value can be read as shell syntax. A program
+    // that is not there ends as the shell would, with 127.
+    public static async Task<CliResult> RunProgramAsync(string directory, string program, IEnumerable<string> arguments, CancellationToken cancellation)
+    {
+        var start = new ProcessStartInfo(program);
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        try { return await Run(start, directory, cancellation); }
+        catch (System.ComponentModel.Win32Exception error) { return new CliResult(127, "", $"{program}: {error.Message}"); }
+    }
+
+    private static async Task<CliResult> Run(ProcessStartInfo start, string directory, CancellationToken cancellation)
+    {
         start.WorkingDirectory = directory;
         start.RedirectStandardOutput = true;
         start.RedirectStandardError = true;

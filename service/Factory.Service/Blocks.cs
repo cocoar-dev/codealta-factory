@@ -265,10 +265,11 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                 return;
             case "git":
             case "github":
-                // The values of the run are quoted for the shell: a branch name cannot run anything.
-                var line = (block.Type == "git" ? "git " : "gh ") + Placeholders.Fill(block.Args!,
-                    name => Placeholders.OfRunValue(name, context.Source, context.TargetCommit, context.TargetBranch), quote: true);
-                var ran = await context.Recorded("cli.run", line, async _ => await Cli.RunAsync(await context.WorkDirectory(), line, context.Cancellation));
+                // git and gh run without a shell, with the values of the run in their words: a branch name cannot run anything.
+                var program = block.Type == "git" ? "git" : "gh";
+                var arguments = Placeholders.Arguments(block.Args!, name => Placeholders.OfRunValue(name, context.Source, context.TargetCommit, context.TargetBranch));
+                var ran = await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend(program)),
+                    async _ => await Cli.RunProgramAsync(await context.WorkDirectory(), program, arguments, context.Cancellation));
                 await results.Completed(execution, ran.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(ran, WorkflowDefinition.Json));
                 return;
             case "labels":
@@ -370,7 +371,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         var report = block.Body!.Contains("{" + Placeholders.Report + "}") ? await context.ReportMarkdown() : null;
         var body = Placeholders.Fill(block.Body!, name => name == Placeholders.Report ? report
             : name.Contains('.') ? Placeholders.OfOutput(name, context.Outputs)
-            : Placeholders.OfRunValue(name, source, context.TargetCommit, context.TargetBranch), quote: false);
+            : Placeholders.OfRunValue(name, source, context.TargetCommit, context.TargetBranch));
         var marker = string.IsNullOrWhiteSpace(block.Marker) ? null : $"{block.Marker.Trim()} run={context.Execution.RunId}";
         var url = await context.Recorded("source.comment", JsonSerializer.Serialize(new { marker, body }),
             async _ => await context.Agents.PostSourceComment(context.Connection, source, marker, body, context.Cancellation));

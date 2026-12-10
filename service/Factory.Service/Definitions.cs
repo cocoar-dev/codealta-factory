@@ -248,6 +248,12 @@ public sealed partial record WorkflowDefinition
                     if (string.IsNullOrWhiteSpace(block.Args)) errors.Add(M($"{block.Id}: Die Argumente von {tool} eingeben.", $"{block.Id}: enter the arguments of {tool}."));
                     else if (block.Args.TrimStart().StartsWith(tool + " ", StringComparison.Ordinal))
                         errors.Add(M($"{block.Id}: Nur die Argumente eingeben, ohne '{tool}' davor.", $"{block.Id}: enter only the arguments, without '{tool}' in front."));
+                    else
+                    {
+                        // The arguments go to the program without a shell: they must split into words.
+                        try { Placeholders.Words(block.Args); }
+                        catch (FactoryException quote) { errors.Add(M($"{block.Id}: {quote.Text.De}", $"{block.Id}: {quote.Text.En}")); }
+                    }
                     errors.AddRange(Unknown(block, block.Args, comment: false));
                     break;
                 case "checks":

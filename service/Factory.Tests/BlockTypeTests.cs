@@ -16,14 +16,17 @@ public class BlockTypeTests
         factory.Core.Engine.Start(factory.Load(name), factory.Request(name) with { Source = source }, "alta-1");
 
     [Fact]
-    public void Placeholders_are_filled_and_quoted_for_the_shell()
+    public void Placeholders_go_into_their_own_words_without_a_shell()
     {
-        var values = new Dictionary<string, string?> { ["target"] = "feat/$(rm -rf ~);x", ["number"] = "42" };
-        var line = Placeholders.Fill("log {target} --grep {number}", name => values.GetValueOrDefault(name), quote: true);
-        Assert.Equal(OperatingSystem.IsWindows() ? "log \"feat/$(rm -rf ~);x\" --grep 42" : "log 'feat/$(rm -rf ~);x' --grep 42", line);
-        Assert.Equal("it's", Placeholders.Fill("{x}", _ => "it's", quote: false));
-        if (!OperatingSystem.IsWindows()) Assert.Equal("'it'\\''s'", Placeholders.Quote("it's"));
-        var missing = Assert.Throws<FactoryException>(() => Placeholders.Fill("pr view {number}", _ => null, quote: true));
+        var values = new Dictionary<string, string?> { ["target"] = "feat/$(rm -rf ~);x %PATH%", ["number"] = "42", ["bad"] = "--upload-pack=evil" };
+        Assert.Equal(["log", "feat/$(rm -rf ~);x %PATH%", "--grep", "42", "a b", "it's", "x\"y"],
+            Placeholders.Arguments("log {target} --grep {number} \"a b\" \"it's\" 'x\"y'", name => values.GetValueOrDefault(name)));
+        Assert.Equal(["--format=%h {target}"], Placeholders.Words("--format=%h\\ \\{target}"));
+        var option = Assert.Throws<FactoryException>(() => Placeholders.Arguments("fetch origin {bad}", name => values.GetValueOrDefault(name)));
+        Assert.Contains("starts with '-'", option.Message);
+        Assert.Throws<FactoryException>(() => Placeholders.Words("log 'open"));
+        Assert.Equal("it's", Placeholders.Fill("{x}", _ => "it's"));
+        var missing = Assert.Throws<FactoryException>(() => Placeholders.Fill("pr view {number}", _ => null));
         Assert.Contains("no value for {number}", missing.Message);
 
         Assert.Equal("acme/app", Placeholders.OfRunValue("repo", Pull, null, null));

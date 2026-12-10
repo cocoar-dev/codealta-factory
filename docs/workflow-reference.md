@@ -67,7 +67,7 @@ What `keepRuns`, `keepWorktree` and `keepSessions` do is described in [The life 
 | `flow` | `flow`: another workflow, run as a [subflow](#subflows) (`<name>` or `shared/<name>`); `ports`: its exits | The `exit` blocks of the subflow |
 | `exit` | none; its `id` is the port of the subflow | none |
 
-The command lines of `command` and `checks` blocks, of `git` and `github` blocks and of `cli.Run` run in `/bin/sh -c` on macOS and Linux and in `cmd.exe /c` on Windows, whatever shell you work in. The programs they call (`git`, `gh`, `dotnet`, `pnpm` …) must be on the `PATH` of CodeAlta, which starts the service.
+The command lines of `command` and `checks` blocks and of `cli.Run` run in `/bin/sh -c` on macOS and Linux and in `cmd.exe /c` on Windows, whatever shell you work in; `git` and `github` blocks start `git` and `gh` without a shell. The programs they call (`git`, `gh`, `dotnet`, `pnpm` …) must be on the `PATH` of CodeAlta, which starts the service.
 
 ### Ports and connections
 
@@ -87,7 +87,7 @@ The command lines of `command` and `checks` blocks, of `git` and `github` blocks
 | `{<block>.<field>}` | In a comment only: a field of the latest output of a block, such as `{review.findings}` or `{fetch-diff.stdout}` |
 | `{report}` | In a comment only: the completion report of the steps so far |
 
-In arguments, a value with characters other than letters, digits and `._/:@%+=,-` is quoted for the shell, so that a branch name cannot run anything. `{"id": "fetch-diff", "type": "github", "args": "pr diff {number}"}` loads the diff of the pull request; `{"id": "mark", "type": "labels", "add": ["reviewing"], "remove": ["review"]}` marks it.
+`git` and `gh` run without a shell: their arguments are split into words as a shell splits them (`'…'` and `"…"` keep a word together), and a value goes into its word as it is, so that a branch name cannot run anything; a value that starts with `-` is refused, since it would be read as an option. Pipes, `&&` and redirection are not there: use a `command` block for those. `{"id": "fetch-diff", "type": "github", "args": "pr diff {number}"}` loads the diff of the pull request; `{"id": "mark", "type": "labels", "add": ["reviewing"], "remove": ["review"]}` marks it.
 
 ## Subflows
 
