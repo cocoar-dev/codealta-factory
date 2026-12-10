@@ -20,9 +20,7 @@ public static class Cli
     public static Task<CliResult> RunAsync(string directory, string command, CancellationToken cancellation, TimeSpan? timeout = null,
         IReadOnlyDictionary<string, string>? environment = null)
     {
-        var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe") : new ProcessStartInfo("/bin/sh");
-        start.ArgumentList.Add(OperatingSystem.IsWindows() ? "/c" : "-c");
-        start.ArgumentList.Add(command);
+        var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", WindowsShell.Arguments(command)) : new ProcessStartInfo("/bin/sh", ["-c", command]);
         foreach (var (name, value) in environment ?? new Dictionary<string, string>()) start.Environment[name] = value;
         return Run(start, directory, cancellation, timeout);
     }

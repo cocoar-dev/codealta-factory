@@ -120,6 +120,14 @@ public sealed record RunInfo(string Id, string Workflow, string Project, string 
 // is older or newer than the plugin, and a restart brings the one that was installed with the plugin.
 public static class FactoryVersion { public const string Value = "0.1.0"; }
 
+// The arguments of cmd.exe that run a command line as it is written, for the service and the plugin. They are given
+// whole, as ProcessStartInfo.Arguments: through ArgumentList the quotes of the line would come as \", which cmd.exe
+// does not read. /s /c "…" runs what is between the outer quotes; /d leaves out the AutoRun commands of the registry.
+public static class WindowsShell
+{
+    public static string Arguments(string command) => "/d /s /c \"" + command + "\"";
+}
+
 // StartedAt in UTC, ISO 8601; DatabaseBytes the size of factory.db.
 public sealed record ServiceStatus(string Version, string StartedAt, int Connections, int AgentRequests, string Home, long DatabaseBytes, ProjectRuns[] Projects);
 

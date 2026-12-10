@@ -27,7 +27,7 @@ public class AutoStartTests
             File.WriteAllText(Path.Combine(bin, "Factory.Service.dll"), "");
             Is("dotnet", [Path.Combine(bin, "Factory.Service.dll")], FactoryPlugin.ServiceCommand(home, null, package, windows: false));
             Is("/bin/sh", ["-c", "make serve"], FactoryPlugin.ServiceCommand(home, "make serve", package, windows: false));
-            Is("cmd.exe", ["/c", "make serve"], FactoryPlugin.ServiceCommand(home, "make serve", package, windows: true));
+            Is("cmd.exe", ["/d /s /c \"make serve \"quoted\"\""], FactoryPlugin.ServiceCommand(home, "make serve \"quoted\"", package, windows: true));
         }
         finally { Directory.Delete(root, true); }
 

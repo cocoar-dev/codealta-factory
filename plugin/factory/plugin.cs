@@ -281,9 +281,10 @@ public sealed partial class FactoryPlugin : PluginBase
 
     // What starts the service, in this order: FACTORY_SERVICE_COMMAND, the published service in $FACTORY_HOME/bin (its dll,
     // then its native program), the service project of the checkout the plugin was installed from; null when there is none.
+    // On Windows, the arguments of cmd.exe are one line, given as it is (see WindowsShell).
     internal static (string FileName, string[] Args)? ServiceCommand(string home, string? custom, string? packageDirectory, bool windows)
     {
-        if (!string.IsNullOrWhiteSpace(custom)) return windows ? ("cmd.exe", ["/c", custom]) : ("/bin/sh", ["-c", custom]);
+        if (!string.IsNullOrWhiteSpace(custom)) return windows ? ("cmd.exe", [WindowsShell.Arguments(custom)]) : ("/bin/sh", ["-c", custom]);
         var bin = Path.Combine(home, "bin");
         var dll = Path.Combine(bin, "Factory.Service.dll");
         if (File.Exists(dll)) return ("dotnet", [dll]);
@@ -304,7 +305,8 @@ public sealed partial class FactoryPlugin : PluginBase
         if (OperatingSystem.IsWindows())
         {
             start = new ProcessStartInfo(fileName) { UseShellExecute = false, CreateNoWindow = true };
-            foreach (var arg in args) start.ArgumentList.Add(arg);
+            if (fileName == "cmd.exe") start.Arguments = args.Single();
+            else foreach (var arg in args) start.ArgumentList.Add(arg);
         }
         else
         {
