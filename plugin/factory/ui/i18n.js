@@ -236,6 +236,7 @@ export const german = {
     "The run and its history go; its worktree, its sessions and its branch stay.": "Der Lauf und sein Verlauf werden gelöscht; sein Worktree, seine Sessions und sein Branch bleiben.",
     "Keep it": "Behalten",
     "Time limit (optional)": "Zeitlimit (optional)",
+    "The decision is being read…": "Die Entscheidung wird geladen …",
     "Seconds, or hh:mm:ss. When a turn of the agent takes longer, the block fails; the time a person takes to answer does not count.": "Sekunden oder hh:mm:ss. Dauert ein Turn des Agenten länger, scheitert der Baustein; die Zeit, die eine Person zum Antworten braucht, zählt nicht.",
     "Starts from": "Startet von",
     "A run of another source is refused, in the canvas, the CLI and automations.": "Ein Lauf von einer anderen Quelle wird abgelehnt, im Canvas, in der CLI und in Automationen.",

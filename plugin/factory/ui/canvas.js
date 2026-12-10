@@ -544,11 +544,22 @@ export default function FactoryFlow() {
             for (const id of unread.split(",")) {
                 const read = await alta.rpc.invoke("runs.get", {runId: id}).catch(() => null);
                 if (gone) return;
-                setPlans(current => ({...current, [id]: read?.definition ? parse(read.definition) : null}));
+                // A read that failed is not kept: the definition is read again when it is needed.
+                if (read?.definition) setPlans(current => ({...current, [id]: parse(read.definition)}));
             }
         })();
         return () => { gone = true; };
     }, [unread, view]);
+    // A step opened from the list of runs whose run's definition is not read yet: it is read now, for the decision.
+    const missing = viewing && viewing.id !== shown?.id && !plans[viewing.id] ? viewing.id : null;
+    useEffect(() => {
+        if (!missing) return;
+        let gone = false;
+        alta.rpc.invoke("runs.get", {runId: missing}).then(read => {
+            if (!gone && read?.definition) setPlans(current => ({...current, [missing]: parse(read.definition)}));
+        }).catch(() => {});
+        return () => { gone = true; };
+    }, [missing]);
     const files = read && read.name === name ? parse(read.definition).blocks.map(b => b.file) : [];
     const connected = state.data?.connected === true;
     // What was read while the service was away is read again once it is there.
@@ -703,7 +714,7 @@ export default function FactoryFlow() {
                     allRuns=${() => { setListing({...listing, filter: "all", query: "", workflow: name}); setRunId(null); setView("runs"); select(null); }}
                     modules=${read?.modules}/>`}
         </div>`}
-        ${step && html`<${StepView} run=${viewed} block=${step} definition=${viewed === shown ? definition : plans[viewed.id]} invoke=${invoke} busy=${busy}
+        ${step && html`<${StepView} run=${viewed} block=${step} definition=${viewed === shown ? definition : plans[viewed.id]} invoke=${invoke} busy=${busy} failure=${failure}
             close=${() => setViewing(null)} go=${b => setViewing({id: viewed.id, block: b.block, round: b.round})}
             openSession=${openSession} openLink=${url => alta.host.openLink(url)}/>`}
         ${starting && (editing || view === "runs") && html`<${StartDialog} workflows=${workflows} name=${view === "editor" ? name : shown ? flowOf(shown, workflows) : listing.workflow || name}

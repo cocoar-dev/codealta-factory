@@ -266,7 +266,7 @@ export function ChecksResult({text, run, block, definition}) {
             {block: html`<b>${next}</b>`, round: String(round), check: html`<b>${result.failed}</b>`, limit: String(definition?.maxRounds || 3)})}</span></div>`}
     </div>`;
 }
-export function StepView({run, block, definition, invoke, busy, close, go, openSession, openLink}) {
+export function StepView({run, block, definition, invoke, busy, failure, close, go, openSession, openLink}) {
     const [output, setOutput] = useState(null);
     const spec = definition?.blocks.find(b => b.id === block.block);
     // A Quality gates block keeps what its checks found also when its fail leads nowhere and it failed.
@@ -299,7 +299,10 @@ export function StepView({run, block, definition, invoke, busy, close, go, openS
         <div className="ff-stepview-body"><div className="ff-reading">
             ${block.reason && html`<p className="ff-reason">${said(block.reason)}</p>`}
             <${Dialog} key=${"q/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy} sent=${close}/>
-            ${block.status === "waiting" && html`<${Decision} key=${"d/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} definition=${definition} invoke=${invoke} busy=${busy} decided=${close}/>`}
+            ${block.status === "waiting" && (definition
+                ? html`<${Decision} key=${"d/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} definition=${definition} invoke=${invoke} busy=${busy} decided=${close}/>`
+                : html`<p className="ff-hint ff-inline"><${Spinner} size=${12}/>${t("The decision is being read…")}</p>`)}
+            ${failure && html`<${Callout} compact intent="danger" role="alert" style=${{marginTop: 12}}>${failure}<//>`}
             ${gates && (block.status === "done" || block.status === "failed") && output?.text ? html`<${ChecksResult} text=${output.text} run=${run} block=${block} definition=${definition}/>`
                 : block.status === "done" && (output ? html`<${Output} text=${output.text} shortened=${output.shortened}/>` : html`<${Spinner} size=${20}/>`)}
             ${block.status === "failed" && html`<div className="ff-foot"><div className="ff-actions"><${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
