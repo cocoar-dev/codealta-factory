@@ -133,6 +133,8 @@ export default function FactoryFlow() {
     const [viewing, setViewing] = useState(null);
     // The definitions of the runs the overview shows that are not over, read once each: a run keeps its definition.
     const [plans, setPlans] = useState({});
+    // The palette and the inspector of the editor can make room for the graph, as the panes of an artifact.
+    const [sides, setSides] = useState({palette: true, panel: true});
     const [now, setNow] = useState(Date.now());
 
     const workflows = state.data?.workflows ?? [];
@@ -626,6 +628,10 @@ export default function FactoryFlow() {
             <${Action} symbol="clipboard-paste" variant="minimal" title=${clipboard ? t("Paste {count} blocks (Cmd+V)", {count: clipboard.blocks.length}) : t("Paste (Cmd+V)")} aria-label=${t("Paste (Cmd+V)")}
                 disabled=${!clipboard} onClick=${pasteIn}/>
             <${Action} symbol="layout-grid" variant="minimal" title=${t("Arrange blocks")} aria-label=${t("Arrange blocks")} onClick=${() => { edit(d => ({...d, layout: arrange(d)})); fit(); }}/>
+            <${Action} symbol="panel-left" variant="minimal" active=${sides.palette} aria-pressed=${sides.palette} title=${sides.palette ? t("Hide the palette") : t("Show the palette")}
+                aria-label=${t("Palette")} onClick=${() => setSides({...sides, palette: !sides.palette})}/>
+            <${Action} symbol="panel-right" variant="minimal" active=${sides.panel} aria-pressed=${sides.panel} title=${sides.panel ? t("Hide the inspector") : t("Show the inspector")}
+                aria-label=${t("Inspector")} onClick=${() => setSides({...sides, panel: !sides.panel})}/>
             <span className="ff-divider"></span>
             <${Action} symbol="play" disabled=${draft.fresh} onClick=${startRun} text=${t("Start run…")}
                 title=${!connected ? t("The Factory service is not running.") : draft.fresh || draft.dirty ? t("Save the workflow first: a run starts the saved version.")
@@ -666,7 +672,7 @@ export default function FactoryFlow() {
         : html`${shown && html`<${RunHead} run=${shown} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
             back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now}/>`}
         <div className="ff-work">
-            ${editing && html`<${Palette} presets=${presets.data ?? []} add=${addAfterSelected} selected=${selected} problems=${problems}
+            ${editing && sides.palette && html`<${Palette} presets=${presets.data ?? []} add=${addAfterSelected} selected=${selected} problems=${problems}
                 outline=${[{id: START, type: START}, ...definition.blocks, {id: END, type: END}]}
                 choose=${id => { select(id); setManaging(false); board.current?.fitView({nodes: [{id}], maxZoom: 1, padding: .4, duration: 200}); }}/>`}
             <main className="ff-board" ref=${boardElement}
@@ -711,7 +717,7 @@ export default function FactoryFlow() {
             </main>
             ${shown ? html`<${RunPanel} run=${shown} definition=${definition} workflows=${workflows} highlight=${selected} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} view=${block => setViewing({id: shown.id, block: block.block, round: block.round})}
                 reading=${step ? step.block + "#" + step.round : null} now=${now} openSession=${openSession}/>`
-                : !editing ? null
+                : !editing || !sides.panel ? null
                 : managing === "models" ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
                     changed=${() => { models.reload(); state.reload(); document.reload(); }}/>`
                 : markedBlocks.length > 1 ? html`<${SubflowMaker} count=${markedBlocks.length} workflows=${workflows} make=${moveOut}/>`
