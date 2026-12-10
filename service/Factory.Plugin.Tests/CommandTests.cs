@@ -249,9 +249,10 @@ public class CommandTests
         Git(bridge.Here.Path, "clone", "-q", "--bare", ".", remote);
         Git(bridge.Here.Path, "remote", "add", "origin", "git@github.com:acme/shop.git");
         var ssh = Path.Combine(remote, "ssh.sh");
-        File.WriteAllText(ssh, $"#!/bin/sh\nexec git-upload-pack '{Path.GetFullPath(remote)}'\n");
+        // sh reads a backslash as an escape: on Windows the paths go to it with forward slashes.
+        File.WriteAllText(ssh, $"#!/bin/sh\nexec git-upload-pack '{Path.GetFullPath(remote).Replace('\\', '/')}'\n");
         var before = Environment.GetEnvironmentVariable("GIT_SSH_COMMAND");
-        Environment.SetEnvironmentVariable("GIT_SSH_COMMAND", "sh " + ssh);
+        Environment.SetEnvironmentVariable("GIT_SSH_COMMAND", "sh " + ssh.Replace('\\', '/'));
         try
         {
             bridge.Alta.Issues[7] = new JsonObject { ["url"] = "https://github.com/acme/shop/issues/7", ["title"] = "Erstes" };

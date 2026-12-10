@@ -296,9 +296,9 @@ internal sealed class TestFactory : IAsyncDisposable
         }
     }
 
-    public async Task Until(Func<bool> reached, string what)
+    public async Task Until(Func<bool> reached, string what, int seconds = 20)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(20);
+        var deadline = DateTime.UtcNow.AddSeconds(seconds);
         while (!reached())
         {
             if (DateTime.UtcNow > deadline) throw new TimeoutException("Waited for: " + what);
