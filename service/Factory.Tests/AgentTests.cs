@@ -60,6 +60,21 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task Two_blocks_with_long_ids_of_the_same_start_get_sessions_of_their_own()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => Result("next", "done");
+        factory.Workflow("wide", [Agent("review-of-the-public-api-and-its-errors", "A."), Agent("review-of-the-public-api-and-its-tests", "B."),
+            new { id = "join", type = "command", command = "true", join = "all" }],
+            ["start.next -> review-of-the-public-api-and-its-errors", "start.next -> review-of-the-public-api-and-its-tests",
+             "review-of-the-public-api-and-its-errors.next -> join", "review-of-the-public-api-and-its-tests.next -> join", "join.pass -> end"]);
+        var run = await factory.Start("wide");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal(2, factory.Alta.SessionCount);
+        Assert.Equal(2, factory.Alta.Sent.Select(s => s.Request.Title).Distinct().Count());
+    }
+
+    [Fact]
     public async Task A_block_that_runs_again_is_told_first_why()
     {
         await using var factory = new TestFactory();

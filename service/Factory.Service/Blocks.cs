@@ -69,9 +69,10 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
         _ => run.Task
     }, 44);
 
-    // The title is how a session is found again, so it names the run and the block. One block, one session.
+    // The title is how a session is found again, so it names the run and the block, whole enough that two blocks of a
+    // run never share one (a shorter cut let long ids with the same start meet). One block, one session.
     public string SessionTitle(string name) =>
-        $"{Label} · {Short(name.Length == 0 ? execution.BlockId : execution.BlockId + "/" + name, 28)} · {execution.RunId}";
+        $"{Label} · {Short(name.Length == 0 ? execution.BlockId : execution.BlockId + "/" + name, 64)} · {execution.RunId}";
 
     public async Task SetSource(RunSource source)
     {
