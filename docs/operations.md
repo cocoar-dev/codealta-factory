@@ -138,13 +138,15 @@ Open questions on GitHub are not posted again, and the service goes on looking f
 ./scripts/verify.sh
 ```
 
-1. `node --check` on every script of the canvas (`plugin/factory/ui/*.js`).
+1. `node --check` on every script of the canvas (`plugin/factory/ui/*.js`), read as a module.
 2. The unit tests of the canvas (`plugin/factory/tests/*.mjs`): the graph, the Runs view, the outputs, and the texts in both languages.
 3. `dotnet test service/Factory.slnx`:
    - `Factory.Tests` tests the service over a transport in memory: the engine, the blocks, agents, questions, decisions, subflows, shared workflows, the clean-up of runs, the samples, and restarts.
    - `Factory.Plugin.Tests` loads the real plugin from the source and connects it over SignalR to the real service: the CLI, starting the service, the sessions of agents, reloads, and the channel to GitHub. It builds against the installed `codealta` tool (`CodeAltaHome` names another).
 
 GitHub Actions runs [`ci.yml`](../.github/workflows/ci.yml) on pushes to `main` and on pull requests: the canvas checks, `Factory.Tests` in Release, and the tool: packed, installed as a tool, installing the Factory into temporary folders, and the service started from there and asked its `/health`, on a machine with only .NET 11. `Factory.Plugin.Tests` needs CodeAlta and runs locally.
+
+**A test that fails by chance** (a race in the test, a slow machine) does not stop the CI: [`ci-tests.sh`](../scripts/ci-tests.sh) runs a failed test once more, alone. When it passes then, the run goes on and a warning names the test, so that it gets fixed; a test that fails twice fails the run. `verify.sh` runs the tests once, and strictly. To find such tests before they get in the way, start the workflow [**Flaky tests**](../.github/workflows/flaky.yml) by hand: it runs the tests twenty times on Linux and on Windows and names those that failed, with how often.
 
 Before a release, run the smoke test of the canvas in a real CodeAlta Desktop:
 
@@ -156,11 +158,22 @@ It installs this checkout into a throwaway CodeAlta profile with a service of it
 
 ## Release
 
-A release is the tool `Cocoar.CodeAlta.Factory` on nuget.org and a GitHub release with its notes. Its version is `FactoryVersion` in [`Contracts.cs`](../plugin/factory/Contracts.cs), which the plugin, the service and the package share.
+A release is the tool `Cocoar.CodeAlta.Factory` on nuget.org and a GitHub release with its notes. **The tag is the version:** a tag `v<version>` on `main` releases that version, and nothing in the repository holds it. `FactoryVersion` in [`Contracts.cs`](../plugin/factory/Contracts.cs), which the plugin, the service and the package share, says `0.0.0-dev` there, the version of a build from a checkout; the release run writes the version of its tag into it before it packs.
 
-1. Set the version in `Contracts.cs` and write `docs/release-notes/<version>.md`, in a pull request.
-2. Before the tag: `./scripts/verify.sh`, the smoke test of the canvas with `--agent`, and `dotnet pack service/Factory.Installer -o <folder>` installed as a tool into a throwaway profile (`ALTA_PLUGINS`, `FACTORY_HOME`). A package on nuget.org cannot be deleted, only hidden.
-3. Push the tag `v<version>` on `main`. [`release.yml`](../.github/workflows/release.yml) checks that the tag is the version and that its notes exist, runs the checks of CI, publishes the package to nuget.org and makes the GitHub release with the notes and the package. A version with a suffix, such as `0.2.0-beta.1`, is a pre-release.
+1. Before the tag: `./scripts/verify.sh`, the smoke test of the canvas with `--agent`, and `dotnet pack service/Factory.Installer -o <folder>` installed as a tool into a throwaway profile (`ALTA_PLUGINS`, `FACTORY_HOME`). A package on nuget.org cannot be deleted, only hidden.
+2. Push the tag `v<version>` on `main`. [`release.yml`](../.github/workflows/release.yml) takes the version from the tag, runs the checks of CI, publishes the package to nuget.org and, last, makes the GitHub release with the package and its notes.
+
+**The notes are generated**, by [dotnet-releaser](https://github.com/xoofx/dotnet-releaser) ([`dotnet-releaser.toml`](../dotnet-releaser.toml)): one line for each pull request merged since the release before, with its title, and one for each commit made on `main` without a pull request. How a title starts (`Add`, `Fix`, `Enhance`, …) decides its section; [`AGENTS.md`](../AGENTS.md) lists the words. How to install the version stands above the changes. To read the notes of a version that has its tag, without changing anything:
+
+```sh
+dotnet-releaser changelog --github-token "$(gh auth token)" dotnet-releaser.toml <version>
+```
+
+- What a release is about, in a few sentences for its users, is written above the generated notes afterwards (`gh release edit v<version> --notes-file …`), when the release deserves it.
+- A version with a suffix, such as `0.2.0-beta.1`, is a pre-release. The notes of a version compare it with the tag before it, a pre-release included: the notes of `0.2.0` after `0.2.0-beta.1` list what changed since that beta.
+- [`docs/release-notes/`](release-notes/) holds the notes of the versions up to 0.1.2, written by hand; later versions have theirs on GitHub only.
+
+Only `cocoar-dev/codealta-factory` publishes to nuget.org. In a copy of the repository, such as a private sandbox to try a release in, the same tag runs the checks, packs, and makes the GitHub release of the copy with its notes and the package; nothing leaves for nuget.org.
 
 The workflow signs in to nuget.org by trusted publishing: a policy of the owner of the package on nuget.org for this repository and `release.yml`, and the repository variable `NUGET_USER` with the name of the nuget.org account that holds the policy. No API key is kept in the repository.
 

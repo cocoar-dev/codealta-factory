@@ -1,8 +1,13 @@
 name: Release
 
-# A tag v<version> publishes that version: the tag must be the version of FactoryVersion in plugin/factory/Contracts.cs,
-# and docs/release-notes/<version>.md its notes. The checks of CI run first; then the tool goes to nuget.org and the
-# GitHub release is made with the notes and the package.
+# A tag v<version> publishes that version. The tag is the version: nothing in the repository holds it, and this run
+# writes it into FactoryVersion of plugin/factory/Contracts.cs before it packs, so that the plugin, the service and the
+# package of a release carry it. The checks of CI run first; then the tool goes to nuget.org, and last the GitHub release is made with the package and
+# with notes that dotnet-releaser generates from the pull requests and commits since the release before
+# (dotnet-releaser.toml).
+#
+# Only cocoar-dev/codealta-factory publishes. In a copy of the repository, such as a sandbox to try a release in, the
+# run does everything but that, and makes its GitHub release in the copy.
 on:
   push:
     tags: ["v*"]
@@ -15,45 +20,60 @@ jobs:
     needs: checks
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # the GitHub release
-      id-token: write   # the sign-in to nuget.org (trusted publishing)
+      contents: write        # the GitHub release
+      id-token: write        # the sign-in to nuget.org (trusted publishing)
+      pull-requests: read    # dotnet-releaser reads the pull requests of the commits for the notes
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "11.0.x"
-      - name: Check the tag against the version and its release notes
+      - name: Take the version from the tag and write it into the source
         id: version
         run: |
-          version=$(sed -n 's/.*FactoryVersion { public const string Value = "\([^"]*\)".*/\1/p' plugin/factory/Contracts.cs)
-          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::The tag $GITHUB_REF_NAME is not v$version, the version in plugin/factory/Contracts.cs."
+          version="${GITHUB_REF_NAME#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-z]+(\.[0-9a-z]+)*)?$ ]]; then
+            echo "::error::The tag $GITHUB_REF_NAME is not v<version>, such as v0.2.0 or v0.2.0-beta.1."
             exit 1
           fi
-          if [[ ! -s "docs/release-notes/$version.md" ]]; then
-            echo "::error::docs/release-notes/$version.md is missing."
-            exit 1
-          fi
+          sed -i "s/\(FactoryVersion { public const string Value = \"\)[^\"]*/\1$version/" plugin/factory/Contracts.cs
+          grep -q "FactoryVersion { public const string Value = \"$version\"" plugin/factory/Contracts.cs
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Pack the tool
-        run: dotnet pack service/Factory.Installer --configuration Release --output "$RUNNER_TEMP/packages"
+        run: |
+          dotnet pack service/Factory.Installer --configuration Release --output "$RUNNER_TEMP/packages"
+          test -f "$RUNNER_TEMP/packages/Cocoar.CodeAlta.Factory.${{ steps.version.outputs.version }}.nupkg"
       - name: Sign in to nuget.org
         id: nuget
+        if: github.repository == 'cocoar-dev/codealta-factory'
         uses: NuGet/login@v1
         with:
           user: ${{ vars.NUGET_USER }}
       - name: Publish the tool to nuget.org
+        if: github.repository == 'cocoar-dev/codealta-factory'
         run: >
           dotnet nuget push "$RUNNER_TEMP/packages/*.nupkg"
           --api-key "${{ steps.nuget.outputs.NUGET_API_KEY }}"
           --source https://api.nuget.org/v3/index.json --skip-duplicate
-      - name: Make the GitHub release
+      - name: Say what a copy of the repository does not publish
+        if: github.repository != 'cocoar-dev/codealta-factory'
+        run: echo "::notice::Dry run in $GITHUB_REPOSITORY - not published to nuget.org - $(ls "$RUNNER_TEMP/packages")"
+      # Last, so that a release exists only once its package is out.
+      - name: Make the GitHub release with generated notes
         env:
           GH_TOKEN: ${{ github.token }}
-        # A version with a suffix, such as 0.2.0-beta.1, is a pre-release on GitHub as on nuget.org.
         run: |
+          set -o pipefail
           version="${{ steps.version.outputs.version }}"
+          dotnet tool install -g dotnet-releaser
+          # The notes are those of the repository of the run: a copy never writes the releases of another one.
+          sed -e "s|^user = .*|user = \"${GITHUB_REPOSITORY%/*}\"|" -e "s|^repo = .*|repo = \"${GITHUB_REPOSITORY#*/}\"|" \
+            dotnet-releaser.toml > "$RUNNER_TEMP/dotnet-releaser.toml"
+          # It reports a failure in what it writes, not always in its exit code.
+          dotnet-releaser changelog --github-token "$GH_TOKEN" "$RUNNER_TEMP/dotnet-releaser.toml" "$version" --update | tee "$RUNNER_TEMP/notes.log"
+          if grep -q ' ERR ' "$RUNNER_TEMP/notes.log"; then echo "::error::dotnet-releaser could not write the notes."; exit 1; fi
+          # A version with a suffix, such as 0.2.0-beta.1, is a pre-release on GitHub as on nuget.org.
           kind=()
           if [[ "$version" == *-* ]]; then kind=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/packages/*.nupkg \
-            --title "Factory $version" --notes-file "docs/release-notes/$version.md" "${kind[@]}"
+          gh release edit "$GITHUB_REF_NAME" --title "Factory $version" "${kind[@]}"
+          gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/packages/*.nupkg --clobber

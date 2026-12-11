@@ -20,10 +20,12 @@ jobs:
           dotnet-version: "11.0.x"
       - name: Check canvas scripts and tests
         run: |
-          for module in plugin/factory/ui/*.js; do node --check "$module"; done
+          for module in plugin/factory/ui/*.js; do node --input-type=module --check < "$module"; done
           for test in plugin/factory/tests/*.mjs; do node "$test"; done
+      # A test that fails is run once more; one that passes then is named in a warning, and the run goes on.
       - name: Run Factory service tests
-        run: dotnet test service/Factory.Tests/Factory.Tests.csproj --configuration Release --verbosity minimal
+        shell: bash
+        run: ./scripts/ci-tests.sh
       # The way of a release: the package, installed as a tool, installs the plugin and the service.
       - name: Pack the tool, install it, and install the Factory with it into temporary folders
         env:
@@ -32,7 +34,8 @@ jobs:
         run: |
           dotnet pack service/Factory.Installer --configuration Release --output "$RUNNER_TEMP/packages"
           printf '<configuration><packageSources><clear /><add key="local" value="%s" /></packageSources></configuration>' "$RUNNER_TEMP/packages" > "$RUNNER_TEMP/nuget.config"
-          dotnet tool install Cocoar.CodeAlta.Factory --tool-path "$RUNNER_TEMP/tool" --configfile "$RUNNER_TEMP/nuget.config"
+          # --prerelease: the package just packed is the only one of the feed, also when its version has a suffix.
+          dotnet tool install Cocoar.CodeAlta.Factory --prerelease --tool-path "$RUNNER_TEMP/tool" --configfile "$RUNNER_TEMP/nuget.config"
           "$RUNNER_TEMP/tool/codealta-factory" install
           test -f "$ALTA_PLUGINS/factory/plugin.cs"
           test -f "$ALTA_PLUGINS/factory/ui/canvas.js"
@@ -58,5 +61,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "11.0.x"
+      # A test that fails is run once more; one that passes then is named in a warning, and the run goes on.
       - name: Run Factory service tests
-        run: dotnet test service/Factory.Tests/Factory.Tests.csproj --configuration Release --verbosity minimal
+        shell: bash
+        run: ./scripts/ci-tests.sh

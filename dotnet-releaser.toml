@@ -1,0 +1,34 @@
+# dotnet-releaser writes the notes of a release here, and nothing else: on a tag, release.yml builds, checks and
+# publishes the package itself, then runs `dotnet-releaser changelog dotnet-releaser.toml <version> --update`, which
+# makes the GitHub release with notes generated from the pull requests merged since the tag before, and from the
+# commits made on main without one.
+#
+# A title is sorted into a section of the notes by how it starts (Add, Fix, Enhance, …): the rules are those
+# dotnet-releaser brings, as in CodeAlta, and AGENTS.md lists them.
+profile = "custom"
+
+[github]
+user = "cocoar-dev"
+repo = "codealta-factory"
+version_prefix = "v"
+
+[changelog]
+# The maintainers: their changes are listed without an @mention.
+owners = ["windischb"]
+# How to get the version stands above the changes of every release.
+body_template = '''
+## Install
+
+```sh
+dotnet tool update -g Cocoar.CodeAlta.Factory
+codealta-factory install
+```
+
+Or without a global tool: `dnx -y Cocoar.CodeAlta.Factory install`. Then, in CodeAlta: `alta plugin reload factory`, or restart it.
+
+# Changes
+
+{{ changes }}
+
+**Full Changelog**: {{ url_full_changelog_compare_changes }}
+'''
