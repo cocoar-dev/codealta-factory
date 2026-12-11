@@ -179,6 +179,31 @@ Before a release, run the smoke test of the canvas in a real CodeAlta Desktop:
 
 It installs this checkout into a throwaway CodeAlta profile with a service of its own (nothing of `~/.alta` is used), starts CodeAlta Desktop beside the one you use (the `alta` on the `PATH`; give `--alta` the one you use when that is another build, since an older CodeAlta checks automations differently), and drives the canvas through the MCP server of its window: it opens and connects, starts a run, decides at a wait block, reads the report and an output, adds blocks from presets, Git and GitHub, duplicates and deletes a workflow, creates an automation, moves the canvas to a window of its own and back, cleans up runs, and opens the settings page. With `--agent`, a real agent (Claude Code, through the signed-in `claude` CLI) asks a question that is answered in the **Steps** tab, and its archived session is opened again; that costs a few cents. It prints a line per step and exits with 1 when a step fails.
 
+## The pictures of the docs
+
+The pictures under `docs/img` are captures of the real canvas, taken by a script:
+
+```sh
+./scripts/doc-pictures.py            # --only editor,insights for some, --out <folder> to look at them first, --alta <path>
+```
+
+Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this checkout: a window opens beside the one you use, and nothing of `~/.alta` is used. It then writes the runs of a made-up project, `bookshelf`, into the database of that service: their steps, what they cost, what a review found, what a person decided. No agent runs and nothing is asked of a model, so a picture is the same each time it is taken. Each one is taken in the dark and in the light theme, 1680x1050, with the window zoomed to 125% so that its texts read in a page of the docs. It needs `cwebp` (the WebP tools) and takes about a minute.
+
+| Picture | Shows |
+| --- | --- |
+| `factory-editor` | The Editor with issue-to-merge and the inspector of its review block |
+| `factory-runs-waiting` | The list of the runs: two wait for a decision, one runs, and the finished ones with their cost, how often work was sent back, and their verdict |
+| `factory-run-running` | A run while its Quality gates run |
+| `factory-run-waiting` | The decision at the approval block, with what it is about |
+| `factory-run-finished` | A finished run with its verdict and its cost, at the step that ran because the review sent the work back |
+| `factory-run-events` | The Events tab of that run |
+| `factory-insights` | The Insights view over the runs of two weeks, on two versions of the workflow |
+| `factory-start-dialog` | The Start a run dialog |
+
+- **Retake them in the pull request that changes what they show.** A new view gets a scene: a function in the script, a line in this table, and the picture where the docs describe the view.
+- The script writes rows of the service's database as the service reads them. After a change of the database, run it: a picture that fails or shows nothing says which rows to write differently.
+- `factory-settings`, the Factory page of the settings of CodeAlta, is taken by hand: a build from a checkout says `0.0.0-dev` as its version there.
+
 ## Release
 
 A release is the tool `Cocoar.CodeAlta.Factory` on nuget.org and a GitHub release with its notes. Its version is `FactoryVersion` in [`Contracts.cs`](../plugin/factory/Contracts.cs), which the plugin, the service and the package share.

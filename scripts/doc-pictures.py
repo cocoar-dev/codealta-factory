@@ -1,0 +1,392 @@
+#!/usr/bin/env python3
+"""The pictures of the docs (docs/img), taken from a CodeAlta Desktop of their own.
+
+Starts CodeAlta Desktop on a throwaway profile with the Factory of this checkout (scripts/factory_window.py), puts the
+runs of a made-up project into the database of its service, and takes each picture in the dark and in the light theme.
+No agent runs and nothing is asked of a model: what the runs show (their steps, what they cost, what a review found,
+what a person decided) is written by this script, so a picture is the same each time it is taken. Nothing of ~/.alta
+is used.
+
+Usage: scripts/doc-pictures.py [--alta <path of alta>] [--only <name>,<name>] [--out <folder>] [--hold]
+Needs CodeAlta Desktop (alta on PATH, or --alta), the .NET SDK, git, python3 and cwebp (the WebP tools). The pictures are
+listed in docs/operations.md, "The pictures of the docs". --hold keeps the window open after the pictures, to work on
+a scene: it writes where the window is to the file it names and ends when that file is removed.
+"""
+import argparse, datetime, json, os, shutil, sqlite3, subprocess, sys, tempfile, time
+
+from factory_window import Instance, Window
+
+# A picture is 1680x1050: the window at 1344x840 points, zoomed to 125% so that its texts read well in a page of the docs.
+WIDTH, HEIGHT, ZOOM = 1680, 1050, "125%"
+CONNECTED = "() => (document.querySelector('.ff-app')?.innerText ?? '').split('\\n').includes('connected')"
+CLICK = """(selector, text) => { const el = [...document.querySelectorAll(selector)].find(e => e.textContent.trim().startsWith(text));
+    if (!el) return false; el.click(); return true; }"""
+
+
+def click(window, selector, text, what=None):
+    window.until(f"() => ({CLICK})({json.dumps(selector)}, {json.dumps(text)})", what or f"{text} in {selector}", 20)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# The project and its runs
+# ----------------------------------------------------------------------------------------------------------------------
+
+def prepare(base):
+    """The project of the pictures: a small library of books, with the sample workflows of the Factory."""
+    project = os.path.join(base, "bookshelf")
+    os.makedirs(os.path.join(project, "src"))
+    with open(os.path.join(project, "README.md"), "w") as f:
+        f.write("# bookshelf\n\nA small library: the books of a household, and who borrowed which.\n")
+    with open(os.path.join(project, "src", "library.js"), "w") as f:
+        f.write("export class Library {\n    constructor() { this.books = new Map(); }\n    add(isbn, title) { this.books.set(isbn, {title, lentTo: null}); }\n}\n")
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=project, check=True)
+    subprocess.run(["git", "-c", "user.name=bookshelf", "-c", "user.email=bookshelf@example.invalid", "commit", "-q", "-m", "A library of books"], cwd=project, check=True)
+    return project
+
+
+def stamp(now, minutes):
+    """A time of the database: so many minutes before now, in UTC."""
+    return (now - datetime.timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S.%f")
+
+
+def usage(model, input_tokens, output_tokens, cost, seconds, turns=1, tools=12):
+    return {"turns": turns, "models": [model], "inputTokens": input_tokens, "outputTokens": output_tokens, "cachedInputTokens": int(input_tokens * 0.8),
+            "reasoningTokens": int(output_tokens * 0.3), "cost": cost, "costUnit": "USD", "toolCalls": tools, "durationMs": seconds * 1000, "promptChars": 6200}
+
+
+CHECKS = lambda failed=None: {"summary": "3 of 3 checks passed." if not failed else f"{failed} failed.", **({"failed": failed} if failed else {}), "checks": [
+    {"name": "build", "status": "pass", "seconds": 6.1},
+    {"name": "format", "status": "fail" if failed == "format" else "pass", "seconds": 1.4, **({"output": "src/library.js: line 41 is not formatted."} if failed == "format" else {})},
+    {"name": "tests", "status": "skip" if failed == "format" else "fail" if failed == "tests" else "pass", "seconds": 0 if failed == "format" else 9.8,
+     **({"output": "1 failing: Library.return leaves the book lent when the friend is unknown."} if failed == "tests" else {})}]}
+BRIEF = ("**{title}**\n\nThe change adds `{method}` to `src/library.js` with tests for a book that is lent, one that is not, and an unknown ISBN. "
+         "The checks passed and the review found nothing missing. The pull request is {pr}.\n\n**approve** merges it once its checks are green.")
+
+
+def story(kind, number, title, method, minutes, model="claude-opus-5-5"):
+    """The rows of one run of issue-to-merge, as (block, round, status, port, output, started, ended, more) with the
+    times in minutes before now. kind: what happened to it."""
+    pr = f"https://github.com/example/bookshelf/pull/{number + 20}"
+    t = minutes
+    rows, events = [], []
+
+    def add(block, round, status, port, output, took, **more):
+        nonlocal t
+        rows.append((block, round, status, port, output, t, None if status in ("running", "waiting") else t - took, more))
+        t -= took
+
+    implement = lambda round, more=None, **extra: add("implement", round, "done", "next", {"summary": f"Added {method} with its tests.", **(more or {})}, 2.6 if round == 0 else 1.2,
+        usage=usage(model, 212000 if round == 0 else 96000, 9100 if round == 0 else 3800, 0.41 if round == 0 else 0.19, 150 if round == 0 else 70), **extra)
+    gates = lambda round, failed=None, **extra: add("gates.checks", round, "done", "fail" if failed else "pass", CHECKS(failed), 0.3, **extra)
+    review = lambda round, port, more=None, **extra: add("review", round, "done", port, {"summary": "Nothing essential is missing." if port == "pass" else "A test is missing.", **(more or {})}, 0.5,
+        usage=usage("claude-fable-5-2", 68000, 1900, 0.14 if round == 0 else 0.11, 26, tools=6), **extra)
+    after = lambda block, port, round=0: {"cause": {"block": block, "port": port, "round": round}}
+
+    implement(0)
+    if kind == "running":
+        add("gates.checks", 0, "running", None, None, 0, **after("implement", "next"))
+        return rows, events
+    if kind == "format":
+        gates(0, "format", **after("implement", "next"))
+        implement(1, {"problem": "A line of the new method was not formatted.", "fault": "work"}, **after("gates.checks", "fail"))
+        gates(1, **after("implement", "next", 1))
+        review(1, "pass", **after("gates.checks", "pass", 1))
+    elif kind == "rework":
+        gates(0, **after("implement", "next"))
+        review(0, "rework", {"findings": f"- No test covers `{method}` for a book nobody borrowed.", "problem": f"No test covers {method} for a book nobody borrowed."}, **after("gates.checks", "pass"))
+        implement(1, {"problem": "The test for a book nobody borrowed was missing: the task did not name the case.", "fault": "work"}, **after("review", "rework"))
+        gates(1, **after("implement", "next", 1))
+        review(1, "pass", **after("gates.checks", "pass", 1))
+    else:
+        gates(0, **after("implement", "next"))
+        review(0, "pass", **after("gates.checks", "pass"))
+    last = max(r[1] for r in rows if r[0] == "review")
+    if kind == "rework" and number == SHOWN:
+        # In the run the pictures open, the first try to publish failed and a person had it tried again: both stay in
+        # the events of the run.
+        events.append((t, "failed", "publish", 0, None, json.dumps({"de": "Der Turn des Agenten endete als gescheitert.", "en": "The turn of the agent ended as failed."})))
+        events.append((t - 0.2, "retry", "publish", 0, {"kind": "canvas"}, json.dumps({"reason": "The turn of the agent ended as failed.", "was": "failed", "fromStart": False})))
+        t -= 0.4
+    add("publish", 0, "done", "next", {"summary": f"Opened {pr}.", "pullRequest": pr, "head": "4f1c2aa9d0e7b6c5a4f3e2d1c0b9a8f7e6d5c4b3"}, 0.5,
+        usage=usage("claude-sonnet-5-5", 41000, 900, 0.05, 31, tools=5), **after("review", "pass", last))
+    if kind == "waiting":
+        add("approval", 0, "waiting", None, None, 0, brief=BRIEF.format(title=title, method=method, pr=pr), **after("publish", "next"))
+        return rows, events
+    if kind == "cancelled":
+        add("approval", 0, "cancelled", None, None, 1.5, **after("publish", "next"))
+        events.append((t, "cancel", None, None, {"kind": "canvas"}, "The issue was a duplicate of #9."))
+        return rows, events
+    waited = 4.2 if kind != "stopped" else 11
+    add("approval", 0, "done", "stop" if kind == "stopped" else "approve", {"port": "stop" if kind == "stopped" else "approve", "by": {"kind": "canvas"}}, waited,
+        usage=usage("claude-haiku-5-5", 18000, 420, 0.02, 9, tools=0), **after("publish", "next"))
+    events.append((t, "decide", "approval", 0, {"kind": "canvas"}, "stop" if kind == "stopped" else "approve"))
+    if kind == "stopped":
+        return rows, events
+    add("merge", 0, "done", "merged", {"pullRequest": pr, "head": "4f1c2aa9d0e7b6c5a4f3e2d1c0b9a8f7e6d5c4b3", "mergeCommit": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b", "checks": "passed", "branchDeleted": True}, 1.1,
+        **after("approval", "approve"))
+    add("summarize", 0, "done", "next", {"text": f"{title.rstrip('.')}: `{method}` is there, with tests."}, 0.2, usage=usage("claude-haiku-5-5", 9000, 160, 0.01, 6, tools=0), **after("merge", "merged"))
+    add("post", 0, "done", "next", {"url": f"https://github.com/example/bookshelf/issues/{number}#issuecomment-1"}, 0.05, **after("summarize", "next"))
+    return rows, events
+
+
+# (kind, the number of the issue, its title, the method it asks for, minutes ago, verdict). The first six are the runs
+# the list shows at its top; the others are the history the Insights view counts, the oldest on an earlier version of
+# the workflow.
+RUNS = [
+    ("waiting", 12, "Show who has a book", "Library.borrowedBy(isbn)", 9, None),
+    ("waiting", 14, "Let a friend return a borrowed book", "Library.return(isbn)", 8, None),
+    ("running", 15, "Search the books by title", "Library.find(text)", 3.2, None),
+    ("rework", 11, "Lend a book to a friend", "Library.lend(isbn, friend)", 31, ("good", "Merged as it was.")),
+    ("format", 9, "Keep the ISBN of a book free of spaces", "Library.normalize(isbn)", 52, ("acceptable", "The pull request needed a second look.")),
+    ("clean", 10, "Sort the list of books by title", "Library.sorted()", 84, ("good", None)),
+    ("cancelled", 13, "List the books a friend has", "Library.booksOf(friend)", 190, None),
+] + [(kind, 30 + index, f"{title}", method, 60 * 24 * days + 37 * index, verdict) for index, (kind, title, method, days, verdict) in enumerate([
+    ("clean", "Count the books of the library", "Library.count()", 1, ("good", None)),
+    ("rework", "Remove a book that was given away", "Library.remove(isbn)", 1, ("acceptable", None)),
+    ("clean", "Say whether a book is lent", "Library.isLent(isbn)", 2, None),
+    ("format", "Rename a friend in every loan", "Library.renameFriend(old, name)", 2, ("good", None)),
+    ("clean", "List the books that are free", "Library.free()", 3, None),
+    ("stopped", "Export the library as CSV", "Library.toCsv()", 4, ("bad", "Not what the issue asked for.")),
+    ("clean", "Find a book by its ISBN", "Library.get(isbn)", 5, ("good", None)),
+    ("rework", "Remember when a book was lent", "Library.lentSince(isbn)", 9, None),
+    ("rework", "List the friends who borrowed", "Library.friends()", 10, ("acceptable", None)),
+    ("format", "Lend a book for a number of days", "Library.lendFor(isbn, friend, days)", 11, None),
+    ("rework", "Warn when a book is overdue", "Library.overdue(days)", 12, ("good", None)),
+    ("rework", "Add several books at once", "Library.addAll(books)", 13, None),
+])]
+# The runs of that many days ago and more ran an earlier version of the workflow, whose review was told less.
+EARLIER = 8
+# The issue of the finished run the pictures open.
+SHOWN = 11
+
+
+def seed(home, window, project):
+    """Writes the runs of the pictures into the database of the service. A run of each workflow is started first:
+    without a model provider it stops at its first agent, and its row has what a run of the workflow holds (the
+    workflow as it started with, its project, its connection), which the made-up runs take over."""
+    def start(workflow, task):
+        text = window.call("alta", {"args": ["factory", "start", "--workflow", workflow, "--project", project, "--stdin"], "stdin": task})
+        return next(json.loads(line)["result"]["id"] for line in text.splitlines() if line.startswith('{"type":"factory.start"'))
+
+    templates = {name: start(name, "A run to take the workflow from.") for name in ("issue-to-merge", "issue-triage", "feature-plan")}
+    time.sleep(3)
+    db = sqlite3.connect(os.path.join(home, "factory.db"), timeout=30)
+    db.row_factory = sqlite3.Row
+    rows = {name: dict(db.execute("select * from runs where Id = ?", (run,)).fetchone()) for name, run in templates.items()}
+    for run in templates.values():
+        for table in ("outputs", "calls", "run_state", "run_events"):
+            db.execute(f"delete from {table} where RunId = ?", (run,))
+        db.execute("delete from runs where Id = ?", (run,))
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+    def run(workflow, id, status, task, created, ended=None, outcome=None, source=None, verdict=None, definition=None):
+        row = {**rows[workflow], "Id": id, "Status": status, "Task": task, "CreatedAt": stamp(now, created), "EndedAt": None if ended is None else stamp(now, ended), "Error": None,
+               "Outcome": outcome, "Origin": json.dumps({"kind": "canvas"}), "Source": None if source is None else json.dumps(source), "SourceKey": None if source is None else f"issue:{source['id']}",
+               "Verdict": None if verdict is None else json.dumps({"value": verdict[0], **({"note": verdict[1]} if verdict[1] else {}), "by": {"kind": "canvas"}, "at": stamp(now, max(0, (ended or 0) - 2)).replace(" ", "T")})}
+        if definition:
+            row["Definition"] = definition
+        db.execute(f"insert into runs ({', '.join(row)}) values ({', '.join('?' for _ in row)})", list(row.values()))
+
+    def block(id, name, round, status, port, output, started, ended, usage=None, cause=None, brief=None):
+        db.execute("insert into outputs (RunId, BlockId, Round, Status, Port, Output, StartedAt, EndedAt, Brief, Cause, Usage, NotRun) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+                   (id, name, round, status, port, None if output is None else json.dumps(output), stamp(now, started), None if ended is None else stamp(now, ended), brief,
+                    None if cause is None else json.dumps(cause), None if usage is None else json.dumps(usage)))
+
+    # The earlier version of the workflow: the same blocks, with a shorter task for the review.
+    earlier = json.loads(rows["issue-to-merge"]["Definition"])
+    next(b for b in earlier["blocks"] if b["id"] == "review")["prompt"] = "Review the diff in the worktree."
+    for index, (kind, number, title, method, minutes, verdict) in enumerate(RUNS):
+        id = f"{0x5a3c91e7b204 + index * 0x1f3d5b79:012x}"[-12:]
+        steps, events = story(kind, number, title, method, minutes)
+        ended = None if kind in ("running", "waiting") else min(e for *_, e, _ in steps if e is not None) if kind != "cancelled" else events[-1][0]
+        source = {"kind": "issue", "id": str(number), "title": title, "url": f"https://github.com/example/bookshelf/issues/{number}", "body": f"{title}: add `{method}`.", "labels": ["enhancement"], "comments": []}
+        run("issue-to-merge", id, "running" if kind in ("running", "waiting") else "cancelled" if kind == "cancelled" else "finished", f"Work on GitHub issue #{number}: {title}.", minutes, ended,
+            None if kind in ("running", "waiting", "cancelled") else "stopped" if kind == "stopped" else "success", source, verdict,
+            json.dumps(earlier) if minutes >= 60 * 24 * EARLIER else None)
+        for name, round, status, port, output, started, done, more in steps:
+            block(id, name, round, status, port, output, started, done, **more)
+        for at, what, name, round, by, detail in events:
+            db.execute("insert into run_events (RunId, At, Kind, BlockId, Round, By, Detail) values (?, ?, ?, ?, ?, ?, ?)", (id, stamp(now, at), what, name, round, None if by is None else json.dumps(by), detail))
+        if verdict:
+            db.execute("insert into run_events (RunId, At, Kind, By, Detail) values (?, ?, 'verdict', ?, ?)", (id, stamp(now, max(0, ended - 2)), json.dumps({"kind": "canvas"}), verdict[0]))
+    # Two runs of the workflows that only read: a triage and a plan.
+    for id, workflow, task, minutes, steps in [
+        ("e09038a8eb15", "issue-triage", "The list of available books should be sorted by title.", 150, [("triage", 0.4, usage("claude-opus-5-5", 52000, 1400, 0.09, 24)), ("post", 0.05, None), ("mark", 0.05, None)]),
+        ("200c24b0c3b4", "feature-plan", "Remind a friend after four weeks to bring a borrowed book back.", 170, [("plan", 0.6, usage("claude-fable-5-2", 88000, 2600, 0.21, 36)), ("post", 0.05, None)])]:
+        t = minutes
+        for name, took, used in steps:
+            block(id, name, 0, "done", "next", {"summary": "Done."}, t, t - took, usage=used)
+            t -= took
+        run(workflow, id, "finished", task, minutes, t, "success")
+    db.commit()
+    db.close()
+    return {kind: f"{0x5a3c91e7b204 + index * 0x1f3d5b79:012x}"[-12:] for index, (kind, *_rest) in reversed(list(enumerate(RUNS)))}
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# The scenes
+# ----------------------------------------------------------------------------------------------------------------------
+
+def open_canvas(window, project):
+    window.alta("canvas", "open", "plugin:factory/factory", "--project", project)
+    window.until(CONNECTED, "the canvas connects to the service", 45)
+
+
+def reset(window):
+    """The canvas as it opens: no dialog, no run, the list of all runs behind the Runs view."""
+    window.eval("() => { document.querySelector('.ff-stepview-head button[aria-label=\"Close\"]')?.click(); document.querySelector('.ff-dialog-head button[aria-label=\"Close\"]')?.click(); return true; }")
+    time.sleep(0.3)
+
+
+def view(window, name):
+    reset(window)
+    click(window, ".ff-seg button", name)
+    time.sleep(0.4)
+
+
+def open_run(window, id):
+    view(window, "Runs")
+    window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")
+    window.until(f"() => {{ const row = [...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes('{id}')); if (!row) return false; row.click(); return true; }}", f"the row of {id}", 20)
+    window.until("() => !!document.querySelector('.ff-run-panel')", "the run opens", 20)
+    time.sleep(1.5)
+
+
+def editor(window, runs):
+    view(window, "Editor")
+    window.until("() => { const s = document.querySelector('.ff-bar select'); if (!s) return false; if (s.value !== 'issue-to-merge') { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')"
+                 ".set.call(s, 'issue-to-merge'); s.dispatchEvent(new Event('change', {bubbles: true})); } return s.value === 'issue-to-merge'; }", "the workflow issue-to-merge in the editor", 20)
+    window.until("() => { const node = document.querySelector('.react-flow__node[data-id=\"review\"]'); if (!node) return false; node.click(); return true; }", "the review block", 20)
+    window.until("() => !!document.querySelector('.ff-preset')", "the inspector of the review block", 20)
+    time.sleep(1)
+
+
+def runs_list(window, runs):
+    view(window, "Runs")
+    window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")
+    window.until("() => document.querySelectorAll('.ff-row').length > 6", "the list of the runs", 20)
+    time.sleep(0.5)
+
+
+def run_running(window, runs):
+    open_run(window, runs["running"])
+
+
+def run_waiting(window, runs):
+    open_run(window, runs["waiting"])
+    window.eval("() => { const step = [...document.querySelectorAll('.ff-step')].find(s => s.querySelector('header strong')?.textContent === 'approval');"
+                " [...step.querySelectorAll('button')].find(b => b.textContent.trim().startsWith('Decide')).click(); return true; }")
+    window.until("() => !!document.querySelector('.ff-stepview .ff-decision')", "the decision", 20)
+    time.sleep(1)
+
+
+def run_finished(window, runs):
+    open_run(window, runs["rework"])
+    # A click on a block of the board goes to its newest step: the round that ran because the review sent the work back.
+    window.eval("() => { document.querySelector('.react-flow__node[data-id=\"implement\"]').click(); return true; }")
+    time.sleep(0.8)
+
+
+def run_events(window, runs):
+    open_run(window, runs["rework"])
+    click(window, ".ff-tabs button", "Events")
+    time.sleep(0.5)
+
+
+def insights(window, runs):
+    view(window, "Insights")
+    window.until("() => { const tile = [...document.querySelectorAll('.ff-ins .ff-tile')].find(t => t.innerText.includes('Runs')); return Number(tile?.querySelector('b')?.textContent) >= 10; }",
+                 "Insights counts the runs", 30)
+    time.sleep(1)
+
+
+def start_dialog(window, runs):
+    view(window, "Runs")
+    window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")
+    click(window, ".ff-app button", "New run")
+    window.until("() => !!document.querySelector('.ff-dialog')", "the start dialog", 20)
+    time.sleep(0.7)
+
+
+# The pictures, by the name of their files (factory-<name>-dark.webp and -light.webp), in the order they are taken.
+SCENES = {"editor": editor, "runs-waiting": runs_list, "run-running": run_running, "run-waiting": run_waiting, "run-finished": run_finished, "run-events": run_events,
+          "insights": insights, "start-dialog": start_dialog}
+
+
+def webp(png, path):
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
+        f.write(png)
+    try:
+        subprocess.run(["cwebp", "-quiet", "-q", "88", f.name, "-o", path], check=True)
+    finally:
+        os.remove(f.name)
+
+
+def dress(window):
+    """The window as the pictures show it: their size, the canvas alone, and the zoom at which its texts read well in a
+    page of the docs. Nothing of it outlasts the throwaway profile."""
+    window.call("resize_page", {"width": WIDTH, "height": HEIGHT})
+    press = "(title) => { const b = [...document.querySelectorAll('button')].find(b => (b.title || b.getAttribute('aria-label') || '').startsWith(title)); if (!b) return false; b.click(); return true; }"
+    # The Explorer of CodeAlta is closed, and so is its Welcome tab: the pictures show the canvas.
+    window.eval("() => { const explorer = document.querySelector('button[title=\"Explorer\"]'); if (explorer?.getAttribute('aria-expanded') === 'true') explorer.click();"
+                " const welcome = [...document.querySelectorAll('.flexlayout__tab_button')].find(t => t.textContent.trim() === 'Welcome')?.querySelector('.flexlayout__tab_button_trailing');"
+                " if (welcome) { welcome.dispatchEvent(new MouseEvent('mousedown', {bubbles: true})); welcome.click(); } return true; }")
+    # Not part of a picture: the toast that says a setting changed, and the tab of a session nobody started.
+    window.eval("() => { let s = document.getElementById('doc-pictures'); if (!s) { s = document.createElement('style'); s.id = 'doc-pictures'; document.head.append(s); }"
+                " s.textContent = '.bp6-toast-container, .bp6-overlay-toast-container, #flexlayout-tabbutton-session-draft, #flexlayout-tabbutton-session-draft + .flexlayout__tabset_tab_divider"
+                " { display: none !important }'; return true; }")
+    window.eval(f"() => ({press})('Zoom')")
+    for _ in range(8):
+        if window.eval("() => document.querySelector('button.window-zoom')?.textContent.trim()") == ZOOM:
+            break
+        window.eval(f"() => ({press})('Zoom in')")
+        time.sleep(0.4)
+    else:
+        raise AssertionError(f"waited in vain: the zoom of the window at {ZOOM}")
+    window.call("press_key", {"key": "Escape"})
+    time.sleep(0.5)
+
+
+def take(window, runs, names, out):
+    dress(window)
+    for theme in ("dark", "light"):
+        window.alta("settings", "set", "appearance.theme", theme)
+        window.until(f"() => document.documentElement.dataset.theme === '{theme}'", f"the {theme} theme", 20)
+        for name in names:
+            SCENES[name](window, runs)
+            webp(window.picture(), os.path.join(out, f"factory-{name}-{theme}.webp"))
+            print(f"factory-{name}-{theme}.webp")
+    reset(window)
+
+
+def main():
+    options = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    options.add_argument("--alta", default=shutil.which("alta") or "alta", help="the alta of CodeAlta Desktop")
+    options.add_argument("--only", help="the pictures to take, by name and separated by commas: " + ", ".join(SCENES))
+    options.add_argument("--out", default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "img"), help="the folder of the pictures")
+    options.add_argument("--hold", metavar="FILE", help="keep the window open after the pictures: writes where it is to FILE, and ends when FILE is removed")
+    args = options.parse_args()
+    names = [name.strip() for name in args.only.split(",")] if args.only else list(SCENES)
+    unknown = [name for name in names if name not in SCENES]
+    if unknown:
+        raise SystemExit(f"No picture is called {', '.join(unknown)}. The pictures: {', '.join(SCENES)}.")
+    if not shutil.which("cwebp"):
+        raise SystemExit("cwebp is not on the PATH: install the WebP tools (brew install webp, apt install webp).")
+    os.makedirs(args.out, exist_ok=True)
+    with Instance(args.alta, prepare) as instance:
+        window = instance.window
+        window.alta("factory", "samples", "install", "--project", instance.project)
+        runs = seed(instance.home, window, instance.project)
+        open_canvas(window, instance.project)
+        take(window, runs, names, args.out)
+        if args.hold:
+            with open(args.hold, "w") as f:
+                json.dump({"port": instance.mcp_port, "home": instance.home, "project": instance.project, "runs": runs}, f)
+            print(f"The window stays open: remove {args.hold} to end.")
+            while os.path.exists(args.hold):
+                time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()

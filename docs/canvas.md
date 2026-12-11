@@ -78,6 +78,10 @@ Click a run to open it. Its graph changes as each block runs, and the side panel
 - **Events** lists what happened to the run besides the results of its blocks, the oldest first: its start, a failure, a retry, a round limit, a decision, a cancel with its reason, its end and a verdict, with who did it where that is kept. A retry does not remove the failure before it.
 - **Report** shows the completion report, also as Markdown to copy.
 
+![A finished run of issue-to-merge: under its head the verdict good and what the run cost; the review sent the work back once, and the step of the second round says where the work came back from, what the problem was and where the fault lay](img/factory-run-finished-dark.webp)
+
+![The Events tab of the same run: its start, a failure of publish and the retry in the canvas, the decision at approval, its end and the verdict](img/factory-run-events-dark.webp)
+
 A `flow` block shows the most urgent state inside it (such as `running · tests`); a click on it opens the subflow with the states of its blocks.
 
 ### Answering and deciding
@@ -88,6 +92,10 @@ A `flow` block shows the most urgent state inside it (such as `running · tests`
 - **A decision** shows what the block asks (its `prompt`), a summary of the run when the block has one, the outputs of the blocks that lead to it, a note, and a button for each port. The note goes to an agent that the chosen port leads to, such as `implement` after **rework** (see [Decisions](workflow-reference.md#decisions)).
 
 ## Insights
+
+![The Insights view for issue-to-merge over 30 days: tiles for its runs, where work went back and where the agents saw the fault, each block with its first pass and its share of the cost, the checks and the decisions](img/factory-insights-dark.webp)
+
+Insights is where the Factory begins to learn from its own runs. For now it is an overview: it shows what repeats, and a person, or the [retrospective](samples.md) with a person's approval, draws the conclusions.
 
 Insights shows the [counts of the runs](operations.md#counting-the-runs) of a workflow, as `alta factory stats` gives them. No model is used; the view loads at once, and **Count again** reads them anew.
 
