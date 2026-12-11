@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "displayName": "Quality gates (Factory)",
+  "context": "The checks of this repository in one place: every workflow of the project checks the same way.",
+  "blocks": [
+    {
+      "id": "checks",
+      "type": "checks",
+      "lock": "quality-gates",
+      "checks": [
+        {
+          "name": "verify",
+          "command": "./scripts/verify.sh",
+          "timeout": "00:20:00"
+        },
+        {
+          "name": "canvas-smoke",
+          "timeout": "00:15:00",
+          "command": "base=$(git merge-base HEAD origin/main) && if git diff --quiet \"$base\" -- plugin/factory service scripts/canvas-smoke.py && [ -z \"$(git status --porcelain -- plugin/factory service scripts/canvas-smoke.py)\" ]; then echo 'Neither the plugin nor the service changed: no smoke test.'; else ./scripts/canvas-smoke.py; fi"
+        }
+      ]
+    },
+    {
+      "id": "pass",
+      "type": "exit"
+    },
+    {
+      "id": "fail",
+      "type": "exit"
+    }
+  ],
+  "connections": [
+    {
+      "from": "start",
+      "port": "next",
+      "to": "checks"
+    },
+    {
+      "from": "checks",
+      "port": "pass",
+      "to": "pass"
+    },
+    {
+      "from": "checks",
+      "port": "fail",
+      "to": "fail"
+    }
+  ]
+}

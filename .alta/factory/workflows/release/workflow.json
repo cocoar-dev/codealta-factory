@@ -1,0 +1,189 @@
+{
+  "version": 2,
+  "displayName": "Release a version",
+  "context": "This repository is the CodeAlta Factory itself: a plugin of CodeAlta (plugin/factory) and a local service (service/Factory.Service), shipped together as the tool Cocoar.CodeAlta.Factory. This workflow releases a version of it, and is the only one that tags. The tag is the version: nothing in the repository holds it. Its steps that change something outside (the tag, the release notes) are blocks of the workflow: you do your part and nothing of theirs. Work only inside the worktree of the run. The Factory that carries this run is the installed one: never install the Factory, reload the plugin, or stop or start the service. Never push to main, never tag, never publish. The repository is public: what you write for the release is read by its users.",
+  "defaultModelProfile": "build",
+  "worktree": true,
+  "runsChecks": true,
+  "maxRounds": 4,
+  "questionsOnSource": false,
+  "sources": [
+    "text"
+  ],
+  "inputs": [
+    {
+      "name": "version",
+      "label": "Version",
+      "required": true,
+      "pattern": "\\d+\\.\\d+\\.\\d+(-[0-9a-z]+(\\.[0-9a-z]+)*)?",
+      "description": "The version to release, without v: 0.2.0, or 0.2.0-beta.1 for a pre-release."
+    }
+  ],
+  "blocks": [
+    {
+      "id": "preflight",
+      "type": "command",
+      "timeout": "00:02:00",
+      "command": "set -e; git fetch -q origin main --tags; if git ls-remote --exit-code --tags origin \"v$INPUT_VERSION\" >/dev/null; then echo \"The tag v$INPUT_VERSION exists already.\"; exit 1; fi; test \"$(git rev-parse HEAD)\" = \"$(git rev-parse origin/main)\" || { echo 'The run did not start from the main of origin as it is now: start it again.'; exit 1; }; last=$(git describe --tags --abbrev=0 --match 'v*'); echo \"Release before: $last, on $(git log -1 --format=%cs \"$last\")\"; echo \"Commits since $last:\"; git log --format='- %h %s' \"$last..HEAD\""
+    },
+    {
+      "id": "gates",
+      "type": "checks",
+      "lock": "quality-gates",
+      "checks": [
+        {
+          "name": "verify",
+          "command": "./scripts/verify.sh",
+          "timeout": "00:20:00"
+        },
+        {
+          "name": "canvas-smoke",
+          "command": "./scripts/canvas-smoke.py",
+          "timeout": "00:15:00"
+        }
+      ]
+    },
+    {
+      "id": "notes",
+      "type": "agent",
+      "use": "release-notes",
+      "reads": [
+        "preflight"
+      ]
+    },
+    {
+      "id": "approval",
+      "type": "wait",
+      "ports": [
+        "release",
+        "rework",
+        "stop"
+      ],
+      "prompt": "This is the last step before the release of **v{input.version}**. Read `changes` and the tour of `notes`. Titles listed under `titles` stand under Misc in the generated notes unless you change them on GitHub first; pictures listed under `pictures` are out of date.\n\n**release** tags the commit this run checked, the main of origin as it was when the run started, as `v{input.version}` and pushes the tag. The tag publishes the package to nuget.org, which cannot be taken back, only hidden. Then the run waits for the release run and for nuget.org, and puts the tour above the generated notes. **rework** sends the notes back to `notes` with your note. **stop** ends the run; nothing is released.",
+      "source": "summary",
+      "reads": [
+        "notes",
+        "gates"
+      ]
+    },
+    {
+      "id": "tag",
+      "type": "git",
+      "args": "tag v{input.version}"
+    },
+    {
+      "id": "push-tag",
+      "type": "git",
+      "args": "push origin v{input.version}"
+    },
+    {
+      "id": "release-run",
+      "type": "command",
+      "timeout": "01:30:00",
+      "command": "id=''; for try in $(seq 30); do id=$(gh run list --workflow release.yml --branch \"v$INPUT_VERSION\" --limit 1 --json databaseId -q '.[0].databaseId'); [ -n \"$id\" ] && break; sleep 10; done; [ -n \"$id\" ] || { echo \"GitHub started no release run for v$INPUT_VERSION.\"; exit 1; }; gh run watch \"$id\" --exit-status --interval 30 > /dev/null || { echo \"The release run failed:\"; gh run view \"$id\" --json jobs -q '.jobs[] | \"\\(.name): \\(.conclusion)\"'; gh run view \"$id\" --json url -q .url; exit 1; }; gh run view \"$id\" --json url,conclusion -q '\"\\(.conclusion): \\(.url)\"'"
+    },
+    {
+      "id": "nuget",
+      "type": "command",
+      "timeout": "01:15:00",
+      "command": "repo=$(gh repo view --json nameWithOwner -q .nameWithOwner); if [ \"$repo\" != cocoar-dev/codealta-factory ]; then echo \"$repo is a copy of the repository: it publishes nothing, so there is no package to wait for.\"; exit 0; fi; want=$(printf %s \"$INPUT_VERSION\" | tr A-Z a-z); for try in $(seq 140); do if curl -fsS https://api.nuget.org/v3-flatcontainer/cocoar.codealta.factory/index.json | grep -q \"\\\"$want\\\"\"; then echo \"Cocoar.CodeAlta.Factory $want is on nuget.org.\"; exit 0; fi; sleep 30; done; echo \"nuget.org does not list $want after 70 minutes.\"; exit 1"
+    },
+    {
+      "id": "set-tour",
+      "type": "script",
+      "file": "set-tour.ts",
+      "ports": [
+        "set",
+        "none",
+        "fail"
+      ]
+    },
+    {
+      "id": "stopped",
+      "type": "end",
+      "outcome": "stopped"
+    },
+    {
+      "id": "failed",
+      "type": "end",
+      "outcome": "failed"
+    }
+  ],
+  "connections": [
+    {
+      "from": "start",
+      "port": "next",
+      "to": "preflight"
+    },
+    {
+      "from": "preflight",
+      "port": "pass",
+      "to": "gates"
+    },
+    {
+      "from": "gates",
+      "port": "pass",
+      "to": "notes"
+    },
+    {
+      "from": "notes",
+      "port": "tour",
+      "to": "approval"
+    },
+    {
+      "from": "notes",
+      "port": "patch",
+      "to": "approval"
+    },
+    {
+      "from": "approval",
+      "port": "release",
+      "to": "tag"
+    },
+    {
+      "from": "approval",
+      "port": "rework",
+      "to": "notes"
+    },
+    {
+      "from": "approval",
+      "port": "stop",
+      "to": "stopped"
+    },
+    {
+      "from": "tag",
+      "port": "pass",
+      "to": "push-tag"
+    },
+    {
+      "from": "push-tag",
+      "port": "pass",
+      "to": "release-run"
+    },
+    {
+      "from": "release-run",
+      "port": "pass",
+      "to": "nuget"
+    },
+    {
+      "from": "nuget",
+      "port": "pass",
+      "to": "set-tour"
+    },
+    {
+      "from": "set-tour",
+      "port": "set",
+      "to": "end"
+    },
+    {
+      "from": "set-tour",
+      "port": "none",
+      "to": "end"
+    },
+    {
+      "from": "set-tour",
+      "port": "fail",
+      "to": "failed"
+    }
+  ]
+}
