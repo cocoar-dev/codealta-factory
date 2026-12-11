@@ -15,15 +15,15 @@ Needs CodeAlta Desktop (alta on PATH, or --alta), the .NET SDK, git and python3.
 """
 import argparse, json, os, shutil, subprocess, sys, time
 
-from factory_window import Instance
+from factory_window import CONNECTED, LOST, CanvasLost, Instance, open_canvas
 
 TASK = "Smoke test: approve the release"
+LOST_NOTE = "CodeAlta lost the canvas on the plugin's side {times} time(s), and the tab was moved again"
 results = []
 
 
 CLOSE_SETTINGS = """() => { const close = [...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.title) === 'Close settings');
     close?.click(); return !!close; }"""
-CONNECTED = "() => (document.querySelector('.ff-app')?.innerText ?? '').split('\\n').includes('connected')"
 
 # Page helpers: the canvas is plain DOM; React needs the native value setter and an input event to see typed text.
 CLICK = """(selector, text) => { const el = [...document.querySelectorAll(selector)].find(e => e.textContent.trim().startsWith(text));
@@ -56,10 +56,34 @@ def canvas_moved(window, to, what, seconds=30):
                 time.sleep(0.5)
                 if window.eval(CONNECTED):
                     return
+                if window.eval(LOST):
+                    raise CanvasLost("CodeAlta has the canvas not open on the plugin's side")
+            except CanvasLost:
+                raise
             except (RuntimeError, OSError, ValueError):
                 pass
         time.sleep(0.5)
     raise AssertionError("waited in vain: " + what)
+
+
+def move_canvas(window, to, what):
+    """Moves the tab of the canvas to the window `to` and waits until the canvas works there. When CodeAlta loses the
+    canvas on the way (CanvasLost), the tab is moved away and back, twice at most: the step is about the Factory, which
+    has to work again after a move, and not about that fault of CodeAlta. Returns how often that was needed.
+    To remove when CodeAlta keeps a moved canvas open on the plugin's side."""
+    other = "new" if to == "main" else "main"
+    for again in range(3):
+        tab = next(r["tab"] for r in window.alta("window", "list", "--tabs") if r.get("type") == "alta.window.tab" and "plugin:factory" in r["tab"])
+        window.alta("window", "tab", "move", tab, "--to", to)
+        try:
+            canvas_moved(window, to, what)
+            return again
+        except CanvasLost:
+            if again == 2:
+                raise
+            tab = next(r["tab"] for r in window.alta("window", "list", "--tabs") if r.get("type") == "alta.window.tab" and "plugin:factory" in r["tab"])
+            window.alta("window", "tab", "move", tab, "--to", other)
+            time.sleep(2)
 
 
 def check(name, step):
@@ -68,8 +92,8 @@ def check(name, step):
         results.append(("SKIP", name, ""))
         return
     try:
-        step()
-        results.append(("PASS", name, ""))
+        # A step may say something about how it passed.
+        results.append(("PASS", name, step() or ""))
     except Exception as error:  # noqa: BLE001 - every failure of a step is reported with its cause
         results.append(("FAIL", name, f"{error}"))
 
@@ -156,8 +180,7 @@ TYPE = """(selector, text) => { const area = document.querySelector(selector);
 
 def run_steps(window, project, agent):
     def opens():
-        window.alta("canvas", "open", "plugin:factory/factory", "--project", project)
-        window.until(CONNECTED, "the canvas connects to the service", 45)
+        open_canvas(window, project)
         window.until("() => document.querySelector('.ff-app').innerText.includes('Release check · release')", "the editor lists the workflow")
 
     def starts_a_run(task=TASK):
@@ -341,15 +364,13 @@ def run_steps(window, project, agent):
     def moves_to_its_own_window():
         # The canvas comes back where it was: in the runs, which it shows when it opens in the other window.
         click(window, ".ff-seg button", "Runs")
-        tab = next(r["tab"] for r in window.alta("window", "list", "--tabs") if r.get("type") == "alta.window.tab" and "plugin:factory" in r["tab"])
-        window.alta("window", "tab", "move", tab, "--to", "new")
-        canvas_moved(window, "new", "the canvas connects in its own window")
+        lost = move_canvas(window, "new", "the canvas connects in its own window")
         window.until("() => document.querySelector('.ff-app')?.innerText.includes('New run')", "the runs it showed before")
+        return LOST_NOTE.format(times=lost) if lost else None
 
     def moves_back():
-        tab = next(r["tab"] for r in window.alta("window", "list", "--tabs") if r.get("type") == "alta.window.tab" and "plugin:factory" in r["tab"])
-        window.alta("window", "tab", "move", tab, "--to", "main")
-        canvas_moved(window, "main", "the canvas connects again in the main window")
+        lost = move_canvas(window, "main", "the canvas connects again in the main window")
+        return LOST_NOTE.format(times=lost) if lost else None
 
     check("The canvas opens, connects and shows the workflow", opens)
     check("A run starts from the dialog, which does not hold the window", starts_a_run)

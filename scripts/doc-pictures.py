@@ -14,11 +14,10 @@ a scene: it writes where the window is to the file it names and ends when that f
 """
 import argparse, datetime, json, os, shutil, sqlite3, subprocess, sys, tempfile, time
 
-from factory_window import Instance, Window
+from factory_window import Instance, open_canvas
 
 # A picture is 1680x1050: the window at 1344x840 points, zoomed to 125% so that its texts read well in a page of the docs.
 WIDTH, HEIGHT, ZOOM = 1680, 1050, "125%"
-CONNECTED = "() => (document.querySelector('.ff-app')?.innerText ?? '').split('\\n').includes('connected')"
 CLICK = """(selector, text) => { const el = [...document.querySelectorAll(selector)].find(e => e.textContent.trim().startsWith(text));
     if (!el) return false; el.click(); return true; }"""
 
@@ -239,11 +238,6 @@ def seed(home, window, project):
 # ----------------------------------------------------------------------------------------------------------------------
 # The scenes
 # ----------------------------------------------------------------------------------------------------------------------
-
-def open_canvas(window, project):
-    window.alta("canvas", "open", "plugin:factory/factory", "--project", project)
-    window.until(CONNECTED, "the canvas connects to the service", 45)
-
 
 def reset(window):
     """The canvas without what a scene opened: no dialog, no step, no form in the side panel."""
