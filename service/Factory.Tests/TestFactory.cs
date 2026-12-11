@@ -26,6 +26,8 @@ internal sealed class FakeCodeAlta : IClientTransport
     public readonly HashSet<string> Connected = ["alta-1"];
     // What the agent answers to a prompt, or to a reply (request.Reply). null: it is still working, and a test lets it speak with Say.
     public Func<AgentRequest, string?>? Answer;
+    // What every turn is said to have cost; null when CodeAlta reports no usage.
+    public TurnUsage? Usage;
     public AgentGateway Gateway = null!;
     public string WorktreeRoot = TestFolders.New("worktrees");
     private readonly Dictionary<string, Session> sessions = new();
@@ -85,7 +87,7 @@ internal sealed class FakeCodeAlta : IClientTransport
             next = Next(session, request);
         }
         if (!LoseStarted) Gateway.Started(new AgentSession(request.Id, session.Id, session.Worktree));
-        if (next != null) Gateway.Deliver(new AgentTurn(request.Id, session.Id, next.Id, next.Ok, next.Ok ? next.Text : null, next.Ok ? null : next.Text, next.Prompt, next.PromptFrom, session.Worktree));
+        if (next != null) Gateway.Deliver(new AgentTurn(request.Id, session.Id, next.Id, next.Ok, next.Ok ? next.Text : null, next.Ok ? null : next.Text, next.Prompt, next.PromptFrom, session.Worktree, Usage));
     }
 
     // A person deletes the session of a request.
@@ -209,7 +211,7 @@ internal sealed class FakeCodeAlta : IClientTransport
             turn = new Turn("turn-" + ++counter, first ? request : null, ok, text, first ? asked.Prompt : prompt, first ? null : from);
             session.Turns.Add(turn);
         }
-        Gateway.Deliver(new AgentTurn(request, session.Id, turn.Id, ok, ok ? text : null, ok ? null : text, turn.Prompt, turn.PromptFrom));
+        Gateway.Deliver(new AgentTurn(request, session.Id, turn.Id, ok, ok ? text : null, ok ? null : text, turn.Prompt, turn.PromptFrom, Usage: Usage));
     }
 
     public void Stop(string connection, string id) => Stopped.Enqueue(id);

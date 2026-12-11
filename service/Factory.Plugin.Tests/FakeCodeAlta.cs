@@ -146,7 +146,17 @@ internal sealed class FakeCodeAlta : IPluginAltaService
 
             case ["session", "report", var id, ..]:
                 var last = SessionOf(id).Turns.LastOrDefault(t => t.Status == "completed");
-                return [Row("alta.session.report.item", new { sessionId = id, finalAnswer = new { text = last.Answer } })];
+                // As CodeAlta reports the last turn: its answer, and with metrics what it cost.
+                return [Row("alta.session.report.item", new
+                {
+                    sessionId = id, finalAnswer = new { text = last.Answer }, modelSelection = new { modelRef = "fake:chosen@low" },
+                    metrics = args.Contains("result,metrics") ? new
+                    {
+                        toolCallCount = 4, durationMs = 1500.5,
+                        currentUsage = new { lastOperation = new { model = "fake-answered" } },
+                        providerOperations = new { operationCount = 2, inputTokens = 1200, outputTokens = 300, cachedInputTokens = 1000, reasoningTokens = 40, cost = 0.02, costUnit = "USD" }
+                    } : null
+                })];
 
             case ["job", "list", ..]:
                 return [];

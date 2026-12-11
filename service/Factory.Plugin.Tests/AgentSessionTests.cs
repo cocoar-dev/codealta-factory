@@ -44,6 +44,37 @@ public class AgentSessionTests
         var block = shown["blocks"]!.AsArray().Single()!;
         Assert.Equal(session.Id, block["session"]!.GetValue<string>());
         Assert.Equal("""{"summary":"Touch-Handler"}""", block["output"]!.GetValue<string>());
+        // What the turn cost comes with it: the model that answered, its tokens, its cost.
+        var usage = block["usage"]!;
+        Assert.Equal((1, 1200L, 300L, 1000L, 0.02, "USD", 4), (usage["turns"]!.GetValue<int>(), usage["inputTokens"]!.GetValue<long>(), usage["outputTokens"]!.GetValue<long>(),
+            usage["cachedInputTokens"]!.GetValue<long>(), usage["cost"]!.GetValue<double>(), usage["costUnit"]!.GetValue<string>(), usage["toolCalls"]!.GetValue<int>()));
+        Assert.Equal("fake-answered", usage["models"]!.AsArray().Single()!.GetValue<string>());
+        Assert.Equal(prompt.Length, usage["promptChars"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task Insights_asks_an_agent_in_a_session_of_the_project_with_the_counts_to_read()
+    {
+        var bridge = await Start();
+        await using var _ = bridge;
+        // The agent is at work; what it is asked is what counts here.
+        bridge.Alta.Answer = _ => null;
+
+        var session = await bridge.Plugin.AskAboutRuns(bridge.Here.Id, null, "issue-to-merge", 30, "label:bug", "en", CancellationToken.None);
+        var asked = Assert.Single(bridge.Alta.Sessions);
+        Assert.Equal((session, bridge.Here.Id, "issue-to-merge · Insights"), (asked.Id, asked.Project, asked.Title));
+        var prompt = Assert.Single(asked.Turns).Prompt;
+        Assert.Contains("alta factory stats --workflow issue-to-merge --days 30 --group \"label:bug\"", prompt);
+        Assert.Contains("Change nothing yet", prompt);
+        // It is no session of a run: its title is not one the Factory gives the agents of its runs, which it archives.
+        Assert.DoesNotContain("--label", asked.CreatedWith);
+
+        // A name that is no workflow, or a group that could carry a command, starts nothing.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => bridge.Plugin.AskAboutRuns(bridge.Here.Id, null, "x`; rm -rf ~", 0, null, "en", CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => bridge.Plugin.AskAboutRuns(bridge.Here.Id, null, "issue-to-merge", 0, "bug\"; rm -rf ~", "en", CancellationToken.None));
+        Assert.Single(bridge.Alta.Sessions);
+        Assert.Contains("Schau dir", (await bridge.Plugin.AskAboutRuns(bridge.Here.Id, null, "shared/pr-review", 0, null, "de", CancellationToken.None)) is { } german
+            ? bridge.Alta.Sessions.Single(s => s.Id == german).Turns.Single().Prompt : "");
     }
 
     [Fact]

@@ -551,14 +551,17 @@ public sealed partial class FactoryPlugin : PluginBase
                 if (prompt >= 0 && id != null && id != watch.Reported && !waits && status is "completed" or "failed" or "cancelled" or "unfinished")
                 {
                     string? text = null;
+                    TurnUsage? usage = null;
                     if (status == "completed")
                     {
-                        var report = (await Alta(request.Project, "alta.session.report.item", ["session", "report", session, "--include", "result"], null, stop.Token)).Single();
+                        // The report of the turn that just ended: its answer, and what it cost.
+                        var report = (await Alta(request.Project, "alta.session.report.item", ["session", "report", session, "--include", "result,metrics"], null, stop.Token)).Single();
                         text = report.TryGetProperty("finalAnswer", out var answer) ? Field(answer, "text") : null;
+                        usage = UsageOf(report);
                     }
                     var began = Field(last, "prompt");
                     var from = canvasAnswers.TryGetValue(session, out var sent) && began?.Trim() == sent ? "canvas" : null;
-                    var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status, began, from, worktree);
+                    var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status, began, from, worktree, usage);
                     if (await Tell(factory => factory.AgentTurnEnded(turn))) watch.Reported = id;
                 }
                 await Task.Delay(TimeSpan.FromSeconds(2), stop.Token);
@@ -586,6 +589,21 @@ public sealed partial class FactoryPlugin : PluginBase
             return true;
         }
         catch (Exception) { return false; }
+    }
+
+    // What a turn cost, from the report of CodeAlta for the last turn of a session: the tokens and the cost of its
+    // provider operations, the model that answered last, its tool calls and its duration. Null when CodeAlta gives none.
+    internal static TurnUsage? UsageOf(JsonElement report)
+    {
+        if (report.ValueKind != JsonValueKind.Object || !report.TryGetProperty("metrics", out var metrics) || metrics.ValueKind != JsonValueKind.Object) return null;
+        static JsonElement Part(JsonElement of, string name) => of.ValueKind == JsonValueKind.Object && of.TryGetProperty(name, out var part) ? part : default;
+        static long Number(JsonElement of, string name) => Part(of, name) is { ValueKind: JsonValueKind.Number } number ? (long)number.GetDouble() : 0;
+        var operations = Part(metrics, "providerOperations");
+        if (operations.ValueKind != JsonValueKind.Object) return null;
+        var model = Field(Part(Part(metrics, "currentUsage"), "lastOperation"), "model") ?? Field(Part(report, "modelSelection"), "modelRef");
+        return new TurnUsage(model, Number(operations, "inputTokens"), Number(operations, "outputTokens"), Number(operations, "cachedInputTokens"), Number(operations, "reasoningTokens"),
+            Part(operations, "cost") is { ValueKind: JsonValueKind.Number } cost ? cost.GetDouble() : null, Field(operations, "costUnit"),
+            (int)Number(metrics, "toolCallCount"), Number(metrics, "durationMs"));
     }
 
     private async Task<JsonElement[]> Turns(string project, string session, CancellationToken token) =>
@@ -831,7 +849,7 @@ public sealed partial class FactoryPlugin : PluginBase
 
     private async Task<RunInfo> StartRun(IFactoryService factory, string project, string? space, string language, string workflow,
         string? kind, string? id, string? task, string? targetBranch, string? concurrencyKey, RunOrigin origin, CancellationToken token, Dictionary<string, string>? inputs = null,
-        Dictionary<string, string>? repos = null)
+        Dictionary<string, string>? repos = null, string? restartOf = null)
     {
         var directory = await ProjectDirectory(project, token);
         var name = Path.GetFileName(directory);
@@ -842,7 +860,7 @@ public sealed partial class FactoryPlugin : PluginBase
         var named = WorkflowName(directory, workflow);
         var address = named.Contains('/') ? named : $"projects/{name}/{named}";
         return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch, concurrencyKey, origin, inputs,
-            await RepoFolders(project, repos, token)));
+            await RepoFolders(project, repos, token), restartOf));
     }
 
     // Cancels a run on its way and starts its workflow again, as the workflow is now, from the same source, with the
@@ -853,11 +871,12 @@ public sealed partial class FactoryPlugin : PluginBase
     {
         var run = await factory.GetRun(runId, false);
         if (run.Project != project) throw Refused("Der Lauf gehört zu einem anderen Projekt.", "The run belongs to another project.");
-        if (run.Status is "running" or "blocked") await factory.Cancel(runId);
+        if (run.Status is "running" or "blocked") await factory.Cancel(runId, "restart", origin);
         var kind = run.Source?.Kind ?? "text";
+        // The new run says which one it replaces.
         return await StartRun(factory, project, space, language, run.Workflow, kind, run.Source?.Id, run.Task,
             kind is "issue" or "pr" ? null : run.TargetBranch, null, origin, token, run.Inputs is { Count: > 0 } inputs ? inputs : null,
-            run.Repos is { Length: > 0 } repos ? repos.ToDictionary(r => r.Name, r => r.Directory) : null);
+            run.Repos is { Length: > 0 } repos ? repos.ToDictionary(r => r.Name, r => r.Directory) : null, runId);
     }
 
     private static string Markdown(RunReport report, string language)
@@ -953,10 +972,11 @@ public sealed partial class FactoryPlugin : PluginBase
         }));
         root.Add(restart);
 
-        string? stopped = null;
+        string? stopped = null, why = null;
         var cancel = new AltaCommand("cancel", "End a run that is on its way: its commands are stopped and nothing more starts. The sessions of its agents and its worktrees stay, those of its further repositories too.") { new CommandUsage(), new HelpOption() };
         cancel.Add("<run-id>", "The id of the run.", value => stopped = value);
-        cancel.Add((_, _) => Run(context, "cancel", async (factory, _, _) => Shown(await factory.Cancel(Required(stopped, "the id of the run"))), needsProject: false));
+        cancel.Add("note=", "Why the run is ended, in a few words: it is kept with the run and counted with it.", value => why = value);
+        cancel.Add((_, _) => Run(context, "cancel", async (factory, _, _) => Shown(await factory.Cancel(Required(stopped, "the id of the run"), why, Caller(context))), needsProject: false));
         root.Add(cancel);
 
         string? listed = null;
@@ -977,13 +997,13 @@ public sealed partial class FactoryPlugin : PluginBase
         root.Add(report);
 
         string? block = null, port = null, note = null;
-        var decide = new AltaCommand("decide", "Choose the port of a block that waits for a person.") { new CommandUsage(), new HelpOption() };
+        var decide = new AltaCommand("decide", "Choose the port of a block that waits for a person. A person decides there: from the session of an agent the command is refused, unless the block says that an agent may decide (agentDecides).") { new CommandUsage(), new HelpOption() };
         decide.Add("<run-id>", "The id of the run.", value => runId = value);
         decide.Add("block=", "The block that waits.", value => block = value);
         decide.Add("port=", "The port to follow.", value => port = value);
         decide.Add("note=", "A note for the blocks that come after.", value => note = value);
         decide.Add((_, _) => Run(context, "decide", async (factory, _, _) =>
-            Shown(await factory.Decide(Required(runId, "the id of the run"), Required(block, "the block with --block"), Required(port, "the port with --port"), note)), needsProject: false));
+            Shown(await factory.Decide(Required(runId, "the id of the run"), Required(block, "the block with --block"), Required(port, "the port with --port"), note, null, Caller(context))), needsProject: false));
         root.Add(decide);
 
         string? asked = null; var answerStdin = false;
@@ -1005,7 +1025,7 @@ public sealed partial class FactoryPlugin : PluginBase
         retry.Add("block=", "The block to run again.", value => failed = value);
         retry.Add("from-start", "Run every step of the block again, also those that had a result.", _ => fromStart = true);
         retry.Add((_, _) => Run(context, "retry", async (factory, _, _) =>
-            Shown(await factory.Retry(Required(runId, "the id of the run"), Required(failed, "the block with --block"), fromStart)), needsProject: false));
+            Shown(await factory.Retry(Required(runId, "the id of the run"), Required(failed, "the block with --block"), fromStart, Caller(context))), needsProject: false));
         root.Add(retry);
 
 
@@ -1062,13 +1082,39 @@ public sealed partial class FactoryPlugin : PluginBase
         var check = new AltaCommand("check", "Check a workflow as a run would start it: its faults, none when it can start. Run it after changing a workflow, a preset or a subflow.") { new CommandUsage(), new HelpOption() };
         check.Add("<workflow>", "The name of the workflow, or shared/<name>.", value => checkedName = value);
         check.Add("project=", "The project of the workflow: its id, slug or path. Defaults to the project of the calling session.", value => checkProject = value);
-        check.Add((_, _) => Run(context, "check", async (factory, project, token) =>
+        check.Add(async (_, _) =>
         {
-            var directory = await ProjectDirectory(project, token);
-            var document = await factory.ReadWorkflow(directory, WorkflowName(directory, Required(checkedName, "the workflow")));
-            return new { document.Name, Ok = document.Errors.Length == 0, Faults = document.Errors.Select(e => e.In(HostLanguage)).ToArray(), document.Folder };
-        }, checkProject));
+            // Like any command that checks, it ends with an error when it found faults; they are in its answer.
+            var faulty = false;
+            var code = await Run(context, "check", async (factory, project, token) =>
+            {
+                var directory = await ProjectDirectory(project, token);
+                var document = await factory.ReadWorkflow(directory, WorkflowName(directory, Required(checkedName, "the workflow")));
+                faulty = document.Errors.Length > 0;
+                return new { document.Name, Ok = !faulty, Faults = document.Errors.Select(e => e.In(HostLanguage)).ToArray(), document.Folder };
+            }, checkProject);
+            return code == 0 && faulty ? 1 : code;
+        });
         root.Add(check);
+
+        string? counted = null, countedProject = null, countedGroup = null; var countedDays = 0;
+        var stats = new AltaCommand("stats", "Count the runs of the project, per workflow: how they ended, which block sent work back to which and how often, which checks fail, what was decided at each wait block and by whom, time and waiting, tokens and cost, by version of the workflow and by label or input. No model is used. Runs that a clean-up removed still count, by the facts kept of them.") { new CommandUsage(), new HelpOption() };
+        stats.Add("workflow=", "Only this workflow: its name, or shared/<name>.", value => counted = value);
+        stats.Add("days=", "Only the runs that started in the last days; all that are kept by default.", value => countedDays = int.TryParse(value, out var days) && days > 0 ? days : 0);
+        stats.Add("group=", "Only the runs of one group, as `groups` of the answer names them: label:bug, source:issue, input:environment=staging.", value => countedGroup = value);
+        stats.Add("project=", "The project whose runs to count: its id, slug or path. Defaults to the project of the calling session.", value => countedProject = value);
+        stats.Add((_, _) => Run(context, "stats", async (factory, project, _) =>
+            JsonSerializer.Deserialize<JsonElement>(await factory.GetStats(project, counted, countedDays, countedGroup)), countedProject));
+        root.Add(stats);
+
+        string? judged = null, verdict = null, verdictNote = null;
+        var verdictCommand = new AltaCommand("verdict", "Say how the result of a run turned out: good, acceptable or bad. It is kept with the run and counted with the runs of its workflow.") { new CommandUsage(), new HelpOption() };
+        verdictCommand.Add("<run-id>", "The id of the run.", value => judged = value);
+        verdictCommand.Add("as=", "The verdict: good, acceptable or bad.", value => verdict = value);
+        verdictCommand.Add("note=", "Why, in a few words.", value => verdictNote = value);
+        verdictCommand.Add((_, _) => Run(context, "verdict", async (factory, _, _) =>
+            Shown(await factory.SetVerdict(Required(judged, "the id of the run"), Required(verdict, "the verdict with --as").Trim().ToLowerInvariant(), verdictNote, Caller(context))), needsProject: false));
+        root.Add(verdictCommand);
 
         string? cleaned = null;
         var cleanup = new AltaCommand("cleanup", "Remove the git worktrees of a finished or cancelled run, its own and those of its further repositories (each only when clean), and the branch of each when the target branch of origin has its work. A worktree git keeps does not keep the others; the message names it.") { new CommandUsage(), new HelpOption() };
@@ -1098,6 +1144,10 @@ public sealed partial class FactoryPlugin : PluginBase
         return (space, context.SourceSessionId is { } session ? new RunOrigin("agent", session) : new RunOrigin("alta"));
     }
 
+    // Who calls a command on a run: the session of an agent, or a terminal or a script of an automation without one.
+    private static RunOrigin Caller(PluginAltaCommandContext context) =>
+        context.SourceSessionId is { } session ? new RunOrigin("agent", session) : new RunOrigin("alta");
+
     private static string Required(string? value, string what) =>
         string.IsNullOrWhiteSpace(value) ? throw new InvalidOperationException("Give " + what + ".") : value;
 
@@ -1108,9 +1158,11 @@ public sealed partial class FactoryPlugin : PluginBase
 
     private static object Shown(RunInfo run) => new
     {
-        run.Id, run.Workflow, run.Project, run.Status, run.Outcome, Error = run.Error?.In(HostLanguage), run.WorkflowChanged, run.Waiting, run.Task, run.Inputs, run.CreatedAt, run.ConcurrencyKey, run.Origin,
+        run.Id, run.Workflow, run.Project, run.Status, run.Outcome, Error = run.Error?.In(HostLanguage), run.WorkflowChanged, run.Waiting, run.Task, run.Inputs, run.CreatedAt, run.EndedAt, run.ConcurrencyKey, run.Origin,
+        run.RestartOf, run.Verdict, run.Events,
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree, run.Repos,
-        Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief })
+        Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief,
+            b.StartedAt, b.EndedAt, b.Cause, b.Usage, b.NotRun, b.Problem, b.Fault })
     };
 
     // The project of a command is the one --project names, else the one of the calling session. A command that needs

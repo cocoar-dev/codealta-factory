@@ -81,7 +81,17 @@ public static class CompletionReport
             if (block.Type == "wait")
             {
                 var note = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("note", out var said) && said.ValueKind == JsonValueKind.String ? said.GetString() : null;
-                Add(At(M("Entscheidung", "Decision"), row.BlockId), string.IsNullOrWhiteSpace(note) ? row.Port! : $"{row.Port}: {note}");
+                // Who decided, as the decision recorded it: in the canvas, from a terminal or a script (alta), or the session of an agent.
+                var by = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("by", out var who) && who.ValueKind == JsonValueKind.Object
+                    && who.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String ? kind.GetString() : null;
+                var chosen = (by switch
+                {
+                    "canvas" => M($"{row.Port} (im Canvas)", $"{row.Port} (in the canvas)"),
+                    "alta" => M($"{row.Port} (mit alta factory decide)", $"{row.Port} (with alta factory decide)"),
+                    "agent" => M($"{row.Port} (von der Session eines Agenten)", $"{row.Port} (by the session of an agent)"),
+                    _ => Message.Same(row.Port!)
+                }).In(run.Language);
+                Add(At(M("Entscheidung", "Decision"), row.BlockId), string.IsNullOrWhiteSpace(note) ? chosen : $"{chosen}: {note}");
                 continue;
             }
             if (result.ValueKind != JsonValueKind.Object) continue;

@@ -1,6 +1,6 @@
 # The canvas
 
-The **Factory** canvas of a project builds its workflows and follows their runs. Open it with Search (`Ctrl+P` → "Open canvas: Factory") or with `alta canvas open factory`. Its header switches between two views: **Editor** builds workflows, **Runs** follows them. The canvas keeps the view, the workflow and the run you had open, also in a window of its own; the filters of the Runs view start empty each time.
+The **Factory** canvas of a project builds its workflows and follows their runs. Open it with Search (`Ctrl+P` → "Open canvas: Factory") or with `alta canvas open factory`. Its header switches between three views: **Editor** builds workflows, **Runs** follows them, and **Insights** counts how they do. The canvas keeps the view, the workflow and the run you had open, also in a window of its own; the filters of the Runs view start empty each time.
 
 **Factory settings…** in the **⋯** menu beside the workflow, in the bar of the Editor, opens the page for the whole plugin (see [Operations](operations.md#the-settings-page)).
 
@@ -25,6 +25,8 @@ Each line is named after its port beside the handle it leaves, when its block ha
 ### Inspector
 
 The panel on the right edits the selected block: its id (click to rename), what it does, its preset with the start of its task, its ports, outputs and version, the task or the instructions it adds, **Ports & connections**, its model, and rarer switches under **More**. An agent block shows what the Factory tells it before its task (see [Agents](workflow-reference.md#agents)).
+
+![The inspector of a Quality gates block: its three checks in order, each with its name and command, Add check, and whether the first failure stops the others](img/factory-editor-gates-dark.webp)
 
 - **What it reads** of an agent, and of a human decision (`wait` block) with a summary, chooses the source in its prompt, whole or as a summary, and the blocks whose results it reads (see [What an agent reads](workflow-reference.md#what-an-agent-reads)).
 - **error** in **Ports & connections** of a block that can fail chooses where the run goes when it fails; empty, the run stops there (see [Ports and connections](workflow-reference.md#ports-and-connections)).
@@ -59,9 +61,11 @@ The **⋯** menu beside the workflow in the bar renames it (also between the pro
 
 ### The list
 
+![The Runs view: tiles count the runs that need you, run, failed and finished; one run asks a question, two wait for a decision, one runs its checks, and the finished runs say what they cost, how often work was sent back and how their result was judged](img/factory-runs-waiting-dark.webp)
+
 - **Tiles** count the runs that **need you** (an agent asks, a decision waits, or a block failed), that run, that failed and that finished; a tile filters the list. The **Runs** tab of the header shows the count of those that need you.
 - **Search** by task, issue or run id, **filter** by workflow, and **group** by state, day, source, issue or pull request, workflow, or concurrency key. While a filter is on, a line above the list says which and how many of the runs it shows, with **Show all**.
-- **Each row** shows how the run started (**Canvas**; **Agent**, for `alta factory start` in a session, whose **Open session** in the details opens it; **alta command**, from a terminal or an automation; **Trigger**, for runs of earlier versions), where it stands (a finished run that ended as stopped or failed says so beside **finished**), and the action it needs: **Answer**, **Decide…**, **Retry**, or cancel. **Retry** goes on from the failure; **Run again from the start** in the step of a failed block runs all of it again (see [Calls are recorded](workflow-reference.md#calls-are-recorded)).
+- **Each row** shows how the run started (**Canvas**; **Agent**, for `alta factory start` in a session, whose **Open session** in the details opens it; **alta command**, from a terminal or an automation; **Trigger**, for runs of earlier versions), where it stands (a finished run that ended as stopped or failed says so beside **finished**, how often its work was sent back, and a cancelled run why, when the person said it), what its agents cost, the verdict on it, and the action it needs: **Answer**, **Decide…**, **Retry**, or cancel. A run started in the place of another one says which. Cancelling asks why, in a few words that stay with the run; the field may stay empty. **Retry** goes on from the failure; **Run again from the start** in the step of a failed block runs all of it again (see [Calls are recorded](workflow-reference.md#calls-are-recorded)).
 - **New run…** chooses a workflow and starts it; **Clean up…** removes the finished and cancelled runs that ended more than a number of days ago (see [The life of a run](operations.md#the-life-of-a-run)).
 
 ### Starting a run
@@ -72,11 +76,20 @@ The dialog takes the source of the task (text, a GitHub issue, a pull request, o
 
 ### Following a run
 
-Click a run to open it. Its graph changes as each block runs, and the side panel has three tabs. When the workflow of a run on its way has changed since the run started, the head of the run says so: the run goes on with the workflow it started with, and **Start again with the new version…** cancels it and starts the workflow as it is now, from the same source with the same task, inputs and repositories (see [A run keeps its workflow](workflow-reference.md#workflow-reference)).
+Click a run to open it. Its graph changes as each block runs, and the side panel has four tabs. Under the head of the run a line says what the whole run cost, how long it took and how much of that it waited for you. Once the run has ended, the same line asks **How did it turn out?**: one click on **good**, **acceptable** or **bad** is the verdict on its result, with a few words why when you like (the same as `alta factory verdict`). When the workflow of a run on its way has changed since the run started, the head of the run says so: the run goes on with the workflow it started with, and **Start again with the new version…** cancels it and starts the workflow as it is now, from the same source with the same task, inputs and repositories (see [A run keeps its workflow](workflow-reference.md#workflow-reference)).
 
-- **Steps** lists the steps, newest first, as short cards; a click on a block of the graph goes to its step. **Answer…**, **Decide…**, **Read** or **Show output** opens the step in a large dialog over the canvas, whose arrows go to the step before or after: the questions of its agent with their answers, its result as Markdown, the output of its command, or the decision. **Open session** on the card, or **View in session** in the dialog, opens the whole conversation of an agent; a session that was archived when the run finished comes back to be read.
+- **Steps** lists the steps, newest first, as short cards; a click on a block of the graph goes to its step. A card says what the agents of the step cost and which models answered, where a decision was made, from which block the work came back when the round runs because it was sent back, and what the block said was wrong, with where the fault lay (see [The result](workflow-reference.md#the-result)). **Answer…**, **Decide…**, **Read** or **Show output** opens the step in a large dialog over the canvas, whose arrows go to the step before or after: the questions of its agent with their answers, its result as Markdown, the output of its command, or the decision. **Open session** on the card, or **View in session** in the dialog, opens the whole conversation of an agent; a session that was archived when the run finished comes back to be read.
 - **Details** holds the task, the source, the outcome and the inputs, the base commit, the worktree, the further repositories (target branch, pinned commit, folder and worktree of each) and the concurrency key, and, once the run finished or was cancelled, **Remove worktree** (only when clean; with further repositories it names how many worktrees, and removes each one git lets go) and **Delete run**.
+- **Events** lists what happened to the run besides the results of its blocks, the oldest first: its start, a failure, a retry, a round limit, a decision, a cancel with its reason, its end and a verdict, with who did it where that is kept. A retry does not remove the failure before it.
 - **Report** shows the completion report, also as Markdown to copy.
+
+![A finished run of issue-to-merge: under its head the verdict good and what the run cost; the review sent the work back once, and the step of the second round says where the work came back from, what the problem was and where the fault lay](img/factory-run-finished-dark.webp)
+
+![A step opened to read: the review of the first round, which sent the work back, with its findings and the problem in one sentence](img/factory-run-step-dark.webp)
+
+![The result of a Quality gates block that failed: build passed, format failed with the end of its output, tests did not run, and the block the run goes on with](img/factory-run-checks-dark.webp)
+
+![The Events tab of the same run: its start, a failure of publish and the retry in the canvas, the decision at approval, its end and the verdict](img/factory-run-events-dark.webp)
 
 A `flow` block shows the most urgent state inside it (such as `running · tests`); a click on it opens the subflow with the states of its blocks.
 
@@ -84,5 +97,27 @@ A `flow` block shows the most urgent state inside it (such as `running · tests`
 
 ![The decision at the approval block of issue-to-merge: what the workflow asks, the summary of the run, a note for the blocks that follow, and the buttons approve, rework and stop](img/factory-run-waiting-dark.webp)
 
+![A question of the agent of implement, opened from its step card: what it asks, and the field for the answer](img/factory-run-asking-dark.webp)
+
 - **A question** of an agent shows on its step card, and CodeAlta sends a notification. **Answer…** opens the step with an answer field; the answer goes to the agent's session as its next prompt. For a run from an issue or pull request, it is posted there too. See [Questions](workflow-reference.md#questions).
 - **A decision** shows what the block asks (its `prompt`), a summary of the run when the block has one, the outputs of the blocks that lead to it, a note, and a button for each port. The note goes to an agent that the chosen port leads to, such as `implement` after **rework** (see [Decisions](workflow-reference.md#decisions)).
+
+## Insights
+
+![The Insights view for issue-to-merge over 30 days: tiles for its runs, where work went back and where the agents saw the fault, each block with its first pass and its share of the cost, the checks and the decisions](img/factory-insights-dark.webp)
+
+Insights is where the Factory begins to learn from its own runs. For now it is an overview: it shows what repeats, and a person, or the [retrospective](samples.md) with a person's approval, draws the conclusions.
+
+Insights shows the [counts of the runs](operations.md#counting-the-runs) of a workflow, as `alta factory stats` gives them. No model is used; the view loads at once, and **Count again** reads them anew.
+
+- **Workflow, Period and Runs** choose what is counted: one workflow of the project, the runs that started in the last days, and one group of them, such as those from an issue with the label `bug`. Runs on different kinds of task are best counted apart.
+- **The tiles** say how the runs ended, how often work was sent back and in how many runs, what a person had to do that the workflow did not plan (questions, retries, cancels, restarts, round limits), how long a run took and how much of that it waited for a person, and what the runs cost. A tile for verdicts shows once a run has one.
+- **Where work goes back** is the centre of the view: which block and port sent work back to which, how often and in how many runs, where the agents saw the fault (in the work, in the check, or in the environment), which checks had failed, and, to open, what the agents said the problem was. A click on a sentence opens its run.
+- **Blocks** shows for each step how often its first round was its last, how long it takes, how often it asked a person, its share of the cost and the models that answered. Two models in one row mean that a second model of a tier took over.
+- **Checks** and **Decisions** show which check of a Quality gates block fails and whether in the first round, and what was chosen at each wait block, by whom, and how long it waited. A port chosen three times or more in a row is marked: it says how often, not why.
+- **Versions of the workflow** puts the same counts side by side for each version. A version with fewer than ten runs is dimmed and says that it is too few to compare.
+- **Ask an agent…** opens a session of the project in which an agent reads the counts shown, for the workflow, period and group chosen, and at most five of the runs behind what repeats, and says what it would change. It changes nothing, and only this costs tokens; you go on in the session.
+
+![Further down in Insights: the checks of the Quality gates with how often each failed, the decisions at the wait block with a hint when the same port was chosen many times in a row, and the two versions of the workflow side by side](img/factory-insights-more-dark.webp)
+
+The counts of a run kept before the Factory recorded them are partly empty: no cost, and nobody named at a decision. The sentences of the agents come from the runs that are still kept.

@@ -11,8 +11,26 @@ The plugin brings samples in `plugin/factory/samples/`: agent presets and workfl
 | [issue-to-merge](../plugin/factory/samples/workflows/issue-to-merge/README.md) | Carries out an issue, or its plan, up to a merged pull request once a person approves | yes | `implement` → `gates` (subflow `quality-gates`) → `review` → `publish` → `approval` → `merge` (block Merge pull request) → `summarize` → `post`. Failed checks, findings of the review and red checks of the pull request go back to `implement`; at `approval` a person chooses `approve`, `rework` (back to `implement`, with a note) or `stop`. |
 | [pr-review](../plugin/factory/samples/workflows/pr-review/workflow.json) | Reviews a pull request from three sides at once | no | `files` (`gh pr diff {number} --name-only`) → `architecture`, `security` and `tests-docs` at the same time, each reading the whole diff itself → `synthesize`, which names the commit reviewed and any file left out → `approval` (`post`, `revise` back to `synthesize` with a note, or `discard`) → `post-review` (comment, marker `review`). |
 | [quality-gates](../plugin/factory/samples/workflows/quality-gates/workflow.json) | The checks of a project in one place, run as a subflow | the caller's | One Quality gates block (`build`, `format`, `tests`, for .NET) with the exits `pass` and `fail`. |
+| [retrospective](../plugin/factory/samples/workflows/retrospective/workflow.json) | Looks at how another workflow of the project has been doing, and prepares changes to it for a person to approve | yes | `collect` (script: the [counts of its runs](operations.md#counting-the-runs), no model) → `diagnose` (at most three findings with their evidence, or `nothing`) → `prepare` (the changes in the worktree, and a note in `CHANGES.md` of the workflow) → `check` (script: the changed workflow as a run would start it; faults go back to `prepare`, and a run that changed nothing ends here) → `stage` and `diff` (`git`) → `decide` (a person: `approve` or `dismiss`) → `commit` (`git`, without an agent) → `publish`. |
 
-The [presets](../plugin/factory/samples/agents) are `triage`, `plan`, `implement`, `review` (`pass` or `rework`), `publish` (returns `pullRequest` and the commit `head`) and `summarize` (returns `text` for people).
+The [presets](../plugin/factory/samples/agents) are `triage`, `plan`, `implement`, `review` (`pass` or `rework`), `publish` (returns `pullRequest` and the commit `head`), `summarize` (returns `text` for people), and for the retrospective `retrospect` (`findings` or `nothing`) and `improve`.
+
+### The retrospective
+
+A run of `retrospective` takes the name of the workflow it looks at as its input, and the days to count (30 unless said otherwise):
+
+![The sample retrospective in the Editor: it collects the counts, an agent names findings, another prepares the changes, a script checks them, and a person decides on the diff before a git block commits it](img/factory-editor-retrospective-dark.webp)
+
+```sh
+alta factory start --workflow retrospective --input workflow=issue-to-merge --stdin <<< "Weekly retrospective"
+```
+
+To hold one each week, make an automation on a schedule with these inputs in its `--script-args` (see [Automations](automations.md#schedules)).
+
+- **What it rests on.** The counts are made without a model; `diagnose` reads them and at most five of the runs behind what repeats. With few runs it finds little, and says so.
+- **What it changes.** Only files in the worktree of its run: the workflow and its presets, when the repository of the project holds them (`.alta/factory/`). It does not change a shared workflow or preset; for one of those, or for a workflow the repository does not hold, the run ends after `check` with its findings and no decision.
+- **What it leaves to a person.** A change to a check, the command of a check, a wait block, or a block that chooses between ports such as a review is named in the findings and filed as a task, not made. At `decide` only a person chooses: the session of an agent is refused there. **approve** commits exactly the changes that `diff` showed, with `git` and without an agent, and `publish` then pushes that commit and opens the pull request; **dismiss** changes nothing, and its note tells the next retrospective why.
+- **How a change proves itself.** In the next regular runs: the note in `CHANGES.md` says what to watch, and the next retrospective counts whether it came back.
 
 `issue-to-merge` and `pr-review` decide with a summary: at `approval`, an agent on the tier `quick` writes what the decision is about.
 
