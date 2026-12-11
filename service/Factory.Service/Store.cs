@@ -41,6 +41,10 @@ public sealed class RunRow
     public string? Outcome { get; set; }
     // The values of the inputs of the run, as a JSON object by name.
     public string? Inputs { get; set; }
+    // The run this one replaced (alta factory restart).
+    public string? RestartOf { get; set; }
+    // How the result of the run was judged afterwards: a RunVerdict as JSON.
+    public string? Verdict { get; set; }
 }
 
 // A further repository of a run: the folder the start gave, the branch and commit it is pinned to (no commit while the
@@ -86,6 +90,38 @@ public sealed class BlockRow
     public string? Dialog { get; set; }
     // What an agent wrote for the person who decides at a wait block (Markdown).
     public string? Brief { get; set; }
+    // The block and port whose result started this round: a BlockCause as JSON; null for the first blocks of a run.
+    public string? Cause { get; set; }
+    // What the agents of this round cost over their turns: a BlockUsage as JSON.
+    public string? Usage { get; set; }
+    // The row marks a round limit: the block was to start once more and did not run.
+    public bool NotRun { get; set; }
+}
+
+// Something that happened to a run besides the results of its blocks: a failure, a retry, a decision, a cancel, a
+// restart, a verdict. Appended and never changed, so that what a retry clears of a block is still known.
+public sealed class EventRow
+{
+    public long Id { get; set; }
+    public string RunId { get; set; } = "";
+    public DateTime At { get; set; }
+    public string Kind { get; set; } = "";
+    public string? BlockId { get; set; }
+    public int? Round { get; set; }
+    // Who did it: a RunOrigin as JSON.
+    public string? By { get; set; }
+    public string? Detail { get; set; }
+}
+
+// What is kept of a run when a clean-up removes it: its facts (Facts.cs) as JSON, without what agents, sources and
+// people wrote. The counts of a workflow go on reading them.
+public sealed class FactRow
+{
+    public string RunId { get; set; } = "";
+    public string Project { get; set; } = "";
+    public string Workflow { get; set; } = "";
+    public DateTime CreatedAt { get; set; }
+    public string Facts { get; set; } = "";
 }
 
 // A call a module made for a block, written before the call and completed with its result.
@@ -123,6 +159,8 @@ public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(o
     public DbSet<BlockRow> Blocks => Set<BlockRow>();
     public DbSet<CallRow> Calls => Set<CallRow>();
     public DbSet<ModelProfileRow> ModelProfiles => Set<ModelProfileRow>();
+    public DbSet<EventRow> Events => Set<EventRow>();
+    public DbSet<FactRow> Facts => Set<FactRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -144,6 +182,16 @@ public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(o
             call.HasIndex(c => c.RunId);
         });
         model.Entity<ModelProfileRow>().ToTable("model_profiles").HasKey(p => p.Name);
+        model.Entity<EventRow>(entry =>
+        {
+            entry.ToTable("run_events").HasKey(e => e.Id);
+            entry.HasIndex(e => e.RunId);
+        });
+        model.Entity<FactRow>(fact =>
+        {
+            fact.ToTable("run_facts").HasKey(f => f.RunId);
+            fact.HasIndex(f => new { f.Project, f.Workflow });
+        });
     }
 }
 
@@ -192,7 +240,19 @@ public sealed class FactoryStore
         // A run starts with the values of the inputs of its workflow.
         ["ALTER TABLE runs ADD COLUMN Inputs TEXT NULL"],
         // A run works in further repositories besides its own.
-        ["CREATE TABLE run_repos (RunId TEXT NOT NULL, Name TEXT NOT NULL, Directory TEXT NOT NULL, TargetBranch TEXT NULL, TargetCommit TEXT NULL, Worktree TEXT NULL, WorktreeOwner TEXT NULL, WorktreeBranch TEXT NULL, CONSTRAINT PK_run_repos PRIMARY KEY (RunId, Name))"]
+        ["CREATE TABLE run_repos (RunId TEXT NOT NULL, Name TEXT NOT NULL, Directory TEXT NOT NULL, TargetBranch TEXT NULL, TargetCommit TEXT NULL, Worktree TEXT NULL, WorktreeOwner TEXT NULL, WorktreeBranch TEXT NULL, CONSTRAINT PK_run_repos PRIMARY KEY (RunId, Name))"],
+        // What happened to a run is kept as events, a round says what led to it and what its agents cost, and the facts
+        // of a run stay when a clean-up removes it.
+        [
+            "ALTER TABLE runs ADD COLUMN RestartOf TEXT NULL", "ALTER TABLE runs ADD COLUMN Verdict TEXT NULL",
+            "ALTER TABLE outputs ADD COLUMN Cause TEXT NULL", "ALTER TABLE outputs ADD COLUMN Usage TEXT NULL",
+            "ALTER TABLE outputs ADD COLUMN NotRun INTEGER NOT NULL DEFAULT 0",
+            "UPDATE outputs SET NotRun = 1 WHERE Status = 'failed' AND Output IS NULL AND Session IS NULL AND (Reason LIKE '%Round limit reached%')",
+            "CREATE TABLE run_events (Id INTEGER NOT NULL CONSTRAINT PK_run_events PRIMARY KEY AUTOINCREMENT, RunId TEXT NOT NULL, At TEXT NOT NULL, Kind TEXT NOT NULL, BlockId TEXT NULL, Round INTEGER NULL, \"By\" TEXT NULL, Detail TEXT NULL)",
+            "CREATE INDEX IX_run_events_RunId ON run_events (RunId)",
+            "CREATE TABLE run_facts (RunId TEXT NOT NULL CONSTRAINT PK_run_facts PRIMARY KEY, Project TEXT NOT NULL, Workflow TEXT NOT NULL, CreatedAt TEXT NOT NULL, Facts TEXT NOT NULL)",
+            "CREATE INDEX IX_run_facts_Project_Workflow ON run_facts (Project, Workflow)"
+        ]
     ];
 
     private readonly DbContextOptions<FactoryDb> options;

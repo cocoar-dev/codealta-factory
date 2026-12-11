@@ -1,5 +1,14 @@
 # Instructions for agents
 
+## Docs and pictures
+
+- What a user of the Factory sees or writes (a field of `workflow.json`, a block, a command of `alta factory`, a view of
+  the canvas) is described in `docs/` in the pull request that changes it, and in the skill
+  (`plugin/factory/skills/codealta-factory/SKILL.md`) where an agent that builds workflows needs it.
+- A change of what a picture under `docs/img` shows retakes the pictures in the same pull request, with
+  `./scripts/doc-pictures.py`; a new view gets a scene there (see
+  [The pictures of the docs](docs/operations.md#the-pictures-of-the-docs)).
+
 ## Commits and pull requests
 
 The notes of a release are generated: one line for each pull request merged since the release before, with its

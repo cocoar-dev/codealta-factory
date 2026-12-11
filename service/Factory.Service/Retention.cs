@@ -8,7 +8,9 @@ namespace Factory.Service;
 // counts, read from its file; the definition the run started with when the file is gone. A run with a worktree git does
 // not remove, as one with changes not committed, stays with it, so that no work is lost and the list of runs still
 // shows it; the others of its worktrees go.
-public sealed class Retention(FactoryStore store, RunEngine engine, IClientTransport transport, string sharedRoot, TimeProvider clock)
+// The facts of a run it removes stay (Facts.cs) for keepFacts days after the run started, 0 for good: the counts of
+// its workflow go on reading them.
+public sealed class Retention(FactoryStore store, RunEngine engine, IClientTransport transport, string sharedRoot, TimeProvider clock, int keepFacts = 365)
 {
     // A run that finished has its work on its branch and its results in its rows: its worktree goes at once, when
     // git removes it (its branch too once origin has its work, see Git.RemoveWorktree), and its sessions are
@@ -84,8 +86,14 @@ public sealed class Retention(FactoryStore store, RunEngine engine, IClientTrans
             }
             // Its sessions are archived a last time before the record of them goes.
             if (run.ArchivePending) await Archive(run);
-            await engine.DeleteRun(run.Id);
+            await engine.DeleteRun(run.Id, keepFacts: true);
             removed.Add(run.Id);
+        }
+        if (keepFacts > 0)
+        {
+            await using var db = store.Open();
+            var before = now.AddDays(-keepFacts);
+            await db.Facts.Where(f => f.CreatedAt < before && (project == null || f.Project == project)).ExecuteDeleteAsync(token);
         }
         return new RunCleanup([.. removed], [.. kept], reasons);
     }

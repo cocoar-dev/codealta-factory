@@ -12,7 +12,8 @@ import {types, lines, Legend, detailOf} from "./board.js";
 import {WorkflowSettings, ModelProfiles, SubflowMaker, EndsPanel, Inspector} from "./inspector.js";
 import {Palette} from "./palette.js";
 import {RunsOverview, RunHead, StepView, RunPanel} from "./runview.js";
-import {StartDialog, CleanupDialog} from "./dialogs.js";
+import {StartDialog, CancelDialog, CleanupDialog} from "./dialogs.js";
+import {Insights} from "./insights.js";
 
 // What the canvas lets the host open: a script of the workflow is a plain file name, a preset a Markdown file in a
 // folder of agents. Nothing else, such as a name with ../ in it, goes to the host.
@@ -128,10 +129,12 @@ export default function FactoryFlow() {
     const [creating, setCreating] = useState(null);
     const [managing, setManaging] = useState(false);
     // The editor shows one workflow; the runs are all runs of the project, and one of them on its workflow.
-    const [view, setView] = useState(saved.view === "runs" ? "runs" : "editor");
+    // Insights counts the runs of the project, per workflow.
+    const [view, setView] = useState(["runs", "insights"].includes(saved.view) ? saved.view : "editor");
     const [listing, setListing] = useState({filter: "all", query: "", workflow: "", group: saved.group ?? "status"});
     const [starting, setStarting] = useState(false);
     const [cleaning, setCleaning] = useState(false);
+    const [cancelling, setCancelling] = useState(null);    // the run a person is about to cancel
     // The step read over the board of its run: {id, block, round}; round null for the newest of the block.
     const [viewing, setViewing] = useState(null);
     // The definitions of the runs the overview shows that are not over, read once each: a run keeps its definition.
@@ -269,6 +272,7 @@ export default function FactoryFlow() {
     useEffect(() => { if (viewing && runId && viewing.id !== runId) setViewing(null); }, [runId]);
     const readStep = (id, block) => setViewing({id, block, round: null});
     const showRuns = () => { if (view === "runs") setRunId(null); setView("runs"); select(null); setMarked([]); };
+    const showInsights = () => { setView("insights"); select(null); setMarked([]); setManaging(false); };
     // Back to the editor, with the workflow of a run when one is given.
     const toEditor = flow => {
         if (flow && flow !== name) {
@@ -595,6 +599,7 @@ export default function FactoryFlow() {
         : workflows.some(w => w.name === flow && w.errors === 0));
     const keyOf = flow => flow === name && draft?.name === name ? draft.definition?.concurrencyKey ?? null : undefined;
     const startRun = () => { setFailure(null); setStarting(true); };
+    const cancelRun = run => { setFailure(null); setCancelling(run); };
 
     const notices = [
         !connected && state.data && html`<${Callout} key="service" compact intent="warning"><div className="ff-notice-row">${t("The Factory service is not running.")}
@@ -665,21 +670,24 @@ export default function FactoryFlow() {
 
     return html`<div ref=${app} className="ff-app" style=${themeVars(theme)}><style>${styles}</style>
         <header className="ff-bar"><span className="ff-emblem">${icon("workflow", 16)}</span><strong className="ff-title">${t("Factory")}</strong>
-            <${Segmented} label=${t("View")} value=${view} change=${next => next === "editor" ? toEditor(null) : showRuns()}
+            <${Segmented} label=${t("View")} value=${view} change=${next => next === "editor" ? toEditor(null) : next === "insights" ? showInsights() : showRuns()}
                 options=${[{value: "editor", label: t("Editor")}, {value: "runs", label: t("Runs"),
-                    end: needing > 0 ? html`<span className="ff-count" title=${t("{count} runs need you", {count: needing})}>${needing}</span>` : null}]}/>
+                    end: needing > 0 ? html`<span className="ff-count" title=${t("{count} runs need you", {count: needing})}>${needing}</span>` : null},
+                    {value: "insights", label: t("Insights")}]}/>
             <span className="ff-divider"></span>
-            ${view === "editor" ? editorBar : runBar}
+            ${view === "editor" ? editorBar : view === "insights" ? html`<span className="ff-hint">${t("How the runs of the project do")}</span><span className="ff-grow"></span>` : runBar}
             <${Tag} minimal round intent=${connected ? "success" : "danger"} title=${state.data?.state ?? ""} icon=${icon(connected ? "plug-zap" : "unplug", 12)}>${connected ? t("connected") : t("not connected")}<//>
         </header>
         ${notices.length > 0 && html`<div className="ff-notices">${notices}</div>`}
-        ${view === "runs" && !runId ? html`<main className="ff-work ff-runs-main">${runs.data === undefined
+        ${view === "insights" ? html`<main className="ff-work ff-runs-main"><${Insights} workflows=${workflows} preferred=${name} open=${openRun} busy=${busy}
+            ask=${async input => { const session = await invoke("insights.ask", {...input, language: language()}, false); if (session) alta.host.openSession(session); }}/></main>`
+        : view === "runs" && !runId ? html`<main className="ff-work ff-runs-main">${runs.data === undefined
             ? runs.error ? html`<${NonIdealState} icon=${icon("circle-x", 40)} description=${t("The runs could not be read.")} action=${html`<${Action} symbol="rotate-cw" onClick=${() => runs.reload()} text=${t("Retry")}/>`}/>`
                 : html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
             : html`<${RunsOverview} runs=${runs.data} workflows=${workflows} plans=${plans} listing=${listing} change=${setListing}
-            open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${readStep} decide=${readStep}/>`}</main>`
-        : html`${shown && html`<${RunHead} run=${shown} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
-            back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now}
+            open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${readStep} decide=${readStep} cancel=${cancelRun}/>`}</main>`
+        : html`${shown && html`<${RunHead} run=${shown} definition=${definition} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
+            back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now} cancel=${cancelRun}
             restart=${async () => { const next = await invoke("runs.restart", {runId: shown.id, language: language()}); if (next) openRun(next.id); }}/>`}
         <div className="ff-work">
             ${editing && sides.palette && html`<${Palette} presets=${presets.data ?? []} add=${addAfterSelected} selected=${selected} problems=${problems}
@@ -754,6 +762,7 @@ export default function FactoryFlow() {
         ${starting && (editing || view === "runs") && html`<${StartDialog} workflows=${workflows} runs=${runs.data ?? []} name=${view === "editor" ? name : shown ? flowOf(shown, workflows) : listing.workflow || name}
             fixed=${view === "editor"} readyOf=${readyOf} keyOf=${keyOf} invoke=${invoke} busy=${busy}
             failure=${failure} started=${started => { setStarting(false); runs.reload(); openRun(started.id); }} close=${() => setStarting(false)}/>`}
+        ${cancelling && view === "runs" && html`<${CancelDialog} run=${cancelling} invoke=${invoke} busy=${busy} failure=${failure} close=${() => setCancelling(null)}/>`}
         ${cleaning && view === "runs" && html`<${CleanupDialog} runs=${runs.data ?? []} invoke=${invoke} busy=${busy} failure=${failure} close=${() => setCleaning(false)}
             done=${outcome => { setCleaning(false); runs.reload();
                 alta.host.notify(cleanupText(outcome), {tone: "success"}); }}/>`}

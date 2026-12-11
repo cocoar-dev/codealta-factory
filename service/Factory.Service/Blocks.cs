@@ -324,7 +324,7 @@ public sealed class ScriptHost : IAsyncDisposable
 
     // The modules a script can import. The type declarations for editors are made from the same list.
     public static void AddModules(IServiceCollection collection) =>
-        collection.AddJsEval(b => b.AddModule<CliModule>().AddModule<AgentModule>().AddModule<RunModule>().AddModule<SourceModule>());
+        collection.AddJsEval(b => b.AddModule<CliModule>().AddModule<AgentModule>().AddModule<RunModule>().AddModule<SourceModule>().AddModule<FactoryModule>());
 
     // Returns the JSON of what the script exports as `result`.
     public async Task<string> Run(string code, bool typeScript, BlockContext block)

@@ -58,8 +58,35 @@ public sealed record AgentSession(string Id, string Session, string? Worktree);
 // the plugin sent that answer from the Factory canvas.
 // Worktree: the worktree of the session, again with every turn, so that the service knows it even when the message
 // that the session started was lost.
+// Usage: what the turn cost, as CodeAlta reports it; null when it reports none.
 public sealed record AgentTurn(string Id, string? Session, string? Turn, bool Ok, string? Text, string? Error, string? Prompt = null, string? PromptFrom = null,
-    string? Worktree = null);
+    string? Worktree = null, TurnUsage? Usage = null);
+
+// What a turn of an agent cost: the model that answered, its tokens, the cost the provider reported (null when it
+// reports none) with its unit, the calls of tools, and how long the turn took.
+public sealed record TurnUsage(string? Model, long InputTokens, long OutputTokens, long CachedInputTokens, long ReasoningTokens, double? Cost, string? CostUnit,
+    int ToolCalls, long DurationMs);
+
+// What the agents of one round of a block cost together, over its turns. PromptChars: the size of what the Factory
+// sent them. Models: every model that answered, such as a second one of a tier that took over.
+// LastTurn: the turn counted last, so that a turn reported again after a restart is not counted twice.
+public sealed record BlockUsage(int Turns, string[] Models, long InputTokens, long OutputTokens, long CachedInputTokens, long ReasoningTokens, double? Cost,
+    string? CostUnit, int ToolCalls, long DurationMs, long PromptChars, string? LastTurn = null);
+
+// The block and port whose result started a round of a block: why it ran, and in a later round why it ran again.
+public sealed record BlockCause(string Block, string Port, int Round);
+
+// Something that happened to a run besides the results of its blocks, kept in the order it happened: failed (a block
+// failed; Detail is the reason), round-limit, retry (Detail: the reason of the failure that was retried), decide
+// (Detail: the port), cancel (Detail: the note), restart (on the new run; Detail: the run it replaces), verdict
+// (Detail: the verdict). By: who did it, as far as it is known.
+public sealed record RunEvent(string At, string Kind, string? Block = null, int? Round = null, RunOrigin? By = null, string? Detail = null);
+
+// How the result of a run was judged afterwards: good, acceptable or bad, by whom, and a note.
+public sealed record RunVerdict(string Value, string? Note = null, RunOrigin? By = null, string? At = null)
+{
+    public static readonly string[] Values = ["good", "acceptable", "bad"];
+}
 
 // Session: the session a click opens, or null to bring CodeAlta to the front.
 public sealed record AgentNotice(string? Session, string Title, Message Body);
@@ -83,10 +110,10 @@ public sealed record SourceAnswer(RunSource Source, string[] Replies);
 public sealed record RunOrigin(string Kind, string? Id = null);
 
 // Inputs: the values of the inputs the workflow names, by name. Repos: the folder of each further repository the
-// workflow names, by name.
+// workflow names, by name. RestartOf: the run this one replaces.
 public sealed record StartRunRequest(string Workflow, string Project, string ProjectDirectory, string Task,
     string? Space = null, string Language = "en", RunSource? Source = null, string? TargetBranch = null, string? ConcurrencyKey = null,
-    RunOrigin? Origin = null, Dictionary<string, string>? Inputs = null, Dictionary<string, string>? Repos = null);
+    RunOrigin? Origin = null, Dictionary<string, string>? Inputs = null, Dictionary<string, string>? Repos = null, string? RestartOf = null);
 
 // A named value a run of a workflow starts with: asked for in the start dialog, given with --input name=value, and in
 // the run {input.name} in arguments and comments, INPUT_NAME in the environment of its commands, run.Inputs in scripts.
@@ -112,9 +139,13 @@ public sealed record EnvironmentValues(Dictionary<string, string>? Values, strin
 // Status is running, asking (an agent needs an answer: Question, in its Session, and at QuestionUrl when it was put
 // to the source of the run), waiting (for a decision), failed, done, or cancelled (with its run).
 // StartedAt and EndedAt are times in UTC.
+// Cause: what led to this round. Usage: what its agents cost. NotRun: the round did not start, as the round limit was
+// reached. Problem and Fault: what the block said was wrong, in a sentence, and where the fault lay (work, check or
+// environment); a list of runs leaves both out.
 public sealed record BlockInfo(string Block, int Round, string Status, string? Port, string? Output, Message? Reason,
     string? Session = null, string? Question = null, string? StartedAt = null, string? EndedAt = null, string? QuestionUrl = null,
-    DialogEntry[]? Dialog = null, string? Brief = null);
+    DialogEntry[]? Dialog = null, string? Brief = null, BlockCause? Cause = null, BlockUsage? Usage = null, bool NotRun = false,
+    string? Problem = null, string? Fault = null);
 
 // A question an agent of a block asked the person, and its answer once there is one. AnsweredIn: source (the issue
 // or pull request of the run), session (the agent's session) or canvas (the Factory canvas or alta factory answer).
@@ -122,10 +153,13 @@ public sealed record DialogEntry(string Question, string? QuestionUrl, string As
 
 // Definition is the workflow as it was when the run started, without the text of its scripts; a list of runs leaves it out.
 // Outcome: how a finished run ended, success, stopped or failed, as its end blocks say.
+// RestartOf: the run this one replaced. Verdict: how its result was judged afterwards. Events: what happened to it
+// besides the results of its blocks.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
     string CreatedAt, string Task, string? Definition, RunSource? Source = null, string? Worktree = null,
     string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null, string? QuestionTag = null,
-    RunOrigin? Origin = null, string? Outcome = null, Dictionary<string, string>? Inputs = null, bool WorkflowChanged = false, RunRepo[]? Repos = null);
+    RunOrigin? Origin = null, string? Outcome = null, Dictionary<string, string>? Inputs = null, bool WorkflowChanged = false, RunRepo[]? Repos = null,
+    string? RestartOf = null, RunVerdict? Verdict = null, RunEvent[]? Events = null);
 
 // The version of the plugin and of the service, which are built from one checkout: a service that says another one
 // is older or newer than the plugin, and a restart brings the one that was installed with the plugin.
@@ -237,11 +271,19 @@ public interface IFactoryService
     Task<RunInfo[]> ListRuns(string project);
     Task<RunInfo> GetRun(string runId, bool includeOutputs);
     Task<string?> GetBlockOutput(string runId, string block, int round);
-    // round: the round the person saw; null for the round that waits longest (the CLI).
-    Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null);
+    // round: the round the person saw; null for the round that waits longest (the CLI). by: who decides; a wait block
+    // takes no decision from the session of an agent unless it says so (agentDecides).
+    Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null, RunOrigin? by = null);
     // fromStart: every call of the block runs again; else those with a result keep it.
-    Task<RunInfo> Retry(string runId, string block, bool fromStart = false);
-    Task<RunInfo> Cancel(string runId);
+    Task<RunInfo> Retry(string runId, string block, bool fromStart = false, RunOrigin? by = null);
+    // note: why the run is ended, for whoever reads its record later.
+    Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null);
+    // How the result of a run was judged afterwards: good, acceptable or bad.
+    Task<RunInfo> SetVerdict(string runId, string verdict, string? note = null, RunOrigin? by = null);
+    // The counts of the runs of a project, as JSON: per workflow (all, or the one named) over the runs that started in
+    // the last days (0: all that are kept), also those whose record has gone and whose facts are kept. group: only the
+    // runs of one group, as the counts name them, such as label:bug, source:issue or input:environment=staging.
+    Task<string> GetStats(string project, string? workflow = null, int days = 0, string? group = null);
     Task<RunInfo> CleanupWorktree(string runId);
     Task DeleteRun(string runId);
     // Removes the finished and cancelled runs of a project (every project when empty) that ended more than days ago

@@ -4,7 +4,7 @@
 
 The Factory builds and runs workflows of agents, checks and decisions in CodeAlta: from an issue to a merged pull request, a review of a pull request, or any other work that breaks down into repeatable steps. You draw a workflow on a canvas, start it on an issue, a pull request, a work item or a task of text, and follow each run as it goes; a person answers the questions of its agents and decides where the workflow asks.
 
-![The Runs view of the Factory canvas: tiles count the runs that need you, run, failed and finished; two runs of issue-to-merge wait for a decision, one runs its checks, and three finished runs are listed below](docs/img/factory-runs-waiting-dark.webp)
+![The Runs view of the Factory canvas: tiles count the runs that need you, run, failed and finished; one run of issue-to-merge asks a question, two wait for a decision, one runs its checks, and the finished runs below say what they cost, how often work was sent back and how their result was judged](docs/img/factory-runs-waiting-dark.webp)
 
 ## Why workflows, not only prompts
 
@@ -41,7 +41,7 @@ A workflow is a folder with a `workflow.json` and a file per script block, in a 
    ```
 
    [INSTALL.md](INSTALL.md) has the steps, for a person or for an agent to follow, and how to update and remove it.
-2. **Install the samples** on **Settings › Extensions › Factory** under **Samples**, or with `alta factory samples install`: agent presets and five workflows to start from (see [Samples](docs/samples.md)).
+2. **Install the samples** on **Settings › Extensions › Factory** under **Samples**, or with `alta factory samples install`: agent presets and six workflows to start from (see [Samples](docs/samples.md)).
 3. **Adapt the checks:** open the **Factory** canvas of a project (`Ctrl+P` → "Open canvas: Factory"), choose `quality-gates` and put in the commands of your stack.
 4. **Start a run:** choose `issue-triage`, click **Start run…**, choose **Free text** and describe a small change; it checks the change against the code and changes nothing. The run opens in the **Runs** view. From a GitHub issue it also posts a comment and adds a label.
 5. **Let it start by itself:** in the settings of a workflow, **New automation…** makes a CodeAlta automation that starts it when an issue gets a label, or on a schedule (see [Automations](docs/automations.md)).

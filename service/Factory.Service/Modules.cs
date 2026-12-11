@@ -166,6 +166,11 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             // The session and its worktree are kept before the turn counts: a message that the session started, which
             // could be lost, is not all that tells the run where its worktree is.
             if (turn.Session != null) await block.Results.Session(block.Execution, new AgentSession(request.Id, turn.Session, turn.Worktree));
+            // What the turn cost, and how much the Factory sent for it: the reply to a question, the short prompt of a
+            // later round, or the whole prompt. A turn a person began in the session was sent nothing.
+            if (turn.Session != null)
+                await block.Results.Usage(block.Execution, turn.Usage,
+                    request.After != null ? request.Reply?.Length ?? 0 : (request.Followup ?? request.Prompt).Length, turn.Session + "/" + turn.Turn);
             return turn;
         }
         catch (OperationCanceledException)
@@ -438,11 +443,47 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         text.Append(german
             ? "Schreib, was Menschen lesen (`summary`, Fragen, Texte für Kommentare), auf Deutsch; JSON-Schlüssel und Ports bleiben, wie sie sind.\n"
             : "Write what people read (`summary`, questions, text for comments) in English; JSON keys and ports stay as they are.\n");
+        // Who sends work back says what is wrong, and who dealt with it says what it was: one sentence each, so that
+        // what repeats over many runs can be told from the runs themselves.
+        if (WaysBack(block.Definition, block.Execution.BlockId).Where(settings.Ports.Contains).ToArray() is { Length: > 0 } back)
+        {
+            var named = string.Join(german ? " oder " : " or ", back.Select(port => "`" + port + "`"));
+            text.Append(german
+                ? $"Wählst du {named}, geht die Arbeit zurück: Ergänze dann im JSON-Block `\"problem\"`, einen Satz, der sagt, was nicht stimmt.\n"
+                : $"When you choose {named}, the work goes back: add `\"problem\"` to the JSON block then, one sentence that says what is wrong.\n");
+        }
+        if (why?.HasOutput == true) text.Append(german
+            ? "Ergänze im JSON-Block `\"problem\"`, einen Satz, der sagt, was tatsächlich das Problem war, jetzt, wo du es bearbeitet hast, und `\"fault\"`, wo es lag: `work` (in der Arbeit), `check` (die Prüfung oder Rückgabe selbst war falsch) oder `environment` (der Rechner oder etwas außerhalb der Arbeit).\n"
+            : "Add to the JSON block `\"problem\"`, one sentence that says what the problem actually was, now that you have dealt with it, and `\"fault\"`, where it lay: `work` (in the work), `check` (the check or the review itself was wrong) or `environment` (the machine, or something outside the work).\n");
         if (settings.Report) text.Append(CompletionReport.Instructions.In(block.Language)).Append('\n');
         text.Append(german
             ? "Brauchst du vorher eine Antwort der Person, stelle deine Frage und lass den Block weg."
             : "If you need an answer from the person first, ask your question and leave the block out.");
         return text.ToString();
+    }
+
+    // The ports of a block that send the work back: those that lead to a block that comes no later than it on the way
+    // from the start, and from which it is reached again. In a loop every connection leads round; the one that leads
+    // back is the one to the earlier block.
+    internal static string[] WaysBack(WorkflowDefinition definition, string blockId)
+    {
+        Dictionary<string, int> Steps(string from)
+        {
+            var steps = new Dictionary<string, int> { [from] = 0 };
+            var open = new Queue<string>([from]);
+            while (open.TryDequeue(out var at))
+                foreach (var next in definition.Connections.Where(c => c.From == at && c.Port != WorkflowDefinition.ErrorPort && !steps.ContainsKey(c.To)))
+                {
+                    steps[next.To] = steps[at] + 1;
+                    open.Enqueue(next.To);
+                }
+            return steps;
+        }
+        var fromStart = Steps(WorkflowDefinition.Start);
+        if (!fromStart.TryGetValue(blockId, out var here)) return [];
+        return definition.Connections.Where(c => c.From == blockId && c.Port != WorkflowDefinition.ErrorPort
+                && fromStart.TryGetValue(c.To, out var there) && there <= here && Steps(c.To).ContainsKey(blockId))
+            .Select(c => c.Port).Distinct().ToArray();
     }
 
     // The agent or wait block whose prompt this is, for what it says about its prompt; null for an agent of a script.
@@ -596,5 +637,48 @@ public sealed class SourceModule(BlockContext block) : IJsModule
             if (block.Source is not { Kind: not "text" } source) return false;
             return await block.Agents.UpdateSourceTags(block.Connection, source, add, remove, block.Cancellation);
         }, resumable: false);
+    }
+}
+
+// What factory.Check found: whether a run of the workflow could start, and the faults that keep it from starting.
+// Found: false when the files of the workflow are not there, as for a shared workflow or one the repository does not hold.
+public sealed record WorkflowCheck(bool Ok, string[] Faults, bool Found = true);
+
+// import * as factory from 'factory' — what the Factory knows of the runs and workflows of the project of the run, for
+// a workflow that looks at how the others do, such as a retrospective. It reads and changes nothing.
+public sealed class FactoryModule(BlockContext block, IScriptEngine engine) : IJsModule
+{
+    private static object? Setting(IDictionary<string, object?>? options, string name) =>
+        options?.FirstOrDefault(s => string.Equals(s.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
+
+    [Description("Counts the runs of the project of this run, per workflow, without a model: how they ended, which block sent work back to which, which checks fail, what was decided at each wait block, time, tokens and cost, by version of the workflow and by label or input. options: { workflow?: string, days?: number, group?: string } for one workflow, for the runs that started in the last days, and for the runs of one group (such as \"label:bug\"). Returns { days, runs, workflows: [{ workflow, counts, blocks, rework, checks, decisions, versions, groups, runIds }] }.")]
+    public async Task<object?> Stats(IDictionary<string, object?>? options = null)
+    {
+        var workflow = Setting(options, "workflow")?.ToString();
+        var days = int.TryParse(Setting(options, "days")?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var given) ? Math.Max(0, given)
+            : double.TryParse(Setting(options, "days")?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number) ? Math.Max(0, (int)number) : 0;
+        // Recorded like a call with an effect: after a restart of the service the script reads the counts it read before.
+        var group = Setting(options, "group")?.ToString();
+        var json = await block.Recorded("factory.stats", JsonSerializer.Serialize(new { workflow, days, group }), _ => block.Results.Stats(block.Project, workflow, days, group), resumable: true);
+        return engine.JsonParse(json);
+    }
+
+    [Description("Checks a workflow as a run would start it, as it is in the worktree of this run (or in the project, for a run without a worktree): a name, or shared/<name>. Returns { ok, faults, found }: the faults as texts, and found false when the files of the workflow are not there.")]
+    public async Task<object?> Check(string workflow)
+    {
+        // A read that the service ended in the middle of is made again: it changes nothing.
+        var result = await block.Recorded("factory.check", workflow, async _ =>
+        {
+            var directory = block.Definition.Worktree == true ? await block.WorkDirectory() : block.Directory;
+            try
+            {
+                var folder = WorkflowFiles.FolderOf(directory, workflow.Trim(), block.Options.SharedWorkflowsRoot);
+                if (!File.Exists(Path.Combine(folder, "workflow.json"))) return new WorkflowCheck(false, [], Found: false);
+                var errors = WorkflowFiles.Read(folder, await block.Models.Names(), block.Options.SharedWorkflowsRoot, WorkflowFiles.Root(directory)).Errors;
+                return new WorkflowCheck(errors.Length == 0, errors.Select(e => e.In(block.Language)).ToArray());
+            }
+            catch (WorkflowException error) { return new WorkflowCheck(false, error.Errors.Select(e => e.In(block.Language)).ToArray()); }
+        }, resumable: true);
+        return engine.JsonParse(JsonSerializer.Serialize(new { ok = result.Ok, faults = result.Faults, found = result.Found }));
     }
 }

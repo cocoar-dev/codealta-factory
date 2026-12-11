@@ -321,9 +321,13 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<ModelProfile[]> SaveModelProfile(ModelProfile profile, string? previous) => Answer(() => core.Models.Save(profile, previous));
     public Task<ModelProfile[]> DeleteModelProfile(string name) => Answer(() => core.Models.Delete(name));
     public Task<RunReport> GetReport(string runId) => Answer(() => core.Engine.Report(runId));
-    public Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null) => Answer(() => core.Engine.Decide(runId, block, port, note, round));
-    public Task<RunInfo> Retry(string runId, string block, bool fromStart = false) => Answer(() => core.Engine.Retry(runId, block, fromStart));
-    public Task<RunInfo> Cancel(string runId) => Answer(() => core.Engine.Cancel(runId));
+    // A decision says who makes it: a caller that does not is taken for the session of an agent, which a wait block refuses.
+    public Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null, RunOrigin? by = null) =>
+        Answer(() => core.Engine.Decide(runId, block, port, note, round, by ?? new RunOrigin("agent")));
+    public Task<RunInfo> Retry(string runId, string block, bool fromStart = false, RunOrigin? by = null) => Answer(() => core.Engine.Retry(runId, block, fromStart, by));
+    public Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null) => Answer(() => core.Engine.Cancel(runId, note, by));
+    public Task<RunInfo> SetVerdict(string runId, string verdict, string? note = null, RunOrigin? by = null) => Answer(() => core.Engine.SetVerdict(runId, verdict, note, by));
+    public Task<string> GetStats(string project, string? workflow = null, int days = 0, string? group = null) => Answer(() => core.Engine.Stats(project, workflow, days, group));
     public Task<RunInfo> CleanupWorktree(string runId) => Answer(() => core.Engine.CleanupWorktree(runId));
     public Task DeleteRun(string runId) => Answer(async () => { await core.Engine.DeleteRun(runId); return true; });
     public Task<RunCleanup> CleanupRuns(string project, int days) => Answer(() => core.Retention.Sweep(string.IsNullOrEmpty(project) ? null : project, Math.Max(0, days)));

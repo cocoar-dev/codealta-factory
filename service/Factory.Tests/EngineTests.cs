@@ -73,6 +73,12 @@ public class EngineTests
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Outcome");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Inputs");
             await db.Database.ExecuteSqlRawAsync("DROP TABLE run_repos");
+            foreach (var column in new[] { "runs DROP COLUMN RestartOf", "runs DROP COLUMN Verdict", "outputs DROP COLUMN Cause", "outputs DROP COLUMN Usage", "outputs DROP COLUMN NotRun" })
+#pragma warning disable EF1003 // The names are written here.
+                await db.Database.ExecuteSqlRawAsync("ALTER TABLE " + column);
+#pragma warning restore EF1003
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE run_events");
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE run_facts");
             // A database of that version has the column of the rule of triggers.json that started a run.
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs ADD COLUMN TriggerId TEXT NULL");
             await db.Database.ExecuteSqlRawAsync("UPDATE runs SET SourceKey = 'issue:https://github.com/Acme/App/issues/42', TriggerId = 'nightly'");

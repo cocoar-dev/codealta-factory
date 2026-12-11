@@ -356,6 +356,65 @@ public class CommandTests
     private static string Status(JsonNode run) => run["status"]!.GetValue<string>();
 
     [Fact]
+    public async Task A_person_decides_at_a_wait_block_and_the_session_of_an_agent_is_refused()
+    {
+        await using var bridge = await WithWorkflow();
+        var id = await Waiting(bridge, "Freigabe des Releases");
+
+        // The same command from a session of an agent: the block waits on.
+        var agent = await bridge.Session(bridge.Here.Id, null, "session-of-an-agent", "decide", id, "--block", "hold", "--port", "go");
+        Assert.Equal(1, agent.ExitCode);
+        Assert.Contains("hold", agent.Error);
+        Assert.Equal("running", Status(await bridge.Show(id)));
+
+        // From a terminal a person decides, and the run says who did.
+        Assert.Equal(0, (await bridge.Flow(bridge.Here.Id, "decide", id, "--block", "hold", "--port", "go")).ExitCode);
+        await Until(async () => Status(await bridge.Show(id)) == "finished", "the run finishes");
+        var decided = (await bridge.Show(id))["events"]!.AsArray().Single(e => e!["kind"]!.GetValue<string>() == "decide")!;
+        Assert.Equal(("alta", "go"), (decided["by"]!["kind"]!.GetValue<string>(), decided["detail"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task Stats_counts_the_runs_of_a_workflow_and_a_verdict_and_the_note_of_a_cancel_count_with_them()
+    {
+        await using var bridge = await WithWorkflow();
+        var first = await Waiting(bridge, "Erster Auftrag");
+        Assert.Equal(0, (await bridge.Flow(bridge.Here.Id, "cancel", first, "--note", "Falsches Issue.")).ExitCode);
+        var cancelled = (await bridge.Show(first))["events"]!.AsArray().Single()!;
+        Assert.Equal(("cancel", "Falsches Issue."), (cancelled["kind"]!.GetValue<string>(), cancelled["detail"]!.GetValue<string>()));
+
+        var second = await Waiting(bridge, "Zweiter Auftrag");
+        Assert.Equal(0, (await bridge.Flow(bridge.Here.Id, "decide", second, "--block", "hold", "--port", "go")).ExitCode);
+        await Until(async () => Status(await bridge.Show(second)) == "finished", "the run finishes");
+        Assert.Equal(1, (await bridge.Flow(bridge.Here.Id, "verdict", second, "--as", "great")).ExitCode);
+        var judged = await bridge.Flow(bridge.Here.Id, "verdict", second, "--as", "good", "--note", "Hielt.");
+        Assert.Equal(("good", "Hielt."), (judged.Result["verdict"]!["value"]!.GetValue<string>(), judged.Result["verdict"]!["note"]!.GetValue<string>()));
+
+        var stats = await bridge.Flow(bridge.Here.Id, "stats", "--workflow", "hold");
+        Assert.Equal(0, stats.ExitCode);
+        var hold = stats.Result["workflows"]!.AsArray().Single()!;
+        Assert.EndsWith("/hold", hold["workflow"]!.GetValue<string>());
+        var counts = hold["counts"]!;
+        Assert.Equal((2, 1, 1, 1), (counts["runs"]!.GetValue<int>(), counts["outcomes"]!["success"]!.GetValue<int>(), counts["outcomes"]!["cancelled"]!.GetValue<int>(),
+            counts["unplanned"]!["cancels"]!.GetValue<int>()));
+        Assert.Equal(1, counts["verdicts"]!["good"]!.GetValue<int>());
+        Assert.Equal("alta", hold["decisions"]!.AsArray().Single()!["by"]!.AsObject().Single().Key);
+        // The runs of another project are not counted here.
+        Assert.Empty((await bridge.Flow(bridge.Other.Id, "stats")).Result["workflows"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task A_restart_says_which_run_it_replaces()
+    {
+        await using var bridge = await WithWorkflow();
+        var id = await Waiting(bridge, "Hängt fest");
+        var again = await bridge.Flow(bridge.Here.Id, "restart", id);
+        Assert.Equal(0, again.ExitCode);
+        Assert.Equal(id, again.Result["restartOf"]!.GetValue<string>());
+        Assert.Equal("restart", (await bridge.Show(id))["events"]!.AsArray().Single(e => e!["kind"]!.GetValue<string>() == "cancel")!["detail"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task Decide_follows_the_chosen_port_and_report_shows_the_finished_run()
     {
         await using var bridge = await WithWorkflow();
@@ -376,6 +435,8 @@ public class CommandTests
         Assert.Equal(0, report.ExitCode);
         Assert.StartsWith("# ", report.Stdout);
         Assert.Contains("Passt so.", report.Stdout);
+        // The report says where the decision was made.
+        Assert.Contains("alta factory decide", report.Stdout);
     }
 
     [Fact]
@@ -405,8 +466,9 @@ public class CommandTests
         var good = await bridge.Flow(bridge.Here.Id, "check", "hold");
         Assert.Equal(0, good.ExitCode);
         Assert.True(good.Result["ok"]!.GetValue<bool>());
+        // A workflow with faults ends the command with an error, so that it fails a check that runs it; the faults are in its answer.
         var bad = await bridge.Flow(bridge.Here.Id, "check", "open");
-        Assert.Equal(0, bad.ExitCode);
+        Assert.Equal(1, bad.ExitCode);
         Assert.False(bad.Result["ok"]!.GetValue<bool>());
         Assert.Contains("go", bad.Result["faults"]!.AsArray().Select(f => f!.GetValue<string>()).Single());
 
