@@ -1,0 +1,59 @@
+{
+  "version": 2,
+  "displayName": "Preview a release",
+  "context": "This workflow shows what a release of the commit it stands on would say, the main of origin or a branch that has not landed yet, and changes nothing: it tags nothing, pushes nothing and writes to nothing outside. This repository is the CodeAlta Factory itself: a plugin of CodeAlta (plugin/factory) and a local service (service/Factory.Service), shipped together as the tool Cocoar.CodeAlta.Factory. Read only: change no file. The repository is public: write as for the users of a release.",
+  "defaultModelProfile": "build",
+  "worktree": true,
+  "questionsOnSource": false,
+  "sources": [
+    "text"
+  ],
+  "inputs": [
+    {
+      "name": "version",
+      "label": "Version",
+      "required": true,
+      "pattern": "\\d+\\.\\d+\\.\\d+(-[0-9a-z]+(\\.[0-9a-z]+)*)?",
+      "description": "The version to release, without v: 0.2.0, or 0.2.0-beta.1 for a pre-release."
+    }
+  ],
+  "blocks": [
+    {
+      "id": "preflight",
+      "type": "command",
+      "timeout": "00:02:00",
+      "command": "set -e; git fetch -q origin main --tags; ahead=$(git rev-list --count origin/main..HEAD); behind=$(git rev-list --count HEAD..origin/main); if [ \"$ahead\" = 0 ] && [ \"$behind\" = 0 ]; then echo \"Previewing the main of origin, $(git rev-parse --short HEAD).\"; else echo \"Previewing $(git rev-parse --short HEAD), which is not the main of origin: $ahead of its commits are not on main yet, and it lacks $behind of main. A release is made of main only.\"; fi; last=$(git describe --tags --abbrev=0 --match 'v*'); echo \"Release before: $last, on $(git log -1 --format=%cs \"$last\")\"; echo \"Commits since $last:\"; git log --format='- %h %s' \"$last..HEAD\""
+    },
+    {
+      "id": "notes",
+      "type": "agent",
+      "use": "release-notes",
+      "reads": [
+        "preflight"
+      ],
+      "prompt": "This is a preview: the tag does not exist, so links that name it do not answer yet; write them as the release would have them. When this checkout has no AGENTS.md, the words a title starts with are: Breaking Change, Add, Fix, Bugfix, Enhance, Refactor, Improve Perf, Update, Bump."
+    }
+  ],
+  "connections": [
+    {
+      "from": "start",
+      "port": "next",
+      "to": "preflight"
+    },
+    {
+      "from": "preflight",
+      "port": "pass",
+      "to": "notes"
+    },
+    {
+      "from": "notes",
+      "port": "tour",
+      "to": "end"
+    },
+    {
+      "from": "notes",
+      "port": "patch",
+      "to": "end"
+    }
+  ]
+}
