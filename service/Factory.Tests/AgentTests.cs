@@ -264,8 +264,9 @@ public class AgentTests
         var run = await factory.Start("release");
         await factory.Until(() => factory.Alta.Sent.Count == 1, "the summary is asked");
 
-        await factory.Restart();
+        // The answer is there before the restart: the service asks again as soon as it is back.
         factory.Alta.Answer = _ => "**Ready** after the restart.";
+        await factory.Restart();
         run = await factory.Until(run.Id, r => r.Blocks.Single().Brief != null, "the summary comes after the restart");
         Assert.Equal("**Ready** after the restart.", run.Blocks.Single().Brief);
         Assert.Equal(BlockStatus.Waiting, run.Blocks.Single().Status);

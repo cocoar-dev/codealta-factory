@@ -177,6 +177,8 @@ Open questions on GitHub are not posted again, and the service goes on looking f
 
 GitHub Actions runs [`ci.yml`](../.github/workflows/ci.yml) on pushes to `main` and on pull requests: the canvas checks, `Factory.Tests` in Release, and the tool: packed, installed as a tool, installing the Factory into temporary folders, and the service started from there and asked its `/health`, on a machine with only .NET 11. `Factory.Plugin.Tests` needs CodeAlta and runs locally.
 
+**A test that fails by chance** (a race in the test, a slow machine) does not stop the CI: [`ci-tests.sh`](../scripts/ci-tests.sh) runs a failed test once more, alone. When it passes then, the run goes on and a warning names the test, so that it gets fixed; a test that fails twice fails the run. `verify.sh` runs the tests once, and strictly. To find such tests before they get in the way, start the workflow [**Flaky tests**](../.github/workflows/flaky.yml) by hand: it runs the tests twenty times on Linux and on Windows and names those that failed, with how often.
+
 Before a release, run the smoke test of the canvas in a real CodeAlta Desktop:
 
 ```sh
