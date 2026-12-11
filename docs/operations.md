@@ -172,6 +172,8 @@ dotnet-releaser changelog --github-token "$(gh auth token)" dotnet-releaser.toml
 - A version with a suffix, such as `0.2.0-beta.1`, is a pre-release, with the notes GitHub generates.
 - [`docs/release-notes/`](release-notes/) holds the notes of the versions up to 0.1.2, written by hand; later versions have theirs on GitHub only.
 
+Only `cocoar-dev/codealta-factory` publishes to nuget.org. In a copy of the repository, such as a private sandbox to try a release in, the same tag runs the checks, packs, and makes the GitHub release of the copy with its notes and the package; nothing leaves for nuget.org.
+
 The workflow signs in to nuget.org by trusted publishing: a policy of the owner of the package on nuget.org for this repository and `release.yml`, and the repository variable `NUGET_USER` with the name of the nuget.org account that holds the policy. No API key is kept in the repository.
 
 ## Troubleshooting
