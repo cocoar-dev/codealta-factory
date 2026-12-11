@@ -99,7 +99,7 @@ When a clean-up removes a run that is past its days, its **facts** stay for a ye
 | --- | --- |
 | `counts` | The runs and how they ended (`outcomes`), the verdicts on their results, how often work was sent back and in how many runs (`sentBack`, `runsWithRework`), what a person had to do that the workflow did not plan (`unplanned`: questions, retries, cancels, restarts, round limits, failures), the median time of a run and of its waiting for a person, and tokens and cost. |
 | `blocks` | Per block: the runs that reached it, its rounds, how often its first round was its last (`firstPass`), its time, its failures, and where its agents saw the fault that brought work back (`faults`). |
-| `rework` | Which block and port sent work back to which block, in how many rounds and runs. |
+| `rework` | Which block and port sent work back to which block, in how many rounds and runs; where the agents saw the fault (`faults`); which checks had failed when a Quality gates block sent it back (`failedChecks`); and what the agents said the problem was (`problems`, the latest eight, each with its run and the block that said it). The sentences are the agents' words and come from the runs that are still kept: the facts of a run that was cleaned up hold none. |
 | `checks` | Per check of a Quality gates block: how often it ran and failed, and how often in the first round. |
 | `decisions` | Per wait block: the ports chosen, how many with a note, by whom, and how often the latest choice was made in a row. |
 | `versions` | The same counts per version of the workflow. The fingerprint of a version follows what a run does (blocks, connections, subflows, presets, scripts, the commands of checks), not where the canvas draws a block or what the workflow is called. |

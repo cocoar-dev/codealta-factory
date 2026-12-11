@@ -146,7 +146,7 @@ public class EvidenceTests
         var rounds = 0;
         factory.Alta.Answer = request => request.Title.Contains("review")
             ? Result(Interlocked.Increment(ref rounds) == 1 ? "rework" : "pass")
-            : request.Followup == null ? Result("next") : "Done.\n```json\n{\"port\": \"next\", \"summary\": \"The review misread the file.\", \"fault\": \"check\"}\n```";
+            : request.Followup == null ? Result("next") : "Done.\n```json\n{\"port\": \"next\", \"summary\": \"The review misread the file.\", \"problem\": \"The review took the old file\\nfor the new one.\", \"fault\": \"check\"}\n```";
         var run = await factory.Start("review");
         await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the work passes the second review");
 
@@ -154,9 +154,23 @@ public class EvidenceTests
         // Only the round that something sent back is asked; the first round has no fault to name.
         Assert.DoesNotContain("\"fault\"", prompts.First().Prompt[..prompts.First().Prompt.IndexOf("```json", StringComparison.Ordinal)]);
         Assert.Contains("`\"fault\"`", prompts.Last().Followup);
+        Assert.Contains("`\"problem\"`", prompts.Last().Followup);
+        // The block that can send the work back is asked what is wrong when it does; the one that only passes it on is not.
+        var review = factory.Alta.Sent.Select(s => s.Request).First(r => r.Title.Contains("review")).Prompt;
+        Assert.Contains("When you choose `rework`, the work goes back", review);
+        Assert.DoesNotContain("the work goes back", prompts.First().Prompt);
+        Assert.Equal(["rework"], AgentModule.WaysBack(factory.Load("review"), "review"));
+        Assert.Empty(AgentModule.WaysBack(factory.Load("review"), "work"));
         var back = Of(await Stats(factory), "review")["rework"]!.AsArray().Single()!;
         Assert.Equal(("review", "rework", "work"), (back["from"]!.GetValue<string>(), back["port"]!.GetValue<string>(), back["to"]!.GetValue<string>()));
         Assert.Equal(1, back["faults"]!["check"]!.GetValue<int>());
+        // What the agent said the problem was stands beside the count, as one line, while the run is kept.
+        var said = back["problems"]!.AsArray().Single()!;
+        Assert.Equal(("work", "The review took the old file for the new one."), (said["saidBy"]!.GetValue<string>(), said["problem"]!.GetValue<string>()));
+        // It is the word of an agent, so it is not among the facts that outlive the run.
+        await using var db = factory.Core.Store.Open();
+        var fact = Facts.Of((await db.Runs.FindAsync(run.Id))!, db.Blocks.Where(b => b.RunId == run.Id).ToList(), db.Events.Where(e => e.RunId == run.Id).ToList());
+        Assert.DoesNotContain("old file", JsonSerializer.Serialize(fact, Facts.Json));
     }
 
     [Fact]

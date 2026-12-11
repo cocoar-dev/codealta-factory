@@ -435,14 +435,47 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         text.Append(german
             ? "Schreib, was Menschen lesen (`summary`, Fragen, Texte für Kommentare), auf Deutsch; JSON-Schlüssel und Ports bleiben, wie sie sind.\n"
             : "Write what people read (`summary`, questions, text for comments) in English; JSON keys and ports stay as they are.\n");
+        // Who sends work back says what is wrong, and who dealt with it says what it was: one sentence each, so that
+        // what repeats over many runs can be told from the runs themselves.
+        if (WaysBack(block.Definition, block.Execution.BlockId).Where(settings.Ports.Contains).ToArray() is { Length: > 0 } back)
+        {
+            var named = string.Join(german ? " oder " : " or ", back.Select(port => "`" + port + "`"));
+            text.Append(german
+                ? $"Wählst du {named}, geht die Arbeit zurück: Ergänze dann im JSON-Block `\"problem\"`, einen Satz, der sagt, was nicht stimmt.\n"
+                : $"When you choose {named}, the work goes back: add `\"problem\"` to the JSON block then, one sentence that says what is wrong.\n");
+        }
         if (why?.HasOutput == true) text.Append(german
-            ? "Ergänze im JSON-Block `\"fault\"`, wo der Fehler lag, der die Arbeit zurückgebracht hat: `work` (in der Arbeit), `check` (die Prüfung oder Rückgabe selbst war falsch) oder `environment` (der Rechner oder etwas außerhalb der Arbeit).\n"
-            : "Add `\"fault\"` to the JSON block: where the fault lay that brought the work back: `work` (in the work), `check` (the check or the review itself was wrong) or `environment` (the machine, or something outside the work).\n");
+            ? "Ergänze im JSON-Block `\"problem\"`, einen Satz, der sagt, was tatsächlich das Problem war, jetzt, wo du es bearbeitet hast, und `\"fault\"`, wo es lag: `work` (in der Arbeit), `check` (die Prüfung oder Rückgabe selbst war falsch) oder `environment` (der Rechner oder etwas außerhalb der Arbeit).\n"
+            : "Add to the JSON block `\"problem\"`, one sentence that says what the problem actually was, now that you have dealt with it, and `\"fault\"`, where it lay: `work` (in the work), `check` (the check or the review itself was wrong) or `environment` (the machine, or something outside the work).\n");
         if (settings.Report) text.Append(CompletionReport.Instructions.In(block.Language)).Append('\n');
         text.Append(german
             ? "Brauchst du vorher eine Antwort der Person, stelle deine Frage und lass den Block weg."
             : "If you need an answer from the person first, ask your question and leave the block out.");
         return text.ToString();
+    }
+
+    // The ports of a block that send the work back: those that lead to a block that comes no later than it on the way
+    // from the start, and from which it is reached again. In a loop every connection leads round; the one that leads
+    // back is the one to the earlier block.
+    internal static string[] WaysBack(WorkflowDefinition definition, string blockId)
+    {
+        Dictionary<string, int> Steps(string from)
+        {
+            var steps = new Dictionary<string, int> { [from] = 0 };
+            var open = new Queue<string>([from]);
+            while (open.TryDequeue(out var at))
+                foreach (var next in definition.Connections.Where(c => c.From == at && c.Port != WorkflowDefinition.ErrorPort && !steps.ContainsKey(c.To)))
+                {
+                    steps[next.To] = steps[at] + 1;
+                    open.Enqueue(next.To);
+                }
+            return steps;
+        }
+        var fromStart = Steps(WorkflowDefinition.Start);
+        if (!fromStart.TryGetValue(blockId, out var here)) return [];
+        return definition.Connections.Where(c => c.From == blockId && c.Port != WorkflowDefinition.ErrorPort
+                && fromStart.TryGetValue(c.To, out var there) && there <= here && Steps(c.To).ContainsKey(blockId))
+            .Select(c => c.Port).Distinct().ToArray();
     }
 
     // The agent or wait block whose prompt this is, for what it says about its prompt; null for an agent of a script.

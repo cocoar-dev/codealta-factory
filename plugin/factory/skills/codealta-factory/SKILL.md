@@ -103,7 +103,7 @@ Command lines, scripts, `git` and `gh` run with the person's rights, outside the
 
 ### An agent's result
 
-An agent ends its turn with a fenced JSON block: `port` chooses the way on, the other fields are its output, which later blocks read (`{triage.criteria}`, `run.Outputs.triage`). An answer without that block is a question to the person; the run waits.
+An agent ends its turn with a fenced JSON block: `port` chooses the way on, the other fields are its output, which later blocks read (`{triage.criteria}`, `run.Outputs.triage`). The Factory asks by itself for `problem` (one sentence: what is wrong, or what it was) from an agent that sends work back and from one that runs again because of it, and for `fault` from the latter; a preset need not ask for them. An answer without that block is a question to the person; the run waits.
 
 ### Scripts
 
@@ -146,7 +146,7 @@ An **automation of CodeAlta** starts a workflow by itself, with the script `fact
 
 ## Looking at how a workflow does
 
-`alta factory stats --workflow <name> [--days 30]` counts its runs without a model: how they ended, `rework` (which block and port sent work back to which, and where the agents saw the fault: `work`, `check` or `environment`), `checks` that fail, `decisions` at each wait block and by whom, `unplanned` touches of a person (questions, retries, cancels, restarts, round limits), time, tokens and cost, and the same per version of the workflow and per group of runs. Every number is counted over the runs named beside it; with few runs, or runs on different kinds of task, conclude little. `alta factory show <run-id>` gives the record of one run, with its `events`.
+`alta factory stats --workflow <name> [--days 30]` counts its runs without a model: how they ended, `rework` (which block and port sent work back to which, where the agents saw the fault: `work`, `check` or `environment`, and in `problems` what they said the problem was), `checks` that fail, `decisions` at each wait block and by whom, `unplanned` touches of a person (questions, retries, cancels, restarts, round limits), time, tokens and cost, and the same per version of the workflow and per group of runs. Every number is counted over the runs named beside it; with few runs, or runs on different kinds of task, conclude little. `alta factory show <run-id>` gives the record of one run, with its `events`.
 
 When the person asks what to improve, or you change a workflow because of what its runs show:
 

@@ -852,9 +852,12 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         var blocks = (await db.Blocks.AsNoTracking().Where(b => ids.Contains(b.RunId)).ToListAsync()).ToLookup(b => b.RunId);
         var events = (await db.Events.AsNoTracking().Where(e => ids.Contains(e.RunId)).ToListAsync()).ToLookup(e => e.RunId);
         var facts = runs.Select(run => Facts.Of(run, blocks[run.Id].ToList(), events[run.Id].ToList())).ToList();
+        // What the agents said the problem was, from the runs that are still kept; the facts of the others hold none.
+        var said = runs.SelectMany(run => blocks[run.Id]).Select(row => (Key: (row.RunId, row.BlockId, row.Round), Text: Facts.Problem(row.Output)))
+            .Where(p => p.Text != null).ToDictionary(p => p.Key, p => p.Text!);
         foreach (var kept in await db.Facts.AsNoTracking().Where(f => f.Project == project).ToListAsync())
             if (!ids.Contains(kept.RunId) && JsonSerializer.Deserialize<RunFact>(kept.Facts, Facts.Json) is { } fact) facts.Add(fact);
-        return Service.Stats.Of(facts, string.IsNullOrWhiteSpace(workflow) ? null : workflow.Trim(), days, DateTime.UtcNow);
+        return Service.Stats.Of(facts, string.IsNullOrWhiteSpace(workflow) ? null : workflow.Trim(), days, DateTime.UtcNow, said);
     }
 
     // Removes a finished or cancelled run and its recorded rows from the database. keepFacts: its facts stay (Facts.cs),

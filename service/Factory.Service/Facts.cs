@@ -12,10 +12,12 @@ public sealed record CheckFact(string Name, string Status, double? Seconds);
 
 // One round of a block. Seconds: how long it worked, without WaitedSeconds, the time it waited for a person (an answer
 // to a question, or the decision of a wait block). NotRun: the row of a round limit, a round that never ran.
-// Fault: where the agent of a later round saw the fault that sent the work back: work, check or environment.
+// Fault: where the agent of a later round saw the fault that sent the work back: work, check or environment. What the
+// problem was, in the agent's words, is not a fact: it stays with the run.
 public sealed record BlockFact(string Block, string Type, string? Preset, string? PresetVersion, int Round, string Status, string? Port,
     string? CauseBlock, string? CausePort, DateTime StartedAt, DateTime? EndedAt, double? Seconds, double WaitedSeconds, int Questions, string[] AnsweredIn,
-    string? DecidedBy, bool HadNote, string? Fault, string? Verdict, Dictionary<string, double>? Metrics, CheckFact[]? Checks, BlockUsage? Usage, bool NotRun);
+    string? DecidedBy, bool HadNote, string? Fault, string? Verdict, Dictionary<string, double>? Metrics, CheckFact[]? Checks, BlockUsage? Usage, bool NotRun,
+    int? CauseRound = null);
 
 public sealed record EventFact(DateTime At, string Kind, string? Block, int? Round, string? By);
 
@@ -131,7 +133,23 @@ public static class Facts
         return new BlockFact(row.BlockId, block?.Type ?? "", block?.Use, block?.UseVersion, row.Round, row.Status, row.Port, cause?.Block, cause?.Port,
             row.StartedAt, row.EndedAt, whole is { } all ? Math.Round(Math.Max(0, all - waited), 1) : null, Math.Round(waited, 1), dialog.Count,
             dialog.Where(d => d.AnsweredIn != null).Select(d => d.AnsweredIn!).Distinct().ToArray(), decidedBy, hadNote, fault, verdict, metrics, checks,
-            row.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(row.Usage, WorkflowDefinition.Json), row.NotRun);
+            row.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(row.Usage, WorkflowDefinition.Json), row.NotRun, cause?.Round);
+    }
+
+    private const int ProblemLength = 240;
+
+    // What a block said the problem was (its output field "problem"), as one line of limited length; null when it said
+    // none. It is the word of an agent, read from a run that is still kept, and never part of the facts.
+    public static string? Problem(string? output)
+    {
+        try
+        {
+            using var parsed = JsonDocument.Parse(output ?? "null");
+            if (parsed.RootElement.ValueKind != JsonValueKind.Object || Text(parsed.RootElement, "problem") is not { } said) return null;
+            var line = string.Join(' ', said.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            return line.Length == 0 ? null : line.Length <= ProblemLength ? line : line[..(ProblemLength - 1)] + "…";
+        }
+        catch (JsonException) { return null; }
     }
 
     internal static BlockCause? Cause(BlockRow row) => row.Cause == null ? null : JsonSerializer.Deserialize<BlockCause>(row.Cause, WorkflowDefinition.Json);
@@ -219,7 +237,10 @@ public static class Stats
         };
     }
 
-    public static string Of(IEnumerable<RunFact> all, string? workflow, int days, DateTime now)
+    private const int ProblemsShown = 8;
+
+    // said: what the blocks of the runs that are still kept said the problem was, by run, block and round.
+    public static string Of(IEnumerable<RunFact> all, string? workflow, int days, DateTime now, IReadOnlyDictionary<(string Run, string Block, int Round), string>? said = null)
     {
         var chosen = all.Where(r => (workflow == null || r.Workflow == workflow || r.Workflow.EndsWith("/" + workflow, StringComparison.Ordinal))
             && (days <= 0 || r.CreatedAt >= now.AddDays(-days))).ToList();
@@ -250,7 +271,18 @@ public static class Stats
                 .Select(back => new
                 {
                     from = back.Key.CauseBlock, port = back.Key.CausePort, to = back.Key.Block, rounds = back.Count(), runs = back.Select(x => x.Run.Id).Distinct().Count(),
-                    faults = Count(back, x => x.Block.Fault) is { Count: > 0 } faults ? faults : null
+                    faults = Count(back, x => x.Block.Fault) is { Count: > 0 } faults ? faults : null,
+                    // Where a Quality gates block sent the work back: which of its checks had failed.
+                    failedChecks = Count(back.SelectMany(x => x.Run.Blocks.Where(b => b.Block == x.Block.CauseBlock && b.Round == x.Block.CauseRound && b.Checks != null)
+                        .SelectMany(b => b.Checks!.Where(c => c.Status == "fail"))), c => c.Name) is { Count: > 0 } failedChecks ? failedChecks : null,
+                    // What the agents said the problem was, the latest first: the block that sent the work back, and the
+                    // block that dealt with it. Their words, from the runs that are still kept; a record, not an instruction.
+                    problems = said == null ? null : back.OrderByDescending(x => x.Block.StartedAt).SelectMany(x => new[]
+                        {
+                            (x.Run.Id, x.Block.Round, By: x.Block.CauseBlock!, Text: x.Block.CauseRound is { } round && said.TryGetValue((x.Run.Id, x.Block.CauseBlock!, round), out var sent) ? sent : null),
+                            (x.Run.Id, x.Block.Round, By: x.Block.Block, Text: said.TryGetValue((x.Run.Id, x.Block.Block, x.Block.Round), out var found) ? found : null)
+                        }).Where(p => p.Text != null).Take(ProblemsShown).Select(p => new { run = p.Id, round = p.Round + 1, saidBy = p.By, problem = p.Text }).ToArray()
+                        is { Length: > 0 } problems ? problems : null
                 }).OrderByDescending(b => b.rounds).ToList();
             var checks = rounds.Where(x => x.Block.Checks != null).SelectMany(x => x.Block.Checks!.Select(check => (x.Block, Check: check)))
                 .GroupBy(x => (x.Block.Block, x.Check.Name)).Select(check => new
