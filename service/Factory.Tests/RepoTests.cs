@@ -263,17 +263,18 @@ public class RepoTests
         File.WriteAllText(Path.Combine(svc, "later.txt"), "later");
         Commit(svc, "later");
         Git(svc, "push", "--quiet", "origin", "main");
-        await factory.Core.Engine.Decide(first.Id, "hold", "go", null);
-        queued = await factory.Until(queued.Id, r => r.Status == RunStatus.Finished, "the queued run starts and finishes");
-        Assert.Equal(Output(svc, "rev-parse", "main"), queued.Repos!.Single().TargetCommit);
-
-        // A repository that went away while its run waited ends that run as failed, with its name.
+        // The repository of the last run goes away while it waits. It is taken away before the line moves: the engine
+        // starts the next run by itself as soon as the one before it has ended.
         await using (var db = factory.Core.Store.Open())
         {
             db.RunRepos.Single(r => r.RunId == gone.Id).Directory = Path.Combine(svc, "nowhere");
             await db.SaveChangesAsync();
         }
-        await factory.Core.Engine.StartNext("project-1");
+        await factory.Core.Engine.Decide(first.Id, "hold", "go", null);
+        queued = await factory.Until(queued.Id, r => r.Status == RunStatus.Finished, "the queued run starts and finishes");
+        Assert.Equal(Output(svc, "rev-parse", "main"), queued.Repos!.Single().TargetCommit);
+
+        // A repository that went away while its run waited ends that run as failed, with its name.
         gone = await factory.Until(gone.Id, r => r.Status == RunStatus.Finished, "the run ends as failed");
         Assert.Equal("failed", gone.Outcome);
         Assert.Contains("Repository 'svc'", gone.Error!.En);

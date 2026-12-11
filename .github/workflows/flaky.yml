@@ -1,0 +1,38 @@
+name: Flaky tests
+
+# Run by hand, to find the tests that fail now and then: the tests of the service so many times, on Linux and on
+# Windows, and the names of those that failed at least once, with how often. The CI runs a test that fails once more
+# (scripts/ci-tests.sh) and only warns when it passes then; this finds such tests before they get in the way.
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: How often the tests run
+        default: "20"
+
+jobs:
+  hunt:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+      - name: Run the tests many times and name those that failed
+        shell: bash
+        env:
+          RUNS: ${{ inputs.runs }}
+        run: |
+          project=service/Factory.Tests/Factory.Tests.csproj
+          dotnet build "$project" --configuration Release --verbosity quiet
+          for run in $(seq "$RUNS"); do
+            dotnet test "$project" --configuration Release --no-build --verbosity quiet --logger "trx;LogFileName=run-$run.trx" --results-directory results > /dev/null 2>&1 || true
+          done
+          failed=$(grep -ho '<UnitTestResult [^>]*outcome="Failed"' results/*.trx | sed -E 's/.*testName="([^"(]*).*/\1/' | sort | uniq -c | sort -rn || true)
+          if [ -z "$failed" ]; then echo "No test failed in $RUNS runs." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          { echo "Failed at least once in $RUNS runs (times, test):"; echo '```'; echo "$failed"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
