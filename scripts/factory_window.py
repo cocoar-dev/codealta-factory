@@ -68,6 +68,31 @@ class Window:
         return base64.b64decode(image["data"])
 
 
+CONNECTED = "() => (document.querySelector('.ff-app')?.innerText ?? '').split('\\n').includes('connected')"
+# What the canvas shows when CodeAlta lost it on the plugin's side (see canvas_lost).
+LOST = "() => (document.querySelector('.ff-app')?.innerText ?? '').includes('The canvas cannot reach the plugin')"
+
+
+class CanvasLost(AssertionError):
+    """CodeAlta shows the canvas, and has it not open on the plugin's side: none of its calls gets through, and asking
+    again does not help. It happens now and then when a tab moves between windows (about one move in six, CodeAlta
+    5.0.1), and is a fault of CodeAlta, not of the Factory: its canvas host answers `unknown` for the instance."""
+
+
+def open_canvas(window, project, seconds=45):
+    """Opens the Factory canvas of the project and waits until it is connected to the service. A window that has
+    just started opens its Welcome tab a little later and puts it in front: the canvas is then asked for again."""
+    deadline = time.time() + seconds
+    while True:
+        window.alta("canvas", "open", "plugin:factory/factory", "--project", project)
+        try:
+            window.until(CONNECTED, "the canvas connects to the service", min(8, max(1, deadline - time.time())))
+            return
+        except AssertionError:
+            if time.time() > deadline:
+                raise AssertionError("waited in vain: the canvas connects to the service") from None
+
+
 def remove(folder, seconds=20):
     deadline = time.time() + seconds
     while True:

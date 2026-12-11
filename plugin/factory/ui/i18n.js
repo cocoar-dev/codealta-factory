@@ -854,6 +854,8 @@ export const german = {
     "Cancel this run?": "Diesen Lauf abbrechen?",
     "Its commands are stopped and nothing more starts. The sessions of its agents and its worktree stay.": "Seine Kommandos werden gestoppt, und nichts startet mehr. Die Sessions seiner Agenten und sein Worktree bleiben.",
     "Why? It is kept with the run (optional)": "Warum? Das bleibt beim Lauf (optional)",
+    "The canvas cannot reach the plugin": "Das Canvas erreicht das Plugin nicht",
+    "If Retry does not help, close this tab and open the Factory again.": "Hilft ein neuer Versuch nicht, diesen Tab schließen und die Factory neu öffnen.",
     "Ask an agent…": "Einen Agenten fragen…",
     "Opens a session in which an agent reads these counts and the runs behind them, and says what it would change. Only then does it cost tokens.": "Öffnet eine Session, in der ein Agent diese Zahlen und die Läufe dahinter liest und sagt, was er ändern würde. Erst dann kostet es Tokens.",
 };
