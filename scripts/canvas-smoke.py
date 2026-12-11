@@ -13,59 +13,12 @@ the Steps tab of its run; that costs a few cents and up to a few minutes.
 Usage: scripts/canvas-smoke.py [--alta <path of alta>] [--keep] [--agent]
 Needs CodeAlta Desktop (alta on PATH, or --alta), the .NET SDK, git and python3. Takes about a minute.
 """
-import argparse, json, os, shutil, signal, socket, subprocess, sys, tempfile, time, urllib.request
+import argparse, json, os, shutil, subprocess, sys, time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from factory_window import Instance
+
 TASK = "Smoke test: approve the release"
 results = []
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-class Window:
-    """The MCP server of the CodeAlta window: its tools, a script in its page, and alta commands."""
-
-    def __init__(self, port):
-        self.url = f"http://127.0.0.1:{port}/mcp"
-
-    def call(self, tool, arguments=None):
-        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments or {}}}
-        request = urllib.request.Request(self.url, json.dumps(body).encode(), method="POST",
-                                         headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
-        text = urllib.request.urlopen(request, timeout=120).read().decode()
-        lines = [line[5:].strip() for line in text.splitlines() if line.startswith("data:")]
-        answer = json.loads(lines[-1] if lines else text)
-        if "error" in answer:
-            raise RuntimeError(f"{tool}: {answer['error']}")
-        return "\n".join(b.get("text", "") for b in answer["result"].get("content", []) if b.get("type") == "text")
-
-    def eval(self, function):
-        """Runs a JavaScript function in the page and returns what it returned."""
-        text = self.call("evaluate_script", {"function": function})
-        fenced = text.split("```json", 1)
-        return json.loads(fenced[1].split("```", 1)[0]) if len(fenced) == 2 else None
-
-    def alta(self, *args):
-        records = [json.loads(line) for line in self.call("alta", {"args": list(args)}).splitlines() if line.startswith("{")]
-        error = next((r for r in records if r.get("type") == "alta.error"), None)
-        if error:
-            raise RuntimeError(f"alta {' '.join(args[:2])}: {error.get('message')}")
-        return records
-
-    def until(self, function, what, seconds=30):
-        deadline = time.time() + seconds
-        while time.time() < deadline:
-            try:
-                if self.eval(function):
-                    return True
-            except (RuntimeError, OSError, ValueError):
-                pass
-            time.sleep(0.5)
-        raise AssertionError("waited in vain: " + what)
 
 
 CLOSE_SETTINGS = """() => { const close = [...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.title) === 'Close settings');
@@ -107,21 +60,6 @@ def canvas_moved(window, to, what, seconds=30):
                 pass
         time.sleep(0.5)
     raise AssertionError("waited in vain: " + what)
-
-
-def remove(folder, seconds=20):
-    deadline = time.time() + seconds
-    while True:
-        try:
-            shutil.rmtree(folder)
-            return
-        except FileNotFoundError:
-            return
-        except OSError as error:
-            if time.time() > deadline:
-                print(f"Could not remove {folder}: {error}", file=sys.stderr)
-                return
-            time.sleep(1)
 
 
 def check(name, step):
@@ -178,72 +116,16 @@ def main():
     options.add_argument("--agent", action="store_true", help="also let a real agent ask a question (Claude Code; costs a few cents)")
     args = options.parse_args()
 
-    # The real path: on macOS the temporary folder is a link, and CodeAlta knows the project by where it really is.
-    base = os.path.realpath(tempfile.mkdtemp(prefix="factory-smoke-"))
-    profile, home = os.path.join(base, "profile"), os.path.join(base, "factory")
-    mcp_port, service_port = free_port(), free_port()
-    env = {**os.environ, "FACTORY_HOME": home, "FACTORY_PORT": str(service_port), "FACTORY_AUTOSTART": "1"}
-    window = Window(mcp_port)
-    desktop = log = None
-    # Everything from here on is undone at the end, also after a failure before CodeAlta Desktop runs.
-    try:
-        project = prepare(base, args.agent)
-        if args.agent:
-            # Claude Code signs in through the claude CLI: the profile names the provider, and holds no credential.
-            os.makedirs(profile, exist_ok=True)
-            with open(os.path.join(profile, "config.toml"), "w") as f:
-                f.write('[providers.claude-code]\ntype = "claude-code"\n')
-        # The tool of this checkout installs the plugin and the service, as the install scripts do, on every system.
-        subprocess.run(["dotnet", "run", "--project", os.path.join(ROOT, "service", "Factory.Installer"), "-c", "Release", "-v", "q", "--", "install"],
-                       env={**env, "ALTA_PLUGINS": os.path.join(profile, "plugins")}, check=True, stdout=subprocess.DEVNULL)
-        log = open(os.path.join(base, "alta.log"), "w")
-        desktop = subprocess.Popen([args.alta, "--profile", profile, "--automated", "--mcp-port", str(mcp_port), project],
-                                   env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        deadline = time.time() + 90
-        while True:
-            try:
-                if any(p.get("id") == "factory" and p.get("state") == "running"
-                       for record in window.alta("plugin", "list") for p in record.get("plugins", [])):
-                    break
-            except OSError:
-                pass
-            if time.time() > deadline:
-                raise SystemExit("CodeAlta Desktop did not start with the factory plugin; see " + os.path.join(base, "alta.log"))
-            time.sleep(1)
-        # The window keeps the language, and it opens a little after the plugin runs. The steps read English texts.
-        while True:
-            try:
-                window.alta("settings", "set", "general.language", "en")
-                break
-            except RuntimeError:
-                if time.time() > deadline:
-                    raise
-                time.sleep(1)
-        run_steps(window, project, args.agent)
-    finally:
-        subprocess.run([args.alta, "--profile", profile, "--exit"], env={**env, "CODEALTA_AUTOMATED": "1"},
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
-        try:
-            with open(os.path.join(home, "service.json")) as f:
-                os.kill(json.load(f)["processId"], signal.SIGTERM)
-        except (OSError, ValueError, KeyError):
-            pass
-        # CodeAlta Desktop and its web view hold files of the profile for a while after --exit, on Windows: the
-        # folder goes once they are closed, and a folder that stays is said.
-        if desktop is not None:
-            try:
-                desktop.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                pass
-        if log is not None:
-            log.close()
-        if not args.keep:
-            remove(base)
+    # Claude Code signs in through the claude CLI: the profile names the provider, and holds no credential.
+    config = '[providers.claude-code]\ntype = "claude-code"\n' if args.agent else None
+    instance = Instance(args.alta, lambda base: prepare(base, args.agent), config, args.keep)
+    with instance:
+        run_steps(instance.window, instance.project, args.agent)
 
     for status, name, detail in results:
         print(f"{status:5}  {name}" + (f"  — {detail}" if detail else ""))
     if args.keep:
-        print("Kept " + base)
+        print("Kept " + instance.base)
     sys.exit(1 if any(status == "FAIL" for status, _, _ in results) else 0)
 
 
