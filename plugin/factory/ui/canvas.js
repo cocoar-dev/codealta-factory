@@ -659,6 +659,11 @@ export default function FactoryFlow() {
             onClick=${() => setCleaning(true)} text=${t("Clean up…")}/>`}
         <${Action} intent="primary" symbol="play" disabled=${!connected || workflows.length === 0} onClick=${startRun} text=${t("New run…")}/>`;
 
+    // The state did not come and no read is on its way: the window lost the plugin, as CodeAlta does now and then when
+    // a tab moves between windows. Nothing reads again by itself then, in any view.
+    const lost = !state.data && state.error && !state.loading && html`<${NonIdealState} icon=${icon("unplug", 40)} title=${t("The canvas cannot reach the plugin")}
+        description=${html`${said(state.error.message)} ${t("If Retry does not help, close this tab and open the Factory again.")}`}
+        action=${html`<${Action} symbol="rotate-cw" onClick=${() => { restate.current(); reload.current(); document.reload(); catalog.reload(); automations.reload(); projectSettings.reload(); }} text=${t("Retry")}/>`}/>`;
     const empty = view === "runs"
         ? run.error ? html`<${NonIdealState} icon=${icon("circle-x", 40)} description=${t("The run could not be read.")}/>` : html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
         : !state.data || name && !document.error && !read ? html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
@@ -679,7 +684,8 @@ export default function FactoryFlow() {
             <${Tag} minimal round intent=${connected ? "success" : "danger"} title=${state.data?.state ?? ""} icon=${icon(connected ? "plug-zap" : "unplug", 12)}>${connected ? t("connected") : t("not connected")}<//>
         </header>
         ${notices.length > 0 && html`<div className="ff-notices">${notices}</div>`}
-        ${view === "insights" ? html`<main className="ff-work ff-runs-main"><${Insights} workflows=${workflows} preferred=${name} open=${openRun} busy=${busy}
+        ${lost ? html`<main className="ff-work ff-runs-main">${lost}</main>`
+        : view === "insights" ? html`<main className="ff-work ff-runs-main"><${Insights} workflows=${workflows} preferred=${name} open=${openRun} busy=${busy}
             ask=${async input => { const session = await invoke("insights.ask", {...input, language: language()}, false); if (session) alta.host.openSession(session); }}/></main>`
         : view === "runs" && !runId ? html`<main className="ff-work ff-runs-main">${runs.data === undefined
             ? runs.error ? html`<${NonIdealState} icon=${icon("circle-x", 40)} description=${t("The runs could not be read.")} action=${html`<${Action} symbol="rotate-cw" onClick=${() => runs.reload()} text=${t("Retry")}/>`}/>`
