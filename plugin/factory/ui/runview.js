@@ -299,7 +299,9 @@ export function ChecksResult({text, run, block, definition}) {
     // Where fail leads to a block, that block runs again with the output; to the end, the run simply ends.
     const to = definition?.connections.find(c => c.from === block.block && c.port === "fail")?.to;
     const next = to && to !== END ? to : null;
-    const round = next ? Math.max(-1, ...run.blocks.filter(b => b.block === next).map(b => b.round)) + 2 : 0;
+    // The round these checks started, when it ran already; else the one that comes.
+    const started = next && run.blocks.find(b => b.block === next && b.cause?.block === block.block && b.cause?.round === block.round);
+    const round = started ? started.round + 1 : next ? Math.max(-1, ...run.blocks.filter(b => b.block === next).map(b => b.round)) + 2 : 0;
     return html`<div className="ff-checks-run">
         <p className="ff-hint">${result.summary}</p>
         ${checks.map(check => html`<div key=${check.name} className=${"ff-crun ff-crun-" + check.status}>
