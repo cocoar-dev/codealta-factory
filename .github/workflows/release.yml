@@ -24,8 +24,8 @@ jobs:
       id-token: write        # the sign-in to nuget.org (trusted publishing)
       pull-requests: read    # dotnet-releaser reads the pull requests of the commits for the notes
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "11.0.x"
       - name: Take the version from the tag and write it into the source
