@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {actionOf, countsOf, flowOf, groupRuns, headline, inputError, inputsOf, outcomeOf, runState, sourceOf} from "../ui/runs.js";
+import {actionOf, cleanupText, countsOf, flowOf, groupRuns, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sourceOf, worktreesOf} from "../ui/runs.js";
 
 const block = (name, status, more = {}) => ({block: name, round: 0, status, ...more});
 const run = (id, status, blocks, more = {}) => ({id, status, blocks, workflow: "projects/shop/issue-fix", task: "Task " + id,
@@ -95,3 +95,27 @@ console.log("PASS the runs of a project");
     assert.deepEqual(actionOf(queued, null), {kind: "cancel"});
     assert.equal(countsOf([queued], "", []).running, 1);
 }
+
+// The folders of the further repositories a start gives: each one, trimmed; a repository without one refuses the start.
+const repos = [{name: "svc", label: "Service"}, {name: "lib"}];
+assert.deepEqual(reposOf(repos, {svc: " /src/svc ", lib: "lib-project"}), {svc: "/src/svc", lib: "lib-project"});
+assert.equal(reposOf([], {}), null);
+assert.deepEqual(repoError(repos[0], " "), {message: "Give the folder of {label}.", params: {label: "Service"}});
+assert.equal(repoError(repos[1], "/src/lib"), null);
+assert.equal(repoError(repos[1], "a\nb")?.message, "{label}: a folder has no line break.");
+// What the dialog offers: the folders of the latest run of that workflow that had them.
+const withRepos = (id, createdAt, folders) => run(id, "finished", [], {workflow: "projects/shop/release", createdAt,
+    repos: Object.entries(folders).map(([name, directory]) => ({name, directory, targetBranch: "main", targetCommit: "abc", worktree: null}))});
+assert.deepEqual(lastRepos([withRepos("a", "2026-12-09T08:00:00", {svc: "/old"}), withRepos("bb", "2026-12-10T08:00:00", {svc: "/new", lib: "/lib"}),
+    run("c", "finished", [], {createdAt: "2026-12-11T08:00:00"})], "release", workflows), {svc: "/new", lib: "/lib"});
+assert.deepEqual(lastRepos([], "release", workflows), {});
+// The worktrees of a run: its own and those of its repositories that are there.
+assert.deepEqual(worktreesOf({worktree: "/w/run", repos: [{name: "svc", worktree: "/w/svc"}, {name: "lib", worktree: null}]}),
+    [{repo: null, path: "/w/run"}, {repo: "svc", path: "/w/svc"}]);
+assert.deepEqual(worktreesOf({worktree: null}), []);
+// What a clean-up of runs says: how many went, and why each that stayed stayed, as the service gives the reason.
+assert.equal(cleanupText({removed: ["a", "b"], kept: []}), "Removed 2 runs.");
+assert.equal(cleanupText({removed: ["a"], kept: ["k"], reasons: {k: {en: "The worktree of the repository 'svc' stays: dirty.", de: "x"}}}),
+    "Removed 1 runs; kept 1: k: The worktree of the repository 'svc' stays: dirty.");
+assert.equal(cleanupText({removed: [], kept: ["k"]}), "Removed 0 runs; kept 1: their worktree has changes not committed.");
+console.log("PASS repositories of a start and of a run");

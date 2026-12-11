@@ -77,13 +77,14 @@ Ask the person before you: install samples, create an automation, change or dele
 | `keepWorktree`, `keepSessions` | `true` keeps the worktree, or the agents' sessions in the lists, when a run finishes. A removed worktree takes its branch along once the target branch of origin has its work, squashed too. |
 | `defaultModelProfile`, `concurrencyKey` | The model profile of agents that name none; runs of one source with one key never run at once. |
 | `inputs` | `[{ "name", "label", "required", "pattern", "choices", "default", "description" }]`: values a run starts with (a version, an environment); `{input.<name>}` in args and comments, `INPUT_<NAME>` in commands, `run.Inputs` in scripts. Never for secrets. |
+| `repos` | `[{ "name", "label", "description", "branch" }]`: further repositories a run works in besides its own, such as a service beside its plugin, or the packages of a release. Each gets a worktree of its own on `factory/<run-id>` at the commit of `branch` (else the default branch of `origin`), made by the first block that needs it, and cleaned up as the run's own. Where each lies is given at the start (`--repo <name>=<folder or project>`, the start dialog), never in the file. `repo` on a block works there; `{repos.<name>.worktree|target|base}` in args, `REPO_<NAME>_WORKTREE|TARGET|BASE` in commands, `run.Repos` in scripts, whose worktrees are there when a script starts. Agents stay in the repository of the run and are told the worktrees. |
 
 ### Blocks
 
 | Type | Fields | Ports |
 | --- | --- | --- |
 | `agent` | `prompt` (the task; with `use` it is added under the preset's task), `use`, `ports`, `profile`, `modelProfile` or `model` (`provider:model`) or `tier` (`quick`, `standard`, `complex`), `reasoning`, `report`, `subSessions`; `source: "summary"` for a role that needs only what the source is (publish, merge, a decision); `reads: ["<block>", …]` for the results it needs (all by default) | `ports`, or the preset's, else `next`; the agent chooses |
-| `checks` | **Quality gates**: `checks` `[{ "name", "command" }]`, any command lines, in order; `runAll: true` runs all after a failure | `pass`, `fail`; the block `fail` leads to gets the output of the check that failed |
+| `checks` | **Quality gates**: `checks` `[{ "name", "command" }]`, any command lines, in order; `runAll: true` runs all after a failure; `repo` (also on `command`, `git`, `github`, `merge`): a repository of `repos` to work in | `pass`, `fail`; the block `fail` leads to gets the output of the check that failed |
 | `command` | `command`: a command line, in the worktree or the project; `timeout` (also on `checks`, `git`, `github`, and on `agent` for each turn): seconds or `hh:mm:ss`, then it ends with 124 | `pass` on exit code 0, else `fail` |
 | `script` | `file`: a `.ts` or `.js` file in the workflow folder; `ports` | as the script names them |
 | `wait` (in the palette **Human decision**, German *Entscheidung*) | `ports`: what a person chooses; `prompt`: what they decide; `summarize: true` has an agent sum up the run for the decision, on `tier`, `model` or `modelProfile` | `ports`; the agent a port leads to gets the person's note, as for a `rework` |
@@ -95,7 +96,7 @@ Ask the person before you: install samples, create an automation, change or dele
 | `exit` | none; its `id` is the port of the subflow | none |
 | `end` | `outcome`: `success`, `stopped` or `failed`: how the run ended | none |
 
-Placeholders in `args` and `body`: `{number}`, `{repo}`, `{url}` (the issue or pull request), `{base}`, `{target}`, `{input.<name>}`, `{<block>.<field>}` (such as `{review.findings}`, `{fetch.stdout}`, `{publish.pullRequest}`; the field must be one the block gives); in a comment also `{report}`.
+Placeholders in `args` and `body`: `{number}`, `{repo}`, `{url}` (the issue or pull request), `{base}`, `{target}`, `{input.<name>}`, `{repos.<name>.worktree}`, `{repos.<name>.target}`, `{repos.<name>.base}` (a comment cannot name the worktree), `{<block>.<field>}` (such as `{review.findings}`, `{fetch.stdout}`, `{publish.pullRequest}`; the field must be one the block gives); in a comment also `{report}`.
 
 **Secrets:** a `command`, `checks`, `git`, `github` or `script` block gets variables with `env`, whose values reference CodeAlta: `"env": { "NODE_AUTH_TOKEN": "${secret:NPM_TOKEN}" }` (also `${var:NAME}`, `${env:NAME}`). CodeAlta puts the value in when the block runs; the service never keeps it and blacks it out of what commands print. Never write a token into a workflow, a prompt, an input or a task: ask the person to add it under **Settings > Secrets and environment** and reference it. Agents never get the environment.
 
@@ -114,7 +115,7 @@ const r = await cli.Run("pnpm test");
 export const result = { port: r.exitCode === 0 ? "pass" : "fail", output: { summary: r.stdout.slice(-2000) } };
 ```
 
-Modules: `cli.Run`, `agent.Work` / `agent.Ask`, `run` (`Task`, `Source`, `Outputs`, `Worktree`, …), `source.Comment` / `source.UpdateTags`. Prefer a block (`command`, `labels`, `comment`, `checks`) to a script when one fits.
+Modules: `cli.Run` (`cli.Run(command, { repo: "<name>" })` in a further repository), `agent.Work` / `agent.Ask`, `run` (`Task`, `Source`, `Outputs`, `Worktree`, `Repos`, …), `source.Comment` / `source.UpdateTags`. Prefer a block (`command`, `labels`, `comment`, `checks`) to a script when one fits.
 
 ## Agent presets
 
@@ -134,11 +135,13 @@ Front matter: `displayName`, `description`, `ports`, `outputs`, `profile`, `mode
 
 ## Starting a workflow by itself
 
+**Several repositories:** use `repos` when one run must change or release more than the repository of its project, not for a repository that only needs reading. Commit, push and open the pull request in each with blocks that name it (`git`, `github` with `repo`); land them by waiting for the checks of every pull request first, then one `merge` block with `repo` each. It is not atomic: a later merge that fails leaves the earlier ones merged, so connect its `checks-failed` and `refused` ports, such as to a `wait` block. Agents write in the other worktrees only where their sandbox lets them; otherwise let commands make those changes.
+
 An **automation of CodeAlta** starts a workflow by itself, with the script `factory/start` that comes with the plugin, run without a model. The person also creates one under **Automations** in the workflow settings of the canvas.
 
 - **On a label:** `alta automation create --name "Factory: issue-triage on the label factory" --project <project> --trigger issue@labeled:factory --script factory/start --script-args '{"workflow":"issue-triage"}' --script-mode direct --disabled`; `pull_request@labeled:<label>` for pull requests. Write the workflow in the name as in `--script-args` (`Factory: shared/<name> …` for a shared one): the canvas finds the automations of a workflow by that name.
 - **On a schedule:** `--trigger ' type = "cron", expression = "0 9 * * 1-5" '` and `--script-args '{"workflow":"<name>","task":"What the run is to do"}'`.
-- **Inputs:** `"inputs": {"environment": "staging"}` in `--script-args`, as `--input environment=staging` of `alta factory start`.
+- **Inputs:** `"inputs": {"environment": "staging"}` in `--script-args`, as `--input environment=staging` of `alta factory start`; `"repos": {"service": "/src/service"}` for the further repositories, as `--repo`.
 - **The labels choose the workflow:** `--script-args '{"routes":{"bug":"bugfix","enhancement":"feature"}}'` on one trigger label, such as `factory-implement`, starts the workflow of the issue's other label; with none or several of them it starts nothing and the run of the automation fails with the reason. Name it `Factory: bugfix, feature on the label …`.
 - Name it `Factory: <workflow> …`: the canvas finds the automations of a workflow by that name. `--store project` writes it to the `.alta/config.toml` of the project, for everyone of its repository. A shared workflow is `shared/<name>` in `--script-args`.
 - An automation an agent creates is off: tell the person to switch it on in the Automations tab.
@@ -146,17 +149,17 @@ An **automation of CodeAlta** starts a workflow by itself, with the script `fact
 
 ## Runs
 
-A run keeps the workflow it started with: blocks, subflows, presets, scripts and the commands of its checks. When you change a workflow because a run of it fails, such as the command of a check, tell the person that the change holds only for a new run, and offer `alta factory restart <run-id>`: it cancels the run and starts the workflow as it is now, from the same source with the same task and inputs. A Retry repeats what the run started with; `alta factory show` says `workflowChanged: true` for a run whose workflow changed since it started. Model profiles are the exception: a block reads them when it runs.
+A run keeps the workflow it started with: blocks, subflows, presets, scripts and the commands of its checks. When you change a workflow because a run of it fails, such as the command of a check, tell the person that the change holds only for a new run, and offer `alta factory restart <run-id>`: it cancels the run and starts the workflow as it is now, from the same source with the same task, inputs and repositories. A Retry repeats what the run started with; `alta factory show` says `workflowChanged: true` for a run whose workflow changed since it started. Model profiles are the exception: a block reads them when it runs.
 
 | Command | Does |
 | --- | --- |
-| `alta factory start --workflow <name> [--issue N] [--input name=value …] --stdin` | starts a run; `--input` once per input of the workflow |
+| `alta factory start --workflow <name> [--issue N] [--input name=value …] [--repo name=folder …] --stdin` | starts a run; `--input` once per input of the workflow, `--repo` once per repository of `repos` (a full path, or the id or slug of a project) |
 | `alta factory list` / `show <run-id>` | the runs of the project / one run with the output of every block and its `outcome` |
 | `alta factory answer <run-id> --block <id> --stdin` | answers the question of an agent |
 | `alta factory decide <run-id> --block <id> --port <port> [--note]` | decides at a `wait` block |
 | `alta factory retry <run-id> --block <id> [--from-start]` | runs a failed block again from where it failed (calls that succeeded keep their result), or every call with `--from-start`; or a block at its round limit once more |
-| `alta factory restart <run-id>` | cancels a run and starts its workflow as it is now, same source, task and inputs |
-| `alta factory cancel <run-id>` / `cleanup <run-id>` | ends a run / removes the worktree of a finished one, and its branch once landed |
+| `alta factory restart <run-id>` | cancels a run and starts its workflow as it is now, same source, task, inputs and repositories |
+| `alta factory cancel <run-id>` / `cleanup <run-id>` | ends a run / removes the worktrees of a finished one, those of its repositories too, and each branch once landed; one git keeps is named, the others go |
 | `alta factory report <run-id>` | the completion report as Markdown |
 | `alta factory models list` / `set <name> --model <provider:model> \| --tier <tier> [--reasoning <effort>] [--rename-from <old>]` / `delete <name>` | the model profiles of this computer; ask the person before `set` and `delete`: every project uses them |
 

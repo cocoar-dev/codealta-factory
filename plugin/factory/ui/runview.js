@@ -5,7 +5,7 @@ import {useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, NonIdealState, Spinner, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
 import {sectionsOf} from "./outputs.js";
-import {actionOf, at, countsOf, displayOf, flowOf, groupRuns, headline, kindOfSource, outcomeOf, runState} from "./runs.js";
+import {actionOf, at, countsOf, displayOf, flowOf, groupRuns, headline, kindOfSource, outcomeOf, runState, worktreesOf} from "./runs.js";
 import {Action, Chip, Field, Segmented, Select, Text, arrowTo, icon, rich, useDialog} from "./controls.js";
 import {intents, outcomeIntents, outcomes, StateTag, live, span} from "./catalog.js";
 
@@ -403,10 +403,14 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
         ${fact(t("Base"), run.targetCommit && html`<span className="ff-mono">${run.targetBranch} · ${run.targetCommit.slice(0, 10)}</span>`)}
         ${fact(t("Concurrency key"), run.concurrencyKey && html`<span className="ff-mono">${run.concurrencyKey}</span>`)}
         ${fact(t("Worktree"), run.worktree && html`<span className="ff-mono">${run.worktree}</span>`)}
+        ${fact(t("Repositories"), (run.repos ?? []).length > 0 && html`<div className="ff-mono">${run.repos.map(repo => html`<div key=${repo.name}>
+            <b>${repo.name}</b> · ${repo.targetBranch ?? html`<span className="ff-hint">${t("default branch")}</span>`}${repo.targetCommit ? " · " + repo.targetCommit.slice(0, 10) : ""}
+            <div className="ff-hint">${repo.directory}${repo.worktree ? " → " + repo.worktree : ""}</div></div>`)}</div>`)}
         ${fact(t("Started"), when(at(run.createdAt)))}
         ${fact(t("Run"), html`<span className="ff-mono">${run.id}</span>`)}
         ${(run.status === "finished" || run.status === "cancelled") && html`<div className="ff-actions" style=${{marginTop: 16}}>
-            ${run.worktree && html`<${Action} symbol="folder-minus" disabled=${busy} onClick=${() => invoke("runs.cleanup", {runId: run.id})} text=${t("Remove worktree")}/>`}
+            ${worktreesOf(run).length > 0 && html`<${Action} symbol="folder-minus" disabled=${busy} onClick=${() => invoke("runs.cleanup", {runId: run.id})}
+                text=${worktreesOf(run).length === 1 ? t("Remove worktree") : t("Remove {count} worktrees", {count: worktreesOf(run).length})}/>`}
             ${deleting
                 ? html`<${Action} symbol="trash-2" intent="danger" disabled=${busy} title=${t("The run and its history go; its worktree, its sessions and its branch stay.")}
                         onClick=${async () => { if (await invoke("runs.delete", {runId: run.id})) back(); }} text=${t("Delete the run and its history")}/>

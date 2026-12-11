@@ -27,7 +27,7 @@ public sealed record BlockResult(string Block, int Round, string? Port, string O
 
 public sealed partial class BlockContext(FactoryStore store, AgentGateway agents, IBlockResults results, ModelProfiles models, FactoryOptions options,
     BlockExecution execution, RunRow run, WorkflowDefinition definition, IReadOnlyDictionary<string, string> outputs, CancellationToken cancellation,
-    BlockTrigger? trigger = null, IReadOnlyList<BlockResult>? done = null)
+    BlockTrigger? trigger = null, IReadOnlyList<BlockResult>? done = null, IReadOnlyList<RunRepoRow>? repos = null)
 {
     public BlockTrigger? Trigger => trigger;
     // The latest result of every block that is done, in the order they ended.
@@ -118,7 +118,7 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     {
         await using var db = store.Open();
         var rows = await db.Blocks.AsNoTracking().Where(b => b.RunId == execution.RunId && b.Status == BlockStatus.Done).OrderBy(b => b.Id).ToListAsync(cancellation);
-        return CompletionReport.Markdown(CompletionReport.Of(run, definition, rows.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.Id).ToList()), run.Language);
+        return CompletionReport.Markdown(CompletionReport.Of(run, definition, rows.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.Id).ToList(), Repos), run.Language);
     }
 
     // The worktree of the run once an agent has created it, or null.
@@ -128,11 +128,69 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
         return db.Runs.AsNoTracking().Where(r => r.Id == execution.RunId).Select(r => r.Worktree).Single();
     }
 
-    // Where the commands of the block run: in the worktree of a run that works in one, else in the folder of the project.
-    // A run whose first block that needs the worktree is no agent gets it from the Factory: at the commit the run is
-    // pinned to, else where the project stands, on the branch factory/<run>. An agent that comes later works there too.
-    public async Task<string> WorkDirectory()
+    // The further repositories of the run, with the worktrees known to this block: those made before it started, and
+    // those it made or found since.
+    private readonly Dictionary<string, string> madeWorktrees = new();
+
+    public IReadOnlyList<RunRepo> Repos
     {
+        get
+        {
+            lock (madeWorktrees)
+                return RunEngine.RunReposOf((repos ?? []).Select(r => madeWorktrees.TryGetValue(r.Name, out var made) ? new RunRepoRow
+                    { Name = r.Name, Directory = r.Directory, TargetBranch = r.TargetBranch, TargetCommit = r.TargetCommit, Worktree = made } : r));
+        }
+    }
+
+    // The worktree of a further repository of the run, made by the first block that needs it: at the commit the run
+    // pinned for that repository, on the branch factory/<run>, in the worktrees folder of the Factory. In the folder of
+    // the repository only git worktree add runs.
+    public async Task<string> RepoWorktree(string name)
+    {
+        var repo = (repos ?? []).FirstOrDefault(r => r.Name == name)
+            ?? throw new FactoryException(new($"Der Lauf hat kein Repository '{name}'.", $"The run has no repository '{name}'."));
+        var request = "factory-" + execution.Key.Replace('/', '-');
+        var claim = await results.Worktree(execution.RunId, request, cancellation, name);
+        if (claim == "new")
+        {
+            var branch = "factory/" + execution.RunId;
+            claim = System.IO.Path.Combine(options.WorktreesRoot!, System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(repo.Directory)) + "-" + execution.RunId + "-" + name);
+            try { await Git.AddWorktree(repo.Directory, claim, branch, repo.TargetCommit); }
+            catch (Exception)
+            {
+                await results.ReleaseWorktree(execution.RunId, request, name);
+                throw;
+            }
+            await results.WorktreeMade(execution.RunId, request, claim, branch, name);
+        }
+        lock (madeWorktrees) madeWorktrees[name] = claim;
+        return claim;
+    }
+
+    // The worktrees of all further repositories of the run, made where they are missing: for a block that is given their
+    // folders, in the environment of its commands or in the prompt of its agent.
+    public async Task RepoWorktrees()
+    {
+        foreach (var repo in repos ?? []) await RepoWorktree(repo.Name);
+    }
+
+    // The value of a placeholder in a text of the block. The worktrees the texts name are made first, so that their
+    // folders have a value. comment: for a comment, which names no folder of this computer.
+    public async Task<Func<string, string?>> Values(bool comment, params string?[] texts)
+    {
+        foreach (var name in texts.SelectMany(Placeholders.Names).Select(WorkflowDefinition.RepoField).Where(f => f is (_, "worktree")).Select(f => f!.Value.Repo).Distinct())
+            if (!comment && (repos ?? []).Any(r => r.Name == name)) await RepoWorktree(name);
+        var known = Repos.ToDictionary(r => r.Name, r => comment ? r with { Worktree = null } : r);
+        return name => Placeholders.Of(name, Inputs, Outputs, Source, TargetCommit, TargetBranch, known);
+    }
+
+    // Where the commands of the block run: in the worktree of the further repository it names, else in the worktree of a
+    // run that works in one, else in the folder of the project. A run whose first block that needs the worktree is no
+    // agent gets it from the Factory: at the commit the run is pinned to, else where the project stands, on the branch
+    // factory/<run>. An agent that comes later works there too.
+    public async Task<string> WorkDirectory(string? repo = null)
+    {
+        if (repo != null) return await RepoWorktree(repo);
         if (definition.Worktree != true) return run.ProjectDirectory;
         var request = "factory-" + execution.Key.Replace('/', '-');
         var claim = await results.Worktree(execution.RunId, request, cancellation);
@@ -149,9 +207,10 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
         return path;
     }
 
-    // The environment of the commands of the block: INPUT_<NAME> of every input, and the block's own env with the
-    // references of CodeAlta put in by the CodeAlta of the run, once per block, only when a command runs. Secrets: the values
-    // to black out of what is kept.
+    // The environment of the commands of the block: INPUT_<NAME> of every input, REPO_<NAME>_WORKTREE, _TARGET and _BASE
+    // of every further repository (whose worktrees are made for it), and the block's own env with the references of
+    // CodeAlta put in by the CodeAlta of the run, once per block, only when a command runs. Secrets: the values to black
+    // out of what is kept.
     private Task<(Dictionary<string, string> Values, string[] Secrets)>? environment;
 
     public Task<(Dictionary<string, string> Values, string[] Secrets)> Environment() => environment ??= MakeEnvironment();
@@ -159,6 +218,10 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     private async Task<(Dictionary<string, string> Values, string[] Secrets)> MakeEnvironment()
     {
         var values = (definition.Inputs ?? []).ToDictionary(WorkflowDefinition.VariableOf, input => Inputs.GetValueOrDefault(input.Name) ?? "");
+        await RepoWorktrees();
+        foreach (var repo in Repos)
+            foreach (var field in WorkflowDefinition.RepoFields)
+                values[WorkflowDefinition.RepoVariable(repo.Name, field)] = Placeholders.OfRepo(repo, field) ?? "";
         if (definition.Blocks.FirstOrDefault(b => b.Id == execution.BlockId)?.Env is not { Count: > 0 } own) return (values, []);
         if (!own.Values.Any(value => value.Contains("${", StringComparison.Ordinal)))
         {
@@ -333,6 +396,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         List<BlockResult> latest;
         WorkflowDefinition definition;
         BlockTrigger? trigger;
+        List<RunRepoRow> repos;
         await using (var db = store.Open())
         {
             run = await db.Runs.AsNoTracking().SingleAsync(r => r.Id == execution.RunId);
@@ -345,11 +409,12 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             latest = done.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.EndedAt ?? b.StartedAt).ThenBy(b => b.Id)
                 .Select(b => new BlockResult(b.BlockId, b.Round, b.Port, b.Output!)).ToList();
             definition = JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
+            repos = await db.RunRepos.AsNoTracking().Where(r => r.RunId == execution.RunId).ToListAsync();
             trigger = done.LastOrDefault(b => definition.Connections.Any(c => c.From == b.BlockId && c.Port == b.Port && c.To == execution.BlockId)) is { } last
                 ? new BlockTrigger(last.BlockId, last.Port!, last.Round, last.Output!) : null;
         }
         var block = definition.Block(execution.BlockId);
-        var context = new BlockContext(store, agents, results, models, options, execution, run, definition, outputs, cancellation, trigger, latest);
+        var context = new BlockContext(store, agents, results, models, options, execution, run, definition, outputs, cancellation, trigger, latest, repos);
         var held = block.Lock is { } name ? await Lock(run.Project, name, execution, cancellation) : null;
         try
         {
@@ -375,27 +440,29 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                     await results.Completed(execution, "next", JsonSerializer.SerializeToElement(new { exit = block.Id }, WorkflowDefinition.Json));
                     return;
                 case "command":
-                    var tool = await context.Recorded("cli.run", block.Command!, async _ => await context.RunCommand(await context.WorkDirectory(), block.Command!, block.TimeLimit));
+                    var tool = await context.Recorded("cli.run", block.Command!, async _ => await context.RunCommand(await context.WorkDirectory(block.Repo), block.Command!, block.TimeLimit));
                     await results.Completed(execution, tool.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(tool, WorkflowDefinition.Json));
                     return;
                 case "git":
                 case "github":
                     // git and gh run without a shell, with the values of the run in their words: a branch name cannot run anything.
                     var program = block.Type == "git" ? "git" : "gh";
-                    var arguments = Placeholders.Arguments(block.Args!, name => Placeholders.Of(name, context.Inputs, context.Outputs, context.Source, context.TargetCommit, context.TargetBranch));
+                    var arguments = Placeholders.Arguments(block.Args!, await context.Values(false, block.Args));
                     var ran = await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend(program)),
-                        async _ => await context.RunProgram(await context.WorkDirectory(), program, arguments, block.TimeLimit));
+                        async _ => await context.RunProgram(await context.WorkDirectory(block.Repo), program, arguments, block.TimeLimit));
                     await results.Completed(execution, ran.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(ran, WorkflowDefinition.Json));
                     return;
                 case "merge":
                     // gh runs without a shell, each call recorded; the checks are waited for up to the time limit, an hour by default.
+                    // gh takes the repository from origin of the folder it runs in: the worktree of the block's repository.
+                    var directory = await context.WorkDirectory(block.Repo);
+                    var values = await context.Values(false, block.PullRequest, block.Head);
                     string? Value(string? text)
                     {
                         if (string.IsNullOrWhiteSpace(text)) return null;
-                        var words = Placeholders.Arguments(text, name => Placeholders.Of(name, context.Inputs, context.Outputs, context.Source, context.TargetCommit, context.TargetBranch)).ToList();
+                        var words = Placeholders.Arguments(text, values).ToList();
                         return words.Count == 1 ? words[0] : throw new FactoryException(new($"'{text}' ist kein einzelner Wert.", $"'{text}' is not one value."));
                     }
-                    var directory = await context.WorkDirectory();
                     var limit = block.TimeLimit ?? TimeSpan.FromHours(1);
                     var (mergePort, landed) = await MergeModule.Land(Value(block.PullRequest)!, Value(block.Head), block.Method ?? "merge", block.DeleteBranch ?? true,
                         async arguments => await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend("gh")),
@@ -420,6 +487,8 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                     return;
                 default:
                     await context.KeepInputs();
+                    // A script reads the folders of the further repositories (run.Repos), so their worktrees are there before it starts.
+                    await context.RepoWorktrees();
                     var json = await scripts.Run(block.Script!, block.File!.EndsWith(".ts", StringComparison.OrdinalIgnoreCase), context);
                     using (var result = JsonDocument.Parse(json))
                     {
@@ -469,11 +538,12 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         return "stderr:\n" + Tail(stderr, Math.Min(errRoom, stderr.Length)) + "\n\nstdout:\n" + Tail(stdout, Math.Min(outRoom, stdout.Length));
     }
 
-    // Runs the checks of a Quality gates block in order, in the worktree of the run. Unless it runs all, the first that
-    // fails stops the others. Each check is recorded: after a restart a check that has a result does not run again.
+    // Runs the checks of a Quality gates block in order, in the worktree of the run or of the repository the block names.
+    // Unless it runs all, the first that fails stops the others. Each check is recorded: after a restart a check that has
+    // a result does not run again.
     private static async Task<(bool Passed, object Output)> Checks(BlockContext context, BlockDefinition block)
     {
-        var directory = await context.WorkDirectory();
+        var directory = await context.WorkDirectory(block.Repo);
         var checks = new List<object>();
         string? failed = null;
         var passed = 0;
@@ -532,8 +602,8 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
     {
         if (context.Source is not { Kind: "issue" or "pr" } source) return new { summary = NoSource.In(context.Language) };
         var report = block.Body!.Contains("{" + Placeholders.Report + "}") ? await context.ReportMarkdown() : null;
-        var body = Placeholders.Fill(block.Body!, name => name == Placeholders.Report ? report
-            : Placeholders.Of(name, context.Inputs, context.Outputs, source, context.TargetCommit, context.TargetBranch));
+        var values = await context.Values(true, block.Body);
+        var body = Placeholders.Fill(block.Body!, name => name == Placeholders.Report ? report : values(name));
         var marker = string.IsNullOrWhiteSpace(block.Marker) ? null : $"{block.Marker.Trim()} run={context.Execution.RunId}";
         var url = await context.Recorded("source.comment", JsonSerializer.Serialize(new { marker, body }),
             async _ => await context.Agents.PostSourceComment(context.Connection, source, marker, body, context.Cancellation)

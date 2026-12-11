@@ -348,13 +348,27 @@ export const openPorts = (definition, id) => (id === END ? [] : requiredPorts(de
 export function problemsOf(definition, errors = []) {
     const problems = [START, ...definition.blocks.map(b => b.id)].flatMap(id => openPorts(definition, id).map(port => ({block: id, port})));
     const ids = new Set([START, ...definition.blocks.map(b => b.id)]);
+    // The repository a block names is seen in the draft at once, as the service words it; its own note is left out then.
+    const drafted = repoProblems(definition);
+    problems.push(...drafted);
     for (const message of errors) {
         const en = typeof message === "string" ? message : message.en ?? "";
-        if (/^\S+\.\S+: connect the port\.$/.test(en) || en === "Connect 'start' to a block.") continue;
+        if (/^\S+\.\S+: connect the port\.$/.test(en) || en === "Connect 'start' to a block." || drafted.some(p => p.message.en === en)) continue;
         const head = /^([A-Za-z][\w-]*)[.:]/.exec(en)?.[1];
         problems.push({block: ids.has(head) ? head : null, message});
     }
     return problems;
+}
+
+// The blocks that may work in a further repository of the run, and the faults of the repository a block names, in both
+// languages as the service says them.
+export const canHaveRepo = type => ["command", "checks", "git", "github", "merge"].includes(type);
+export function repoProblems(definition) {
+    const names = new Set((definition.repos ?? []).map(r => r.name));
+    return definition.blocks.filter(b => b.repo != null).flatMap(b => !canHaveRepo(b.type)
+        ? [{block: b.id, message: {en: `${b.id}: 'repo' is for commands, checks, git, gh and merge.`, de: `${b.id}: 'repo' gibt es für Befehle, Prüfungen, git, gh und Merge.`}}]
+        : names.has(b.repo) ? []
+        : [{block: b.id, message: {en: `${b.id}: the workflow has no repository '${b.repo}'.`, de: `${b.id}: Der Workflow hat kein Repository '${b.repo}'.`}}]);
 }
 
 export function removeBlock(definition, id) {
@@ -568,6 +582,12 @@ export function latestBlocks(run) {
 // fields of the output of a block ({review.findings}), and in a comment also the report so far. The service fills them in.
 export const runPlaceholders = ["number", "repo", "url", "base", "target"];
 export const INPUT = "input";
+// What {repos.<name>.<field>} names: the worktree, the target branch and the pinned commit of a further repository.
+export const REPOS = "repos";
+export const repoFields = ["worktree", "target", "base"];
+// The placeholders of the repositories of a workflow; comment: for a comment, which names no folder of this computer.
+export const repoPlaceholders = (definition, comment = false) => (definition.repos ?? [])
+    .flatMap(repo => repoFields.filter(field => !comment || field !== "worktree").map(field => `${REPOS}.${repo.name}.${field}`));
 export const placeholdersOf = text => [...String(text ?? "").matchAll(/\{([A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*)\}/g)].map(m => m[1]);
 
 // The values of the run for its placeholders, as the service has them; none where the run has no such thing.
@@ -598,9 +618,13 @@ export function outputOf(name, run) {
     return null;
 }
 
-// The value of a placeholder in a run: an input, a field of an output, or a value of the run; null where it has none.
+// The value of a placeholder in a run: an input, a value of a further repository, a field of an output, or a value of the
+// run; null where it has none.
 export function placeholderValue(name, run) {
     if (name.startsWith(INPUT + ".")) return run?.inputs?.[name.slice(INPUT.length + 1)] ?? null;
+    const [prefix, repoName, field, ...more] = name.split(".");
+    const repo = prefix === REPOS && more.length === 0 ? (run?.repos ?? []).find(r => r.name === repoName) : null;
+    if (repo) return {worktree: repo.worktree, target: repo.targetBranch, base: repo.targetCommit}[field] ?? null;
     if (name.includes(".")) return outputOf(name, run);
     return runValues(run)[name] ?? null;
 }
@@ -619,11 +643,12 @@ export function commandOf(block, run) {
     return missing ? null : (block.type === "git" ? "git " : "gh ") + args;
 }
 
-// The checks of the Quality gates blocks of a workflow, each name with its command once, as the service lists them.
+// The checks of the Quality gates blocks of a workflow, each name with its command and the repository it runs in once,
+// as the service lists them.
 export function checksOf(definition) {
     const seen = new Set();
-    return definition.blocks.filter(b => b.type === "checks").flatMap(b => b.checks ?? [])
-        .filter(c => { const key = c.name + "\n" + c.command; if (seen.has(key)) return false; seen.add(key); return true; });
+    return definition.blocks.filter(b => b.type === "checks").flatMap(b => (b.checks ?? []).map(c => b.repo ? {...c, repo: b.repo} : c))
+        .filter(c => { const key = c.name + "\n" + c.command + "\n" + (c.repo ?? ""); if (seen.has(key)) return false; seen.add(key); return true; });
 }
 
 // What the Factory tells an agent before its task, as the service writes it in English; run: its id, when known.
@@ -643,7 +668,7 @@ export function briefingOf(definition, name, id, run = "…", round = 0) {
 export function checksParagraph(definition) {
     const checks = checksOf(definition);
     return (checks.length === 0 ? "This workflow runs the checks of the work itself, such as its build, lint and test suites."
-        : `This workflow runs the checks of the work itself: ${checks.map(c => `${c.name} (\`${c.command}\`)`).join(", ")}.`)
+        : `This workflow runs the checks of the work itself: ${checks.map(c => c.repo ? `${c.name} (\`${c.command}\`, in the repository ${c.repo})` : `${c.name} (\`${c.command}\`)`).join(", ")}.`)
         + " Do not run them yourself, not even at the end to confirm; while you work, run only the tests you write or change.";
 }
 

@@ -157,4 +157,20 @@ public class MergeTests
 
         Assert.Contains("no value for {number}", run.Blocks.Single(b => b.Block == "land").Reason!.En);
     }
+
+    [Fact]
+    public async Task A_merge_block_with_a_repository_works_in_the_worktree_of_that_repository()
+    {
+        await using var factory = new TestFactory();
+        var svc = RepoTests.Repo(factory, "svc");
+        factory.Workflow("land", new { repos = new object[] { new { name = "svc" } } },
+            [new { id = "land", type = "merge", repo = "svc", pullRequest = "{number}", head = "{repos.svc.base}" }], ["start.next -> land", "land.merged -> end"]);
+        var run = await factory.Core.Engine.Start(factory.Load("land"), factory.Request("land") with { Repos = new() { ["svc"] = svc } }, "alta-1");
+        run = await factory.Until(run.Id, r => r.Blocks.Any(b => b.Block == "land" && b.Status == BlockStatus.Failed), "the merge block fails");
+
+        // gh takes its repository from the folder it runs in: the worktree of svc is there before gh would be called.
+        Assert.Contains("no value for {number}", run.Blocks.Single(b => b.Block == "land").Reason!.En);
+        Assert.True(Directory.Exists(run.Repos!.Single().Worktree));
+        Assert.Equal("factory/" + run.Id, RepoTests.Output(run.Repos!.Single().Worktree!, "rev-parse", "--abbrev-ref", "HEAD"));
+    }
 }

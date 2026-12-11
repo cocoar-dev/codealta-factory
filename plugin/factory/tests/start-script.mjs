@@ -38,6 +38,9 @@ assert.deepEqual(started, [{workflow: "triage", issue: "7"}]);
 assert.deepEqual(started, [{workflow: "issue-classify", issue: "3"}]);
 ({started} = await run({workflow: "review", event: {kind: "pull_request", number: 5, labels: []}, inputs: {depth: 2}}));
 assert.deepEqual(started, [{workflow: "review", inputs: "{\"depth\":\"2\"}", pr: "5"}]);
+// The folders of the further repositories of the workflow go with the start, as one JSON object.
+({started} = await run({workflow: "release", task: "Release 2.0.", repos: {service: "/src/service"}}));
+assert.deepEqual(started, [{workflow: "release", repos: "{\"service\":\"/src/service\"}", stdin: "Release 2.0."}]);
 ({started} = await run({workflow: "weekly", task: "Sum up the week."}));
 assert.deepEqual(started, [{workflow: "weekly", stdin: "Sum up the week."}]);
 await assert.rejects(run({routes, task: "Sum up the week."}), /needs a workflow for a run on a schedule/);

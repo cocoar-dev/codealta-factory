@@ -1,6 +1,6 @@
 // What the Runs view makes of the runs of a project: the state each one is shown in, the counts of the tiles, the
 // filters, the groups, and what a person can do from the row of a run. No rendering: the canvas draws what these say.
-import {language, t} from "./i18n.js";
+import {language, said, t} from "./i18n.js";
 import {portsOf} from "./graph.js";
 
 // The times of the service are in UTC and say so only by convention.
@@ -39,6 +39,37 @@ export const inputsOf = (inputs, values) => {
     const given = Object.fromEntries(inputs.map(input => [input.name, String(values[input.name] ?? "").trim()]).filter(([, value]) => value));
     return Object.keys(given).length > 0 ? given : null;
 };
+
+// What is wrong with the folder of a further repository for a start: {message, params}, or null. Whether it is a
+// repository, or a project of CodeAlta, the plugin and the service check.
+export function repoError(repo, raw) {
+    const value = String(raw ?? "").trim(), label = repo.label || repo.name;
+    if (value.length === 0) return {message: "Give the folder of {label}.", params: {label}};
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(value)) return {message: "{label}: a folder has no line break.", params: {label}};
+    return null;
+}
+
+// The folders of the further repositories a start gives, by name; null for a workflow without repositories.
+export const reposOf = (repos, values) => repos.length === 0 ? null
+    : Object.fromEntries(repos.map(repo => [repo.name, String(values[repo.name] ?? "").trim()]));
+
+// What the start dialog offers for the repositories of a workflow: the folders of its latest run that had them.
+export function lastRepos(runs, flow, workflows) {
+    const latest = runs.filter(run => (run.repos ?? []).length > 0 && flowOf(run, workflows) === flow).sort((a, b) => at(b.createdAt) - at(a.createdAt))[0];
+    return Object.fromEntries((latest?.repos ?? []).map(repo => [repo.name, repo.directory]));
+}
+
+// The worktrees of a run that are there: its own (repo null), and those of its further repositories.
+export const worktreesOf = run => [...(run.worktree ? [{repo: null, path: run.worktree}] : []),
+    ...(run.repos ?? []).filter(repo => repo.worktree).map(repo => ({repo: repo.name, path: repo.worktree}))];
+
+// What a person reads of a clean-up of runs: how many went, and for each run that stayed, why.
+export function cleanupText(outcome) {
+    if (outcome.kept.length === 0) return t("Removed {count} runs.", {count: outcome.removed.length});
+    const reasons = outcome.kept.filter(id => outcome.reasons?.[id]).map(id => id + ": " + said(outcome.reasons[id])).join("; ");
+    return reasons ? t("Removed {count} runs; kept {kept}: {reasons}", {count: outcome.removed.length, kept: outcome.kept.length, reasons})
+        : t("Removed {count} runs; kept {kept}: their worktree has changes not committed.", {count: outcome.removed.length, kept: outcome.kept.length});
+}
 
 // A run needs a person when it asks, waits for a decision or failed.
 export const needsYou = run => ["asking", "waiting", "failed"].includes(runState(run));

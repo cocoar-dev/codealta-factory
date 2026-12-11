@@ -82,16 +82,27 @@ public sealed record SourceAnswer(RunSource Source, string[] Replies);
 // automation that runs without a model). Runs of earlier versions may say trigger, for a rule of triggers.json.
 public sealed record RunOrigin(string Kind, string? Id = null);
 
-// Inputs: the values of the inputs the workflow names, by name.
+// Inputs: the values of the inputs the workflow names, by name. Repos: the folder of each further repository the
+// workflow names, by name.
 public sealed record StartRunRequest(string Workflow, string Project, string ProjectDirectory, string Task,
     string? Space = null, string Language = "en", RunSource? Source = null, string? TargetBranch = null, string? ConcurrencyKey = null,
-    RunOrigin? Origin = null, Dictionary<string, string>? Inputs = null);
+    RunOrigin? Origin = null, Dictionary<string, string>? Inputs = null, Dictionary<string, string>? Repos = null);
 
 // A named value a run of a workflow starts with: asked for in the start dialog, given with --input name=value, and in
 // the run {input.name} in arguments and comments, INPUT_NAME in the environment of its commands, run.Inputs in scripts.
 // Pattern: a regular expression the whole value matches; Choices: the values it can have.
 public sealed record WorkflowInput(string Name, string? Label = null, string? Description = null, bool? Required = null, string? Pattern = null,
     string[]? Choices = null, string? Default = null);
+
+// A further repository the runs of a workflow work in besides the repository of the run. Where it lies on the computer
+// is given when a run starts. Branch: its target branch on origin; without it, the default branch origin names then.
+// In the run {repos.name.worktree|target|base} in arguments, REPO_NAME_WORKTREE|TARGET|BASE in the environment of its
+// commands, run.Repos in scripts.
+public sealed record WorkflowRepo(string Name, string? Label = null, string? Description = null, string? Branch = null);
+
+// A further repository of a run: the folder it was started with, the branch and commit it is pinned to (null while the
+// run waits in line), and its worktree once a block has made it.
+public sealed record RunRepo(string Name, string Directory, string? TargetBranch, string? TargetCommit, string? Worktree);
 
 // The environment a block gives its commands, with the references of CodeAlta in its values put in (${secret:NAME},
 // ${var:NAME}, ${env:NAME}); null with the problem when one has no value here. Secrets: the values of the secrets among
@@ -114,7 +125,7 @@ public sealed record DialogEntry(string Question, string? QuestionUrl, string As
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
     string CreatedAt, string Task, string? Definition, RunSource? Source = null, string? Worktree = null,
     string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null, string? QuestionTag = null,
-    RunOrigin? Origin = null, string? Outcome = null, Dictionary<string, string>? Inputs = null, bool WorkflowChanged = false);
+    RunOrigin? Origin = null, string? Outcome = null, Dictionary<string, string>? Inputs = null, bool WorkflowChanged = false, RunRepo[]? Repos = null);
 
 // The version of the plugin and of the service, which are built from one checkout: a service that says another one
 // is older or newer than the plugin, and a restart brings the one that was installed with the plugin.
@@ -156,8 +167,9 @@ public sealed record ServiceStatus(string Version, string StartedAt, int Connect
 // The runs of a project: NeedsYou counts the runs on their way with a block that asks, waits or failed.
 public sealed record ProjectRuns(string Project, string Directory, int Running, int NeedsYou, int Finished, int Cancelled, string? Oldest);
 
-// The runs a clean-up removed, and those it kept because git would not remove their worktree, as one with changes not committed.
-public sealed record RunCleanup(string[] Removed, string[] Kept);
+// The runs a clean-up removed, and those it kept because git would not remove a worktree, as one with changes not
+// committed; Reasons says why, by run.
+public sealed record RunCleanup(string[] Removed, string[] Kept, Dictionary<string, Message>? Reasons = null);
 
 // A name for a model (provider:model) or a tier, with a reasoning effort. Workflows name the profile.
 public sealed record ModelProfile(string Name, string? Model, string? Tier, string? Reasoning);
@@ -167,7 +179,8 @@ public sealed record ReportSection(Message Heading, string[] Lines);
 public sealed record RunReport(string Title, ReportSection[] Sections);
 
 // Exits: the blocks of type "exit" of a workflow, the ports it has as a subflow.
-public sealed record WorkflowSummary(string Name, string? DisplayName, int Errors, string[]? Exits = null, string[]? Sources = null, WorkflowInput[]? Inputs = null);
+public sealed record WorkflowSummary(string Name, string? DisplayName, int Errors, string[]? Exits = null, string[]? Sources = null, WorkflowInput[]? Inputs = null,
+    WorkflowRepo[]? Repos = null);
 
 // An agent preset the editor offers: its name as a block uses it, where it lies (project or shared) and its file, the
 // version of its file, and what it sets. Prompt is its task.

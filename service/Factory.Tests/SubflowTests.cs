@@ -17,6 +17,31 @@ public class SubflowTests
     }
 
     [Fact]
+    public async Task A_subflow_works_in_the_repositories_of_the_workflow_that_uses_it()
+    {
+        await using var factory = new TestFactory();
+        var svc = RepoTests.Repo(factory, "svc");
+        // The subflow declares the repository for its own check; the workflow that uses it must have it too.
+        factory.Workflow("build", new { repos = new object[] { new { name = "svc" } } },
+            [new { id = "build", type = "git", repo = "svc", args = "rev-parse {repos.svc.target}" }, Exit("pass")], ["start.next -> build", "build.pass -> pass"]);
+        factory.Workflow("lacking", [Flow("gates", "build", "pass")], ["start.next -> gates", "gates.pass -> end"]);
+        factory.Workflow("having", new { repos = new object[] { new { name = "svc" } } }, [Flow("gates", "build", "pass")], ["start.next -> gates", "gates.pass -> end"]);
+
+        // A subflow without repositories reads {repos.<a>.<b>} as a field of its block repos: a workflow without them runs it.
+        factory.Workflow("found", [Agent("repos", "Find them."), new { id = "log", type = "git", args = "log {repos.first.path}" }, Exit("pass")],
+            ["start.next -> repos", "repos.next -> log", "log.pass -> pass"]);
+        factory.Workflow("uses-found", [Flow("gates", "found", "pass")], ["start.next -> gates", "gates.pass -> end"]);
+        factory.Load("uses-found");
+
+        var errors = Assert.Throws<WorkflowException>(() => factory.Load("lacking")).Message;
+        Assert.Contains("gates: the subflow 'build' works in the repository 'svc', which this workflow does not have.", errors);
+
+        var run = await factory.Core.Engine.Start(factory.Load("having"), factory.Request("having") with { Repos = new() { ["svc"] = svc } }, "alta-1");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal(RepoTests.Output(svc, "rev-parse", "main"), System.Text.Json.JsonDocument.Parse(run.Blocks.Single(b => b.Block == "gates.build").Output!).RootElement.GetProperty("stdout").GetString()!.Trim());
+    }
+
+    [Fact]
     public async Task Faults_of_subflows_are_named()
     {
         await using var factory = new TestFactory();

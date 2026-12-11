@@ -39,6 +39,7 @@ With nothing selected, it shows the settings of the workflow:
 | Agents | Default model profile, **Model profiles…**; **The workflow runs the checks** (`runsChecks`); the label for questions. |
 | Runs | A git worktree for each run; keep the worktree, keep the sessions when a run finishes; round limit; days to keep finished runs; concurrency key. |
 | Inputs | The values a run starts with: name, label, required, choices, pattern, default and description of each (see [Inputs](workflow-reference.md#inputs)). |
+| Repositories | The further repositories a run works in: name, label, description and target branch of each (see [Repositories](workflow-reference.md#repositories)). A command, Quality gates, git, GitHub or merge block then has a **Repository** choice in its inspector, and the placeholders of the repositories to click. |
 | Automations | The CodeAlta automations that start this workflow, with **New automation…** (see [Automations](automations.md)). |
 | Latest runs | The last runs of the workflow; **All →** opens the Runs view filtered to it. |
 | Script API | The declarations a script can import. |
@@ -65,16 +66,16 @@ The **⋯** menu beside the workflow in the bar renames it (also between the pro
 
 ### Starting a run
 
-The dialog takes the source of the task (text, a GitHub issue, a pull request, or a work item of the project), instructions to add, the [inputs](workflow-reference.md#inputs) of the workflow (a list for one with choices, its default filled in, a required one marked `*`), the target branch, and the [concurrency key](automations.md#concurrency-keys). **Start run** says why it cannot start yet, such as a required input without a value.
+The dialog takes the source of the task (text, a GitHub issue, a pull request, or a work item of the project), instructions to add, the [inputs](workflow-reference.md#inputs) of the workflow (a list for one with choices, its default filled in, a required one marked `*`), where each [further repository](workflow-reference.md#repositories) of the workflow lies (a full path, or the id or slug of a project; what the latest run of the workflow used is filled in), the target branch, and the [concurrency key](automations.md#concurrency-keys). **Start run** says why it cannot start yet, such as a required input without a value.
 
 ![The Start a run dialog: the workflow, free text as the source of the task, the target branch, and the concurrency key](img/factory-start-dialog-dark.webp)
 
 ### Following a run
 
-Click a run to open it. Its graph changes as each block runs, and the side panel has three tabs. When the workflow of a run on its way has changed since the run started, the head of the run says so: the run goes on with the workflow it started with, and **Start again with the new version…** cancels it and starts the workflow as it is now, from the same source with the same task and inputs (see [A run keeps its workflow](workflow-reference.md#workflow-reference)).
+Click a run to open it. Its graph changes as each block runs, and the side panel has three tabs. When the workflow of a run on its way has changed since the run started, the head of the run says so: the run goes on with the workflow it started with, and **Start again with the new version…** cancels it and starts the workflow as it is now, from the same source with the same task, inputs and repositories (see [A run keeps its workflow](workflow-reference.md#workflow-reference)).
 
 - **Steps** lists the steps, newest first, as short cards; a click on a block of the graph goes to its step. **Answer…**, **Decide…**, **Read** or **Show output** opens the step in a large dialog over the canvas, whose arrows go to the step before or after: the questions of its agent with their answers, its result as Markdown, the output of its command, or the decision. **Open session** on the card, or **View in session** in the dialog, opens the whole conversation of an agent; a session that was archived when the run finished comes back to be read.
-- **Details** holds the task, the source, the outcome and the inputs, the base commit, the worktree and the concurrency key, and, once the run finished or was cancelled, **Remove worktree** (only when clean) and **Delete run**.
+- **Details** holds the task, the source, the outcome and the inputs, the base commit, the worktree, the further repositories (target branch, pinned commit, folder and worktree of each) and the concurrency key, and, once the run finished or was cancelled, **Remove worktree** (only when clean; with further repositories it names how many worktrees, and removes each one git lets go) and **Delete run**.
 - **Report** shows the completion report, also as Markdown to copy.
 
 A `flow` block shows the most urgent state inside it (such as `running · tests`); a click on it opens the subflow with the states of its blocks.

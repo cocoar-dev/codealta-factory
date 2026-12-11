@@ -1,6 +1,6 @@
 // The inspector beside the board: a block, the ends, the settings of the workflow and its automations, model profiles.
 import {language, said, t} from "./i18n.js";
-import {END, ERROR, INPUT, START, briefingOf, canFail, checksParagraph, commandOf, loopsOf, runValues, connect, detach, disconnect, edgeKey, incoming, openPorts, portsOf, removeBlock, renameBlock, updateBlock, updateWorkflow, validId, automationText, automationWorkflows} from "./graph.js";
+import {END, ERROR, INPUT, START, canHaveRepo, placeholderValue, repoPlaceholders, briefingOf, canFail, checksParagraph, commandOf, loopsOf, runValues, connect, detach, disconnect, edgeKey, incoming, openPorts, portsOf, removeBlock, renameBlock, updateBlock, updateWorkflow, validId, automationText, automationWorkflows} from "./graph.js";
 import {Fragment, useEffect, useRef, useState} from "react";
 import {InputGroup, Switch, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
@@ -209,6 +209,7 @@ export function WorkflowSettings({name, definition, edit, models, manageModels, 
                 maxLength=${128} change=${value => change({concurrencyKey: value})}/>
                 <span className="ff-hint">${t("Runs of one source with the same key never run at the same time; different keys run in parallel.")}</span><//></section>
         <${InputsEditor} inputs=${definition.inputs ?? []} change=${list => change({inputs: list.length > 0 ? list : null})}/>
+        <${ReposEditor} repos=${definition.repos ?? []} change=${list => change({repos: list.length > 0 ? list : null})}/>
         <${Automations} name=${name} list=${automations.data} invoke=${invoke} busy=${busy} changed=${() => automations.reload()}/>
         <section className="ff-sec"><h3 className="ff-sec-title">${t("Latest runs")}<span className="ff-grow"></span>
                 <${Action} variant="minimal" onClick=${allRuns} text=${t("All →")}/></h3>
@@ -300,13 +301,22 @@ export function runHolders(latest, names) {
 // The inputs of the workflow as placeholders, each with its value in the latest run, else what it is.
 export const inputHolders = (definition, latest) => (definition.inputs ?? []).filter(input => input.name).map(input =>
     [INPUT + "." + input.name, latest?.inputs?.[input.name] || input.label || t("an input of the run")]);
+// The further repositories of the workflow as placeholders, each with its value in the latest run, else what it is.
+// comment: for a comment, which names no folder of this computer.
+export const repoHolders = (definition, latest, comment = false) => repoPlaceholders(definition, comment).map(name => {
+    const [, repo, field] = name.split(".");
+    const text = {worktree: t("the worktree of {repo}", {repo}), target: t("the target branch of {repo}", {repo}), base: t("the commit {repo} started from", {repo})}[field];
+    return [name, (latest && placeholderValue(name, latest)) || text];
+});
 // The name of the variable an input is in the environment of commands, as the service names it.
 export const variableOf = name => "INPUT_" + String(name).toUpperCase().replace(/-/g, "_");
+// The start of the names of the variables of a further repository, as the service names them.
+export const repoVariableOf = name => "REPO_" + String(name).toUpperCase().replace(/-/g, "_") + "_";
 const variableName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const badReference = /\$\{(?!(?:secret|var|env):[A-Za-z0-9_.-]+\})/;
 // The environment of the commands of a block: a name and a value each. CodeAlta puts the references in a value in when
 // the block runs; a secret is named there, never written down. A row without a name is kept here until it has one.
-export function EnvList({env, inputs, change}) {
+export function EnvList({env, inputs, repos = [], change}) {
     const rowsOf = () => Object.entries(env ?? {}).map(([name, value]) => ({name, value}));
     const [rows, setRows] = useState(rowsOf);
     const asEnv = list => {
@@ -319,8 +329,10 @@ export function EnvList({env, inputs, change}) {
     const setRow = (index, patch) => set(rows.map((row, i) => i === index ? {...row, ...patch} : row));
     const nameProblem = row => {
         const name = row.name.trim();
+        const owner = repos.find(repo => name.toUpperCase().startsWith(repoVariableOf(repo.name)));
         return !name ? null : !variableName.test(name) ? t("Letters, digits and _, not starting with a digit.")
             : /^INPUT_/i.test(name) ? t("INPUT_ is for the inputs of the run.")
+            : owner ? t("{prefix} is for the repository {repo}.", {prefix: repoVariableOf(owner.name), repo: owner.name})
             : rows.filter(other => other.name.trim() === name).length > 1 ? t("The name is used more than once.") : null;
     };
     const valueProblem = row => badReference.test(row.value)
@@ -345,6 +357,8 @@ export function EnvList({env, inputs, change}) {
         <p className="ff-hint-line">${icon("info", 14)}<span>${rich("A value is text, with {var} for a variable of CodeAlta or {env} for one of this computer. Every input of the run is there too, as {input}.",
             {var: html`<code>${"${var:NAME}"}</code>`, env: html`<code>${"${env:NAME}"}</code>`,
                 input: html`<code>${inputs.length > 0 ? variableOf(inputs[0].name) : "INPUT_NAME"}</code>`})}</span></p>
+        ${repos.length > 0 && html`<p className="ff-hint-line">${icon("info", 14)}<span>${rich("Every further repository is there too: {variables}.",
+            {variables: html`<code>${repoVariableOf(repos[0].name)}WORKTREE</code>, <code>…TARGET</code>, <code>…BASE</code>`})}</span></p>`}
     </section>`;
 }
 // A list of values as text, separated by commas: the text stays as it is typed until it means another list.
@@ -390,6 +404,39 @@ export function InputsEditor({inputs, change}) {
             </div>`;
         })}
         <div className="ff-actions"><${Action} symbol="plus" onClick=${() => change([...inputs, {name: free()}])} text=${t("Add input")}/></div>
+    </section>`;
+}
+// The further repositories of the workflow: each a name, what the start dialog says of it, and its target branch. Where
+// each lies on the computer is asked when a run starts.
+export function ReposEditor({repos, change}) {
+    const set = (index, patch) => change(repos.map((repo, i) => {
+        if (i !== index) return repo;
+        const next = {...repo, ...patch};
+        for (const key of Object.keys(next)) if (key !== "name" && (next[key] == null || next[key] === "")) delete next[key];
+        return next;
+    }));
+    const free = () => { let n = repos.length + 1; while (repos.some(repo => repo.name === "repo" + n)) n++; return "repo" + n; };
+    return html`<section className="ff-sec"><h3 className="ff-sec-title">${t("Repositories")}<span className="ff-grow"></span>
+            <span className="ff-chip"><b>${repos.length}</b> ${t("besides the one of the run")}</span></h3>
+        ${repos.length === 0 && html`<p className="ff-hint ff-sec-text">${t("A run works in the repository of its project only.")}</p>`}
+        ${repos.map((repo, index) => {
+            const name = repo.name ?? "";
+            const wrong = !inputName.test(name) ? t("Letters, digits, - and _, starting with a letter.")
+                : repos.filter(other => other.name === name).length > 1 ? t("The name is used more than once.") : null;
+            return html`<div key=${index} className="ff-input-card">
+                <${Field} label=${t("Name")}><${Text} className="ff-mono" value=${name} spellCheck=${false} intent=${wrong ? "danger" : "none"} change=${value => set(index, {name: value.trim()})}/><//>
+                ${wrong && html`<p className="ff-reason">${wrong}</p>`}
+                <${Field} label=${t("Label (optional)")}><${Text} value=${repo.label} change=${label => set(index, {label})}/><//>
+                <${Field} label=${t("Description (optional)")}><${Text} value=${repo.description} change=${description => set(index, {description})}/><//>
+                <${Field} label=${t("Target branch (optional)")}><${Text} className="ff-mono" value=${repo.branch} spellCheck=${false} placeholder=${t("default branch")}
+                    change=${branch => set(index, {branch: branch.trim()})}/>
+                    <span className="ff-hint">${t("The branch of origin its worktree starts from; empty: the default branch origin names when the run starts.")}</span><//>
+                ${!wrong && html`<p className="ff-hint-line">${icon("info", 14)}<span>${rich("The start asks where it lies. Blocks name it with {repo}; in git, gh and merge {placeholder}; in commands {variable}.",
+                    {repo: html`<code>"repo": "${name}"</code>`, placeholder: html`<code>${"{repos." + name + ".worktree}"}</code>`, variable: html`<code>${"$" + repoVariableOf(name) + "WORKTREE"}</code>`})}</span></p>`}
+                <div className="ff-actions ff-actions-small"><${Action} symbol="trash-2" variant="minimal" intent="danger" onClick=${() => change(repos.filter((_, i) => i !== index))} text=${t("Remove repository")}/></div>
+            </div>`;
+        })}
+        <div className="ff-actions"><${Action} symbol="plus" onClick=${() => change([...repos, {name: free()}])} text=${t("Add repository")}/></div>
     </section>`;
 }
 // A field of fixed text and what follows it: git or gh and their arguments, factory: and a marker.
@@ -466,7 +513,7 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
         ...definition.blocks.filter(b => b.id !== id && b.type === "agent").flatMap(b => [...(b.preset?.outputs ?? []), "summary"].map(field => [b.id + "." + field, t("from the block {block}", {block: b.id})])),
         ...definition.blocks.filter(b => b.id !== id && b.type === "wait").map(b => [b.id + ".note", t("the note of the decision")]),
         ...definition.blocks.filter(b => b.id !== id && ["command", "git", "github"].includes(b.type)).map(b => [b.id + ".stdout", t("what {block} printed", {block: b.id})]),
-        ...inputHolders(definition, latest), ["report", t("the report of the steps so far")], ...runHolders(latest, ["url"])];
+        ...inputHolders(definition, latest), ...repoHolders(definition, latest, true), ["report", t("the report of the steps so far")], ...runHolders(latest, ["url"])];
     const eyebrow = block.type !== "agent" ? t(names[block.type]) : block.use ? t("Agent · from a preset") : t("Agent · task of its own");
     const modelOf = p => p && (p.modelProfile ?? p.model ?? p.tier);
     const note = block.type === "command" ? rich("Fixed ports: {pass} on exit code 0, else {fail}. An unconnected {fail} stops the run with the reason.", {pass: html`<code>pass</code>`, fail: html`<code>fail</code>`})
@@ -517,7 +564,8 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
                     {tag: html`<code>${"<!-- factory:" + (block.marker || "…") + " run=… -->"}</code>`, plan: html`<code>factory:plan</code>`})}</span><//>`}
         ${(block.type === "git" || block.type === "github") && html`<${Field} label=${t("Arguments")}><${Prefixed} prefix=${tool} value=${block.args} label=${t("Arguments of {tool}", {tool})} change=${args => change({args})}/><//>
             ${ran && html`<p className="ff-runs-as"><span className="ff-hint">${t("With the values of the latest run:")}</span> <code>${ran}</code></p>`}
-            <${PlaceholderChips} items=${[...runHolders(latest, block.type === "git" ? ["base", "target", "number", "repo"] : ["number", "repo", "url", "base", "target"]), ...inputHolders(definition, latest)]} insert=${appendToArgs}/>
+            <${PlaceholderChips} items=${[...runHolders(latest, block.type === "git" ? ["base", "target", "number", "repo"] : ["number", "repo", "url", "base", "target"]), ...inputHolders(definition, latest),
+                ...repoHolders(definition, latest)]} insert=${appendToArgs}/>
             ${block.type === "github" && html`<p className="ff-hint-line">${icon("info", 14)}<span>${t("Values are quoted for the shell. A placeholder the run has no value for (a run without a pull request) fails the step with the reason.")}</span></p>`}
             ${block.type === "git" && html`<div className="ff-info">${icon("info", 14)}<span>${rich("Commands that change the repository ({commit}, {push}) work with arguments of your own; the palette offers only ones that read. Publishing stays with the {publish} preset and its checks.",
                 {commit: html`<code>commit</code>`, push: html`<code>push</code>`, publish: html`<b>Publish</b>`})}</span></div>`}`}
@@ -550,6 +598,11 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
             <p className="ff-hint">${t("Success: the run did what it is for. Stopped: it ended on purpose before that, as when there is nothing to do. Failed: it did not get there; you are told as of a run that stopped.")}</p>`}
         ${block.type === "command" && html`<${Field} label=${t("Command")}>
             <${TextArea} fill className="ff-mono" value=${block.command ?? ""} onChange=${e => change({command: e.target.value})} spellCheck=${false}/><//>`}
+        ${canHaveRepo(block.type) && ((definition.repos ?? []).length > 0 || block.repo) && html`<${Field} label=${t("Repository")}>
+            <${Select} value=${block.repo ?? ""} change=${value => change({repo: value || null})}
+                options=${[{value: "", label: t("The repository of the run")}, ...(definition.repos ?? []).map(repo => ({value: repo.name, label: repo.label ? repo.label + " (" + repo.name + ")" : repo.name})),
+                    ...(block.repo && !(definition.repos ?? []).some(repo => repo.name === block.repo) ? [{value: block.repo, label: block.repo}] : [])]}/>
+            <span className="ff-hint">${t("Where it works: in the worktree of that repository, made at the commit the run pinned for it, or in the one of the run.")}</span><//>`}
         ${["agent", "command", "checks", "script", "git", "github", "merge"].includes(block.type) && html`<${Field} label=${t("Lock (optional)")}>
             <${Text} className="ff-mono ff-narrow-wide" value=${block.lock} placeholder="tests" spellCheck=${false} change=${value => change({lock: value.trim() || null})}/>
             <span className="ff-hint">${t("Blocks of this project with the same lock run one after the other, also in different runs, such as tests on a fixed port. A block waits for it with a note.")}</span><//>`}
@@ -579,7 +632,7 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
                 options=${[{value: "", label: t("Choose a workflow")}, ...workflows.filter(w => w.name !== current).map(w => ({value: w.name, disabled: !(w.exits?.length),
                     label: (w.displayName ? w.displayName + " (" + w.name + ")" : w.name) + (w.exits?.length ? "" : " · " + t("no exit"))}))]}/><//>
             <div className="ff-actions"><${Action} symbol="workflow" disabled=${!block.flow} onClick=${() => openFlow(block.flow)} text=${t("Open subflow")}/></div>`}
-        ${["command", "checks", "git", "github", "script"].includes(block.type) && html`<${EnvList} key=${id} env=${block.env} inputs=${definition.inputs ?? []} change=${env => change({env})}/>`}
+        ${["command", "checks", "git", "github", "script"].includes(block.type) && html`<${EnvList} key=${id} env=${block.env} inputs=${definition.inputs ?? []} repos=${definition.repos ?? []} change=${env => change({env})}/>`}
         ${block.type !== "exit" && block.type !== "end" && html`<${Connections} definition=${definition} id=${id} edit=${edit} fixed=${fixed} note=${note}/>`}
         ${(incoming(definition, id) > 1 && block.type !== "flow" || block.join) && html`<div className="ff-switch"><${Switch} checked=${block.join === "all"} label=${t("Wait for all incoming branches")}
             onChange=${e => change({join: e.target.checked ? "all" : null})}/></div>`}

@@ -6,6 +6,7 @@ import {Callout, InputGroup, SegmentedControl, Tag} from "@blueprintjs/core";
 import {html, useAlta, useRpc, useTheme} from "codealta";
 import {styles, themeVars} from "./styles.js";
 import {Action, Field, ModelProfilesEditor, Select, icon, rich} from "./controls.js";
+import {cleanupText} from "./runs.js";
 
 const attempts = 4;
 
@@ -132,9 +133,7 @@ function Runs({info, invoke, busy, openCanvas}) {
                 const result = await invoke("runs.clean", {days: count});
                 if (result) { setDays(null); setCleaned(result); }
             }} text=${t("Remove")}/><${Action} variant="minimal" onClick=${() => setDays(null)} text=${t("Cancel")}/></div>`}
-        ${cleaned && html`<p className="ff-hint-line" role="status">${icon("info", 14)}<span>${cleaned.kept.length > 0
-            ? t("Removed {count} runs; kept {kept}: their worktree has changes not committed.", {count: cleaned.removed.length, kept: cleaned.kept.length})
-            : t("Removed {count} runs.", {count: cleaned.removed.length})}</span></p>`}
+        ${cleaned && html`<p className="ff-hint-line" role="status">${icon("info", 14)}<span>${cleanupText(cleaned)}</span></p>`}
         ${projects.length === 0 ? html`<p className="ff-hint" style=${{marginTop: 8}}>${info.connected ? t("No runs yet") : t("The service is not running.")}</p>`
         : html`<table className="ff-table"><thead><tr><th>${t("Project")}</th><th className="ff-num">${t("At work")}</th><th className="ff-num">${t("Need you")}</th>
             <th className="ff-num">${t("Finished")}</th><th className="ff-num">${t("Cancelled")}</th><th>${t("Oldest")}</th><th></th></tr></thead><tbody>

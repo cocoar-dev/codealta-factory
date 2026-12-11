@@ -52,11 +52,12 @@ public interface IBlockResults
     Task Source(string runId, RunSource source);
     // Where an agent of the run works: "" for the folder of the project, the path of the worktree of the run
     // once there is one, or "new" for the one request that creates it. The others wait until it is there.
-    Task<string> Worktree(string runId, string request, CancellationToken cancellation);
+    // repo: a further repository of the run instead, which always has a worktree.
+    Task<string> Worktree(string runId, string request, CancellationToken cancellation, string? repo = null);
     // The request that was to create the worktree failed before there was one: another one may try.
-    Task ReleaseWorktree(string runId, string request);
+    Task ReleaseWorktree(string runId, string request, string? repo = null);
     // The request that was to create the worktree made it itself, with git, on the branch it names.
-    Task WorktreeMade(string runId, string request, string path, string branch);
+    Task WorktreeMade(string runId, string request, string path, string branch, string? repo = null);
 }
 
 // Keeps the runs: asks Elsa for the next blocks, saves where a run stands together with the output that
@@ -121,6 +122,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         var language = request.Language == "de" ? "de" : "en";
         var inputs = definition.InputsOf(request.Inputs);
         var inputsJson = inputs.Count == 0 ? null : JsonSerializer.Serialize(inputs, WorkflowDefinition.Json);
+        var folders = await RepoFolders(request.ProjectDirectory, definition.ReposOf(request.Repos));
         if (concurrencyKey != null)
         {
             await using var db = store.Open();
@@ -145,35 +147,94 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
                 await using (var db = store.Open())
                 {
                     db.Runs.Add(queued);
+                    // Its repositories are pinned when it starts.
+                    db.RunRepos.AddRange((definition.Repos ?? []).Select(repo => new RunRepoRow
+                        { RunId = queued.Id, Name = repo.Name, Directory = folders[repo.Name], TargetBranch = repo.Branch?.Trim() }));
                     await db.SaveChangesAsync();
                 }
                 changed?.Invoke(queued.Connection, queued.Id, queued.Project);
                 return await Get(queued.Id, true);
             }
-            return await Launch(definition, request, connection, language, concurrencyKey, sourceKey, branch, inputsJson, ExistingRun);
+            return await Launch(definition, request, connection, language, concurrencyKey, sourceKey, branch, inputsJson, folders, ExistingRun);
         }
         finally { turn?.Release(); }
 
-        Task<RunInfo> ExistingRun(RunRow active)
+        async Task<RunInfo> ExistingRun(RunRow active)
         {
             // Keep the original same-workflow behavior for callers using the implicit source key.
-            // On a named key, only an equivalent manual start reuses the active run.
+            // On a named key, only an equivalent manual start reuses the active run, with the same folders too.
             if (active.Workflow == request.Workflow
-                && (configuredKey == null || (active.Task, active.TargetBranch, active.Space, active.Language, active.Inputs) == (request.Task, branch, request.Space, language, inputsJson)))
-                return Get(active.Id, true);
+                && (configuredKey == null || ((active.Task, active.TargetBranch, active.Space, active.Language, active.Inputs) == (request.Task, branch, request.Space, language, inputsJson)
+                    && FoldersKey((await ReposOf(active.Id)).ToDictionary(r => r.Name, r => r.Directory)) == FoldersKey(folders))))
+                return await Get(active.Id, true);
             throw new FactoryException(M(
                 $"Den Schlüssel '{concurrencyKey}' hält bereits der Workflow '{active.Workflow}' (Lauf {active.Id}).",
                 $"Concurrency key '{concurrencyKey}' is held by workflow '{active.Workflow}' (run {active.Id})."));
         }
     }
 
+    private static string FoldersKey(IReadOnlyDictionary<string, string> folders) => string.Join("\n", folders.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => f.Key + "=" + f.Value));
+
+    private static FactoryException Named(string repo, Message text) => new(M($"Repository '{repo}': {text.De}", $"Repository '{repo}': {text.En}"));
+
+    private static Message TextOf(Exception error) => error is IHasText known ? known.Text : Message.Same(error.Message);
+
+    // The folders of the further repositories a start gives, each the top folder of its working tree: each must be a
+    // git repository, not the one of the run, and no repository may come under two names. Checked before a run is saved.
+    private static async Task<Dictionary<string, string>> RepoFolders(string projectDirectory, Dictionary<string, string> given)
+    {
+        if (given.Count == 0) return given;
+        var paths = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        string? own = null;
+        try { own = (await Git.Repository(projectDirectory)).Common; }
+        catch (Exception error) when (error is FactoryException or System.ComponentModel.Win32Exception) { }
+        var folders = new Dictionary<string, string>();
+        var commons = new Dictionary<string, string>();
+        foreach (var (name, folder) in given)
+        {
+            (string Top, string Common) repo;
+            try { repo = await Git.Repository(folder); }
+            catch (Exception error) when (error is not OperationCanceledException) { throw Named(name, TextOf(error)); }
+            if (own != null && paths.Equals(repo.Common, own)) throw Named(name, M("das ist das Repository des Laufs.", "it is the repository of the run."));
+            if (commons.FirstOrDefault(c => paths.Equals(c.Value, repo.Common)).Key is { } other)
+                throw new FactoryException(M($"'{other}' und '{name}' sind dasselbe Repository.", $"'{other}' and '{name}' are the same repository."));
+            commons[name] = repo.Common;
+            folders[name] = repo.Top;
+        }
+        return folders;
+    }
+
+    // Pins each further repository of a run: its target branch, or the default branch of origin, fetched, and the commit
+    // it is on. A repository that fails names itself, and nothing has been made in any of them.
+    private static async Task Pin(IEnumerable<RunRepoRow> repos)
+    {
+        foreach (var repo in repos)
+        {
+            try
+            {
+                await Git.Repository(repo.Directory);
+                repo.TargetBranch ??= await Git.DefaultBranch(repo.Directory);
+                repo.TargetCommit = await Git.FetchCommit(repo.Directory, repo.TargetBranch);
+            }
+            catch (Exception error) when (error is not OperationCanceledException) { throw Named(repo.Name, TextOf(error)); }
+        }
+    }
+
+    private async Task<List<RunRepoRow>> ReposOf(string runId)
+    {
+        await using var db = store.Open();
+        return await db.RunRepos.AsNoTracking().Where(r => r.RunId == runId).ToListAsync();
+    }
+
     // Starts a run now: its target branch fetched, its flow at its first blocks, which begin to work. existing: what
     // the start gives when, holding the write lock, it finds an active run that holds its concurrency key.
     private async Task<RunInfo> Launch(WorkflowDefinition definition, StartRunRequest request, string connection, string language, string? concurrencyKey,
-        string? sourceKey, string? branch, string? inputsJson, Func<RunRow, Task<RunInfo>> existing)
+        string? sourceKey, string? branch, string? inputsJson, Dictionary<string, string> folders, Func<RunRow, Task<RunInfo>> existing)
     {
         var commit = branch == null ? null : await Git.FetchCommit(request.ProjectDirectory, branch);
         var id = Guid.NewGuid().ToString("N")[..12];
+        var repos = (definition.Repos ?? []).Select(repo => new RunRepoRow { RunId = id, Name = repo.Name, Directory = folders[repo.Name], TargetBranch = repo.Branch?.Trim() }).ToList();
+        await Pin(repos);
         var position = await flow.Start(id, definition);
         List<BlockExecution> started;
         List<(RunRow, string, Message)> attention;
@@ -196,6 +257,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
 
             var run = NewRun(id, definition, request, connection, language, concurrencyKey, sourceKey, branch, commit, inputsJson);
             db.Runs.Add(run);
+            db.RunRepos.AddRange(repos);
             db.States.Add(new RunStateRow { RunId = id, State = position.State });
             started = Apply(db, run, definition, position, []);
             await db.SaveChangesAsync();
@@ -267,6 +329,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     {
         var definition = Definition(queued);
         var commit = queued.TargetBranch == null ? null : await Git.FetchCommit(queued.ProjectDirectory, queued.TargetBranch);
+        var repos = await ReposOf(queued.Id);
+        await Pin(repos);
         var position = await flow.Start(queued.Id, definition);
         List<BlockExecution> started;
         List<(RunRow, string, Message)> attention;
@@ -276,6 +340,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             if (run.Status != RunStatus.Queued) return;
             run.Status = RunStatus.Running;
             run.TargetCommit = commit;
+            db.RunRepos.UpdateRange(repos);
             db.States.Add(new RunStateRow { RunId = run.Id, State = position.State });
             started = Apply(db, run, definition, position, []);
             await db.SaveChangesAsync();
@@ -570,7 +635,12 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         finally { gate.Release(); }
     }
 
-    public async Task<string> Worktree(string runId, string request, CancellationToken cancellation)
+    // The worktree of a further repository of a run is claimed in its row as that of the run is in the run.
+    private static async Task<RunRepoRow> RepoRow(FactoryDb db, string runId, string repo, CancellationToken cancellation = default) =>
+        await db.RunRepos.SingleOrDefaultAsync(r => r.RunId == runId && r.Name == repo, cancellation)
+        ?? throw new FactoryException(M($"Der Lauf hat kein Repository '{repo}'.", $"The run has no repository '{repo}'."));
+
+    public async Task<string> Worktree(string runId, string request, CancellationToken cancellation, string? repo = null)
     {
         var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
         while (true)
@@ -580,36 +650,53 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             {
                 await using var db = store.Open();
                 var run = await db.Runs.FindAsync([runId], cancellation) ?? throw NoRun(runId);
-                if (Definition(run).Worktree != true) return "";
-                if (run.Worktree != null) return run.Worktree;
-                if (run.WorktreeOwner == null)
+                string? worktree, owner;
+                if (repo == null)
                 {
-                    run.WorktreeOwner = request;
-                    await db.SaveChangesAsync(cancellation);
+                    if (Definition(run).Worktree != true) return "";
+                    if (run.Worktree == null && run.WorktreeOwner == null) run.WorktreeOwner = request;
+                    (worktree, owner) = (run.Worktree, run.WorktreeOwner);
                 }
-                if (run.WorktreeOwner == request) return "new";
+                else
+                {
+                    var row = await RepoRow(db, runId, repo, cancellation);
+                    if (row.Worktree == null && row.WorktreeOwner == null) row.WorktreeOwner = request;
+                    (worktree, owner) = (row.Worktree, row.WorktreeOwner);
+                }
+                if (worktree != null) return worktree;
+                await db.SaveChangesAsync(cancellation);
+                if (owner == request) return "new";
             }
             finally { gate.Release(); }
             await Task.Delay(200, cancellation);
         }
     }
 
-    public async Task ReleaseWorktree(string runId, string request)
+    public async Task ReleaseWorktree(string runId, string request, string? repo = null)
     {
         var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
         try
         {
             await using var db = store.Open();
-            var run = await db.Runs.FindAsync(runId);
-            if (run == null || run.Worktree != null || run.WorktreeOwner != request) return;
-            run.WorktreeOwner = null;
+            if (repo == null)
+            {
+                var run = await db.Runs.FindAsync(runId);
+                if (run == null || run.Worktree != null || run.WorktreeOwner != request) return;
+                run.WorktreeOwner = null;
+            }
+            else
+            {
+                var row = await db.RunRepos.SingleOrDefaultAsync(r => r.RunId == runId && r.Name == repo);
+                if (row == null || row.Worktree != null || row.WorktreeOwner != request) return;
+                row.WorktreeOwner = null;
+            }
             await db.SaveChangesAsync();
         }
         finally { gate.Release(); }
     }
 
-    public async Task WorktreeMade(string runId, string request, string path, string branch)
+    public async Task WorktreeMade(string runId, string request, string path, string branch, string? repo = null)
     {
         var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
@@ -617,8 +704,18 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         {
             await using var db = store.Open();
             var run = await db.Runs.FindAsync(runId);
-            if (run == null || run.Worktree != null || run.WorktreeOwner != request) return;
-            (run.Worktree, run.WorktreeBranch) = (path, branch);
+            if (run == null) return;
+            if (repo == null)
+            {
+                if (run.Worktree != null || run.WorktreeOwner != request) return;
+                (run.Worktree, run.WorktreeBranch) = (path, branch);
+            }
+            else
+            {
+                var row = await db.RunRepos.SingleOrDefaultAsync(r => r.RunId == runId && r.Name == repo);
+                if (row == null || row.Worktree != null || row.WorktreeOwner != request) return;
+                (row.Worktree, row.WorktreeBranch) = (path, branch);
+            }
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
         }
@@ -736,10 +833,21 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         return await Get(runId, true);
     }
 
-    // Removes the git worktree of a finished or cancelled run (only when clean) and clears the recorded path.
+    // Whether a run has a worktree: its own, or one of its further repositories.
+    public async Task<bool> HasWorktree(RunRow run)
+    {
+        if (!string.IsNullOrEmpty(run.Worktree)) return true;
+        await using var db = store.Open();
+        return await db.RunRepos.AnyAsync(r => r.RunId == run.Id && r.Worktree != null);
+    }
+
+    // Removes the git worktrees of a finished or cancelled run, its own and those of its further repositories, each only
+    // when clean, with the branch recorded for it, and clears the recorded paths of those that went. One that git keeps
+    // does not keep the others: what went is saved, and the message names each repository that kept its worktree.
     public async Task<RunInfo> CleanupWorktree(string runId)
     {
         var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
+        var kept = new List<Message>();
         await gate.WaitAsync();
         try
         {
@@ -747,14 +855,41 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
             if (run.Status is not (RunStatus.Finished or RunStatus.Cancelled))
                 throw new FactoryException(M("Der Worktree kann erst nach Abschluss oder Abbruch entfernt werden.", "The worktree can only be removed once the run has finished or been cancelled."));
-            if (string.IsNullOrEmpty(run.Worktree))
+            var repos = await db.RunRepos.Where(r => r.RunId == runId && r.Worktree != null).OrderBy(r => r.Name).ToListAsync();
+            if (string.IsNullOrEmpty(run.Worktree) && repos.Count == 0)
                 throw new FactoryException(M("Dieser Lauf hat keinen Worktree.", "This run has no worktree."));
-            await Git.RemoveWorktree(run.ProjectDirectory, run.Worktree, run.TargetBranch, run.WorktreeBranch);
-            run.Worktree = null;
+            if (!string.IsNullOrEmpty(run.Worktree))
+            {
+                try
+                {
+                    await Git.RemoveWorktree(run.ProjectDirectory, run.Worktree, run.TargetBranch, run.WorktreeBranch);
+                    run.Worktree = null;
+                }
+                // Without further repositories the reason is git's alone, as it always was.
+                catch (Exception error) when (error is not OperationCanceledException && repos.Count > 0)
+                {
+                    var reason = TextOf(error);
+                    kept.Add(M($"Der Worktree des Laufs bleibt: {reason.De}", $"The worktree of the run stays: {reason.En}"));
+                }
+            }
+            foreach (var repo in repos)
+            {
+                try
+                {
+                    await Git.RemoveWorktree(repo.Directory, repo.Worktree!, repo.TargetBranch, repo.WorktreeBranch);
+                    repo.Worktree = null;
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    var reason = TextOf(error);
+                    kept.Add(M($"Der Worktree des Repositorys '{repo.Name}' bleibt: {reason.De}", $"The worktree of the repository '{repo.Name}' stays: {reason.En}"));
+                }
+            }
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
         }
         finally { gate.Release(); }
+        if (kept.Count > 0) throw new FactoryException(new(string.Join("\n", kept.Select(k => k.De)), string.Join("\n", kept.Select(k => k.En))));
         return await Get(runId, true);
     }
 
@@ -773,6 +908,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             var project = run.Project;
             db.Calls.RemoveRange(await db.Calls.Where(c => c.RunId == runId).ToListAsync());
             db.Blocks.RemoveRange(await db.Blocks.Where(b => b.RunId == runId).ToListAsync());
+            db.RunRepos.RemoveRange(await db.RunRepos.Where(r => r.RunId == runId).ToListAsync());
             if (await db.States.FindAsync(runId) is { } state) db.States.Remove(state);
             db.Runs.Remove(run);
             await db.SaveChangesAsync();
@@ -804,7 +940,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         var run = await db.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == runId) ?? throw NoRun(runId);
         var definition = Definition(run);
         var shown = JsonSerializer.Serialize(definition with { Blocks = definition.Blocks.Select(b => b with { Script = null }).ToArray() }, WorkflowDefinition.Json);
-        return Describe(run, await db.Blocks.AsNoTracking().Where(b => b.RunId == runId).ToListAsync(), includeOutputs, shown);
+        return Describe(run, await db.Blocks.AsNoTracking().Where(b => b.RunId == runId).ToListAsync(), includeOutputs, shown,
+            await db.RunRepos.AsNoTracking().Where(r => r.RunId == runId).ToListAsync());
     }
 
     // What a run on its way started with, to compare with its workflow now; null for a run that has ended.
@@ -827,17 +964,21 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         var runs = await db.Runs.AsNoTracking().Where(r => r.Project == project).OrderByDescending(r => r.CreatedAt).Take(50).ToListAsync();
         var ids = runs.Select(r => r.Id).ToList();
         var blocks = await db.Blocks.AsNoTracking().Where(b => ids.Contains(b.RunId)).ToListAsync();
-        return runs.Select(run => Describe(run, blocks.Where(b => b.RunId == run.Id).ToList(), false, null)).ToArray();
+        var repos = await db.RunRepos.AsNoTracking().Where(r => ids.Contains(r.RunId)).ToListAsync();
+        return runs.Select(run => Describe(run, blocks.Where(b => b.RunId == run.Id).ToList(), false, null, repos.Where(r => r.RunId == run.Id).ToList())).ToArray();
     }
 
-    private static RunInfo Describe(RunRow run, List<BlockRow> blocks, bool outputs, string? definition) => new(run.Id, run.Workflow, run.Project, run.Status,
+    internal static RunRepo[] RunReposOf(IEnumerable<RunRepoRow> rows) =>
+        rows.OrderBy(r => r.Name, StringComparer.Ordinal).Select(r => new RunRepo(r.Name, r.Directory, r.TargetBranch, r.TargetCommit, r.Worktree)).ToArray();
+
+    private static RunInfo Describe(RunRow run, List<BlockRow> blocks, bool outputs, string? definition, List<RunRepoRow> repos) => new(run.Id, run.Workflow, run.Project, run.Status,
         run.Error == null ? null : Message.FromWire(run.Error),
         blocks.Where(b => b.Status != BlockStatus.Done).Select(b => b.BlockId).Distinct().Order().ToArray(),
         blocks.OrderBy(b => b.Id).Select(b => new BlockInfo(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
             b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
             b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief)).ToArray(),
         run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"), run.ConcurrencyKey, run.QuestionTag,
-        run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json), run.Outcome, InputsOf(run));
+        run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json), run.Outcome, InputsOf(run), Repos: RunReposOf(repos));
 
     internal static Dictionary<string, string> InputsOf(RunRow run) =>
         run.Inputs == null ? [] : JsonSerializer.Deserialize<Dictionary<string, string>>(run.Inputs, WorkflowDefinition.Json) ?? [];
@@ -853,6 +994,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         if (run.Status != RunStatus.Finished)
             throw new FactoryException(M("Den Abschlussbericht gibt es, wenn der Lauf beendet ist.", "The completion report is there once the run has finished."));
         var rows = await db.Blocks.AsNoTracking().Where(b => b.RunId == runId && b.Status == BlockStatus.Done).OrderBy(b => b.Id).ToListAsync();
-        return CompletionReport.Of(run, Definition(run), rows.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.Id).ToList());
+        return CompletionReport.Of(run, Definition(run), rows.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.Id).ToList(),
+            RunReposOf(await db.RunRepos.AsNoTracking().Where(r => r.RunId == runId).ToListAsync()));
     }
 }

@@ -72,6 +72,7 @@ public class EngineTests
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN ArchivePending");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Outcome");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Inputs");
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE run_repos");
             // A database of that version has the column of the rule of triggers.json that started a run.
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs ADD COLUMN TriggerId TEXT NULL");
             await db.Database.ExecuteSqlRawAsync("UPDATE runs SET SourceKey = 'issue:https://github.com/Acme/App/issues/42', TriggerId = 'nightly'");
@@ -84,6 +85,13 @@ public class EngineTests
         Assert.Equal("default", same.ConcurrencyKey);
         // A run a trigger started before runs kept their origin says so after the upgrade.
         Assert.Equal(new RunOrigin("trigger", "nightly"), (await factory.Core.Engine.Get(active.Id, false)).Origin);
+        Assert.Empty((await factory.Core.Engine.Get(active.Id, false)).Repos!);
+        // The table of the repositories of a run is there after the upgrade.
+        var svc = RepoTests.Repo(factory, "svc");
+        factory.Workflow("repos", new { repos = new object[] { new { name = "svc" } } }, [new { id = "work", type = "command", repo = "svc", command = "exit 0" }],
+            ["start.next -> work", "work.pass -> end"]);
+        var withRepo = await factory.Core.Engine.Start(factory.Load("repos"), factory.Request("repos") with { Repos = new() { ["svc"] = svc } }, "alta-1");
+        await factory.Until(withRepo.Id, r => r.Status == RunStatus.Finished, "the run with a repository finishes");
     }
 
     [Fact]

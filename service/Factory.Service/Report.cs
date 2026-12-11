@@ -30,8 +30,8 @@ public static class CompletionReport
         _ => []
     }).Where(line => !string.IsNullOrWhiteSpace(line)).Select(line => line!).ToArray();
 
-    // rows: the latest finished execution of every block, in the order they ended.
-    public static RunReport Of(RunRow run, WorkflowDefinition definition, IReadOnlyList<BlockRow> rows)
+    // rows: the latest finished execution of every block, in the order they ended. repos: the further repositories of the run.
+    public static RunReport Of(RunRow run, WorkflowDefinition definition, IReadOnlyList<BlockRow> rows, IReadOnlyList<RunRepo>? repos = null)
     {
         var source = RunEngine.SourceOf(run);
         var sections = new List<ReportSection>();
@@ -48,6 +48,8 @@ public static class CompletionReport
         if (run.Outcome is "stopped" or "failed") Add(M("Ergebnis", "Outcome"), run.Outcome == "stopped" ? M("angehalten", "stopped").In(run.Language) : M("gescheitert", "failed").In(run.Language));
         if (run.TargetCommit != null) Add(M("Basis", "Base"), $"{run.TargetBranch} · {run.TargetCommit}");
         if (run.Worktree != null) Add(WorktreeHeading, run.Worktree);
+        Add(M("Repositorys", "Repositories"), (repos ?? []).Select(r => r.TargetCommit == null ? $"{r.Name}: {r.TargetBranch}" : $"{r.Name}: {r.TargetBranch} · {r.TargetCommit}").ToArray());
+        Add(RepoFoldersHeading, (repos ?? []).Select(r => r.Worktree == null ? $"{r.Name}: {r.Directory}" : $"{r.Name}: {r.Directory} → {r.Worktree}").ToArray());
         foreach (var row in rows)
         {
             var block = definition.Block(row.BlockId);
@@ -97,14 +99,17 @@ public static class CompletionReport
         return new RunReport(title, sections.ToArray());
     }
 
-    // The folder of the worktree is a path of this computer: the report shows it, a comment on the source does not.
+    // The folder of the worktree, and those of the further repositories, are paths of this computer: the report shows
+    // them, a comment on the source does not.
     private static readonly Message WorktreeHeading = M("Worktree", "Worktree");
+    private static readonly Message RepoFoldersHeading = M("Ordner der Repositorys", "Folders of the repositories");
+    private static bool Local(ReportSection section) => section.Heading == WorktreeHeading || section.Heading == RepoFoldersHeading;
 
     // The sections of a report as Markdown, for a comment on the source of a run: without what only this computer has.
     public static string Markdown(RunReport report, string language)
     {
         var body = new StringBuilder();
-        foreach (var section in report.Sections.Where(section => section.Heading != WorktreeHeading))
+        foreach (var section in report.Sections.Where(section => !Local(section)))
         {
             body.Append("## ").Append(section.Heading.In(language)).Append('\n');
             foreach (var line in section.Lines) body.Append(section.Lines.Length == 1 ? "" : "- ").Append(line).Append('\n');

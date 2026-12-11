@@ -47,17 +47,19 @@ public static class Subflows
     public static string[] ExitsOf(WorkflowDefinition definition) => definition.Blocks.Where(b => b.Type == "exit").Select(b => b.Id).ToArray();
 
     // What is wrong with the subflows a workflow uses, through all levels: one that is missing or has faults, ports
-    // that are not its exits, a workflow that comes back to itself, and more than five levels.
+    // that are not its exits, a workflow that comes back to itself, more than five levels, and a repository it works in
+    // that the workflow at the top does not have: the subflows work in the repositories of that one.
     public static Message[] Errors(string folder, WorkflowDefinition definition, IReadOnlySet<string>? modelProfiles = null, string? sharedRoot = null, string? localRoot = null)
     {
         var errors = new List<Message>();
         var ownName = Path.GetFileName(Path.GetFullPath(folder));
         var ownKey = IsInShared(folder, sharedRoot) ? "shared/" + ownName : ownName;
-        Check(localRoot ?? Root(folder), sharedRoot, definition, [ownKey], errors, modelProfiles);
+        Check(localRoot ?? Root(folder), sharedRoot, definition, [ownKey], errors, modelProfiles, (definition.Repos ?? []).Select(r => r.Name).ToHashSet());
         return errors.Distinct().ToArray();
     }
 
-    private static void Check(string root, string? sharedRoot, WorkflowDefinition definition, List<string> chain, List<Message> errors, IReadOnlySet<string>? modelProfiles)
+    private static void Check(string root, string? sharedRoot, WorkflowDefinition definition, List<string> chain, List<Message> errors, IReadOnlySet<string>? modelProfiles,
+        IReadOnlySet<string> repos)
     {
         foreach (var block in FlowBlocks(definition))
         {
@@ -88,7 +90,10 @@ public static class Subflows
             else if (!exits.Order().SequenceEqual((block.Ports ?? []).Order()))
                 errors.Add(M($"{block.Id}: Die Ports sind die Ausgänge von '{name}': {string.Join(", ", exits)}.",
                     $"{block.Id}: the ports are the exits of '{name}': {string.Join(", ", exits)}."));
-            Check(root, sharedRoot, inner, [.. chain, key], errors, modelProfiles);
+            foreach (var repo in inner.Blocks.SelectMany(inner.ReposNamed).Distinct().Where(r => !repos.Contains(r)))
+                errors.Add(M($"{block.Id}: Der Subflow '{name}' arbeitet im Repository '{repo}', das dieser Workflow nicht hat.",
+                    $"{block.Id}: the subflow '{name}' works in the repository '{repo}', which this workflow does not have."));
+            Check(root, sharedRoot, inner, [.. chain, key], errors, modelProfiles, repos);
         }
     }
 

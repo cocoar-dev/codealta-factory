@@ -9,7 +9,7 @@ A bare name is the project's workflow when it has one, else the shared one of th
 
 The canvas writes it, an agent with the skill `codealta-factory` writes it, and it can be written by hand. `alta factory check <workflow>` names its faults, none when a run can start.
 
-A run keeps the workflow as it was when the run started: its blocks and connections, its subflows, the presets its agents use, its scripts and the commands of its checks. A change to them holds for the runs that start afterwards; a run on its way, and a **Retry** in it, go on with what it started with. The run view of the canvas and `alta factory show` (`workflowChanged`) say when the workflow of a run on its way has changed; **Start again with the new version…**, or `alta factory restart <run-id>`, cancels the run and starts the workflow as it is now, from the same source with the same task and inputs. Only the [model profiles](#model-profiles) are read when a block runs.
+A run keeps the workflow as it was when the run started: its blocks and connections, its subflows, the presets its agents use, its scripts and the commands of its checks. A change to them holds for the runs that start afterwards; a run on its way, and a **Retry** in it, go on with what it started with. The run view of the canvas and `alta factory show` (`workflowChanged`) say when the workflow of a run on its way has changed; **Start again with the new version…**, or `alta factory restart <run-id>`, cancels the run and starts the workflow as it is now, from the same source with the same task, inputs and folders of repositories. Only the [model profiles](#model-profiles) are read when a block runs.
 
 ```json
 {
@@ -49,6 +49,7 @@ A run keeps the workflow as it was when the run started: its blocks and connecti
 | `questionsOnSource` | `false`: a question of an agent stays in CodeAlta (the canvas, its session, a notification) and is not put to the issue or pull request as a comment, nor labelled. By default it goes there too; see [Questions](#questions). |
 | `runsChecks` | `true`: the workflow runs the checks of the work itself, and every agent is told not to run them (see [Agents](#agents)). |
 | `inputs` | The named values a run starts with, such as a version (see [Inputs](#inputs)). |
+| `repos` | Further repositories a run works in besides its own, each with a worktree of its own (see [Repositories](#repositories)). |
 | `keepRuns` | Days a finished or cancelled run is kept (default `30`, `0` for good). |
 | `keepWorktree` | `true`: a run that finished keeps its worktree, and its branch. |
 | `keepSessions` | `true`: the sessions of the agents of a run that finished stay in the lists instead of being archived. |
@@ -61,13 +62,13 @@ What `keepRuns`, `keepWorktree` and `keepSessions` do is described in [The life 
 | Type | Fields | Ports |
 | --- | --- | --- |
 | `agent` | `prompt`: the task; `use`: an [agent preset](#agent-presets), whose task `prompt` adds to; `ports`; `profile`: an agent prompt of CodeAlta; `modelProfile`, or `model` (`provider:model`), or `tier` (`quick`, `standard`, `complex`), each with an optional `reasoning`; `report`; `subSessions`; `source` and `reads` (see [What an agent reads](#what-an-agent-reads)) | `ports`, or the preset's, else `next`. The agent chooses |
-| `checks` | **Quality gates.** `checks`: `[{ "name", "command" }]`, any command lines, run in order in the worktree of the run (or the project); `runAll: true` runs all of them after one failed | `pass` when every check passes, else `fail`; the block `fail` leads to gets the output of the check that failed |
-| `command` | `command`: a command line, run in the worktree of the run (or the project) | `pass` on exit code 0, else `fail` |
+| `checks` | **Quality gates.** `checks`: `[{ "name", "command" }]`, any command lines, run in order in the worktree of the run (or the project); `runAll: true` runs all of them after one failed; `repo`: a [further repository](#repositories) to run them in instead | `pass` when every check passes, else `fail`; the block `fail` leads to gets the output of the check that failed |
+| `command` | `command`: a command line, run in the worktree of the run (or the project); `repo`: a [further repository](#repositories) to run it in instead | `pass` on exit code 0, else `fail` |
 | `script` | `file`: a `.ts` or `.js` file in the folder of the workflow; `ports` | As the script names them (see [Scripts](#scripts)) |
 | `wait` | `ports`: what a person chooses; `prompt`: what they decide, in Markdown; `summarize: true`: an agent sums up the run for them, on `tier`, `model` or `modelProfile` (see [Decisions](#decisions)) | `ports` |
-| `git` | `args`: the arguments of `git`, run in the worktree of the run (or the project), with [placeholders](#placeholders) | `pass` on exit code 0, else `fail` |
-| `github` | `args`: the arguments of the GitHub CLI `gh`, run like `git` | `pass` on exit code 0, else `fail` |
-| `merge` (Merge pull request) | `pullRequest`: its number or address, such as `{publish.pullRequest}` or `{number}`; `head`: the approved commit, such as `{publish.head}` (GitHub refuses when the branch has moved past it); `method`: `merge` (default), `squash` or `rebase`; `deleteBranch`: `false` keeps the branch on GitHub; `timeout`: how long it waits for the checks, an hour by default. It waits for the checks of the pull request (for a while also when GitHub has not made them yet; a pull request that gets none merges), then merges with `gh`. Output: `pullRequest`, `head`, `mergeCommit`, `checks` (`passed` or `none`), `branchDeleted`; on `checks-failed` `failed` (name, state, link of each) and `summary`; on `refused` `reason` | `merged`, `checks-failed`, `refused`; only `merged` must be connected |
+| `git` | `args`: the arguments of `git`, run in the worktree of the run (or the project), with [placeholders](#placeholders); `repo`: a [further repository](#repositories) to run it in instead | `pass` on exit code 0, else `fail` |
+| `github` | `args`: the arguments of the GitHub CLI `gh`, run like `git`; with `repo`, `gh` acts on the GitHub repository of that repository's `origin` | `pass` on exit code 0, else `fail` |
+| `merge` (Merge pull request) | `pullRequest`: its number or address, such as `{publish.pullRequest}` or `{number}`; `head`: the approved commit, such as `{publish.head}` (GitHub refuses when the branch has moved past it); `method`: `merge` (default), `squash` or `rebase`; `deleteBranch`: `false` keeps the branch on GitHub; `timeout`: how long it waits for the checks, an hour by default; `repo`: a [further repository](#repositories) whose pull request it merges, as `gh` there reads it from `origin`. It waits for the checks of the pull request (for a while also when GitHub has not made them yet; a pull request that gets none merges), then merges with `gh`. Output: `pullRequest`, `head`, `mergeCommit`, `checks` (`passed` or `none`), `branchDeleted`; on `checks-failed` `failed` (name, state, link of each) and `summary`; on `refused` `reason` | `merged`, `checks-failed`, `refused`; only `merged` must be connected |
 | `labels` | `add`, `remove`: labels of the issue or pull request of the run, on GitHub; both at once replace a label | `next`. A run without an issue or pull request goes on unchanged; when GitHub cannot be reached, the block fails and can be retried |
 | `comment` | `body`: Markdown posted on the issue or pull request of the run, with placeholders; `marker`: optional, writes `<!-- factory:<marker> run=<id> -->` at its top, so that a later run finds it | `next`, as for `labels` |
 | `flow` | `flow`: another workflow, run as a [subflow](#subflows) (`<name>` or `shared/<name>`); `ports`: its exits | The `exit` blocks of the subflow |
@@ -87,7 +88,7 @@ A `command`, `checks`, `git`, `github` or `script` block may set `env`, the envi
 - Every port of a block must lead somewhere, except `fail` of a `checks`, `command`, `git` or `github` block: one that fails with no `fail` connection stops the run with the reason, and keeps what it found.
 - **The error port:** every block but `wait`, `end` and `exit` may connect the port `error`. A block that fails, or chooses a port without a connection, then goes on there instead of stopping the run; its output is `{ summary }` with the reason (and `port` and `output` for a port without a connection), and the agent it leads to is told that it handles that failure. A service that ended while a call was under way still stops the run, for a person to look at. The `error` of a `flow` block is that of every block of its subflow without one of its own.
 - Two connections from one port run both blocks at the same time. `"join": "all"` makes a block wait for all its incoming branches.
-- `start` and `end` are reserved ids, and `input` in a workflow with inputs.
+- `start` and `end` are reserved ids, `input` in a workflow with inputs, and `repos` in a workflow with repositories.
 - A connection back to an earlier block makes a loop, such as `review.rework → implement`. Each time a block runs again is a round; `maxRounds` limits them.
 
 ### Placeholders
@@ -99,8 +100,11 @@ A `command`, `checks`, `git`, `github` or `script` block may set `env`, the envi
 | `{number}`, `{repo}`, `{url}` | The issue or pull request of the run: its number, `owner/name` and address |
 | `{base}`, `{target}` | The commit the run started from, and its target branch |
 | `{input.<name>}` | An [input](#inputs) of the run |
+| `{repos.<name>.worktree}`, `{repos.<name>.target}`, `{repos.<name>.base}` | The worktree of a [further repository](#repositories), its target branch, and the commit the run pinned for it. A comment cannot name the worktree: a folder of this computer does not go to an issue |
 | `{<block>.<field>}` | A field of the latest output of a block, such as `{review.findings}`, `{fetch-diff.stdout}` or `{publish.pullRequest}` |
 | `{report}` | In a comment only: the completion report of the steps so far |
+
+`{repo}` stays the `owner/name` of the issue or pull request of the run; the further repositories are `{repos.<name>.…}`.
 
 `git` and `gh` run without a shell: their arguments are split into words as a shell splits them (`'…'` and `"…"` keep a word together), and a value goes into its word as it is, so that a branch name cannot run anything; a value that starts with `-` is refused, since it would be read as an option. Pipes, `&&` and redirection are not there: use a `command` block for those. `{"id": "fetch-diff", "type": "github", "args": "pr diff {number}"}` loads the diff of the pull request; `{"id": "mark", "type": "labels", "add": ["reviewing"], "remove": ["review"]}` marks it.
 
@@ -120,6 +124,27 @@ A workflow can name the values a run starts with, such as the version of a relea
 - **In the run:** `{input.version}` in arguments and comments, `INPUT_VERSION` in the environment of every command (the name in capitals, `-` as `_`), `run.Inputs` in scripts, a line of the prompt of every agent, and a section of the completion report. A run keeps the values it started with.
 - **Not for secrets:** a run keeps its inputs and shows them. A token goes into the [environment](#environment-and-secrets) as a reference.
 
+## Repositories
+
+A run works in the repository of its project. A workflow can name further repositories, such as a service beside its plugin, or the packages of a release kept in repositories of their own:
+
+```json
+"repos": [
+  { "name": "service", "label": "Service", "description": "The repository of the service.", "branch": "main" }
+]
+```
+
+- **Fields:** `name` (letters, digits, `-`, `_`, starting with a letter; two names may not give the same variables, as `a-b` and `a_b` do), `label` and `description` for the start dialog, and `branch`, the target branch on `origin`; without it, the default branch `origin` names when the run starts. A workflow without `repos` runs as it always did.
+- **Where it lies is given at the start**, not in `workflow.json`, which is part of the repository and may run on other computers: the start dialog of the canvas asks for each one, and offers what the latest run of the workflow used; `alta factory start --repo service=/src/service`, once per repository, takes a full path or the id or slug of a CodeAlta project, and `--repos` takes them as one JSON object, as the script of an automation gives them (`repos` beside `inputs`). `alta factory restart` starts again with the same folders.
+- **A start is refused**, with the name of the repository, when its folder is not given, is not a full path, is not there or is no git repository, is the repository of the run, or is the same repository as another name; when a name is not the workflow's; and when its branch cannot be fetched from `origin`. Nothing is saved and nothing is made in any repository before all of them are pinned. A run that waits in line pins its repositories when it starts, and ends as `failed` with the name of one it cannot pin.
+- **`repo` on a block:** `"repo": "service"` on a `command`, `checks`, `git`, `github` or `merge` block runs it in the worktree of that repository; in a script, `cli.Run(command, { repo: "service" })`. Without it the block works in the repository of the run.
+- **The values:** `{repos.service.worktree}`, `{repos.service.target}` and `{repos.service.base}` in arguments, `pullRequest`, `head` and comments (but the worktree); `REPO_SERVICE_WORKTREE`, `REPO_SERVICE_TARGET` and `REPO_SERVICE_BASE` in the environment of every command (the name in capitals, `-` as `_`), which a block's `env` cannot set; `run.Repos.service` (`targetBranch`, `targetCommit`, `worktree`) in scripts.
+- **The worktrees:** each repository gets one under the worktrees folder of the Factory (`~/.alta/factory/worktrees/<folder>-<run-id>-<name>`), on the branch `factory/<run-id>`, at the commit the run pinned. The first block that needs them makes them: one with `repo`, and any block that is given their folders, that is every command, check, `git`, `gh`, merge, script and agent. `wait`, `labels`, `comment` and `end` blocks make none. In the folder of the repository only `git fetch` of its branch and `git worktree add` run: its files and its checked-out branch stay as they are.
+- **Agents** work in the repository of the run, as before. The first prompt of every agent session lists the further repositories with their target branch, pinned commit and worktree, and says that the agent may work there and that commits and pull requests there are the workflow's. An agent whose sandbox keeps it to its own folder can read those worktrees but not write there: let commands make the changes there, or give the agent a sandbox profile that allows the worktrees folder of the Factory.
+- **Landing together** is not atomic: GitHub merges one pull request at a time. Let each repository get its pull request (a `github` block with `repo` and `pr create`), wait for the checks of all of them first (a `github` block per repository with `pr checks <number> --watch`), then merge each with a `merge` block with `repo`. When a later merge fails, the earlier ones stay merged; its `checks-failed` and `refused` ports decide what follows, such as a `wait` block where a person sets the repositories right. The Factory does not revert a merge.
+- **What it does not do:** no agent session inside another repository, and no `repo` on an agent or script block; no folder in `workflow.json` or in the settings of the project; no target branch per start for a further repository; no clone (the repository must be on the computer, with an `origin`); no subflow that runs once per repository. `labels`, `comment` and the questions of agents stay with the issue or pull request of the run.
+- **Failure, Retry and clean-up:** a run that fails or is cancelled keeps every worktree, and **Retry** goes on in the worktrees that are there. The worktrees go by the rules of the worktree of the run (see [The life of a run](operations.md#the-life-of-a-run)), each repository on its own.
+
 ## Environment and secrets
 
 A `command`, `checks`, `git`, `github` or `script` block gives its commands variables of its own with `env`:
@@ -132,7 +157,7 @@ A `command`, `checks`, `git`, `github` or `script` block gives its commands vari
 - **References, never values:** `${secret:NAME}`, `${var:NAME}` and `${env:NAME}` name the secrets, variables and environment of CodeAlta (**Settings > Secrets and environment**). Never write a secret into the workflow: `workflow.json` is part of the repository.
 - **When the block runs**, the CodeAlta of the run puts the values in, as for a shell of the project: a secret limited to other projects, one for the host only, or one in a vault that is locked fails the block with the reason, and a **Retry** tries again.
 - **Nothing is kept:** the service holds the values only while the command runs. What a command prints of a secret is blacked out (`***`) before its output is kept, and CodeAlta masks it in what its sessions show. An agent never gets the environment.
-- `INPUT_` names are the inputs': a block's `env` cannot set them.
+- `INPUT_` names are the inputs': a block's `env` cannot set them. Nor `REPO_<NAME>_` names of a repository of the workflow, which are the [repositories'](#repositories).
 
 ## How a run ends
 
@@ -144,7 +169,7 @@ A workflow with `exit` blocks runs as a subflow of others, such as the sample `q
 
 - The ids of the blocks inside get the id of the `flow` block in front: `build` inside `gates` becomes `gates.build`, in the state of the run, the report, `run.Outputs` and `alta factory retry <run-id> --block gates.build`.
 - The connections into the `flow` block lead to the entry block of the subflow; one that reaches an `exit` block goes on from the port of the same name of the `flow` block.
-- `worktree`, `maxRounds` and `runsChecks` are the outer workflow's. With `runsChecks` there, the agents inside the subflow are told too, with the checks of its Quality gates blocks; the subflow's own `runsChecks` counts only where it runs as a workflow of its own. Its `context` and `defaultModelProfile` apply to its own agent blocks.
+- `worktree`, `maxRounds`, `runsChecks` and `repos` are the outer workflow's: a subflow whose blocks name a repository works in that repository of the workflow that runs it, and naming one that workflow does not have is a fault of it. The subflow declares its `repos` for its own check and to run on its own. With `runsChecks` there, the agents inside the subflow are told too, with the checks of its Quality gates blocks; the subflow's own `runsChecks` counts only where it runs as a workflow of its own. Its `context` and `defaultModelProfile` apply to its own agent blocks.
 - Subflows nest up to 5 levels; a cycle is a fault.
 - A run keeps the definition it started with: changing a subflow later reaches only new runs.
 - A subflow started on its own ends at its `exit` block as at `end`, and the report names the exit.
@@ -184,7 +209,7 @@ The test reproduces the issue and the fix is minimal.
 - **The example** in the prompt is one valid object with the fields the preset declares (`outputs`), and the prompt says in which language to write what people read (`summary`, questions, text for comments): the language of the run, German or English; JSON keys and ports stay as they are.
 - **A question:** an answer without a valid JSON block is a question for the person; the block waits in `asking` until a later turn ends with the JSON block (see [Questions](#questions)).
 - **One session per block:** when a loop comes back to the same agent block, its next prompt goes to the session it has.
-- **Worktree:** with `"worktree": true`, the run works in a worktree of its own, at its pinned commit. The first block that needs it makes it: an agent through its session (branch `alta/…`), any other block through the Factory (branch `factory/<run-id>`, under `~/.alta/factory/worktrees/`). Later sessions and commands work in it. Its clean-up deletes a `factory/` branch that has no commit of its own.
+- **Worktree:** with `"worktree": true`, the run works in a worktree of its own, at its pinned commit. The first block that needs it makes it: an agent through its session (branch `alta/…`), any other block through the Factory (branch `factory/<run-id>`, under `~/.alta/factory/worktrees/`). Later sessions and commands work in it. Its clean-up deletes a `factory/` branch that has no commit of its own. The worktrees of [further repositories](#repositories) come beside it, and the agent is told their folders.
 - **Completion report (`report: true`):** the agent also gives `rootCause`, `fixLocation`, `changedFiles`, `checks`, `missingPrerequisites`, `upstreamFollowUp`, `committed` and `pushed`. The report lists every `summary`, the exit codes of commands, and the decisions of people.
 
 ## Agent presets
@@ -269,7 +294,7 @@ Saving a workflow writes the declarations of the modules to `modules.d.ts` and a
 
 ### `cli`
 
-- `cli.Run(command)` returns `{ exitCode, stdout, stderr }`. The command runs in the system shell (`/bin/sh -c`, or `cmd.exe /c`), with the `env` of the block and the inputs of the run, in the worktree of the run, which the Factory makes when no agent has made it yet; in a workflow without a worktree it runs in the project.
+- `cli.Run(command, options?)` returns `{ exitCode, stdout, stderr }`. The command runs in the system shell (`/bin/sh -c`, or `cmd.exe /c`), with the `env` of the block and the inputs of the run, in the worktree of the run, which the Factory makes when no agent has made it yet; in a workflow without a worktree it runs in the project. `options`: `{ repo }` runs it in the worktree of that [further repository](#repositories); a name the run does not have fails the block.
 - `stdout` and `stderr` keep their last 256 KiB.
 
 ### `agent`
@@ -289,6 +314,7 @@ What the script knows of its run, to read:
 | `run.TargetBranch`, `run.TargetCommit` | The target branch and the commit the run started from, or `null` |
 | `run.Source` | `{ kind, id, title, url, body, labels, comments }` with `kind` `text`, `workItem`, `issue` or `pr`, or `null` |
 | `run.Inputs` | The values of the [inputs](#inputs) of the run, by name |
+| `run.Repos` | The [further repositories](#repositories) of the run, by name: `{ targetBranch, targetCommit, worktree }`; their worktrees are made before the script starts |
 | `run.Outputs` | The latest output of every block done, by id (`run.Outputs["gates.test"]` inside a subflow) |
 
 ### `source`
