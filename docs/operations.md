@@ -218,7 +218,7 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 | `factory-start-dialog` | The Start a run dialog |
 | `factory-start-inputs` | The Start a run dialog of a workflow with inputs |
 
-- **Retake them in the pull request that changes what they show.** A new view gets a scene: a function in the script, a line in this table, and the picture where the docs describe the view.
+- **Retake a picture in the pull request that changes what it shows**, with `--only`, and commit only the pictures that changed: every take differs a little in the times its runs show. A new view gets a scene: a function in the script, a line in this table, and the picture where the docs describe the view.
 - The script writes rows of the service's database as the service reads them. After a change of the database, run it: a picture that fails or shows nothing says which rows to write differently.
 - `factory-settings`, the Factory page of the settings of CodeAlta, is taken by hand: a build from a checkout says `0.0.0-dev` as its version there.
 
