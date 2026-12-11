@@ -98,7 +98,7 @@
       "type": "agent",
       "use": "publish",
       "modelProfile": "routine",
-      "prompt": "The target branch is main. Name the branch `feat/<short-name>`. Write the commit message in the style of this repository: a plain sentence in the imperative that says what the change does (as in `Keep the label of questions out of workflow.json`), no conventional-commit prefix, and a body that explains why. The pull request says what changes and why, what a person should try in the canvas when the change shows there, and contains `Fixes #` with the number of the issue."
+      "prompt": "The target branch is main. Name the branch `feat/<short-name>`. The title of the pull request becomes a line of the release notes, so write it for the users of the Factory, as AGENTS.md says: a plain sentence in the imperative, and it starts with `Add` for something new, as in `Add a note to the cancel of a run`, or with `Enhance` for something that works better without being new. The subject of the commit is the same sentence, and its body explains why. The pull request says what changes and why, what a person should try in the canvas when the change shows there, and contains `Fixes #` with the number of the issue."
     },
     {
       "id": "approval",
