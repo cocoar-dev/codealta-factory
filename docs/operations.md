@@ -195,7 +195,7 @@ The pictures under `docs/img` are captures of the real canvas, taken by a script
 ./scripts/doc-pictures.py            # --only editor,insights for some, --out <folder> to look at them first, --alta <path>
 ```
 
-Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this checkout: a window opens beside the one you use, and nothing of `~/.alta` is used. It then writes the runs of a made-up project, `bookshelf`, into the database of that service: their steps, what they cost, what a review found, what a person decided. No agent runs and nothing is asked of a model, so a picture is the same each time it is taken. Each one is taken in the dark and in the light theme, 1680x1050, with the window zoomed to 125% so that its texts read in a page of the docs. It needs `cwebp` (the WebP tools) and takes about two minutes.
+Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this checkout: a window opens beside the one you use, and nothing of `~/.alta` is used. It then writes the runs of a made-up project, `bookshelf`, into the database of that service: their steps, what they cost, what a review found, what a person decided. No agent runs and nothing is asked of a model, so a picture is the same each time it is taken. Each one is taken in the dark and in the light theme, 1680x1050, with the window zoomed to 125% so that its texts read in a page of the docs; the overview, which joins three of them, is 1680x640. It needs `cwebp` (the WebP tools) and takes about two minutes.
 
 | Picture | Shows |
 | --- | --- |
@@ -219,8 +219,9 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 | `factory-insights-more` | Its lower half: checks, decisions and versions |
 | `factory-start-dialog` | The Start a run dialog |
 | `factory-start-inputs` | The Start a run dialog of a workflow with inputs |
+| `factory-overview` | The three views in one picture, for the README: Runs in front, the Editor and Insights behind it, each with its name. It is joined from `factory-editor`, `factory-runs-waiting` and `factory-insights` |
 
-- **Retake a picture in the pull request that changes what it shows**, with `--only`, and commit only the pictures that changed: every take differs a little in the times its runs show. A new view gets a scene: a function in the script, a line in this table, and the picture where the docs describe the view.
+- **Retake a picture in the pull request that changes what it shows**, with `--only`, and commit only the pictures that changed: every take differs a little in the times its runs show. Taking one of the three pictures of the overview takes the overview too, and `--only overview` takes it without writing the three. A new view gets a scene: a function in the script, a line in this table, and the picture where the docs describe the view.
 - The script writes rows of the service's database as the service reads them. After a change of the database, run it: a picture that fails or shows nothing says which rows to write differently.
 - `factory-settings`, the Factory page of the settings of CodeAlta, is taken by hand: a build from a checkout says `0.0.0-dev` as its version there.
 

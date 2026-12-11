@@ -46,6 +46,8 @@
   <Target Name="WritePackageReadme" BeforeTargets="_GetPackageFiles;GenerateNuspec">
     <PropertyGroup>
       <_Readme>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../../README.md'))</_Readme>
+      <!-- nuget.org shows no HTML: a picture that follows the theme of the reader becomes its dark picture alone. -->
+      <_Readme>$([System.Text.RegularExpressions.Regex]::Replace($(_Readme), '(?s)&lt;picture&gt;.*?&lt;img alt="([^"]*)" src="([^"]*)"&gt;\s*&lt;/picture&gt;', '![$1]($2)'))</_Readme>
       <_Readme>$([System.Text.RegularExpressions.Regex]::Replace($(_Readme), '(!\[[^\]]*\]\()(?!https?:|#)([^)\s]+)\)', '$1https://raw.githubusercontent.com/cocoar-dev/codealta-factory/v$(Version)/$2)'))</_Readme>
       <_Readme>$([System.Text.RegularExpressions.Regex]::Replace($(_Readme), '(\]\()(?!https?:|#|mailto:)([^)\s]+)\)', '$1https://github.com/cocoar-dev/codealta-factory/blob/v$(Version)/$2)'))</_Readme>
     </PropertyGroup>

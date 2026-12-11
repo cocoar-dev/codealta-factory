@@ -12,7 +12,7 @@ Needs CodeAlta Desktop (alta on PATH, or --alta), the .NET SDK, git, python3 and
 listed in docs/operations.md, "The pictures of the docs". --hold keeps the window open after the pictures, to work on
 a scene: it writes where the window is to the file it names and ends when that file is removed.
 """
-import argparse, datetime, json, os, shutil, sqlite3, subprocess, sys, tempfile, time
+import argparse, base64, datetime, json, os, shutil, sqlite3, subprocess, sys, tempfile, time
 
 from factory_window import Instance, open_canvas
 
@@ -412,6 +412,54 @@ SCENES = {"editor": editor, "editor-gates": editor_gates, "editor-decision": edi
           "clean-up": clean_up, "insights": insights, "insights-more": insights_more}
 
 
+# The overview shows three views of the canvas in one picture, for the README: the pictures of its parts, joined in the
+# window itself, so that it needs no program for images.
+OVERVIEW = {"editor": ("Editor", "build the workflow"), "runs-waiting": ("Runs", "follow, answer, decide"), "insights": ("Insights", "see what repeats")}
+OVERVIEW_WIDTH, OVERVIEW_HEIGHT = 1680, 640
+OVERVIEW_COLORS = {"dark": ("radial-gradient(120% 90% at 50% 0%, #1c2636 0%, #0d1117 72%)", "#d5deea", "#8593a6", "rgba(255,255,255,.14)", "rgba(0,0,0,.6)"),
+                   "light": ("radial-gradient(120% 90% at 50% 0%, #ffffff 0%, #e6ebf2 72%)", "#1c2636", "#5c6b7f", "rgba(16,24,40,.16)", "rgba(16,24,40,.28)")}
+PICTURES = [*SCENES, "overview"]
+
+
+def size(window, width, height):
+    """Gives the zoomed window the size at which a picture of it is width x height."""
+    zoom = int(ZOOM.rstrip("%")) / 100
+    answer = window.call("resize_page", {"width": round(width / zoom), "height": round(height / zoom)})
+    if "did not take the size" in answer:
+        raise SystemExit(f"The window cannot be {width}x{height}: the screen is too small for the pictures. {answer.splitlines()[0]}")
+
+
+def overview(window, parts, theme, path):
+    """Joins the pictures of the three views (parts: name -> file) into one: Runs in front, the Editor and Insights
+    behind it to its left and right, each with its name below. Every length is a share of the width of the window."""
+    back, ink, soft, line, shade = OVERVIEW_COLORS[theme]
+    images = {}
+    for name in OVERVIEW:
+        with open(parts[name], "rb") as f:
+            images[name] = "data:image/webp;base64," + base64.b64encode(f.read()).decode()
+    style = (f"#doc-overview {{ position: fixed; inset: 0; z-index: 2147483647; overflow: hidden; background: {back}; color: {ink} }}"
+             f" #doc-overview .w {{ position: absolute; border-radius: .6vw; overflow: hidden; border: 1px solid {line}; box-shadow: 0 1vw 2.8vw {shade}, 0 .2vw .6vw {shade} }}"
+             " #doc-overview .w img { display: block; width: 100% }"
+             " #doc-overview .side { width: 42vw; top: 4.6vw }"
+             " #doc-overview .front { width: 49vw; left: 25.5vw; top: 1.7vw }"
+             " #doc-overview .cap { position: absolute; top: 33.6vw; width: 24vw; margin-left: -12vw; text-align: center; font-weight: 600; font-size: 1.15vw; line-height: 1.3 }"
+             f" #doc-overview .cap small {{ display: block; font-weight: 400; font-size: .82vw; color: {soft}; margin-top: .2vw }}")
+    left, front, right = OVERVIEW
+    windows = [(left, "side", "left: 1.4vw", "13.5vw"), (right, "side", "right: 1.4vw", "86.5vw"), (front, "front", "", "50vw")]
+    body = "".join(f'<div class="w {kind}" style="{place}"><img src="{images[name]}"></div>' for name, kind, place, _ in windows)
+    body += "".join(f'<div class="cap" style="left: {middle}">{OVERVIEW[name][0]}<small>{OVERVIEW[name][1]}</small></div>' for name, _, _, middle in windows)
+    size(window, OVERVIEW_WIDTH, OVERVIEW_HEIGHT)
+    try:
+        window.eval("() => { const o = document.createElement('div'); o.id = 'doc-overview';"
+                    f" o.innerHTML = {json.dumps('<style>' + style + '</style>' + body)}; document.body.append(o); return true; }}")
+        window.until("() => [...document.querySelectorAll('#doc-overview img')].every(i => i.complete && i.naturalWidth > 0)", "the pictures of the overview")
+        time.sleep(0.5)
+        webp(window.picture(), path)
+    finally:
+        window.eval("() => { document.getElementById('doc-overview')?.remove(); return true; }")
+        size(window, WIDTH, HEIGHT)
+
+
 def webp(png, path):
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
         f.write(png)
@@ -447,28 +495,43 @@ def dress(window):
 
 
 def take(window, runs, names, out):
+    """Takes the pictures named. The overview is taken with any of its parts, since it shows them; a part that was not
+    asked for is taken for the overview alone, and its own picture stays as it is."""
     dress(window)
-    for theme in ("dark", "light"):
-        window.alta("settings", "set", "appearance.theme", theme)
-        window.until(f"() => document.documentElement.dataset.theme === '{theme}'", f"the {theme} theme", 20)
-        for name in names:
-            SCENES[name](window, runs)
-            webp(window.picture(), os.path.join(out, f"factory-{name}-{theme}.webp"))
-            print(f"factory-{name}-{theme}.webp")
+    joined = "overview" in names or any(name in OVERVIEW for name in names)
+    with tempfile.TemporaryDirectory() as aside:
+        for theme in ("dark", "light"):
+            window.alta("settings", "set", "appearance.theme", theme)
+            window.until(f"() => document.documentElement.dataset.theme === '{theme}'", f"the {theme} theme", 20)
+            parts = {}
+            for name in SCENES:
+                if name not in names and not (joined and name in OVERVIEW):
+                    continue
+                file = f"factory-{name}-{theme}.webp"
+                path = os.path.join(out if name in names else aside, file)
+                SCENES[name](window, runs)
+                webp(window.picture(), path)
+                if name in OVERVIEW:
+                    parts[name] = path
+                if name in names:
+                    print(file)
+            if joined:
+                overview(window, parts, theme, os.path.join(out, f"factory-overview-{theme}.webp"))
+                print(f"factory-overview-{theme}.webp")
     reset(window)
 
 
 def main():
     options = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     options.add_argument("--alta", default=shutil.which("alta") or "alta", help="the alta of CodeAlta Desktop")
-    options.add_argument("--only", help="the pictures to take, by name and separated by commas: " + ", ".join(SCENES))
+    options.add_argument("--only", help="the pictures to take, by name and separated by commas: " + ", ".join(PICTURES))
     options.add_argument("--out", default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "img"), help="the folder of the pictures")
     options.add_argument("--hold", metavar="FILE", help="keep the window open after the pictures: writes where it is to FILE, and ends when FILE is removed")
     args = options.parse_args()
-    names = [name.strip() for name in args.only.split(",")] if args.only else list(SCENES)
-    unknown = [name for name in names if name not in SCENES]
+    names = [name.strip() for name in args.only.split(",")] if args.only else PICTURES
+    unknown = [name for name in names if name not in PICTURES]
     if unknown:
-        raise SystemExit(f"No picture is called {', '.join(unknown)}. The pictures: {', '.join(SCENES)}.")
+        raise SystemExit(f"No picture is called {', '.join(unknown)}. The pictures: {', '.join(PICTURES)}.")
     if not shutil.which("cwebp"):
         raise SystemExit("cwebp is not on the PATH: install the WebP tools (brew install webp, apt install webp).")
     os.makedirs(args.out, exist_ok=True)
