@@ -19,6 +19,8 @@ The [presets](../plugin/factory/samples/agents) are `triage`, `plan`, `implement
 
 A run of `retrospective` takes the name of the workflow it looks at as its input, and the days to count (30 unless said otherwise):
 
+![The sample retrospective in the Editor: it collects the counts, an agent names findings, another prepares the changes, a script checks them, and a person decides on the diff before a git block commits it](img/factory-editor-retrospective-dark.webp)
+
 ```sh
 alta factory start --workflow retrospective --input workflow=issue-to-merge --stdin <<< "Weekly retrospective"
 ```

@@ -80,8 +80,12 @@ stateDiagram-v2
 - **Running:** a run waits in `running` while an agent asks or a decision waits; the Runs view counts it under **Need you**.
 - **When it finishes,** its worktree goes at once, unless the workflow keeps it (`keepWorktree`) or the worktree has changes not committed. Its branch goes with it once the target branch on `origin` has its work, merged in any way, a squash merge too: merging the branch there would change nothing. A `factory/<run-id>` branch, which the Factory makes for a run whose first block that needs the worktree is no agent, also goes when it has no commit of its own. A branch with more work stays. The sessions of its agents are archived with their history, unless the workflow keeps them (`keepSessions`); **Open session** in the run brings one back to read it.
 - **When it fails or is cancelled,** it keeps its worktree and sessions, to retry and to see what happened. **Cancel** (`alta factory cancel <run-id>`) stops its commands and starts nothing more.
+
+  ![The dialog that cancels a run: the run, what stops and what stays, and a field for why, which is kept with the run](img/factory-cancel-dialog-dark.webp)
 - **After `keepRuns` days** (30 unless the workflow says otherwise, `0` for good), a finished or cancelled run goes, with its worktree and its branch as above. The service checks when it starts and then every hour, with what the workflow file says now. A run whose worktree has changes not committed stays.
 - **By hand:** **Clean up…** in the Runs view (for the project) or on the settings page (for every project) removes the finished and cancelled runs that ended more than a number of days ago, by the same rules. In a run, **Remove worktree** (`alta factory cleanup <run-id>`) removes its worktree, only when clean and with `git worktree remove` without `--force`; **Delete run** removes the run and its history.
+
+  ![The Clean up dialog: the number of days after which finished and cancelled runs are removed, and how many runs that is](img/factory-clean-up-dark.webp)
 
 Renaming or deleting a workflow does not touch its runs: each keeps the definition it started with.
 
@@ -187,18 +191,30 @@ The pictures under `docs/img` are captures of the real canvas, taken by a script
 ./scripts/doc-pictures.py            # --only editor,insights for some, --out <folder> to look at them first, --alta <path>
 ```
 
-Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this checkout: a window opens beside the one you use, and nothing of `~/.alta` is used. It then writes the runs of a made-up project, `bookshelf`, into the database of that service: their steps, what they cost, what a review found, what a person decided. No agent runs and nothing is asked of a model, so a picture is the same each time it is taken. Each one is taken in the dark and in the light theme, 1680x1050, with the window zoomed to 125% so that its texts read in a page of the docs. It needs `cwebp` (the WebP tools) and takes about a minute.
+Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this checkout: a window opens beside the one you use, and nothing of `~/.alta` is used. It then writes the runs of a made-up project, `bookshelf`, into the database of that service: their steps, what they cost, what a review found, what a person decided. No agent runs and nothing is asked of a model, so a picture is the same each time it is taken. Each one is taken in the dark and in the light theme, 1680x1050, with the window zoomed to 125% so that its texts read in a page of the docs. It needs `cwebp` (the WebP tools) and takes about two minutes.
 
 | Picture | Shows |
 | --- | --- |
 | `factory-editor` | The Editor with issue-to-merge and the inspector of its review block |
-| `factory-runs-waiting` | The list of the runs: two wait for a decision, one runs, and the finished ones with their cost, how often work was sent back, and their verdict |
+| `factory-editor-gates` | The inspector of a Quality gates block, with its checks |
+| `factory-editor-decision` | The inspector of a wait block |
+| `factory-editor-automations` | The settings of a workflow, with the form of a new automation |
+| `factory-editor-retrospective` | The sample retrospective in the Editor |
+| `factory-model-profiles` | The model profiles of the computer |
+| `factory-runs-waiting` | The list of the runs: one asks a question, two wait for a decision, one runs, and the finished ones with their cost, how often work was sent back, and their verdict |
 | `factory-run-running` | A run while its Quality gates run |
+| `factory-run-asking` | The question of an agent, with the field for the answer |
 | `factory-run-waiting` | The decision at the approval block, with what it is about |
 | `factory-run-finished` | A finished run with its verdict and its cost, at the step that ran because the review sent the work back |
+| `factory-run-step` | A step of that run opened to read: the review that sent the work back |
+| `factory-run-checks` | The result of a Quality gates block that failed |
 | `factory-run-events` | The Events tab of that run |
+| `factory-cancel-dialog` | The dialog that cancels a run, with a field for why |
+| `factory-clean-up` | The Clean up dialog |
 | `factory-insights` | The Insights view over the runs of two weeks, on two versions of the workflow |
+| `factory-insights-more` | Its lower half: checks, decisions and versions |
 | `factory-start-dialog` | The Start a run dialog |
+| `factory-start-inputs` | The Start a run dialog of a workflow with inputs |
 
 - **Retake them in the pull request that changes what they show.** A new view gets a scene: a function in the script, a line in this table, and the picture where the docs describe the view.
 - The script writes rows of the service's database as the service reads them. After a change of the database, run it: a picture that fails or shows nothing says which rows to write differently.

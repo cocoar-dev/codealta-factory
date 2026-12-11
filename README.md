@@ -4,7 +4,7 @@
 
 The Factory builds and runs workflows of agents, checks and decisions in CodeAlta: from an issue to a merged pull request, a review of a pull request, or any other work that breaks down into repeatable steps. You draw a workflow on a canvas, start it on an issue, a pull request, a work item or a task of text, and follow each run as it goes; a person answers the questions of its agents and decides where the workflow asks.
 
-![The Runs view of the Factory canvas: tiles count the runs that need you, run, failed and finished; two runs of issue-to-merge wait for a decision, one runs its checks, and the finished runs below say what they cost, how often work was sent back and how their result was judged](docs/img/factory-runs-waiting-dark.webp)
+![The Runs view of the Factory canvas: tiles count the runs that need you, run, failed and finished; one run of issue-to-merge asks a question, two wait for a decision, one runs its checks, and the finished runs below say what they cost, how often work was sent back and how their result was judged](docs/img/factory-runs-waiting-dark.webp)
 
 ## Why workflows, not only prompts
 

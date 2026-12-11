@@ -108,6 +108,8 @@ A `command`, `checks`, `git`, `github` or `script` block may set `env`, the envi
 
 A workflow can name the values a run starts with, such as the version of a release:
 
+![The Start a run dialog for the sample retrospective: beside the task it asks for the inputs the workflow names, Workflow and Days](img/factory-start-inputs-dark.webp)
+
 ```json
 "inputs": [
   { "name": "version", "label": "Version", "required": true, "pattern": "\\d+\\.\\d+\\.\\d+" },
@@ -217,6 +219,8 @@ Review the diff in the worktree: is the behavior correct, do the tests prove it 
 
 A `wait` block waits for a person to choose one of its `ports`. They decide in the canvas (see [Answering and deciding](canvas.md#answering-and-deciding)) or with `alta factory decide <run-id> --block <id> --port <port> --note "…"`.
 
+![The inspector of the wait block approval: what the person decides, the switch that lets an agent sum up what the decision is about, the model of the summary, and what the summary reads](img/factory-editor-decision-dark.webp)
+
 - **What they see:** the `prompt` of the block, the outputs of the blocks that lead to it, a field for a note, and a button for each port.
 - **A summary** (`"summarize": true`, the switch **An agent sums up what the decision is about**, on for new wait blocks): while the block waits, an agent writes for the person what the decision is about, from the task, the source and the results so far. Give it a `tier`, a `model` or a `modelProfile` of its own (the samples use `quick`), or it takes the model of the workflow. The person can decide before the summary is there; a summary that fails leaves a note on the block.
 - **The note** goes with the decision into the output of the block, and to the agent the chosen port leads to (see [Agents](#agents)). A port such as `rework` or `revise` that leads back to an agent sends the work back with what is missing.
@@ -241,6 +245,8 @@ An agent asks when it needs an answer before it can go on. Where the question go
 ## Model profiles
 
 A model profile is a name on this computer for a model (`provider:model`) or a tier of CodeAlta (`quick`, `standard`, `complex`), each with an optional reasoning effort (`minimal`, `none`, `low`, `medium`, `high`, `xhigh`, `max`). Make them under **Model profiles** in the canvas or on the settings page, or with `alta factory models` (see [The CLI](operations.md#the-cli)).
+
+![The model profiles of a computer beside the Editor: analyze, build, review and routine, each a tier of CodeAlta with its reasoning effort](img/factory-model-profiles-dark.webp)
 
 - **One place to change a model:** every block and workflow that names the profile takes the new model from the next run.
 - **Tiers fall back:** a block on a tier goes on with the next model of the tier when its provider fails (quota, outage).

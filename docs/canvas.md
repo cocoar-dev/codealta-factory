@@ -26,6 +26,8 @@ Each line is named after its port beside the handle it leaves, when its block ha
 
 The panel on the right edits the selected block: its id (click to rename), what it does, its preset with the start of its task, its ports, outputs and version, the task or the instructions it adds, **Ports & connections**, its model, and rarer switches under **More**. An agent block shows what the Factory tells it before its task (see [Agents](workflow-reference.md#agents)).
 
+![The inspector of a Quality gates block: its three checks in order, each with its name and command, Add check, and whether the first failure stops the others](img/factory-editor-gates-dark.webp)
+
 - **What it reads** of an agent, and of a human decision (`wait` block) with a summary, chooses the source in its prompt, whole or as a summary, and the blocks whose results it reads (see [What an agent reads](workflow-reference.md#what-an-agent-reads)).
 - **error** in **Ports & connections** of a block that can fail chooses where the run goes when it fails; empty, the run stops there (see [Ports and connections](workflow-reference.md#ports-and-connections)).
 - An **end** block chooses its **Outcome**: success, stopped or failed (see [How a run ends](workflow-reference.md#how-a-run-ends)).
@@ -58,6 +60,8 @@ The **⋯** menu beside the workflow in the bar renames it (also between the pro
 
 ### The list
 
+![The Runs view: tiles count the runs that need you, run, failed and finished; one run asks a question, two wait for a decision, one runs its checks, and the finished runs say what they cost, how often work was sent back and how their result was judged](img/factory-runs-waiting-dark.webp)
+
 - **Tiles** count the runs that **need you** (an agent asks, a decision waits, or a block failed), that run, that failed and that finished; a tile filters the list. The **Runs** tab of the header shows the count of those that need you.
 - **Search** by task, issue or run id, **filter** by workflow, and **group** by state, day, source, issue or pull request, workflow, or concurrency key. While a filter is on, a line above the list says which and how many of the runs it shows, with **Show all**.
 - **Each row** shows how the run started (**Canvas**; **Agent**, for `alta factory start` in a session, whose **Open session** in the details opens it; **alta command**, from a terminal or an automation; **Trigger**, for runs of earlier versions), where it stands (a finished run that ended as stopped or failed says so beside **finished**, how often its work was sent back, and a cancelled run why, when the person said it), what its agents cost, the verdict on it, and the action it needs: **Answer**, **Decide…**, **Retry**, or cancel. A run started in the place of another one says which. Cancelling asks why, in a few words that stay with the run; the field may stay empty. **Retry** goes on from the failure; **Run again from the start** in the step of a failed block runs all of it again (see [Calls are recorded](workflow-reference.md#calls-are-recorded)).
@@ -80,6 +84,10 @@ Click a run to open it. Its graph changes as each block runs, and the side panel
 
 ![A finished run of issue-to-merge: under its head the verdict good and what the run cost; the review sent the work back once, and the step of the second round says where the work came back from, what the problem was and where the fault lay](img/factory-run-finished-dark.webp)
 
+![A step opened to read: the review of the first round, which sent the work back, with its findings and the problem in one sentence](img/factory-run-step-dark.webp)
+
+![The result of a Quality gates block that failed: build passed, format failed with the end of its output, tests did not run, and the block the run goes on with](img/factory-run-checks-dark.webp)
+
 ![The Events tab of the same run: its start, a failure of publish and the retry in the canvas, the decision at approval, its end and the verdict](img/factory-run-events-dark.webp)
 
 A `flow` block shows the most urgent state inside it (such as `running · tests`); a click on it opens the subflow with the states of its blocks.
@@ -87,6 +95,8 @@ A `flow` block shows the most urgent state inside it (such as `running · tests`
 ### Answering and deciding
 
 ![The decision at the approval block of issue-to-merge: what the workflow asks, the summary of the run, a note for the blocks that follow, and the buttons approve, rework and stop](img/factory-run-waiting-dark.webp)
+
+![A question of the agent of implement, opened from its step card: what it asks, and the field for the answer](img/factory-run-asking-dark.webp)
 
 - **A question** of an agent shows on its step card, and CodeAlta sends a notification. **Answer…** opens the step with an answer field; the answer goes to the agent's session as its next prompt. For a run from an issue or pull request, it is posted there too. See [Questions](workflow-reference.md#questions).
 - **A decision** shows what the block asks (its `prompt`), a summary of the run when the block has one, the outputs of the blocks that lead to it, a note, and a button for each port. The note goes to an agent that the chosen port leads to, such as `implement` after **rework** (see [Decisions](workflow-reference.md#decisions)).
@@ -106,5 +116,7 @@ Insights shows the [counts of the runs](operations.md#counting-the-runs) of a wo
 - **Checks** and **Decisions** show which check of a Quality gates block fails and whether in the first round, and what was chosen at each wait block, by whom, and how long it waited. A port chosen three times or more in a row is marked: it says how often, not why.
 - **Versions of the workflow** puts the same counts side by side for each version. A version with fewer than ten runs is dimmed and says that it is too few to compare.
 - **Ask an agent…** opens a session of the project in which an agent reads the counts shown, for the workflow, period and group chosen, and at most five of the runs behind what repeats, and says what it would change. It changes nothing, and only this costs tokens; you go on in the session.
+
+![Further down in Insights: the checks of the Quality gates with how often each failed, the decisions at the wait block with a hint when the same port was chosen many times in a row, and the two versions of the workflow side by side](img/factory-insights-more-dark.webp)
 
 The counts of a run kept before the Factory recorded them are partly empty: no cost, and nobody named at a decision. The sentences of the agents come from the runs that are still kept.

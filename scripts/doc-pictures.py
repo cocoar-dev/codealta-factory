@@ -73,8 +73,14 @@ def story(kind, number, title, method, minutes, model="claude-opus-5-5"):
 
     def add(block, round, status, port, output, took, **more):
         nonlocal t
-        rows.append((block, round, status, port, output, t, None if status in ("running", "waiting") else t - took, more))
+        rows.append((block, round, status, port, output, t, None if status in ("running", "waiting", "asking") else t - took, more))
         t -= took
+
+    if kind == "asking":
+        asked = "Should `" + method + "` count the days from the day the book was lent, or from the day it was due back? The issue says \"overdue since\", and the tests would differ."
+        add("implement", 0, "asking", None, None, 0, question=asked, dialog=[{"question": asked, "askedAt": "{asked}"}],
+            usage=usage(model, 143000, 5200, 0.27, 95))
+        return rows, events
 
     implement = lambda round, more=None, **extra: add("implement", round, "done", "next", {"summary": f"Added {method} with its tests.", **(more or {})}, 2.6 if round == 0 else 1.2,
         usage=usage(model, 212000 if round == 0 else 96000, 9100 if round == 0 else 3800, 0.41 if round == 0 else 0.19, 150 if round == 0 else 70), **extra)
@@ -136,6 +142,7 @@ def story(kind, number, title, method, minutes, model="claude-opus-5-5"):
 RUNS = [
     ("waiting", 12, "Show who has a book", "Library.borrowedBy(isbn)", 9, None),
     ("waiting", 14, "Let a friend return a borrowed book", "Library.return(isbn)", 8, None),
+    ("asking", 16, "Say since when a book is overdue", "Library.overdueSince(isbn)", 6, None),
     ("running", 15, "Search the books by title", "Library.find(text)", 3.2, None),
     ("rework", 11, "Lend a book to a friend", "Library.lend(isbn, friend)", 31, ("good", "Merged as it was.")),
     ("format", 9, "Keep the ISBN of a book free of spaces", "Library.normalize(isbn)", 52, ("acceptable", "The pull request needed a second look.")),
@@ -169,6 +176,9 @@ def seed(home, window, project):
         text = window.call("alta", {"args": ["factory", "start", "--workflow", workflow, "--project", project, "--stdin"], "stdin": task})
         return next(json.loads(line)["result"]["id"] for line in text.splitlines() if line.startswith('{"type":"factory.start"'))
 
+    # The model profiles the samples name, as a computer would have them.
+    for profile, tier, effort in (("analyze", "complex", "high"), ("build", "standard", None), ("review", "complex", "high"), ("routine", "quick", None)):
+        window.alta("factory", "models", "set", profile, "--tier", tier, *(["--reasoning", effort] if effort else []))
     templates = {name: start(name, "A run to take the workflow from.") for name in ("issue-to-merge", "issue-triage", "feature-plan")}
     time.sleep(3)
     db = sqlite3.connect(os.path.join(home, "factory.db"), timeout=30)
@@ -188,10 +198,12 @@ def seed(home, window, project):
             row["Definition"] = definition
         db.execute(f"insert into runs ({', '.join(row)}) values ({', '.join('?' for _ in row)})", list(row.values()))
 
-    def block(id, name, round, status, port, output, started, ended, usage=None, cause=None, brief=None):
-        db.execute("insert into outputs (RunId, BlockId, Round, Status, Port, Output, StartedAt, EndedAt, Brief, Cause, Usage, NotRun) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+    def block(id, name, round, status, port, output, started, ended, usage=None, cause=None, brief=None, question=None, dialog=None):
+        asked = stamp(now, started - 1.6).replace(" ", "T") + "Z"
+        db.execute("insert into outputs (RunId, BlockId, Round, Status, Port, Output, StartedAt, EndedAt, Brief, Cause, Usage, Question, Dialog, NotRun) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
                    (id, name, round, status, port, None if output is None else json.dumps(output), stamp(now, started), None if ended is None else stamp(now, ended), brief,
-                    None if cause is None else json.dumps(cause), None if usage is None else json.dumps(usage)))
+                    None if cause is None else json.dumps(cause), None if usage is None else json.dumps(usage), question,
+                    None if dialog is None else json.dumps(dialog).replace("{asked}", asked)))
 
     # The earlier version of the workflow: the same blocks, with a shorter task for the review.
     earlier = json.loads(rows["issue-to-merge"]["Definition"])
@@ -199,10 +211,10 @@ def seed(home, window, project):
     for index, (kind, number, title, method, minutes, verdict) in enumerate(RUNS):
         id = f"{0x5a3c91e7b204 + index * 0x1f3d5b79:012x}"[-12:]
         steps, events = story(kind, number, title, method, minutes)
-        ended = None if kind in ("running", "waiting") else min(e for *_, e, _ in steps if e is not None) if kind != "cancelled" else events[-1][0]
+        ended = None if kind in ("running", "waiting", "asking") else min(e for *_, e, _ in steps if e is not None) if kind != "cancelled" else events[-1][0]
         source = {"kind": "issue", "id": str(number), "title": title, "url": f"https://github.com/example/bookshelf/issues/{number}", "body": f"{title}: add `{method}`.", "labels": ["enhancement"], "comments": []}
-        run("issue-to-merge", id, "running" if kind in ("running", "waiting") else "cancelled" if kind == "cancelled" else "finished", f"Work on GitHub issue #{number}: {title}.", minutes, ended,
-            None if kind in ("running", "waiting", "cancelled") else "stopped" if kind == "stopped" else "success", source, verdict,
+        run("issue-to-merge", id, "running" if kind in ("running", "waiting", "asking") else "cancelled" if kind == "cancelled" else "finished", f"Work on GitHub issue #{number}: {title}.", minutes, ended,
+            None if kind in ("running", "waiting", "asking", "cancelled") else "stopped" if kind == "stopped" else "success", source, verdict,
             json.dumps(earlier) if minutes >= 60 * 24 * EARLIER else None)
         for name, round, status, port, output, started, done, more in steps:
             block(id, name, round, status, port, output, started, done, **more)
@@ -234,8 +246,10 @@ def open_canvas(window, project):
 
 
 def reset(window):
-    """The canvas as it opens: no dialog, no run, the list of all runs behind the Runs view."""
-    window.eval("() => { document.querySelector('.ff-stepview-head button[aria-label=\"Close\"]')?.click(); document.querySelector('.ff-dialog-head button[aria-label=\"Close\"]')?.click(); return true; }")
+    """The canvas without what a scene opened: no dialog, no step, no form in the side panel."""
+    window.eval("() => { document.querySelector('.ff-stepview-head button[aria-label=\"Close\"]')?.click(); document.querySelector('.ff-dialog-head button[aria-label=\"Close\"]')?.click();"
+                " [...document.querySelectorAll('.ff-auto-form button')].find(b => b.textContent.trim() === 'Cancel')?.click();"
+                " [...document.querySelectorAll('.ff-panel button')].find(b => b.textContent.trim() === 'Back to the workflow')?.click(); return true; }")
     time.sleep(0.3)
 
 
@@ -253,13 +267,49 @@ def open_run(window, id):
     time.sleep(1.5)
 
 
-def editor(window, runs):
+def edit(window, workflow, block=None):
+    """The Editor on a workflow, with a block selected and its inspector, or with none and the settings of the workflow."""
     view(window, "Editor")
-    window.until("() => { const s = document.querySelector('.ff-bar select'); if (!s) return false; if (s.value !== 'issue-to-merge') { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')"
-                 ".set.call(s, 'issue-to-merge'); s.dispatchEvent(new Event('change', {bubbles: true})); } return s.value === 'issue-to-merge'; }", "the workflow issue-to-merge in the editor", 20)
-    window.until("() => { const node = document.querySelector('.react-flow__node[data-id=\"review\"]'); if (!node) return false; node.click(); return true; }", "the review block", 20)
-    window.until("() => !!document.querySelector('.ff-preset')", "the inspector of the review block", 20)
+    window.until(f"() => {{ const s = document.querySelector('.ff-bar select'); if (!s) return false; if (s.value !== '{workflow}') {{ Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')"
+                 f".set.call(s, '{workflow}'); s.dispatchEvent(new Event('change', {{bubbles: true}})); }} return s.value === '{workflow}'; }}", f"the workflow {workflow} in the editor", 20)
     time.sleep(1)
+    if block:
+        window.until(f"() => {{ const node = document.querySelector('.react-flow__node[data-id=\"{block}\"]'); if (!node) return false; node.click(); return true; }}", f"the block {block}", 20)
+    else:
+        window.eval("() => { document.querySelector('.react-flow__pane')?.dispatchEvent(new MouseEvent('click', {bubbles: true})); return true; }")
+    time.sleep(0.8)
+
+
+def editor(window, runs):
+    edit(window, "issue-to-merge", "review")
+    window.until("() => !!document.querySelector('.ff-preset')", "the inspector of the review block", 20)
+
+
+def editor_gates(window, runs):
+    edit(window, "quality-gates", "checks")
+    window.until("() => !!document.querySelector('.ff-check-row')", "the checks in the inspector", 20)
+
+
+def editor_decision(window, runs):
+    edit(window, "issue-to-merge", "approval")
+
+
+def editor_retrospective(window, runs):
+    edit(window, "retrospective")
+
+
+def editor_automations(window, runs):
+    edit(window, "issue-to-merge")
+    click(window, ".ff-panel button", "New automation")
+    window.until("() => { const form = document.querySelector('.ff-auto-form'); if (!form) return false; form.scrollIntoView({block: 'center'}); return true; }", "the form of a new automation", 20)
+    time.sleep(0.5)
+
+
+def model_profiles(window, runs):
+    edit(window, "issue-to-merge")
+    click(window, ".ff-panel button", "Model profiles")
+    window.until("() => (document.querySelector('.ff-panel')?.innerText ?? '').includes('analyze')", "the model profiles", 20)
+    time.sleep(0.5)
 
 
 def runs_list(window, runs):
@@ -294,6 +344,58 @@ def run_events(window, runs):
     time.sleep(0.5)
 
 
+def step(window, runs, kind, block, action, shown):
+    """A step of a run opened to read: the first round of a block, by the button of its card."""
+    open_run(window, runs[kind])
+    window.until(f"() => {{ const card = [...document.querySelectorAll('.ff-step')].find(s => s.querySelector('header strong')?.textContent === '{block}' && !s.innerText.includes('Round 2'));"
+                 f" const button = card && [...card.querySelectorAll('button')].find(b => b.textContent.trim().startsWith('{action}')); if (!button) return false; button.click(); return true; }}",
+                 f"the step {block} of the run", 20)
+    window.until(f"() => !!document.querySelector('.ff-stepview {shown}')", f"the step {block} opens", 20)
+    time.sleep(1)
+
+
+def run_step(window, runs):
+    step(window, runs, "rework", "review", "Read", ".ff-output")
+
+
+def run_checks(window, runs):
+    step(window, runs, "format", "gates.checks", "Show output", ".ff-stepview-body")
+
+
+def run_asking(window, runs):
+    step(window, runs, "asking", "implement", "Answer", ".ff-qa")
+
+
+def cancel_dialog(window, runs):
+    open_run(window, runs["running"])
+    click(window, ".ff-detail-head button", "Cancel the run")
+    window.until("() => document.querySelector('.ff-dialog h2')?.textContent === 'Cancel this run?'", "the dialog that cancels a run", 20)
+    time.sleep(0.5)
+
+
+def clean_up(window, runs):
+    runs_list(window, runs)
+    click(window, ".ff-app button", "Clean up")
+    window.until("() => !!document.querySelector('.ff-dialog')", "the clean-up dialog", 20)
+    time.sleep(0.5)
+
+
+def start_inputs(window, runs):
+    start_dialog(window, runs)
+    window.until("() => { const s = document.querySelector('.ff-dialog select'); if (!s) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'retrospective');"
+                 " s.dispatchEvent(new Event('change', {bubbles: true})); return s.value === 'retrospective'; }", "the workflow retrospective in the start dialog", 20)
+    # Its first input names the workflow to look at.
+    window.until("() => { const input = document.querySelector('.ff-dialog input'); if (!input) return false; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'issue-to-merge');"
+                 " input.dispatchEvent(new Event('input', {bubbles: true})); return true; }", "the inputs of the workflow", 20)
+    time.sleep(0.7)
+
+
+def insights_more(window, runs):
+    insights(window, runs)
+    window.eval("() => { [...document.querySelectorAll('.ff-ins-box')].at(-1)?.scrollIntoView({block: 'end'}); return true; }")
+    time.sleep(0.7)
+
+
 def insights(window, runs):
     view(window, "Insights")
     window.until("() => { const tile = [...document.querySelectorAll('.ff-ins .ff-tile')].find(t => t.innerText.includes('Runs')); return Number(tile?.querySelector('b')?.textContent) >= 10; }",
@@ -310,8 +412,10 @@ def start_dialog(window, runs):
 
 
 # The pictures, by the name of their files (factory-<name>-dark.webp and -light.webp), in the order they are taken.
-SCENES = {"editor": editor, "runs-waiting": runs_list, "run-running": run_running, "run-waiting": run_waiting, "run-finished": run_finished, "run-events": run_events,
-          "insights": insights, "start-dialog": start_dialog}
+SCENES = {"editor": editor, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective,
+          "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-asking": run_asking,
+          "run-waiting": run_waiting, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
+          "clean-up": clean_up, "insights": insights, "insights-more": insights_more}
 
 
 def webp(png, path):

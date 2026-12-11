@@ -6,6 +6,8 @@ The Factory starts workflows by itself through the automations of CodeAlta: when
 
 In the canvas, select no block: the settings of the workflow have a group **Automations**. It lists the automations that start this workflow, each with its trigger and whether it is on, and **New automation…** makes one:
 
+![The settings of the workflow issue-to-merge with the form of a new automation: Issue label, PR label or Schedule, the label, and whether it is kept in the repository](img/factory-editor-automations-dark.webp)
+
 | When | Asks for | Trigger of the automation |
 | --- | --- | --- |
 | **Issue label** | The label, such as `factory` | `issue@labeled:<label>` |
