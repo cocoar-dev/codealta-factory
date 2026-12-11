@@ -20,7 +20,7 @@ jobs:
           dotnet-version: "11.0.x"
       - name: Check canvas scripts and tests
         run: |
-          for module in plugin/factory/ui/*.js; do node --check "$module"; done
+          for module in plugin/factory/ui/*.js; do node --input-type=module --check < "$module"; done
           for test in plugin/factory/tests/*.mjs; do node "$test"; done
       - name: Run Factory service tests
         run: dotnet test service/Factory.Tests/Factory.Tests.csproj --configuration Release --verbosity minimal

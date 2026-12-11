@@ -138,7 +138,7 @@ Open questions on GitHub are not posted again, and the service goes on looking f
 ./scripts/verify.sh
 ```
 
-1. `node --check` on every script of the canvas (`plugin/factory/ui/*.js`).
+1. `node --check` on every script of the canvas (`plugin/factory/ui/*.js`), read as a module.
 2. The unit tests of the canvas (`plugin/factory/tests/*.mjs`): the graph, the Runs view, the outputs, and the texts in both languages.
 3. `dotnet test service/Factory.slnx`:
    - `Factory.Tests` tests the service over a transport in memory: the engine, the blocks, agents, questions, decisions, subflows, shared workflows, the clean-up of runs, the samples, and restarts.
