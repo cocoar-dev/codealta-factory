@@ -210,9 +210,10 @@ The canvas · Runs {.kicker}
 - **Need you** comes first: an agent asks, a decision waits, or a block failed.
 - **Search, filter and group** by state, source, issue or workflow.
 - **Answer**, **Decide…** or **Retry** right from the list.
+- **Cost and verdict** of every run, and how often work was sent back.
 
 ::: slot {name=media}
-![The Runs view: tiles count the runs that need you, run, failed and finished; two runs wait for a decision, one runs its checks, three have finished](assets/factory-runs-waiting-dark.webp){.shot}
+![The Runs view: tiles count the runs that need you, run, failed and finished; one run asks a question, two wait for a decision, one runs its checks, and the finished runs say what they cost, how often work was sent back and how their result was judged](assets/factory-runs-waiting-dark.webp){.shot}
 :::
 
 ::: notes
@@ -252,6 +253,7 @@ The canvas · A decision {.kicker}
 - **The run holds** at a decision block until someone chooses.
 - **An agent sums up** what the decision is about, from the results so far.
 - **Your note** goes with it: `rework` sends it back to `implement`.
+- **Only a person decides:** an agent's session is refused, unless the block allows it.
 
 ::: slot {name=media}
 ![The decision at the approval block: what the workflow asks, a summary of the run with what is not backed by evidence, a note for the blocks that follow, and the buttons approve, rework and stop](assets/factory-run-waiting-dark.webp){.shot}
@@ -259,6 +261,87 @@ The canvas · A decision {.kicker}
 
 ::: notes
 This is the approval block of issue-to-merge. The summary is written on a quick model while the block waits; in this run it also names what it could not verify. The buttons are the ports of the block, so a workflow names them as it needs: approve, rework and stop here, post, revise and discard in the review of a pull request.
+:::
+
+---
+
+<!-- slide id="learning" layout="section" section="Learning" tone="accent" -->
+::: slot {name=kicker}
+New in 0.2
+:::
+
+# The Factory begins to learn from its runs
+
+Every run keeps a record. Insights shows what repeats. A person decides what changes.
+
+::: notes
+Until 0.2 a run ended and was forgotten. Now every run keeps what happened to it, and the Factory counts it. For now that is an overview for a person to read: the first step toward a Factory that notices what repeats and proposes how its workflows should change, with a person approving.
+:::
+
+---
+
+<!-- slide id="evidence" layout="shot" section="Learning" -->
+::: slot {name=title}
+Learning · The record of a run {.kicker}
+
+# Runs that explain themselves
+:::
+
+- **Cost and waiting:** what a run cost, and how long it waited for you.
+- **Why work went back:** the block that sent it, the problem, and where the fault lay.
+- **Events:** failures, retries, decisions and cancels, with who did them.
+- **Your verdict:** good, acceptable or bad, in one click.
+
+::: slot {name=media}
+![A finished run of issue-to-merge: under its head the verdict good and what the run cost; the review sent the work back once, and the step of the second round says where the work came back from, what the problem was and where the fault lay](assets/factory-run-finished-dark.webp){.shot}
+:::
+
+::: notes
+Agents now say what the problem was when they send work back, and whether the fault was in the work, in the check or in the environment. When a clean-up removes a run, its facts stay for a year: names, numbers and choices, never what an agent or a person wrote.
+:::
+
+---
+
+<!-- slide id="insights" layout="shot" section="Learning" -->
+::: slot {name=title}
+Learning · Insights {.kicker}
+
+# See where your workflow loses time and money
+:::
+
+- **Where work goes back,** how often, and why.
+- **Each block:** first pass, time, questions, share of the cost.
+- **Checks and decisions:** what fails, and what people choose.
+- **Versions side by side:** did the last change help?
+
+::: slot {name=media}
+![The Insights view for issue-to-merge over 30 days: tiles for its runs, where work went back and where the agents saw the fault, each block with its first pass and its share of the cost](assets/factory-insights-dark.webp){.shot}
+:::
+
+::: notes
+Insights is the third view of the canvas. It counts without a model and loads at once; alta factory stats gives the same numbers to scripts and agents. Ask an agent opens a session in which an agent reads the counts and says what it would change; it changes nothing.
+:::
+
+---
+
+<!-- slide id="retrospective" layout="shot" section="Learning" mode="light" -->
+::: slot {name=title}
+Learning · The retrospective {.kicker}
+
+# Changes to a workflow, proposed and approved
+:::
+
+- **Counts** the runs of a workflow, without a model.
+- **An agent names findings,** another prepares the changes.
+- **A script checks them,** you decide on the diff.
+- **Weekly,** on a schedule: did the problem come back?
+
+::: slot {name=media}
+![The sample retrospective in the Editor: it collects the counts, an agent names findings, another prepares the changes, a script checks them, and a person decides on the diff before a git block commits it](assets/factory-editor-retrospective-light.webp){.shot}
+:::
+
+::: notes
+The sample retrospective turns the counts into a proposal. Only a person can approve; nothing is committed before that. A change to a check or a decision is named and filed as a task, not made. The next retrospective counts whether what it addressed came back.
 :::
 
 ---
@@ -319,6 +402,39 @@ Any command line of your stack. **Take the gates of AGENTS.md** fills them in. {
 
 ::: notes
 A Quality gates block runs the checks of the project, not the agent. The review that follows reads only code that builds and passes its tests, because the workflow made sure of it. With the switch runsChecks every agent of the run is told which checks the workflow runs and not to run them itself, not even at the end to confirm.
+:::
+
+---
+
+<!-- slide id="repos" layout="code" section="Features" -->
+::: slot {name=title}
+Features · Several repositories {.kicker}
+
+# One run, several repositories
+:::
+
+- **A plugin and its service** move in one run.
+- **Each repository** gets a pinned commit, a worktree and a branch.
+- **Blocks choose** where they work with `repo`.
+- **Where it lies** is given at the start, not in the file.
+
+:::: slot {name=media}
+```json
+"repos": [
+  { "name": "service", "branch": "main",
+    "label": "Service" }
+],
+"blocks": [
+  { "id": "service-tests", "type": "command",
+    "repo": "service", "command": "dotnet test" }
+]
+```
+
+`alta factory start --repo service=/src/service` {.after-code}
+::::
+
+::: notes
+A workflow names its further repositories; the start dialog asks where each one is and offers what the last run used. Command, checks, git, github and merge blocks take repo. Agents keep working in the repository of the run, and their first prompt lists the others. Landing is not atomic: each repository gets its own pull request and merge.
 :::
 
 ---
@@ -405,7 +521,7 @@ Labels and schedules use the automations of CodeAlta; New automation in the sett
 ::: slot {name=title}
 Features · Samples {.kicker}
 
-# Five workflows to start from
+# Six workflows to start from
 :::
 
 <div class="samples">
@@ -414,12 +530,13 @@ Features · Samples {.kicker}
 <b>issue-to-merge</b><p>From an issue to a merged pull request, with your approval.</p><div class="dna"><i class="agent"></i><i class="flow"></i><i class="agent"></i><i class="agent"></i><i class="person"></i><i class="flow"></i><i class="agent"></i><i class="flow"></i></div>
 <b>pr-review</b><p>Three specialists review a pull request at the same time.</p><div class="dna"><i class="flow"></i><span class="par"><i class="agent"></i><i class="agent"></i><i class="agent"></i></span><i class="agent"></i><i class="person"></i><i class="flow"></i></div>
 <b>quality-gates</b><p>The checks of your project in one place, run as a subflow.</p><div class="dna"><i class="flow"></i></div>
+<b>retrospective</b><p>Proposes changes to another workflow from its runs, for you to approve.</p><div class="dna"><i class="flow"></i><i class="agent"></i><i class="agent"></i><i class="flow"></i><i class="flow"></i><i class="flow"></i><i class="person"></i><i class="flow"></i><i class="agent"></i></div>
 </div>
 
 <div class="legend"><span><span class="chip agent">agent</span></span><span><span class="chip flow">no model</span></span><span><span class="chip person">a person</span></span><span>Each square is a block. A frame: at the same time. Installed, they are yours to change.</span></div>
 
 ::: notes
-The samples build on one another: triage or a plan first, then issue-to-merge follows the latest plan. They come with six agent presets: triage, plan, implement, review, publish and summarize. Change a preset once and every workflow that uses it follows from its next run on. Start with issue-triage on free text: it changes nothing.
+The samples build on one another: triage or a plan first, then issue-to-merge follows the latest plan. They come with eight agent presets: triage, plan, implement, review, publish, summarize, and retrospect and improve for the retrospective. Change a preset once and every workflow that uses it follows from its next run on. Start with issue-triage on free text: it changes nothing.
 :::
 
 ---
@@ -542,9 +659,9 @@ CodeAlta Factory
 github.com/cocoar-dev/codealta-factory
 
 ::: slot {name=meta}
-Version 0.1 · BSD 2-Clause · macOS, Linux and Windows
+Version 0.2 · BSD 2-Clause · macOS, Linux and Windows
 :::
 
 ::: notes
-Close on the three kinds of work. The Factory is at its first release, 0.1: it works and is tested, and later versions may still change workflows and settings. The repository has the documentation, the samples and the install steps.
+Close on the three kinds of work. The Factory is at 0.2: it works and is tested, it begins to learn from its runs, and later versions may still change workflows and settings. The repository has the documentation, the samples and the install steps.
 :::

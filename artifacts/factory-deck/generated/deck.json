@@ -152,7 +152,7 @@
       "hasNotes": true,
       "notesMarkdown": "The Runs view is where you spend your time once workflows run. The tiles count what needs you, what runs, what failed and what finished, and each one filters the list. The tab in the header shows the count of runs that need you.",
       "stepCount": 0,
-      "thumbnailKey": "b04cb9b87b3ab689",
+      "thumbnailKey": "e17923b4a9fa141a",
       "unmappedSlots": []
     },
     {
@@ -192,11 +192,91 @@
       "hasNotes": true,
       "notesMarkdown": "This is the approval block of issue-to-merge. The summary is written on a quick model while the block waits; in this run it also names what it could not verify. The buttons are the ports of the block, so a workflow names them as it needs: approve, rework and stop here, post, revise and discard in the review of a pull request.",
       "stepCount": 0,
-      "thumbnailKey": "5e15a3038c642b7a",
+      "thumbnailKey": "07bf8f15333facd2",
       "unmappedSlots": []
     },
     {
       "index": 9,
+      "id": "learning",
+      "title": "The Factory begins to learn from its runs",
+      "layout": "section",
+      "recipe": "section",
+      "section": "Learning",
+      "skipped": false,
+      "transition": "fade",
+      "tone": "accent",
+      "mode": "dark",
+      "sourceFile": "deck.md",
+      "isIncluded": false,
+      "htmlFile": "generated/slides/learning.html",
+      "hasNotes": true,
+      "notesMarkdown": "Until 0.2 a run ended and was forgotten. Now every run keeps what happened to it, and the Factory counts it. For now that is an overview for a person to read: the first step toward a Factory that notices what repeats and proposes how its workflows should change, with a person approving.",
+      "stepCount": 0,
+      "thumbnailKey": "15ad8ae4f2b8c200",
+      "unmappedSlots": []
+    },
+    {
+      "index": 10,
+      "id": "evidence",
+      "title": "Runs that explain themselves",
+      "layout": "shot",
+      "recipe": "content-chart",
+      "section": "Learning",
+      "skipped": false,
+      "transition": "fade",
+      "tone": "surface",
+      "mode": "dark",
+      "sourceFile": "deck.md",
+      "isIncluded": false,
+      "htmlFile": "generated/slides/evidence.html",
+      "hasNotes": true,
+      "notesMarkdown": "Agents now say what the problem was when they send work back, and whether the fault was in the work, in the check or in the environment. When a clean-up removes a run, its facts stay for a year: names, numbers and choices, never what an agent or a person wrote.",
+      "stepCount": 0,
+      "thumbnailKey": "5b9a6cc7427b397a",
+      "unmappedSlots": []
+    },
+    {
+      "index": 11,
+      "id": "insights",
+      "title": "See where your workflow loses time and money",
+      "layout": "shot",
+      "recipe": "content-chart",
+      "section": "Learning",
+      "skipped": false,
+      "transition": "fade",
+      "tone": "surface",
+      "mode": "dark",
+      "sourceFile": "deck.md",
+      "isIncluded": false,
+      "htmlFile": "generated/slides/insights.html",
+      "hasNotes": true,
+      "notesMarkdown": "Insights is the third view of the canvas. It counts without a model and loads at once; alta factory stats gives the same numbers to scripts and agents. Ask an agent opens a session in which an agent reads the counts and says what it would change; it changes nothing.",
+      "stepCount": 0,
+      "thumbnailKey": "aa775fdd932b5700",
+      "unmappedSlots": []
+    },
+    {
+      "index": 12,
+      "id": "retrospective",
+      "title": "Changes to a workflow, proposed and approved",
+      "layout": "shot",
+      "recipe": "content-chart",
+      "section": "Learning",
+      "skipped": false,
+      "transition": "fade",
+      "tone": "surface",
+      "mode": "light",
+      "sourceFile": "deck.md",
+      "isIncluded": false,
+      "htmlFile": "generated/slides/retrospective.html",
+      "hasNotes": true,
+      "notesMarkdown": "The sample retrospective turns the counts into a proposal. Only a person can approve; nothing is committed before that. A change to a check or a decision is named and filed as a task, not made. The next retrospective counts whether what it addressed came back.",
+      "stepCount": 0,
+      "thumbnailKey": "34ea38e62290ae4c",
+      "unmappedSlots": []
+    },
+    {
+      "index": 13,
       "id": "blocks",
       "title": "Building blocks: only agents spend tokens",
       "layout": "content",
@@ -216,7 +296,7 @@
       "unmappedSlots": []
     },
     {
-      "index": 10,
+      "index": 14,
       "id": "gates",
       "title": "Checks the agent cannot skip",
       "layout": "code",
@@ -236,7 +316,27 @@
       "unmappedSlots": []
     },
     {
-      "index": 11,
+      "index": 15,
+      "id": "repos",
+      "title": "One run, several repositories",
+      "layout": "code",
+      "recipe": "content-chart",
+      "section": "Features",
+      "skipped": false,
+      "transition": "fade",
+      "tone": "surface",
+      "mode": "dark",
+      "sourceFile": "deck.md",
+      "isIncluded": false,
+      "htmlFile": "generated/slides/repos.html",
+      "hasNotes": true,
+      "notesMarkdown": "A workflow names its further repositories; the start dialog asks where each one is and offers what the last run used. Command, checks, git, github and merge blocks take repo. Agents keep working in the repository of the run, and their first prompt lists the others. Landing is not atomic: each repository gets its own pull request and merge.",
+      "stepCount": 0,
+      "thumbnailKey": "0c70033eb2eca1f7",
+      "unmappedSlots": []
+    },
+    {
+      "index": 16,
       "id": "tiers",
       "title": "A strong model only where it pays off",
       "layout": "table",
@@ -256,7 +356,7 @@
       "unmappedSlots": []
     },
     {
-      "index": 12,
+      "index": 17,
       "id": "questions",
       "title": "Agents ask instead of guessing",
       "layout": "split",
@@ -276,7 +376,7 @@
       "unmappedSlots": []
     },
     {
-      "index": 13,
+      "index": 18,
       "id": "starts",
       "title": "Start by hand, by label or on a schedule",
       "layout": "content",
@@ -296,9 +396,9 @@
       "unmappedSlots": []
     },
     {
-      "index": 14,
+      "index": 19,
       "id": "samples",
-      "title": "Five workflows to start from",
+      "title": "Six workflows to start from",
       "layout": "content",
       "recipe": "content",
       "section": "Features",
@@ -310,13 +410,13 @@
       "isIncluded": false,
       "htmlFile": "generated/slides/samples.html",
       "hasNotes": true,
-      "notesMarkdown": "The samples build on one another: triage or a plan first, then issue-to-merge follows the latest plan. They come with six agent presets: triage, plan, implement, review, publish and summarize. Change a preset once and every workflow that uses it follows from its next run on. Start with issue-triage on free text: it changes nothing.",
+      "notesMarkdown": "The samples build on one another: triage or a plan first, then issue-to-merge follows the latest plan. They come with eight agent presets: triage, plan, implement, review, publish, summarize, and retrospect and improve for the retrospective. Change a preset once and every workflow that uses it follows from its next run on. Start with issue-triage on free text: it changes nothing.",
       "stepCount": 0,
-      "thumbnailKey": "fbd3cf60aa4e8912",
+      "thumbnailKey": "85fb34c7f2a398d5",
       "unmappedSlots": []
     },
     {
-      "index": 15,
+      "index": 20,
       "id": "agent-builds",
       "title": "Or describe it, and an agent builds it",
       "layout": "split",
@@ -336,7 +436,7 @@
       "unmappedSlots": []
     },
     {
-      "index": 16,
+      "index": 21,
       "id": "robust",
       "title": "Runs survive restarts",
       "layout": "content",
@@ -356,7 +456,7 @@
       "unmappedSlots": []
     },
     {
-      "index": 17,
+      "index": 22,
       "id": "guardrails",
       "title": "Made for the repository of a team",
       "layout": "content",
@@ -376,7 +476,7 @@
       "unmappedSlots": []
     },
     {
-      "index": 18,
+      "index": 23,
       "id": "start",
       "title": "Two commands, then a first run",
       "layout": "code",
@@ -396,7 +496,7 @@
       "unmappedSlots": []
     },
     {
-      "index": 19,
+      "index": 24,
       "id": "closing",
       "title": "Agents think. The workflow checks. You decide.",
       "layout": "closing",
@@ -410,9 +510,9 @@
       "isIncluded": false,
       "htmlFile": "generated/slides/closing.html",
       "hasNotes": true,
-      "notesMarkdown": "Close on the three kinds of work. The Factory is at its first release, 0.1: it works and is tested, and later versions may still change workflows and settings. The repository has the documentation, the samples and the install steps.",
+      "notesMarkdown": "Close on the three kinds of work. The Factory is at 0.2: it works and is tested, it begins to learn from its runs, and later versions may still change workflows and settings. The repository has the documentation, the samples and the install steps.",
       "stepCount": 0,
-      "thumbnailKey": "95b7f05780983566",
+      "thumbnailKey": "2865d95a820aee66",
       "unmappedSlots": []
     }
   ],

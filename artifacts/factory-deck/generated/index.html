@@ -1,0 +1,2661 @@
+<!doctype html>
+<html lang="en" data-ds-mode="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CodeAlta Factory</title>
+  <script src="../_codealta/host/highlight.js@11/highlight.min.js"></script>
+  <style>
+@layer slide-base, ds-tokens, ds-slides, deck-theme, slide-overrides;
+
+@layer slide-base {
+  :root {
+    --slide-w: 1920px;
+    --slide-h: 1080px;
+    --slide-font-display: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --slide-font-body: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --slide-font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace;
+  }
+  :root, [data-ds-mode="dark"] {
+    --slide-p-surface: var(--ds-slide-surface, #09090B);
+    --slide-p-surface-alt: var(--ds-slide-surface-alt, #18181B);
+    --slide-p-ink: var(--ds-slide-ink, #FAFAFA);
+    --slide-p-ink-muted: var(--ds-slide-ink-muted, #A1A1AA);
+    --slide-p-accent: var(--ds-slide-accent, #A78BFA);
+    --slide-p-on-accent: var(--ds-slide-on-accent, #1E1B4B);
+    --slide-p-border: var(--ds-slide-border, #2E2E33);
+    --slide-surface: var(--slide-p-surface);
+    --slide-surface-alt: var(--slide-p-surface-alt);
+    --slide-ink: var(--slide-p-ink);
+    --slide-ink-muted: var(--slide-p-ink-muted);
+    --slide-accent: var(--slide-p-accent);
+    --slide-on-accent: var(--slide-p-on-accent);
+    --slide-border: var(--slide-p-border);
+  }
+  [data-ds-mode="light"] {
+    --slide-p-surface: var(--ds-slide-surface, #FAFAFA);
+    --slide-p-surface-alt: var(--ds-slide-surface-alt, #EFEFF2);
+    --slide-p-ink: var(--ds-slide-ink, #09090B);
+    --slide-p-ink-muted: var(--ds-slide-ink-muted, #52525B);
+    --slide-p-accent: var(--ds-slide-accent, #6D28D9);
+    --slide-p-on-accent: var(--ds-slide-on-accent, #FFFFFF);
+    --slide-p-border: var(--ds-slide-border, #D4D4D8);
+    --slide-surface: var(--slide-p-surface);
+    --slide-surface-alt: var(--slide-p-surface-alt);
+    --slide-ink: var(--slide-p-ink);
+    --slide-ink-muted: var(--slide-p-ink-muted);
+    --slide-accent: var(--slide-p-accent);
+    --slide-on-accent: var(--slide-p-on-accent);
+    --slide-border: var(--slide-p-border);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: var(--slide-w);
+    height: var(--slide-h);
+    overflow: hidden;
+    background: var(--slide-surface);
+    color: var(--slide-ink);
+    font-family: var(--slide-font-body);
+    font-size: 36px;
+    line-height: 1.42;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  .slide-root {
+    position: relative;
+    width: var(--slide-w);
+    height: var(--slide-h);
+    padding: 100px 96px 104px 96px;
+    background: var(--slide-surface);
+    color: var(--slide-ink);
+    display: grid;
+    gap: 36px 56px;
+  }
+
+  /* Tones repaint the roles from the palette of the mode, so muted text, code and table headers stay readable. */
+  .slide-root[data-tone="surface-alt"] {
+    --slide-surface: var(--slide-p-surface-alt);
+    --slide-surface-alt: var(--slide-p-surface);
+  }
+  .slide-root[data-tone="accent"] {
+    --slide-surface: var(--slide-p-accent);
+    --slide-surface-alt: color-mix(in srgb, var(--slide-p-on-accent) 14%, var(--slide-p-accent));
+    --slide-ink: var(--slide-p-on-accent);
+    --slide-ink-muted: color-mix(in srgb, var(--slide-p-on-accent) 86%, var(--slide-p-accent));
+    --slide-accent: var(--slide-p-on-accent);
+    --slide-on-accent: var(--slide-p-accent);
+    --slide-border: color-mix(in srgb, var(--slide-p-on-accent) 32%, var(--slide-p-accent));
+  }
+  .slide-root[data-tone="inverted"] {
+    --slide-surface: var(--slide-p-ink);
+    --slide-surface-alt: color-mix(in srgb, var(--slide-p-surface) 12%, var(--slide-p-ink));
+    --slide-ink: var(--slide-p-surface);
+    --slide-ink-muted: color-mix(in srgb, var(--slide-p-surface) 70%, var(--slide-p-ink));
+    --slide-accent: color-mix(in srgb, var(--slide-p-accent) 64%, var(--slide-p-surface));
+    --slide-on-accent: var(--slide-p-ink);
+    --slide-border: color-mix(in srgb, var(--slide-p-surface) 26%, var(--slide-p-ink));
+  }
+
+  .slide-root h1, .slide-root h2, .slide-root h3, .slide-root h4 {
+    margin: 0;
+    font-family: var(--slide-font-display);
+    line-height: 1.1;
+    letter-spacing: -0.022em;
+    text-wrap: balance;
+  }
+  .slide-root h1 { font-size: 76px; font-weight: 700; }
+  .slide-root h2 { font-size: 50px; font-weight: 650; }
+  .slide-root h3 { font-size: 42px; font-weight: 650; letter-spacing: -0.012em; }
+  .slide-root h4 { font-size: 36px; font-weight: 650; letter-spacing: 0; }
+  .slide-root p { margin: 0; text-wrap: pretty; }
+  .slide-root strong { font-weight: 700; }
+  .slide-root a {
+    color: var(--slide-accent);
+    text-decoration: underline;
+    text-decoration-thickness: 0.06em;
+    text-underline-offset: 0.18em;
+  }
+  .slide-root ul, .slide-root ol { margin: 0; padding-left: 1.15em; }
+  .slide-root li + li { margin-top: 0.46em; }
+  .slide-root li::marker { color: var(--slide-accent); }
+  .slide-root li > ul, .slide-root li > ol { margin-top: 0.3em; font-size: 0.86em; }
+  .slide-root li > ul li::marker, .slide-root li > ol li::marker { color: var(--slide-ink-muted); }
+  .slide-root hr { margin: 0; border: 0; border-top: 2px solid var(--slide-border); }
+  .slide-root code {
+    font-family: var(--slide-font-mono);
+    font-size: 0.84em;
+    background: color-mix(in srgb, var(--slide-ink) 11%, transparent);
+    padding: 0.08em 0.3em;
+    border-radius: 0.24em;
+  }
+  .slide-root pre {
+    margin: 0;
+    padding: 28px 34px;
+    background: var(--slide-surface-alt);
+    border: 1px solid var(--slide-border);
+    border-radius: 16px;
+    overflow: hidden;
+    font-family: var(--slide-font-mono);
+    font-size: 26px;
+    line-height: 1.5;
+    tab-size: 4;
+  }
+  .slide-root pre code { font-size: inherit; background: transparent; padding: 0; border-radius: 0; }
+  .slide-root blockquote {
+    margin: 0;
+    padding: 0.2em 0 0.2em 0.9em;
+    border-left: 6px solid var(--slide-accent);
+    font-size: 1.12em;
+    line-height: 1.34;
+  }
+  .slide-root table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 30px;
+    font-variant-numeric: tabular-nums;
+  }
+  .slide-root th, .slide-root td {
+    padding: 16px 22px;
+    border-bottom: 1px solid var(--slide-border);
+    text-align: left;
+    vertical-align: top;
+  }
+  .slide-root th {
+    background: var(--slide-surface-alt);
+    border-bottom-color: transparent;
+    font-weight: 650;
+  }
+  .slide-root tr:last-child > td { border-bottom-color: transparent; }
+  .slide-root img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; }
+  .slide-root svg { max-width: 100%; max-height: 100%; display: block; }
+  .slide-root video { max-width: 100%; max-height: 100%; border-radius: 10px; }
+
+  /* A picture or a video whose file is not in the artifact: the slide says so. */
+  .slide-missing-asset {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-width: 440px;
+    min-height: 248px;
+    padding: 28px 40px;
+    border: 3px dashed var(--slide-border);
+    border-radius: 16px;
+    color: var(--slide-ink-muted);
+    font-size: 26px;
+    text-align: center;
+  }
+  .slide-root .slide-missing-asset code { font-size: 22px; }
+
+  /* Blocks of one slot keep an even vertical rhythm whatever they are (paragraph, list, table, code, chart). */
+  .slide-root [data-slot] > * + *,
+  .slide-root [data-slot] > [data-alta-id]:not(.slide-node) > * + * { margin-top: 0.72em; }
+
+  /* A chart fills the width of its slot; its viewBox scales the labels with it. */
+  .slide-root .slide-chart { width: 100%; }
+  .slide-root .slide-chart > svg { width: 100%; height: auto; max-height: 720px; }
+
+  /* Language syntax highlighting (highlight.js tokens matched to each slide's dark/light mode). */
+  .slide-root pre[data-code-lang] { position: relative; padding-top: 38px; }
+  .slide-root pre[data-code-lang]::before {
+    content: attr(data-code-lang);
+    position: absolute;
+    top: 12px;
+    right: 20px;
+    font-family: var(--slide-font-body);
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--slide-ink-muted);
+    opacity: 0.78;
+  }
+  .slide-root pre code.hljs { display: block; background: transparent; padding: 0; color: var(--slide-ink); }
+  .slide-root[data-ds-mode="dark"] .hljs-keyword,
+  .slide-root[data-ds-mode="dark"] .hljs-selector-tag,
+  .slide-root[data-ds-mode="dark"] .hljs-meta-keyword { color: #c084fc; font-weight: 600; }
+  .slide-root[data-ds-mode="dark"] .hljs-title,
+  .slide-root[data-ds-mode="dark"] .hljs-title\.class_,
+  .slide-root[data-ds-mode="dark"] .hljs-title\.function_,
+  .slide-root[data-ds-mode="dark"] .hljs-section { color: #60a5fa; }
+  .slide-root[data-ds-mode="dark"] .hljs-string,
+  .slide-root[data-ds-mode="dark"] .hljs-regexp,
+  .slide-root[data-ds-mode="dark"] .hljs-addition { color: #4ade80; }
+  .slide-root[data-ds-mode="dark"] .hljs-number,
+  .slide-root[data-ds-mode="dark"] .hljs-literal,
+  .slide-root[data-ds-mode="dark"] .hljs-symbol { color: #fbbf24; }
+  .slide-root[data-ds-mode="dark"] .hljs-type,
+  .slide-root[data-ds-mode="dark"] .hljs-built_in,
+  .slide-root[data-ds-mode="dark"] .hljs-class { color: #38bdf8; }
+  .slide-root[data-ds-mode="dark"] .hljs-attr,
+  .slide-root[data-ds-mode="dark"] .hljs-attribute,
+  .slide-root[data-ds-mode="dark"] .hljs-property { color: #93c5fd; }
+  .slide-root[data-ds-mode="dark"] .hljs-comment,
+  .slide-root[data-ds-mode="dark"] .hljs-quote { color: #94a3b8; font-style: italic; }
+  .slide-root[data-ds-mode="dark"] .hljs-variable,
+  .slide-root[data-ds-mode="dark"] .hljs-params,
+  .slide-root[data-ds-mode="dark"] .hljs-meta { color: #f472b6; }
+  .slide-root[data-ds-mode="dark"] .hljs-deletion { color: #f87171; }
+
+  .slide-root[data-ds-mode="light"] .hljs-keyword,
+  .slide-root[data-ds-mode="light"] .hljs-selector-tag,
+  .slide-root[data-ds-mode="light"] .hljs-meta-keyword { color: #7c3aed; font-weight: 600; }
+  .slide-root[data-ds-mode="light"] .hljs-title,
+  .slide-root[data-ds-mode="light"] .hljs-title\.class_,
+  .slide-root[data-ds-mode="light"] .hljs-title\.function_,
+  .slide-root[data-ds-mode="light"] .hljs-section { color: #1d4ed8; }
+  .slide-root[data-ds-mode="light"] .hljs-string,
+  .slide-root[data-ds-mode="light"] .hljs-regexp,
+  .slide-root[data-ds-mode="light"] .hljs-addition { color: #15803d; }
+  .slide-root[data-ds-mode="light"] .hljs-number,
+  .slide-root[data-ds-mode="light"] .hljs-literal,
+  .slide-root[data-ds-mode="light"] .hljs-symbol { color: #b45309; }
+  .slide-root[data-ds-mode="light"] .hljs-type,
+  .slide-root[data-ds-mode="light"] .hljs-built_in,
+  .slide-root[data-ds-mode="light"] .hljs-class { color: #0369a1; }
+  .slide-root[data-ds-mode="light"] .hljs-attr,
+  .slide-root[data-ds-mode="light"] .hljs-attribute,
+  .slide-root[data-ds-mode="light"] .hljs-property { color: #0f766e; }
+  .slide-root[data-ds-mode="light"] .hljs-comment,
+  .slide-root[data-ds-mode="light"] .hljs-quote { color: #64748b; font-style: italic; }
+  .slide-root[data-ds-mode="light"] .hljs-variable,
+  .slide-root[data-ds-mode="light"] .hljs-params,
+  .slide-root[data-ds-mode="light"] .hljs-meta { color: #be185d; }
+  .slide-root[data-ds-mode="light"] .hljs-deletion { color: #dc2626; }
+
+  /* LaTeX math equations rendered by KaTeX. */
+  .slide-root .slide-math-display {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px 28px;
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--slide-surface-alt) 82%, transparent);
+    border: 1px solid var(--slide-border);
+    font-size: 1.18em;
+    line-height: 1.3;
+    color: var(--slide-ink);
+  }
+  .slide-root .slide-math-display .katex-display { margin: 0; }
+  .slide-root .slide-math-inline { font-size: 1.04em; color: var(--slide-ink); }
+
+  /* Mermaid diagrams rendered by Pele as themeable SVGs inheriting the slide palette. */
+  .slide-root .slide-mermaid {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px 22px;
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--slide-surface-alt) 78%, transparent);
+    border: 1px solid var(--slide-border);
+    --pele-bg: transparent;
+    --pele-fg: var(--slide-ink);
+    --pele-muted: var(--slide-ink-muted);
+    --pele-line: color-mix(in srgb, var(--slide-ink) 56%, var(--slide-surface));
+    --pele-surface: var(--slide-surface);
+    --pele-surface-alt: var(--slide-surface-alt);
+    --pele-border: color-mix(in srgb, var(--slide-accent) 46%, var(--slide-border));
+    --pele-accent: var(--slide-accent);
+    --pele-critical: #ef4444;
+    --pele-series-1: var(--slide-series-1, var(--slide-accent));
+    --pele-series-2: var(--slide-series-2, #10b981);
+    --pele-series-3: var(--slide-series-3, #f59e0b);
+    --pele-series-4: var(--slide-series-4, #a855f7);
+    --pele-series-5: var(--slide-series-5, #ec4899);
+    --pele-series-6: var(--slide-series-6, #14b8a6);
+    --pele-series-7: var(--slide-series-7, #6366f1);
+    --pele-series-8: var(--slide-series-8, #f97316);
+  }
+  .slide-root .slide-mermaid > svg.slide-mermaid-svg {
+    width: 100%;
+    height: auto;
+    max-height: 640px;
+    display: block;
+  }
+  .slide-root .slide-mermaid-source { margin: 0; width: 100%; font-size: 20px; }
+
+  .slide-frame {
+    position: absolute;
+    overflow: visible;
+    z-index: 2;
+  }
+  .slide-frame > * + * { margin-top: 0.5em; }
+
+  .slide-shader-bg {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .slide-shader-poster, .slide-shader-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    border-radius: 0;
+    object-fit: cover;
+    display: block;
+  }
+  .slide-root > :not(.slide-shader-bg) {
+    position: relative;
+    z-index: 1;
+  }
+  .slide-root > .slide-frame {
+    position: absolute;
+    z-index: 2;
+  }
+  .slide-root > .slide-chrome-header, .slide-root > .slide-chrome-footer {
+    position: absolute;
+    z-index: 3;
+  }
+
+  /* 4-Tier Motion: Arrival presets (base CSS = resting final pose), Click Steps, Pause/Reduced-Motion */
+  @keyframes alta-enter-fade { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes alta-enter-rise { from { opacity: 0; transform: translateY(28px); } to { opacity: 1; transform: none; } }
+  @keyframes alta-enter-pop { from { opacity: 0; transform: scale(0.92); } to { opacity: 1; transform: none; } }
+  @keyframes alta-enter-slide-in { from { opacity: 0; transform: translateX(-36px); } to { opacity: 1; transform: none; } }
+  @keyframes alta-enter-grow { from { opacity: 0; transform: scale(0.84); } to { opacity: 1; transform: none; } }
+
+  .deck-slide[data-active="true"] [data-enter="fade"] { animation: alta-enter-fade var(--enter-duration, 420ms) ease-out var(--enter-delay, 0ms) both; }
+  .deck-slide[data-active="true"] [data-enter="rise"] { animation: alta-enter-rise var(--enter-duration, 480ms) cubic-bezier(0.22, 1, 0.36, 1) var(--enter-delay, 0ms) both; }
+  .deck-slide[data-active="true"] [data-enter="pop"] { animation: alta-enter-pop var(--enter-duration, 380ms) cubic-bezier(0.16, 1, 0.3, 1) var(--enter-delay, 0ms) both; }
+  .deck-slide[data-active="true"] [data-enter="slide-in"] { animation: alta-enter-slide-in var(--enter-duration, 460ms) cubic-bezier(0.22, 1, 0.36, 1) var(--enter-delay, 0ms) both; }
+  .deck-slide[data-active="true"] [data-enter="grow"] { animation: alta-enter-grow var(--enter-duration, 440ms) ease-out var(--enter-delay, 0ms) both; }
+
+  [data-step-state="hidden"] { opacity: 0 !important; pointer-events: none !important; transition: opacity 220ms ease; }
+  [data-step-state="current"] { opacity: 1; transition: opacity 240ms ease; }
+  [data-step-state="past"] { opacity: 0.72; transition: opacity 240ms ease; }
+
+  html[data-motion-paused="true"] *,
+  html[data-motion-paused="true"] *::before,
+  html[data-motion-paused="true"] *::after {
+    animation-play-state: paused !important;
+    transition: none !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+  @media print {
+    [data-step-state] { opacity: 1 !important; visibility: visible !important; }
+    [data-enter] { animation: none !important; opacity: 1 !important; transform: none !important; }
+  }
+
+  .slide-chrome-header, .slide-chrome-footer {
+    position: absolute;
+    left: 96px;
+    right: 96px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 32px;
+    font-size: 20px;
+    line-height: 1.2;
+    letter-spacing: 0.01em;
+    color: var(--slide-ink-muted);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .slide-chrome-header { top: 38px; }
+  .slide-chrome-footer { bottom: 38px; }
+  .slide-root .slide-chrome-logo { height: 32px; width: auto; max-height: none; object-fit: contain; border-radius: 0; }
+
+  /* 8 Built-in Layout Recipes */
+  .slide-root[data-recipe="title"] {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto auto auto;
+    align-content: center;
+    gap: 28px;
+    grid-template-areas: "kicker" "title" "subtitle" "meta";
+  }
+  .slide-root[data-recipe="title"] .slot-title h1 { font-size: 104px; line-height: 1.04; letter-spacing: -0.03em; }
+  .slide-root[data-recipe="title"] .slot-title { max-width: 1560px; }
+  .slide-root[data-recipe="title"] .slot-meta { margin-top: 28px; }
+  .slide-root[data-recipe="section"] {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto auto;
+    align-content: center;
+    gap: 24px;
+    grid-template-areas: "kicker" "title" "subtitle";
+  }
+  .slide-root[data-recipe="section"] .slot-title h1 { font-size: 96px; line-height: 1.06; letter-spacing: -0.028em; }
+  .slide-root[data-recipe="content"] {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+    grid-template-areas: "title" "body";
+  }
+  .slide-root[data-recipe="two-column"] {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto 1fr;
+    grid-template-areas: "title title" "left right";
+  }
+  .slide-root[data-recipe="content-chart"] {
+    grid-template-columns: 2fr 3fr;
+    grid-template-rows: auto 1fr;
+    grid-template-areas: "title title" "body media";
+  }
+  .slide-root[data-recipe="table"] {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas: "title" "body" "caption";
+  }
+  .slide-root[data-recipe="quote"] {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto;
+    align-content: center;
+    gap: 44px;
+    grid-template-areas: "quote" "attribution";
+  }
+  .slide-root[data-recipe="quote"] .slot-quote { max-width: 1500px; }
+  .slide-root[data-recipe="quote"] .slot-quote blockquote,
+  .slide-root[data-recipe="quote"] .slot-quote > .slide-node > p {
+    padding: 0 0 0 40px;
+    border-left: 8px solid var(--slide-accent);
+    font-family: var(--slide-font-display);
+    font-size: 64px;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.018em;
+    text-wrap: balance;
+  }
+  .slide-root[data-recipe="quote"] .slot-attribution { padding-left: 48px; }
+  .slide-root[data-recipe="blank"] {
+    display: block;
+    padding: 0;
+  }
+
+  .slot-kicker { grid-area: kicker; color: var(--slide-accent); font-size: 26px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.1em; }
+  .slot-title { grid-area: title; }
+  .slot-subtitle { grid-area: subtitle; color: var(--slide-ink-muted); font-size: 44px; line-height: 1.3; max-width: 1400px; }
+  .slot-meta { grid-area: meta; color: var(--slide-ink-muted); font-size: 26px; }
+  .slot-default { grid-area: body; min-width: 0; min-height: 0; }
+  .slot-left { grid-area: left; min-width: 0; min-height: 0; }
+  .slot-right { grid-area: right; min-width: 0; min-height: 0; }
+  .slot-media { grid-area: media; min-width: 0; min-height: 0; }
+  .slot-caption { grid-area: caption; color: var(--slide-ink-muted); font-size: 24px; }
+  .slot-quote { grid-area: quote; }
+  .slot-attribution { grid-area: attribution; color: var(--slide-ink-muted); font-size: 32px; }
+
+  @media print {
+    @page { size: 1920px 1080px; margin: 0; }
+  }
+}
+@font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/inter-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/inter-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/inter-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/inter-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../assets/fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../assets/fonts/jetbrains-mono-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../assets/fonts/jetbrains-mono-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("../assets/fonts/space-grotesk-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("../assets/fonts/space-grotesk-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("../assets/fonts/space-grotesk-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+
+@layer deck-theme {
+/*
+ * CodeAlta Factory: product deck.
+ * One idea carries the look: three kinds of work, three colours.
+ *   agent  (pink)  = needs judgement, spends tokens
+ *   flow   (teal)  = must happen, runs without a model
+ *   person (amber) = decides
+ * The dotted backdrop is the board of the Factory canvas.
+ */
+
+:root, [data-ds-mode="dark"] {
+  --slide-p-surface: #0b0d12;
+  --slide-p-surface-alt: #141821;
+  --slide-p-ink: #f3f5f9;
+  --slide-p-ink-muted: #a9b2c3;
+  --slide-p-accent: #a091ff;
+  --slide-p-on-accent: #0b0d12;
+  --slide-p-border: #2a3142;
+  --c-agent: #ff6aa9;
+  --c-flow: #35d9b8;
+  --c-person: #ffbf47;
+  --c-loop: #f0a35a;
+  --f-card: #151a24;
+  --f-edge: #6a7388;
+  --f-dot: rgba(255, 255, 255, 0.06);
+  --f-glow: rgba(160, 145, 255, 0.17);
+  --f-shot-border: rgba(255, 255, 255, 0.15);
+  --f-shot-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+}
+
+[data-ds-mode="light"] {
+  --slide-p-surface: #f5f6f9;
+  --slide-p-surface-alt: #e7e9f0;
+  --slide-p-ink: #11141b;
+  --slide-p-ink-muted: #4a5364;
+  --slide-p-accent: #5843e0;
+  --slide-p-on-accent: #ffffff;
+  --slide-p-border: #d2d6e0;
+  --c-agent: #cc1d69;
+  --c-flow: #08826b;
+  --c-person: #a86400;
+  --c-loop: #b85c08;
+  --f-card: #ffffff;
+  --f-edge: #8790a3;
+  --f-dot: rgba(17, 20, 27, 0.07);
+  --f-glow: rgba(88, 67, 224, 0.08);
+  --f-shot-border: rgba(17, 20, 27, 0.16);
+  --f-shot-shadow: 0 24px 60px rgba(20, 30, 55, 0.2);
+}
+
+.agent { --c: var(--c-agent); }
+.flow { --c: var(--c-flow); }
+.person { --c: var(--c-person); }
+.brand { --c: var(--slide-accent); }
+
+/* ---------- Base ---------- */
+
+.slide-root {
+  background:
+    radial-gradient(circle at 1px 1px, var(--f-dot) 1.7px, transparent 1.9px) 0 0 / 36px 36px,
+    var(--slide-surface);
+}
+
+.slide-root h1 {
+  font-size: 68px;
+  font-weight: 600;
+  letter-spacing: -0.032em;
+}
+
+.slide-root h3 {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.slide-root code {
+  background: color-mix(in srgb, var(--slide-ink) 9%, transparent);
+  border-radius: 7px;
+  padding: 0.1em 0.32em;
+  font-size: 0.82em;
+}
+
+.slide-root :not(pre) > code {
+  white-space: nowrap;
+}
+
+.slide-root pre code {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+}
+
+.slide-root .slot-title > * + * {
+  margin-top: 14px;
+}
+
+.slide-root .kicker {
+  color: var(--slide-accent);
+  font-family: var(--slide-font-mono);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+
+.slide-chrome-footer {
+  font-family: var(--slide-font-mono);
+  font-size: 17px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* The three colours sign every slide, before the name in the footer. */
+.slide-chrome-footer > span:first-child::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 46px;
+  border-radius: 3px;
+  background: var(--c-agent);
+  box-shadow: 16px 0 0 var(--c-flow), 32px 0 0 var(--c-person);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 9px 16px;
+  border: 1.5px solid color-mix(in srgb, var(--c) 55%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--c) 13%, transparent);
+  color: color-mix(in srgb, var(--c) 80%, var(--slide-ink));
+  font-family: var(--slide-font-mono);
+  font-size: 23px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* A line that sums a slide up, under its content. */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 44px;
+  padding: 20px 28px;
+  border: 1px solid var(--slide-border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--f-card) 80%, transparent);
+  color: var(--slide-ink-muted);
+  font-size: 26px;
+  line-height: 1.35;
+}
+
+.bar b {
+  color: var(--slide-ink);
+  font-weight: 600;
+}
+
+.slide-root[data-recipe="content"] .slot-default {
+  align-self: center;
+}
+
+.slide-root[data-recipe="content"] .slot-default > * + * {
+  margin-top: 34px;
+}
+
+/* ---------- Hero and closing ---------- */
+
+.slide-root[data-layout="hero"],
+.slide-root[data-layout="closing"] {
+  background:
+    radial-gradient(1000px 700px at 84% 24%, var(--f-glow), transparent 70%),
+    radial-gradient(circle at 1px 1px, var(--f-dot) 1.7px, transparent 1.9px) 0 0 / 36px 36px,
+    var(--slide-surface);
+}
+
+.slide-root[data-layout="hero"] .slot-kicker,
+.slide-root[data-layout="closing"] .slot-kicker {
+  font-family: var(--slide-font-mono);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+}
+
+.slide-root[data-layout="hero"] .slot-title h1 {
+  font-size: 148px;
+  font-weight: 700;
+  line-height: 0.98;
+  letter-spacing: -0.045em;
+}
+
+.slide-root[data-layout="hero"] .slot-title h1 .accent {
+  color: var(--slide-accent);
+}
+
+.slide-root[data-layout="hero"] .slot-subtitle {
+  max-width: 880px;
+  font-size: 38px;
+  line-height: 1.36;
+}
+
+.slide-root[data-layout="closing"] {
+  justify-items: center;
+  text-align: center;
+  background:
+    radial-gradient(1100px 700px at 50% 40%, var(--f-glow), transparent 70%),
+    radial-gradient(circle at 1px 1px, var(--f-dot) 1.7px, transparent 1.9px) 0 0 / 36px 36px,
+    var(--slide-surface);
+}
+
+.slide-root[data-layout="closing"] .slot-title {
+  max-width: none;
+}
+
+.slide-root[data-layout="closing"] .slot-title h1 {
+  font-size: 92px;
+  font-weight: 700;
+  line-height: 1.14;
+  letter-spacing: -0.04em;
+}
+
+.slide-root[data-layout="closing"] .slot-title h1 span {
+  color: var(--c);
+}
+
+.slide-root[data-layout="closing"] .slot-subtitle {
+  font-family: var(--slide-font-mono);
+  font-size: 34px;
+  color: var(--slide-ink);
+}
+
+.roles-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.roles-row .chip {
+  padding: 13px 20px;
+  font-size: 25px;
+}
+
+.roles-row .chip::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  margin-right: 12px;
+  border-radius: 4px;
+  background: var(--c);
+}
+
+.slide-root[data-layout="closing"] .roles-row {
+  justify-content: center;
+}
+
+/* ---------- Diagrams drawn as SVG, like blocks on the canvas ---------- */
+
+.graph svg {
+  width: 100%;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+}
+
+.graph .n-box {
+  fill: var(--f-card);
+  stroke: var(--slide-border);
+  stroke-width: 1.5;
+}
+
+.graph .n-bar {
+  fill: var(--c);
+}
+
+.graph .n-name {
+  fill: var(--slide-ink);
+  font-family: var(--slide-font-mono);
+  font-size: 30px;
+  font-weight: 700;
+}
+
+.graph .n-desc {
+  fill: var(--slide-ink-muted);
+  font-family: var(--slide-font-body);
+  font-size: 22px;
+}
+
+.graph .n-tag {
+  fill: var(--c);
+  font-family: var(--slide-font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.graph .e {
+  fill: none;
+  stroke: var(--f-edge);
+  stroke-width: 2.5;
+}
+
+.graph .e-loop {
+  fill: none;
+  stroke: var(--c-loop);
+  stroke-width: 2.5;
+  stroke-dasharray: 9 8;
+}
+
+.graph .m-edge {
+  fill: var(--f-edge);
+}
+
+.graph .m-loop {
+  fill: var(--c-loop);
+}
+
+.graph .e-label {
+  fill: var(--slide-ink-muted);
+  font-family: var(--slide-font-mono);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.graph .e-label.loop {
+  fill: var(--c-loop);
+}
+
+.graph .e-label-bg {
+  fill: var(--slide-surface);
+}
+
+.graph .done {
+  fill: color-mix(in srgb, var(--c-flow) 18%, var(--f-card));
+  stroke: var(--c-flow);
+  stroke-width: 2.5;
+}
+
+.graph .done-mark {
+  fill: none;
+  stroke: var(--c-flow);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 40px;
+  color: var(--slide-ink-muted);
+  font-size: 26px;
+}
+
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.legend .loop-key {
+  width: 54px;
+  border-top: 3px dashed var(--c-loop);
+}
+
+/* ---------- Problem ---------- */
+
+.slide-root[data-layout="split"] {
+  column-gap: 72px;
+}
+
+.slide-root[data-layout="split"] .slot-left,
+.slide-root[data-layout="split"] .slot-right {
+  align-self: center;
+}
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.bubble {
+  padding: 28px 32px;
+  border: 1px solid var(--slide-border);
+  border-radius: 22px;
+  background: var(--f-card);
+  font-size: 34px;
+  line-height: 1.4;
+}
+
+.bubble .who {
+  display: block;
+  margin-bottom: 12px;
+  color: var(--c);
+  font-family: var(--slide-font-mono);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.bubble.agent {
+  border-left: 6px solid var(--c);
+  border-bottom-left-radius: 6px;
+}
+
+.bubble.me {
+  align-self: flex-end;
+  max-width: 92%;
+  border-color: color-mix(in srgb, var(--slide-accent) 45%, var(--slide-border));
+  border-bottom-right-radius: 6px;
+  background: color-mix(in srgb, var(--slide-accent) 12%, var(--f-card));
+}
+
+.bubble.me .who {
+  color: var(--slide-accent);
+}
+
+.doubt {
+  padding-left: 38px;
+  color: var(--c-person);
+  font-family: var(--slide-font-display);
+  font-size: 44px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+
+.risks {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+
+.risk {
+  padding-left: 28px;
+  border-left: 4px solid var(--c-agent);
+}
+
+.risk b {
+  display: block;
+  font-family: var(--slide-font-display);
+  font-size: 41px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.risk span {
+  display: block;
+  margin-top: 10px;
+  color: var(--slide-ink-muted);
+  font-size: 31px;
+  line-height: 1.38;
+}
+
+/* ---------- Prompts against a workflow ---------- */
+
+.compare {
+  display: grid;
+  grid-template-columns: 370px 1fr 1fr;
+  border: 1px solid var(--slide-border);
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--f-card);
+}
+
+.compare > div {
+  padding: 32px 34px;
+  border-top: 1px solid var(--slide-border);
+  font-size: 32px;
+  line-height: 1.36;
+}
+
+.compare .c-head {
+  border-top: 0;
+  padding-block: 20px;
+  font-family: var(--slide-font-mono);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--slide-ink-muted);
+}
+
+.compare .c-head.new {
+  color: var(--c-flow);
+}
+
+.compare .c-topic {
+  font-family: var(--slide-font-display);
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.compare .c-old {
+  color: var(--slide-ink-muted);
+}
+
+.compare .c-new,
+.compare .c-head.new {
+  background: color-mix(in srgb, var(--c-flow) 9%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--c-flow) 40%, var(--slide-border));
+}
+
+/* ---------- Three kinds of work ---------- */
+
+.pillars {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 28px;
+}
+
+.pillar {
+  display: flex;
+  flex-direction: column;
+  min-height: 540px;
+  padding: 44px 40px;
+  border: 1px solid var(--slide-border);
+  border-top: 6px solid var(--c);
+  border-radius: 6px 6px 20px 20px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--c) 12%, transparent), transparent 46%),
+    var(--f-card);
+}
+
+.pillar em {
+  color: var(--c);
+  font-family: var(--slide-font-mono);
+  font-size: 25px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.slide-root .pillar h3 {
+  margin-top: 22px;
+  font-size: 56px;
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+}
+
+.slide-root .pillar p {
+  margin-top: auto;
+  padding-top: 28px;
+  color: var(--slide-ink-muted);
+  font-size: 31px;
+  line-height: 1.4;
+}
+
+/* ---------- Screenshots ---------- */
+
+.slide-root[data-layout="shot"] {
+  grid-template-columns: 540px 1fr;
+  column-gap: 60px;
+}
+
+.slide-root[data-layout="shot"] .slot-default,
+.slide-root[data-layout="shot"] .slot-media {
+  align-self: center;
+}
+
+.slide-root[data-layout="shot"] .slot-media p {
+  line-height: 0;
+}
+
+.slide-root .shot {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: none;
+  border: 1px solid var(--f-shot-border);
+  border-radius: 14px;
+  box-shadow: var(--f-shot-shadow);
+}
+
+.slide-root[data-layout="shot"] .slot-default ul,
+.slide-root[data-layout="code"] .slot-default ul,
+.slide-root[data-layout="split"] .slot-left ul {
+  padding: 0;
+  list-style: none;
+}
+
+.slide-root[data-layout="shot"] .slot-default li,
+.slide-root[data-layout="code"] .slot-default ul li,
+.slide-root[data-layout="split"] .slot-left li {
+  position: relative;
+  padding-left: 34px;
+  font-size: 32px;
+  line-height: 1.38;
+}
+
+.slide-root[data-layout="shot"] .slot-default li + li,
+.slide-root[data-layout="code"] .slot-default ul li + li,
+.slide-root[data-layout="split"] .slot-left li + li {
+  margin-top: 30px;
+}
+
+.slide-root[data-layout="shot"] .slot-default li::before,
+.slide-root[data-layout="code"] .slot-default ul li::before,
+.slide-root[data-layout="split"] .slot-left li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.5em;
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--slide-accent);
+}
+
+/* ---------- Building blocks ---------- */
+
+.blocks {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 22px;
+}
+
+.blk {
+  padding: 26px 28px 28px;
+  border: 1px solid var(--slide-border);
+  border-left: 6px solid var(--c);
+  border-radius: 14px;
+  background: var(--f-card);
+}
+
+.blk em {
+  color: var(--c);
+  font-family: var(--slide-font-mono);
+  font-size: 21px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.slide-root .blk h3 {
+  margin-top: 10px;
+  font-size: 36px;
+}
+
+.slide-root .blk p {
+  margin-top: 10px;
+  color: var(--slide-ink-muted);
+  font-size: 26px;
+  line-height: 1.36;
+}
+
+/* ---------- Code beside text ---------- */
+
+.slide-root[data-layout="code"] {
+  grid-template-columns: 5fr 6fr;
+  column-gap: 64px;
+}
+
+.slide-root[data-layout="code"] .slot-default,
+.slide-root[data-layout="code"] .slot-media {
+  align-self: center;
+}
+
+.slide-root pre {
+  border-radius: 16px;
+  background: var(--f-card);
+  font-size: 27px;
+}
+
+.slide-root .after-code {
+  color: var(--slide-ink-muted);
+  font-size: 27px;
+}
+
+/* ---------- Tiers ---------- */
+
+.slide-root[data-recipe="table"] table {
+  border: 1px solid var(--slide-border);
+  border-radius: 16px;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+  background: var(--f-card);
+  font-size: 28px;
+}
+
+.slide-root[data-recipe="table"] th {
+  padding: 14px 26px;
+  font-family: var(--slide-font-mono);
+  font-size: 20px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--slide-ink-muted);
+}
+
+.slide-root[data-recipe="table"] td {
+  padding: 19px 26px;
+  vertical-align: middle;
+}
+
+.slide-root[data-recipe="table"] td .chip {
+  font-size: 22px;
+}
+
+.tier {
+  display: inline-block;
+  padding: 7px 16px;
+  border-radius: 999px;
+  font-family: var(--slide-font-mono);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.tier.none {
+  border: 1.5px dashed color-mix(in srgb, var(--c-flow) 70%, transparent);
+  color: var(--c-flow);
+}
+
+.tier.quick {
+  background: color-mix(in srgb, var(--c-agent) 16%, transparent);
+  color: var(--c-agent);
+}
+
+.tier.standard {
+  background: color-mix(in srgb, var(--c-agent) 42%, transparent);
+  color: var(--slide-ink);
+}
+
+.tier.strong {
+  background: var(--c-agent);
+  color: #ffffff;
+}
+
+.slide-root .slot-caption {
+  font-size: 26px;
+}
+
+/* ---------- A question on GitHub ---------- */
+
+.gh {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.gh-c {
+  border: 1px solid var(--slide-border);
+  border-radius: 16px;
+  background: var(--f-card);
+  overflow: hidden;
+}
+
+.gh-h {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--slide-border);
+  background: color-mix(in srgb, var(--slide-ink) 5%, transparent);
+  color: var(--slide-ink-muted);
+  font-size: 23px;
+}
+
+.gh-h b {
+  color: var(--slide-ink);
+}
+
+.gh-h .chip {
+  margin-left: auto;
+  padding: 6px 12px;
+  font-size: 19px;
+}
+
+.slide-root .gh-c p {
+  padding: 20px 24px 22px;
+  font-size: 29px;
+  line-height: 1.4;
+}
+
+.gh-next {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-left: 6px;
+  color: var(--slide-ink-muted);
+  font-size: 27px;
+}
+
+.gh-next::before {
+  content: "↳";
+  color: var(--c-flow);
+  font-size: 34px;
+}
+
+/* ---------- Sources and starts ---------- */
+
+.starts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px 28px;
+}
+
+.starts h3 {
+  grid-column: span 1;
+}
+
+.slide-root .starts .col-head {
+  color: var(--slide-ink-muted);
+  font-family: var(--slide-font-mono);
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.tile {
+  display: flex;
+  align-items: baseline;
+  gap: 20px;
+  padding: 28px 30px;
+  border: 1px solid var(--slide-border);
+  border-radius: 14px;
+  background: var(--f-card);
+  font-size: 29px;
+  line-height: 1.3;
+  color: var(--slide-ink-muted);
+}
+
+.tile b {
+  flex: 0 0 230px;
+  color: var(--slide-ink);
+  font-family: var(--slide-font-display);
+  font-size: 33px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+/* ---------- Samples ---------- */
+
+.samples {
+  display: grid;
+  grid-template-columns: 360px 1fr auto;
+  border: 1px solid var(--slide-border);
+  border-radius: 18px;
+  background: var(--f-card);
+  overflow: hidden;
+}
+
+.samples > * {
+  display: flex;
+  align-items: center;
+  padding: 30px 34px;
+  border-top: 1px solid var(--slide-border);
+}
+
+.samples > :nth-child(-n + 3) {
+  border-top: 0;
+}
+
+.samples b {
+  font-family: var(--slide-font-mono);
+  font-size: 32px;
+  font-weight: 700;
+}
+
+.slide-root .samples p {
+  color: var(--slide-ink-muted);
+  font-size: 30px;
+  line-height: 1.3;
+}
+
+.dna {
+  gap: 8px;
+  justify-content: flex-start;
+}
+
+.dna i {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--c);
+}
+
+.dna .par {
+  display: inline-flex;
+  gap: 6px;
+  padding: 5px;
+  border: 2px solid color-mix(in srgb, var(--c-agent) 55%, transparent);
+  border-radius: 12px;
+}
+
+/* ---------- Architecture ---------- */
+
+.arch {
+  display: grid;
+  grid-template-columns: 1fr 250px 1fr;
+  align-items: stretch;
+}
+
+.arch-box {
+  padding: 34px 40px 36px;
+  border: 1px solid var(--slide-border);
+  border-radius: 18px;
+  background: var(--f-card);
+}
+
+.arch-box em {
+  color: var(--slide-accent);
+  font-family: var(--slide-font-mono);
+  font-size: 20px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.slide-root .arch-box h3 {
+  margin-top: 10px;
+  font-size: 44px;
+}
+
+.slide-root .arch-box p {
+  margin-top: 16px;
+  color: var(--slide-ink-muted);
+  font-size: 30px;
+  line-height: 1.45;
+}
+
+.arch-link {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--slide-ink-muted);
+  font-family: var(--slide-font-mono);
+  font-size: 21px;
+  text-align: center;
+}
+
+.arch-link i {
+  display: block;
+  width: 100%;
+  height: 0;
+  margin: 8px 0;
+  border-top: 3px dashed var(--f-edge);
+}
+
+.slide-root .slot-default > .slide-node:has(> .facts) {
+  margin-top: 56px;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 28px;
+}
+
+.fact {
+  padding-left: 24px;
+  border-left: 4px solid var(--c-flow);
+}
+
+.fact b {
+  display: block;
+  font-family: var(--slide-font-display);
+  font-size: 35px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.fact span {
+  display: block;
+  margin-top: 10px;
+  color: var(--slide-ink-muted);
+  font-size: 28px;
+  line-height: 1.38;
+}
+
+/* ---------- Guardrails ---------- */
+
+.guards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 22px;
+}
+
+.guard {
+  padding: 30px 34px 32px;
+  border: 1px solid var(--slide-border);
+  border-radius: 16px;
+  background: var(--f-card);
+}
+
+.slide-root .guard h3 {
+  font-size: 36px;
+}
+
+.slide-root .guard p {
+  margin-top: 12px;
+  color: var(--slide-ink-muted);
+  font-size: 28px;
+  line-height: 1.38;
+}
+
+.slide-root .note-line {
+  color: var(--slide-ink-muted);
+  font-size: 25px;
+  line-height: 1.4;
+}
+
+.slide-root .note-line b {
+  color: var(--c-person);
+  font-weight: 700;
+}
+
+/* ---------- Get started ---------- */
+
+.slide-root[data-layout="code"] .slot-default ol {
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.slide-root[data-layout="code"] .slot-default ol li {
+  position: relative;
+  padding-left: 68px;
+  font-size: 33px;
+  line-height: 1.36;
+  counter-increment: step;
+}
+
+.slide-root[data-layout="code"] .slot-default ol li + li {
+  margin-top: 24px;
+}
+
+.slide-root[data-layout="code"] .slot-default ol li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--slide-accent) 22%, transparent);
+  color: var(--slide-accent);
+  font-family: var(--slide-font-mono);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 42px;
+  text-align: center;
+  margin-top: 2px;
+}
+
+}
+    html, body { width: 100vw; height: 100vh; background: #000; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    .deck-viewport { position: relative; width: 1920px; height: 1080px; flex: 0 0 auto; transform-origin: center center; }
+    .deck-slide { position: absolute; inset: 0; display: none; }
+    .deck-slide[data-active="true"] { display: block; }
+    .deck-blackout { position: fixed; inset: 0; background: #000; z-index: 9999; display: none; }
+    .deck-blackout[data-on="true"] { display: block; }
+    .deck-hud { position: fixed; bottom: 16px; right: 20px; z-index: 100; background: rgba(15,23,42,0.78); color: #f8fafc; padding: 6px 12px; border-radius: 999px; font: 13px/1.2 system-ui, sans-serif; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity 240ms ease; user-select: none; pointer-events: none; }
+    .deck-hud[data-show="true"] { opacity: 0.85; }
+    html[data-pointer-idle="true"], html[data-pointer-idle="true"] * { cursor: none !important; }
+    .deck-jump { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 10000; display: none; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 10px; background: rgba(15,23,42,0.92); color: #f8fafc; border: 1px solid rgba(255,255,255,0.18); font: 13px/1.2 system-ui, sans-serif; box-shadow: 0 10px 30px rgba(0,0,0,0.45); }
+    .deck-jump[data-open="true"] { display: flex; }
+    .deck-jump input { width: 64px; padding: 4px 6px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.25); background: rgba(255,255,255,0.08); color: #f8fafc; font: inherit; }
+    @media print {
+      html, body { display: block; width: auto; height: auto; background: none; overflow: visible; }
+      .deck-viewport { width: auto; height: auto; transform: none !important; }
+      .deck-slide { position: static; display: block !important; page-break-after: always; break-after: page; }
+      .deck-slide:last-child { page-break-after: auto; break-after: auto; }
+      .deck-hud, .deck-blackout, .deck-jump { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="deck-viewport" id="deck-viewport" data-w="1920" data-h="1080">    <div class="deck-slide" data-idx="0" data-slide-id="intro" data-active="true">
+<section class="slide-root" data-slide-id="intro" data-layout="hero" data-recipe="title" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <div class="slot-kicker" data-slot="kicker">
+<div class="slide-node" data-alta-id="intro-n2"><p>Open source · A plugin for CodeAlta</p>
+</div>
+  </div>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node" data-alta-id="intro-n3"><h1>CodeAlta<br><span class="accent">Factory</span></h1>
+</div>
+  </div>
+  <div class="slot-subtitle" data-slot="subtitle">
+<div class="slide-node" data-alta-id="intro-n4"><p>Workflows of agents, checks and decisions: from an issue to a merged pull request.</p>
+</div>
+  </div>
+  <div class="slot-meta" data-slot="meta">
+<div class="slide-node" data-alta-id="intro-n6"><div class="roles-row"><span class="chip agent">Agents think</span><span class="chip flow">The workflow checks</span><span class="chip person">People decide</span></div>
+</div>
+  </div>
+  <div class="slide-frame" data-alta-id="hero-graph" data-enter="fade" style="left:1004px;top:214px;width:824px;height:648px;z-index:0;">
+<div class="slide-node" data-alta-id="intro-n7"><div class="graph">
+<svg viewBox="0 0 764 600" role="img" aria-label="A small workflow: implement, gates, review, approval and merge, with loops back to implement">
+<defs>
+<marker id="mh-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="m-edge" d="M0,0 L10,5 L0,10 z"></path></marker>
+<marker id="mh-l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="m-loop" d="M0,0 L10,5 L0,10 z"></path></marker>
+</defs>
+<path class="e" d="M320,120 H436" marker-end="url(#mh-e)"></path>
+<path class="e" d="M594,170 V252" marker-end="url(#mh-e)"></path>
+<path class="e" d="M444,310 H328" marker-end="url(#mh-e)"></path>
+<path class="e" d="M170,360 V442" marker-end="url(#mh-e)"></path>
+<path class="e" d="M320,500 H556" marker-end="url(#mh-e)"></path>
+<path class="e-loop" d="M560,70 V28 H170 V62" marker-end="url(#mh-l)"></path>
+<path class="e-loop" d="M480,260 V215 H250 V178" marker-end="url(#mh-l)"></path>
+<rect class="e-label-bg" x="334" y="16" width="62" height="24"></rect><text class="e-label loop" x="365" y="34" text-anchor="middle">fail</text>
+<rect class="e-label-bg" x="322" y="203" width="86" height="24"></rect><text class="e-label loop" x="365" y="221" text-anchor="middle">rework</text>
+<g class="agent"><rect class="n-box" x="20" y="70" width="300" height="100" rx="14"></rect><rect class="n-bar" x="20" y="70" width="8" height="100" rx="4"></rect><text class="n-name" x="50" y="116">implement</text><text class="n-desc" x="50" y="148">writes the change</text><text class="n-tag" x="302" y="100" text-anchor="end">AGENT</text></g>
+<g class="flow"><rect class="n-box" x="444" y="70" width="300" height="100" rx="14"></rect><rect class="n-bar" x="444" y="70" width="8" height="100" rx="4"></rect><text class="n-name" x="474" y="116">gates</text><text class="n-desc" x="474" y="148">build · lint · tests</text><text class="n-tag" x="726" y="100" text-anchor="end">NO MODEL</text></g>
+<g class="agent"><rect class="n-box" x="444" y="260" width="300" height="100" rx="14"></rect><rect class="n-bar" x="444" y="260" width="8" height="100" rx="4"></rect><text class="n-name" x="474" y="306">review</text><text class="n-desc" x="474" y="338">reads the diff</text><text class="n-tag" x="726" y="290" text-anchor="end">AGENT</text></g>
+<g class="person"><rect class="n-box" x="20" y="260" width="300" height="100" rx="14"></rect><rect class="n-bar" x="20" y="260" width="8" height="100" rx="4"></rect><text class="n-name" x="50" y="306">approval</text><text class="n-desc" x="50" y="338">approve · rework · stop</text><text class="n-tag" x="302" y="290" text-anchor="end">YOU</text></g>
+<g class="flow"><rect class="n-box" x="20" y="450" width="300" height="100" rx="14"></rect><rect class="n-bar" x="20" y="450" width="8" height="100" rx="4"></rect><text class="n-name" x="50" y="496">merge</text><text class="n-desc" x="50" y="528">the approved commit</text><text class="n-tag" x="302" y="480" text-anchor="end">NO MODEL</text></g>
+<circle class="done" cx="594" cy="500" r="32"></circle><path class="done-mark" d="M580,500 L590,511 L609,489"></path>
+</svg>
+</div>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="1" data-slide-id="problem" data-active="false">
+<section class="slide-root" data-slide-id="problem" data-layout="split" data-recipe="two-column" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>2 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="problem-n2"><p>The problem</p>
+</div>
+<div class="slide-node" data-alta-id="problem-n3"><h1>The agent says “done”. Says who?</h1>
+</div>
+  </div>
+  <div class="slot-left" data-slot="left">
+<div class="slide-node" data-alta-id="problem-n5"><div class="chat">
+<div class="bubble agent"><span class="who">Agent</span>Implemented the fix. <b>All tests pass.</b> Committed, pushed, and the pull request is open.</div>
+<div class="doubt">Did the tests run?<br>On which commit?<br>Who approved the merge?</div>
+</div>
+</div>
+  </div>
+  <div class="slot-right" data-slot="right">
+<div class="slide-node" data-alta-id="problem-n7"><div class="risks">
+<div class="risk"><b>It can skip a step.</b><span>A prompt asks for the build, the lint and the tests. It cannot make sure they ran.</span></div>
+<div class="risk"><b>It can report what it did not do.</b><span>“All tests pass” is the word of the agent, not an exit code.</span></div>
+<div class="risk"><b>It spends tokens on plumbing.</b><span>Every <code>git push</code>, label and comment goes through a model: slow and costly.</span></div>
+</div>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="2" data-slide-id="why" data-active="false">
+<section class="slide-root" data-slide-id="why" data-layout="content" data-recipe="content" data-tone="surface" data-transition="fade" data-ds-mode="light">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>3 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="why-n2"><p>Why workflows, not only prompts</p>
+</div>
+<div class="slide-node" data-alta-id="why-n3"><h1>Prompts ask. Workflows make sure.</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="why-n4"><div class="compare">
+<div class="c-head"></div><div class="c-head">Prompts alone</div><div class="c-head new">A Factory workflow</div>
+<div class="c-topic">Build, lint, tests</div><div class="c-old">“Run the tests before you finish.” The agent decides whether it does.</div><div class="c-new">Quality gates run after the agent, every time. The <b>exit code</b> decides.</div>
+<div class="c-topic">git, gh, labels, merging</div><div class="c-old">Every step goes through a model: tokens and time.</div><div class="c-new">They run as they are: <b>no model, no tokens</b>.</div>
+<div class="c-topic">What comes next</div><div class="c-old">The agent decides, on its own word.</div><div class="c-new">The <b>graph</b> decides, and a <b>person</b> where it matters.</div>
+<div class="c-topic">The process</div><div class="c-old">Lives in a prompt that drifts.</div><div class="c-new">A file in the repository, <b>reviewed like code</b>.</div>
+</div>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="3" data-slide-id="roles" data-active="false">
+<section class="slide-root" data-slide-id="roles" data-layout="content" data-recipe="content" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>4 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="roles-n2"><p>Why the Factory</p>
+</div>
+<div class="slide-node" data-alta-id="roles-n3"><h1>Three kinds of work, each where it belongs</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="roles-n4"><div class="pillars">
+<div class="pillar agent"><em>Agents</em><h3>do what needs judgement</h3><p>Implementing, reviewing, planning, writing for people. Each on the model tier its work needs.</p></div>
+<div class="pillar flow"><em>The workflow</em><h3>does what must happen</h3><p>Build, lint and tests, <code>git</code> and <code>gh</code>, labels, comments, the merge. Every time, without a model.</p></div>
+<div class="pillar person"><em>People</em><h3>decide where it matters</h3><p>Approve, send back with a note, or stop. And answer when an agent asks instead of guessing.</p></div>
+</div>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="4" data-slide-id="one-run" data-active="false">
+<section class="slide-root" data-slide-id="one-run" data-layout="content" data-recipe="content" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>5 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="one-run-n2"><p>Overview</p>
+</div>
+<div class="slide-node" data-alta-id="one-run-n3"><h1>From an issue to a merged pull request</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="one-run-n4"><div class="graph">
+<svg viewBox="0 0 1728 510" role="img" aria-label="The sample workflow issue-to-merge: implement, gates, review, publish, approval, merge, summarize and post, with loops back to implement">
+<defs>
+<marker id="mr-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="m-edge" d="M0,0 L10,5 L0,10 z"></path></marker>
+<marker id="mr-l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="m-loop" d="M0,0 L10,5 L0,10 z"></path></marker>
+</defs>
+<path class="e" d="M336,168 H456" marker-end="url(#mr-e)"></path>
+<path class="e" d="M800,168 H920" marker-end="url(#mr-e)"></path>
+<path class="e" d="M1264,168 H1384" marker-end="url(#mr-e)"></path>
+<path class="e" d="M1560,226 V376" marker-end="url(#mr-e)"></path>
+<path class="e" d="M1392,442 H1272" marker-end="url(#mr-e)"></path>
+<path class="e" d="M928,442 H808" marker-end="url(#mr-e)"></path>
+<path class="e" d="M464,442 H344" marker-end="url(#mr-e)"></path>
+<text class="e-label" x="860" y="154" text-anchor="middle">pass</text>
+<text class="e-label" x="1324" y="154" text-anchor="middle">pass</text>
+<text class="e-label" x="1332" y="428" text-anchor="middle">approve</text>
+<text class="e-label" x="868" y="428" text-anchor="middle">merged</text>
+<path class="e-loop" d="M600,110 V66 H212 V102" marker-end="url(#mr-l)"></path>
+<path class="e-loop" d="M1096,110 V24 H112 V102" marker-end="url(#mr-l)"></path>
+<path class="e-loop" d="M1470,384 V278 H252 V234" marker-end="url(#mr-l)"></path>
+<path class="e-loop" d="M1096,384 V332 H112 V234" marker-end="url(#mr-l)"></path>
+<rect class="e-label-bg" x="374" y="54" width="64" height="24"></rect><text class="e-label loop" x="406" y="72" text-anchor="middle">fail</text>
+<rect class="e-label-bg" x="560" y="12" width="88" height="24"></rect><text class="e-label loop" x="604" y="30" text-anchor="middle">rework</text>
+<rect class="e-label-bg" x="816" y="266" width="88" height="24"></rect><text class="e-label loop" x="860" y="284" text-anchor="middle">rework</text>
+<rect class="e-label-bg" x="522" y="320" width="164" height="24"></rect><text class="e-label loop" x="604" y="338" text-anchor="middle">checks-failed</text>
+<g class="agent"><rect class="n-box" x="0" y="110" width="336" height="116" rx="14"></rect><rect class="n-bar" x="0" y="110" width="8" height="116" rx="4"></rect><text class="n-name" x="32" y="164">implement</text><text class="n-desc" x="32" y="200">writes the change</text><text class="n-tag" x="316" y="144" text-anchor="end">AGENT</text></g>
+<g class="flow"><rect class="n-box" x="464" y="110" width="336" height="116" rx="14"></rect><rect class="n-bar" x="464" y="110" width="8" height="116" rx="4"></rect><text class="n-name" x="496" y="164">gates</text><text class="n-desc" x="496" y="200">build · format · tests</text><text class="n-tag" x="780" y="144" text-anchor="end">NO MODEL</text></g>
+<g class="agent"><rect class="n-box" x="928" y="110" width="336" height="116" rx="14"></rect><rect class="n-bar" x="928" y="110" width="8" height="116" rx="4"></rect><text class="n-name" x="960" y="164">review</text><text class="n-desc" x="960" y="200">reads code that passed</text><text class="n-tag" x="1244" y="144" text-anchor="end">AGENT</text></g>
+<g class="agent"><rect class="n-box" x="1392" y="110" width="336" height="116" rx="14"></rect><rect class="n-bar" x="1392" y="110" width="8" height="116" rx="4"></rect><text class="n-name" x="1424" y="164">publish</text><text class="n-desc" x="1424" y="200">opens the pull request</text><text class="n-tag" x="1708" y="144" text-anchor="end">AGENT</text></g>
+<g class="person"><rect class="n-box" x="1392" y="384" width="336" height="116" rx="14"></rect><rect class="n-bar" x="1392" y="384" width="8" height="116" rx="4"></rect><text class="n-name" x="1424" y="438">approval</text><text class="n-desc" x="1424" y="474">approve · rework · stop</text><text class="n-tag" x="1708" y="418" text-anchor="end">YOU</text></g>
+<g class="flow"><rect class="n-box" x="928" y="384" width="336" height="116" rx="14"></rect><rect class="n-bar" x="928" y="384" width="8" height="116" rx="4"></rect><text class="n-name" x="960" y="438">merge</text><text class="n-desc" x="960" y="474">waits for the PR checks</text><text class="n-tag" x="1244" y="418" text-anchor="end">NO MODEL</text></g>
+<g class="agent"><rect class="n-box" x="464" y="384" width="336" height="116" rx="14"></rect><rect class="n-bar" x="464" y="384" width="8" height="116" rx="4"></rect><text class="n-name" x="496" y="438">summarize</text><text class="n-desc" x="496" y="474">writes for people</text><text class="n-tag" x="780" y="418" text-anchor="end">AGENT</text></g>
+<g class="flow"><rect class="n-box" x="0" y="384" width="336" height="116" rx="14"></rect><rect class="n-bar" x="0" y="384" width="8" height="116" rx="4"></rect><text class="n-name" x="32" y="438">post</text><text class="n-desc" x="32" y="474">comments on the issue</text><text class="n-tag" x="316" y="418" text-anchor="end">NO MODEL</text></g>
+</svg>
+</div>
+</div>
+<div class="slide-node" data-alta-id="one-run-n5"><div class="legend"><span><span class="chip agent">agent</span>needs judgement</span><span><span class="chip flow">no model</span>just runs</span><span><span class="chip person">a person</span>decides</span><span><i class="loop-key"></i>goes back until it is right</span></div>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="5" data-slide-id="editor" data-active="false">
+<section class="slide-root" data-slide-id="editor" data-layout="shot" data-recipe="content-chart" data-tone="surface" data-transition="fade" data-ds-mode="light">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>6 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="editor-n2"><p>The canvas · Editor</p>
+</div>
+<div class="slide-node" data-alta-id="editor-n3"><h1>Draw the process as a graph</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="editor-n4"><ul>
+<li><strong>Palette:</strong> agents from presets, steps, Git and GitHub blocks.</li>
+<li><strong>Ports</strong> lead from block to block: <code>pass</code>, <code>fail</code>, <code>rework</code>. A line back is a loop.</li>
+<li><strong>Plain files:</strong> <code>workflow.json</code> in your repository, reviewed like code.</li>
+</ul>
+</div>
+  </div>
+  <div class="slot-media" data-slot="media">
+<div class="slide-node" data-alta-id="editor-n6"><p><img src="../assets/factory-editor-light.webp" class="shot" alt="The Editor of the Factory canvas: the palette of agents and steps on the left, the issue-to-merge workflow with its loops in the middle, and the inspector of the review block on the right"></p>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="6" data-slide-id="runs" data-active="false">
+<section class="slide-root" data-slide-id="runs" data-layout="shot" data-recipe="content-chart" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>7 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="runs-n2"><p>The canvas · Runs</p>
+</div>
+<div class="slide-node" data-alta-id="runs-n3"><h1>See what runs, and what waits for you</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="runs-n4"><ul>
+<li><strong>Need you</strong> comes first: an agent asks, a decision waits, or a block failed.</li>
+<li><strong>Search, filter and group</strong> by state, source, issue or workflow.</li>
+<li><strong>Answer</strong>, <strong>Decide…</strong> or <strong>Retry</strong> right from the list.</li>
+<li><strong>Cost and verdict</strong> of every run, and how often work was sent back.</li>
+</ul>
+</div>
+  </div>
+  <div class="slot-media" data-slot="media">
+<div class="slide-node" data-alta-id="runs-n6"><p><img src="../assets/factory-runs-waiting-dark.webp" class="shot" alt="The Runs view: tiles count the runs that need you, run, failed and finished; one run asks a question, two wait for a decision, one runs its checks, and the finished runs say what they cost, how often work was sent back and how their result was judged"></p>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="7" data-slide-id="follow" data-active="false">
+<section class="slide-root" data-slide-id="follow" data-layout="shot" data-recipe="content-chart" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>8 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="follow-n2"><p>The canvas · A run</p>
+</div>
+<div class="slide-node" data-alta-id="follow-n3"><h1>Follow a run, block by block</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="follow-n4"><ul>
+<li><strong>The graph</strong> shows where the run stands: done, running, still to come.</li>
+<li><strong>Steps</strong> opens every result: the session of an agent, the output of a command, a decision.</li>
+<li><strong>Report</strong> holds the completion report when the run ends.</li>
+</ul>
+</div>
+  </div>
+  <div class="slot-media" data-slot="media">
+<div class="slide-node" data-alta-id="follow-n6"><p><img src="../assets/factory-run-running-dark.webp" class="shot" alt="A run of issue-to-merge while its Quality gates run: implement is done, the blocks still to come are dimmed, and the Steps tab lists the steps"></p>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="8" data-slide-id="decide" data-active="false">
+<section class="slide-root" data-slide-id="decide" data-layout="shot" data-recipe="content-chart" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>9 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="decide-n2"><p>The canvas · A decision</p>
+</div>
+<div class="slide-node" data-alta-id="decide-n3"><h1>Decide with the facts in front of you</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="decide-n4"><ul>
+<li><strong>The run holds</strong> at a decision block until someone chooses.</li>
+<li><strong>An agent sums up</strong> what the decision is about, from the results so far.</li>
+<li><strong>Your note</strong> goes with it: <code>rework</code> sends it back to <code>implement</code>.</li>
+<li><strong>Only a person decides:</strong> an agent's session is refused, unless the block allows it.</li>
+</ul>
+</div>
+  </div>
+  <div class="slot-media" data-slot="media">
+<div class="slide-node" data-alta-id="decide-n6"><p><img src="../assets/factory-run-waiting-dark.webp" class="shot" alt="The decision at the approval block: what the workflow asks, a summary of the run with what is not backed by evidence, a note for the blocks that follow, and the buttons approve, rework and stop"></p>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="9" data-slide-id="learning" data-active="false">
+<section class="slide-root" data-slide-id="learning" data-layout="section" data-recipe="section" data-tone="accent" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>10 / 25</span></footer>
+  <div class="slot-kicker" data-slot="kicker">
+<div class="slide-node" data-alta-id="learning-n2"><p>New in 0.2</p>
+</div>
+  </div>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node" data-alta-id="learning-n3"><h1>The Factory begins to learn from its runs</h1>
+</div>
+  </div>
+  <div class="slot-subtitle" data-slot="subtitle">
+<div class="slide-node" data-alta-id="learning-n4"><p>Every run keeps a record. Insights shows what repeats. A person decides what changes.</p>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="10" data-slide-id="evidence" data-active="false">
+<section class="slide-root" data-slide-id="evidence" data-layout="shot" data-recipe="content-chart" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>11 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="evidence-n2"><p>Learning · The record of a run</p>
+</div>
+<div class="slide-node" data-alta-id="evidence-n3"><h1>Runs that explain themselves</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="evidence-n4"><ul>
+<li><strong>Cost and waiting:</strong> what a run cost, and how long it waited for you.</li>
+<li><strong>Why work went back:</strong> the block that sent it, the problem, and where the fault lay.</li>
+<li><strong>Events:</strong> failures, retries, decisions and cancels, with who did them.</li>
+<li><strong>Your verdict:</strong> good, acceptable or bad, in one click.</li>
+</ul>
+</div>
+  </div>
+  <div class="slot-media" data-slot="media">
+<div class="slide-node" data-alta-id="evidence-n6"><p><img src="../assets/factory-run-finished-dark.webp" class="shot" alt="A finished run of issue-to-merge: under its head the verdict good and what the run cost; the review sent the work back once, and the step of the second round says where the work came back from, what the problem was and where the fault lay"></p>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="11" data-slide-id="insights" data-active="false">
+<section class="slide-root" data-slide-id="insights" data-layout="shot" data-recipe="content-chart" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>12 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="insights-n2"><p>Learning · Insights</p>
+</div>
+<div class="slide-node" data-alta-id="insights-n3"><h1>See where your workflow loses time and money</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="insights-n4"><ul>
+<li><strong>Where work goes back,</strong> how often, and why.</li>
+<li><strong>Each block:</strong> first pass, time, questions, share of the cost.</li>
+<li><strong>Checks and decisions:</strong> what fails, and what people choose.</li>
+<li><strong>Versions side by side:</strong> did the last change help?</li>
+</ul>
+</div>
+  </div>
+  <div class="slot-media" data-slot="media">
+<div class="slide-node" data-alta-id="insights-n6"><p><img src="../assets/factory-insights-dark.webp" class="shot" alt="The Insights view for issue-to-merge over 30 days: tiles for its runs, where work went back and where the agents saw the fault, each block with its first pass and its share of the cost"></p>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="12" data-slide-id="retrospective" data-active="false">
+<section class="slide-root" data-slide-id="retrospective" data-layout="shot" data-recipe="content-chart" data-tone="surface" data-transition="fade" data-ds-mode="light">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>13 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="retrospective-n2"><p>Learning · The retrospective</p>
+</div>
+<div class="slide-node" data-alta-id="retrospective-n3"><h1>Changes to a workflow, proposed and approved</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="retrospective-n4"><ul>
+<li><strong>Counts</strong> the runs of a workflow, without a model.</li>
+<li><strong>An agent names findings,</strong> another prepares the changes.</li>
+<li><strong>A script checks them,</strong> you decide on the diff.</li>
+<li><strong>Weekly,</strong> on a schedule: did the problem come back?</li>
+</ul>
+</div>
+  </div>
+  <div class="slot-media" data-slot="media">
+<div class="slide-node" data-alta-id="retrospective-n6"><p><img src="../assets/factory-editor-retrospective-light.webp" class="shot" alt="The sample retrospective in the Editor: it collects the counts, an agent names findings, another prepares the changes, a script checks them, and a person decides on the diff before a git block commits it"></p>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="13" data-slide-id="blocks" data-active="false">
+<section class="slide-root" data-slide-id="blocks" data-layout="content" data-recipe="content" data-tone="surface" data-transition="fade" data-ds-mode="light">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>14 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="blocks-n2"><p>Features · Building blocks</p>
+</div>
+<div class="slide-node" data-alta-id="blocks-n3"><h1>Building blocks: only agents spend tokens</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="blocks-n4"><div class="blocks">
+<div class="blk agent"><em>agent</em><h3>AI agent</h3><p>A CodeAlta session, from a preset or a task of its own, on the tier it needs.</p></div>
+<div class="blk flow"><em>checks</em><h3>Quality gates</h3><p>Build, lint and tests in order, in the worktree of the run.</p></div>
+<div class="blk flow"><em>command · script</em><h3>Commands, scripts</h3><p>A command line, or TypeScript that runs commands and asks agents.</p></div>
+<div class="blk person"><em>wait</em><h3>Human decision</h3><p>Holds the run until a person chooses one of its ports.</p></div>
+<div class="blk flow"><em>git · github</em><h3>git and gh</h3><p>Any <code>git</code> or <code>gh</code> call, with the values of the run.</p></div>
+<div class="blk flow"><em>labels · comment</em><h3>Labels, comments</h3><p>Mark the issue or pull request, and post what the run found.</p></div>
+<div class="blk flow"><em>merge</em><h3>Merge pull request</h3><p>Waits for its checks, then merges exactly the approved commit.</p></div>
+<div class="blk brand"><em>flow</em><h3>Subflow</h3><p>Another workflow as one block, shared by many workflows.</p></div>
+</div>
+</div>
+<div class="slide-node" data-alta-id="blocks-n5"><div class="bar"><span><b>Fork:</b> two lines from one port run at once</span><span><b>Join:</b> wait for every branch</span><span><b>Loops:</b> bounded by <code>maxRounds</code></span><span><b>error:</b> a port for failures</span></div>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="14" data-slide-id="gates" data-active="false">
+<section class="slide-root" data-slide-id="gates" data-layout="code" data-recipe="content-chart" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>15 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="gates-n2"><p>Features · Quality gates</p>
+</div>
+<div class="slide-node" data-alta-id="gates-n3"><h1>Checks the agent cannot skip</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="gates-n4"><ul>
+<li><strong>After the agent, every time,</strong> in the worktree of the run.</li>
+<li><strong>The exit code decides.</strong> The run goes on only through <code>pass</code>.</li>
+<li><strong>On <code>fail</code></strong> the agent gets the output of the check that failed.</li>
+<li><strong>No double work:</strong> agents are told that the workflow runs the checks.</li>
+</ul>
+</div>
+  </div>
+  <div class="slot-media" data-slot="media">
+<div class="slide-node language-json" data-alta-id="gates-n6"><pre><code class="language-json">{
+  "id": "gates",
+  "type": "checks",
+  "checks": [
+    { "name": "build", "command": "pnpm build" },
+    { "name": "lint",  "command": "pnpm lint" },
+    { "name": "tests", "command": "pnpm test" }
+  ]
+}
+</code></pre>
+</div>
+<div class="slide-node after-code" data-alta-id="gates-n7"><p>Any command line of your stack. <strong>Take the gates of AGENTS.md</strong> fills them in.</p>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="15" data-slide-id="repos" data-active="false">
+<section class="slide-root" data-slide-id="repos" data-layout="code" data-recipe="content-chart" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>16 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="repos-n2"><p>Features · Several repositories</p>
+</div>
+<div class="slide-node" data-alta-id="repos-n3"><h1>One run, several repositories</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="repos-n4"><ul>
+<li><strong>A plugin and its service</strong> move in one run.</li>
+<li><strong>Each repository</strong> gets a pinned commit, a worktree and a branch.</li>
+<li><strong>Blocks choose</strong> where they work with <code>repo</code>.</li>
+<li><strong>Where it lies</strong> is given at the start, not in the file.</li>
+</ul>
+</div>
+  </div>
+  <div class="slot-media" data-slot="media">
+<div class="slide-node language-json" data-alta-id="repos-n6"><pre><code class="language-json">"repos": [
+  { "name": "service", "branch": "main",
+    "label": "Service" }
+],
+"blocks": [
+  { "id": "service-tests", "type": "command",
+    "repo": "service", "command": "dotnet test" }
+]
+</code></pre>
+</div>
+<div class="slide-node after-code" data-alta-id="repos-n7"><p><code>alta factory start --repo service=/src/service</code></p>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="16" data-slide-id="tiers" data-active="false">
+<section class="slide-root" data-slide-id="tiers" data-layout="table" data-recipe="table" data-tone="surface" data-transition="fade" data-ds-mode="light">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>17 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="tiers-n2"><p>Features · Models</p>
+</div>
+<div class="slide-node" data-alta-id="tiers-n3"><h1>A strong model only where it pays off</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="tiers-n4"><table>
+<thead>
+<tr>
+<th>Block of <code>issue-to-merge</code></th>
+<th>What it does</th>
+<th>Model</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="chip agent">implement</span></td>
+<td>Writes the change, test first</td>
+<td><span class="tier strong">the workflow's, a strong one</span></td>
+</tr>
+<tr>
+<td><span class="chip flow">gates</span></td>
+<td>Runs build, format and tests</td>
+<td><span class="tier none">none</span></td>
+</tr>
+<tr>
+<td><span class="chip agent">review</span></td>
+<td>Reads the diff, passes it or sends it back</td>
+<td><span class="tier standard">standard</span></td>
+</tr>
+<tr>
+<td><span class="chip agent">publish</span></td>
+<td>Commits, pushes, opens the pull request</td>
+<td><span class="tier quick">quick</span></td>
+</tr>
+<tr>
+<td><span class="chip person">approval</span></td>
+<td>A person decides, an agent sums up</td>
+<td><span class="tier quick">quick</span></td>
+</tr>
+<tr>
+<td><span class="chip flow">merge</span></td>
+<td>Waits for the checks, merges with <code>gh</code></td>
+<td><span class="tier none">none</span></td>
+</tr>
+<tr>
+<td><span class="chip agent">summarize</span> → <span class="chip flow">post</span></td>
+<td>Tells the people on the issue what was done</td>
+<td><span class="tier quick">quick</span> <span class="tier none">none</span></td>
+</tr>
+</tbody>
+</table>
+</div>
+  </div>
+  <div class="slot-caption" data-slot="caption">
+<div class="slide-node" data-alta-id="tiers-n6"><p>A tier is not a model: you say in CodeAlta which models <code>quick</code>, <code>standard</code> and <code>complex</code> are. A local model works too.</p>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="17" data-slide-id="questions" data-active="false">
+<section class="slide-root" data-slide-id="questions" data-layout="split" data-recipe="two-column" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>18 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="questions-n2"><p>Features · Questions</p>
+</div>
+<div class="slide-node" data-alta-id="questions-n3"><h1>Agents ask instead of guessing</h1>
+</div>
+  </div>
+  <div class="slot-left" data-slot="left">
+<div class="slide-node" data-alta-id="questions-n5"><ul>
+<li><strong>The block waits</strong> when an agent needs an answer. Nothing is guessed.</li>
+<li><strong>The question finds you:</strong> in the canvas, in the session, and as a comment on the issue or pull request.</li>
+<li><strong>Answer anywhere.</strong> On GitHub, write <code>/factory continue</code>.</li>
+<li><strong>Same session, same worktree:</strong> the run goes on where it stopped.</li>
+</ul>
+</div>
+  </div>
+  <div class="slot-right" data-slot="right">
+<div class="slide-node" data-alta-id="questions-n7"><div class="gh">
+<div class="gh-c"><div class="gh-h"><b>Factory</b> asked on issue #12 <span class="chip person">needs-info</span></div><p>Should <code>Library.return(isbn)</code> throw for an unknown ISBN, or do nothing?</p></div>
+<div class="gh-c"><div class="gh-h"><b>You</b> commented</div><p>Throw, as <code>lend</code> does.<br><code>/factory continue</code></p></div>
+<div class="gh-next"><span class="chip agent">implement</span>goes on with your answer</div>
+</div>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="18" data-slide-id="starts" data-active="false">
+<section class="slide-root" data-slide-id="starts" data-layout="content" data-recipe="content" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>19 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="starts-n2"><p>Features · Sources and automations</p>
+</div>
+<div class="slide-node" data-alta-id="starts-n3"><h1>Start by hand, by label or on a schedule</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="starts-n4"><div class="starts">
+<div class="col-head">A run starts from</div><div class="col-head">and is started by</div>
+<div class="tile"><b>Text</b><span>A task you describe</span></div><div class="tile"><b>The canvas</b><span>The <b>Start run…</b> dialog</span></div>
+<div class="tile"><b>GitHub issue</b><span>With its labels and comments</span></div><div class="tile"><b>The CLI</b><span><code>alta factory start --issue 12</code></span></div>
+<div class="tile"><b>Pull request</b><span>With its head and base branch</span></div><div class="tile"><b>A label</b><span>An issue or pull request gets <code>factory</code></span></div>
+<div class="tile"><b>Work item</b><span>Of the CodeAlta project</span></div><div class="tile"><b>A schedule</b><span>Cron, such as <code>0 9 * * 1-5</code></span></div>
+</div>
+</div>
+<div class="slide-node" data-alta-id="starts-n5"><div class="bar"><span><b>Routes:</b> one label starts the work, another picks the workflow: <code>bug</code> → <code>bugfix</code>, <code>enhancement</code> → <code>feature</code></span><span><b>No tokens to start:</b> an automation runs a script, not an agent</span></div>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="19" data-slide-id="samples" data-active="false">
+<section class="slide-root" data-slide-id="samples" data-layout="content" data-recipe="content" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>20 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="samples-n2"><p>Features · Samples</p>
+</div>
+<div class="slide-node" data-alta-id="samples-n3"><h1>Six workflows to start from</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="samples-n4"><div class="samples">
+<b>issue-triage</b><p>Checks a request against the code base. Changes no file.</p><div class="dna"><i class="agent"></i><i class="flow"></i><i class="flow"></i></div>
+<b>feature-plan</b><p>Writes or revises a plan as a comment on the issue.</p><div class="dna"><i class="agent"></i><i class="flow"></i></div>
+<b>issue-to-merge</b><p>From an issue to a merged pull request, with your approval.</p><div class="dna"><i class="agent"></i><i class="flow"></i><i class="agent"></i><i class="agent"></i><i class="person"></i><i class="flow"></i><i class="agent"></i><i class="flow"></i></div>
+<b>pr-review</b><p>Three specialists review a pull request at the same time.</p><div class="dna"><i class="flow"></i><span class="par"><i class="agent"></i><i class="agent"></i><i class="agent"></i></span><i class="agent"></i><i class="person"></i><i class="flow"></i></div>
+<b>quality-gates</b><p>The checks of your project in one place, run as a subflow.</p><div class="dna"><i class="flow"></i></div>
+<b>retrospective</b><p>Proposes changes to another workflow from its runs, for you to approve.</p><div class="dna"><i class="flow"></i><i class="agent"></i><i class="agent"></i><i class="flow"></i><i class="flow"></i><i class="flow"></i><i class="person"></i><i class="flow"></i><i class="agent"></i></div>
+</div>
+</div>
+<div class="slide-node" data-alta-id="samples-n5"><div class="legend"><span><span class="chip agent">agent</span></span><span><span class="chip flow">no model</span></span><span><span class="chip person">a person</span></span><span>Each square is a block. A frame: at the same time. Installed, they are yours to change.</span></div>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="20" data-slide-id="agent-builds" data-active="false">
+<section class="slide-root" data-slide-id="agent-builds" data-layout="split" data-recipe="two-column" data-tone="surface" data-transition="fade" data-ds-mode="light">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>21 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="agent-builds-n2"><p>Features · The skill for agents</p>
+</div>
+<div class="slide-node" data-alta-id="agent-builds-n3"><h1>Or describe it, and an agent builds it</h1>
+</div>
+  </div>
+  <div class="slot-left" data-slot="left">
+<div class="slide-node" data-alta-id="agent-builds-n5"><ul>
+<li>The plugin brings the skill <strong><code>codealta-factory</code></strong> for agents in CodeAlta.</li>
+<li><strong>It writes</strong> <code>workflow.json</code>, presets and scripts.</li>
+<li><strong>It checks</strong> them as the canvas does, with <code>alta factory check</code>.</li>
+<li><strong>It asks first</strong> before it adds an automation.</li>
+</ul>
+</div>
+  </div>
+  <div class="slot-right" data-slot="right">
+<div class="slide-node" data-alta-id="agent-builds-n7"><div class="chat">
+<div class="bubble me"><span class="who">You</span>Build a workflow for bugs: triage first, and stop with a comment when it is not a bug. Then implement, run our gates, review, open a pull request, and let me approve before the merge.</div>
+<div class="bubble agent"><span class="who">Agent</span>Written: <code>bugfix/workflow.json</code><br><code>alta factory check bugfix</code> says ok.<br>Shall I add an automation for the label <code>factory-implement</code>?</div>
+</div>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="21" data-slide-id="robust" data-active="false">
+<section class="slide-root" data-slide-id="robust" data-layout="content" data-recipe="content" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>22 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="robust-n2"><p>Under the hood</p>
+</div>
+<div class="slide-node" data-alta-id="robust-n3"><h1>Runs survive restarts</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="robust-n4"><div class="arch">
+<div class="arch-box"><em>In CodeAlta Desktop</em><h3>The plugin</h3><p>The canvas and <code>alta factory</code><br>Agent sessions with their git worktrees<br>Issues, pull requests, models</p></div>
+<div class="arch-link"><span>SignalR</span><i></i><span>127.0.0.1 · token</span></div>
+<div class="arch-box"><em>One local process</em><h3>The Factory service</h3><p>Runs the graph: loops, forks, joins<br>Commands, checks and scripts<br>Records every step in SQLite</p></div>
+</div>
+</div>
+<div class="slide-node" data-alta-id="robust-n5"><div class="facts">
+<div class="fact"><b>CodeAlta may close.</b><span>The service goes on. Steps that need CodeAlta wait until it is back.</span></div>
+<div class="fact"><b>Nothing runs twice.</b><span>Calls are recorded. Retry goes on from the failure.</span></div>
+<div class="fact"><b>A run keeps its workflow.</b><span>An edit reaches the runs that start afterwards.</span></div>
+</div>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="22" data-slide-id="guardrails" data-active="false">
+<section class="slide-root" data-slide-id="guardrails" data-layout="content" data-recipe="content" data-tone="surface" data-transition="fade" data-ds-mode="light">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>23 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="guardrails-n2"><p>Under the hood · Guardrails</p>
+</div>
+<div class="slide-node" data-alta-id="guardrails-n3"><h1>Made for the repository of a team</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="guardrails-n4"><div class="guards">
+<div class="guard"><h3>Workflows are files</h3><p>In <code>.alta/factory/workflows/</code> of the repository, or shared by every project of the computer.</p></div>
+<div class="guard"><h3>A worktree for each run</h3><p>A run works in a git worktree of its own, at the pinned commit of its target branch.</p></div>
+<div class="guard"><h3>The approved commit</h3><p>The merge waits for the checks of the pull request and takes exactly that commit, not a later one.</p></div>
+<div class="guard"><h3>Secrets stay secrets</h3><p>Named as <code>${secret:NAME}</code>, masked in every output, never stored. An agent never gets them.</p></div>
+<div class="guard"><h3>Runs keep apart</h3><p>One active run for each source and key, locks on blocks, or one run at a time in a project.</p></div>
+<div class="guard"><h3>Loops end</h3><p><code>maxRounds</code> pauses a run when a block has run too often: three times, unless you say otherwise.</p></div>
+</div>
+</div>
+<div class="slide-node note-line" data-alta-id="guardrails-n5"><p><b>Good to know:</b> commands, scripts, <code>git</code> and <code>gh</code> steps run with the permissions of your user, outside the sandbox of CodeAlta. Read a workflow of a repository you do not trust before you run it.</p>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="23" data-slide-id="start" data-active="false">
+<section class="slide-root" data-slide-id="start" data-layout="code" data-recipe="content-chart" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <footer class="slide-chrome-footer"><span>CodeAlta Factory</span><span>24 / 25</span></footer>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node kicker" data-alta-id="start-n2"><p>Get started</p>
+</div>
+<div class="slide-node" data-alta-id="start-n3"><h1>Two commands, then a first run</h1>
+</div>
+  </div>
+  <div class="slot-default" data-slot="default">
+<div class="slide-node" data-alta-id="start-n4"><ol>
+<li><strong>Install</strong> the plugin and the service.</li>
+<li><strong>Load</strong> the plugin and install the samples.</li>
+<li><strong>Put the checks</strong> of your stack into <code>quality-gates</code>.</li>
+<li><strong>Start</strong> <code>issue-triage</code> on a line of text: it changes nothing.</li>
+</ol>
+</div>
+  </div>
+  <div class="slot-media" data-slot="media">
+<div class="slide-node language-bash" data-alta-id="start-n6"><pre><code class="language-bash"># in a terminal
+dotnet tool install -g Cocoar.CodeAlta.Factory
+codealta-factory install
+
+# in CodeAlta
+alta plugin reload factory
+alta factory samples install
+</code></pre>
+</div>
+<div class="slide-node after-code" data-alta-id="start-n7"><p>Needs CodeAlta Desktop 5.0 and git; the GitHub CLI for issues and pull requests.</p>
+</div>
+  </div>
+</section>
+    </div>
+    <div class="deck-slide" data-idx="24" data-slide-id="closing" data-active="false">
+<section class="slide-root" data-slide-id="closing" data-layout="closing" data-recipe="title" data-tone="surface" data-transition="fade" data-ds-mode="dark">
+  <div class="slot-kicker" data-slot="kicker">
+<div class="slide-node" data-alta-id="closing-n2"><p>CodeAlta Factory</p>
+</div>
+  </div>
+  <div class="slot-title" data-slot="title">
+<div class="slide-node" data-alta-id="closing-n3"><h1><span class="agent">Agents think.</span><br><span class="flow">The workflow checks.</span><br><span class="person">You decide.</span></h1>
+</div>
+  </div>
+  <div class="slot-subtitle" data-slot="subtitle">
+<div class="slide-node" data-alta-id="closing-n4"><p>github.com/cocoar-dev/codealta-factory</p>
+</div>
+  </div>
+  <div class="slot-meta" data-slot="meta">
+<div class="slide-node" data-alta-id="closing-n6"><p>Version 0.2 · BSD 2-Clause · macOS, Linux and Windows</p>
+</div>
+  </div>
+</section>
+    </div>
+  </main>
+  <div class="deck-blackout" id="deck-blackout" data-on="false"></div>
+  <div class="deck-jump" id="deck-jump" data-open="false" role="dialog" aria-label="Jump to slide">
+    <label for="deck-jump-input">Go to slide</label>
+    <input id="deck-jump-input" type="number" min="1" step="1" />
+  </div>
+  <div class="deck-hud" id="deck-hud"></div>
+  <script>
+  (() => {
+    const vp = document.getElementById('deck-viewport');
+    const slides = Array.from(document.querySelectorAll('.deck-slide'));
+    const hud = document.getElementById('deck-hud');
+    const blackout = document.getElementById('deck-blackout');
+    const jumpBox = document.getElementById('deck-jump');
+    const jumpInput = document.getElementById('deck-jump-input');
+    const w = Number(vp.dataset.w) || 1920, h = Number(vp.dataset.h) || 1080;
+    let idx = 0, step = 0;
+
+    // Auto-assign sequential data-step on list items inside ::: steps containers.
+    for (const slideEl of slides) {
+      let autoStep = 1;
+      for (const stepsBox of slideEl.querySelectorAll('[data-steps="true"]')) {
+        for (const li of stepsBox.querySelectorAll('li')) {
+          if (!li.hasAttribute('data-step')) li.setAttribute('data-step', String(autoStep++));
+        }
+      }
+    }
+
+    const maxStepOf = (slideEl) => {
+      let max = 0;
+      for (const el of slideEl.querySelectorAll('[data-step]')) {
+        const v = Number(el.getAttribute('data-step'));
+        if (Number.isFinite(v) && v > max) max = v;
+      }
+      return max;
+    };
+
+    const applySteps = (slideEl, currentStep) => {
+      for (const el of slideEl.querySelectorAll('[data-step]')) {
+        const s = Number(el.getAttribute('data-step')) || 0;
+        if (s > currentStep) {
+          el.setAttribute('data-step-state', 'hidden');
+          el.setAttribute('aria-hidden', 'true');
+        } else if (s === currentStep) {
+          el.setAttribute('data-step-state', 'current');
+          el.removeAttribute('aria-hidden');
+        } else {
+          el.setAttribute('data-step-state', 'past');
+          el.removeAttribute('aria-hidden');
+        }
+      }
+    };
+
+    const collectUniqueMatchRects = (slideEl) => {
+      const counts = new Map();
+      const rects = new Map();
+      for (const el of slideEl.querySelectorAll('[data-match]')) {
+        const k = el.getAttribute('data-match');
+        if (!k) continue;
+        counts.set(k, (counts.get(k) || 0) + 1);
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) rects.set(k, r);
+      }
+      for (const [k, c] of counts) {
+        if (c !== 1) rects.delete(k);
+      }
+      return rects;
+    };
+
+    const runTransition = (prevSlide, nextSlide, prevRects, direction) => {
+      if (!prevSlide || !nextSlide || prevSlide === nextSlide) return;
+      if (document.documentElement.dataset.motionPaused === 'true') return;
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const trans = (nextSlide.querySelector('.slide-root')?.getAttribute('data-transition') || 'none').toLowerCase();
+      if (trans === 'none') return;
+      const scale = Math.min(window.innerWidth / w, window.innerHeight / h) || 1;
+
+      if (trans === 'magic' && prevRects && prevRects.size > 0) {
+        const nextCounts = new Map();
+        const nextEls = Array.from(nextSlide.querySelectorAll('[data-match]'));
+        for (const el of nextEls) {
+          const k = el.getAttribute('data-match');
+          if (k) nextCounts.set(k, (nextCounts.get(k) || 0) + 1);
+        }
+        let animatedPairs = 0;
+        for (const el of nextEls) {
+          const k = el.getAttribute('data-match');
+          if (!k || nextCounts.get(k) !== 1) continue;
+          const from = prevRects.get(k);
+          if (!from) continue;
+          const to = el.getBoundingClientRect();
+          if (to.width <= 0 || to.height <= 0) continue;
+          const dx = (from.left - to.left) / scale;
+          const dy = (from.top - to.top) / scale;
+          const sx = from.width / to.width;
+          const sy = from.height / to.height;
+          el.animate([
+            { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, transformOrigin: 'top left' },
+            { transform: 'none', transformOrigin: 'top left' }
+          ], { duration: 480, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+          animatedPairs++;
+        }
+        if (animatedPairs > 0) return;
+        // Degrade cleanly to fade when no valid unique matched pair exists.
+      }
+
+      if (trans === 'push') {
+        const offset = direction < 0 ? '-100%' : '100%';
+        nextSlide.animate([
+          { transform: `translateX(${offset})`, opacity: 0.9 },
+          { transform: 'translateX(0)', opacity: 1 }
+        ], { duration: 360, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+        return;
+      }
+
+      // fade (and magic fallback)
+      nextSlide.animate([
+        { opacity: 0 },
+        { opacity: 1 }
+      ], { duration: 300, easing: 'ease-out' });
+    };
+
+    const getState = () => {
+      const active = slides[idx];
+      const maxS = active ? maxStepOf(active) : 0;
+      return {
+        type: 'codealta.slides.present.state',
+        slideId: active ? (active.dataset.slideId || '') : '',
+        index: idx,
+        step,
+        maxStep: maxS,
+        slideCount: slides.length,
+        blackout: blackout.getAttribute('data-on') === 'true',
+        paused: document.documentElement.dataset.motionPaused === 'true',
+      };
+    };
+
+    const publishState = () => {
+      const state = getState();
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage(state, '*');
+        }
+      } catch {}
+      return state;
+    };
+
+    const fit = () => {
+      const s = Math.min(window.innerWidth / w, window.innerHeight / h);
+      vp.style.transform = `scale(${s})`;
+    };
+    const show = (nextIdx, nextStep = 0) => {
+      if (!slides.length) { hud.textContent = '0 / 0'; return publishState(); }
+      const prevIdx = idx;
+      const prevSlide = slides[prevIdx];
+      // Measure outgoing geometry BEFORE changing visibility so Magic Move FLIP has real non-zero bounds!
+      const prevRects = prevSlide && prevIdx !== nextIdx ? collectUniqueMatchRects(prevSlide) : null;
+      idx = Math.max(0, Math.min(slides.length - 1, nextIdx));
+      const active = slides[idx];
+      const maxS = maxStepOf(active);
+      step = Math.max(0, Math.min(maxS, nextStep));
+      slides.forEach((el, i) => el.setAttribute('data-active', i === idx ? 'true' : 'false'));
+      applySteps(active, step);
+      if (prevSlide && prevSlide !== active) {
+        runTransition(prevSlide, active, prevRects, idx >= prevIdx ? 1 : -1);
+      }
+      document.dispatchEvent(new CustomEvent('codealta:slide-changed', { detail: { index: idx, slideId: active.dataset.slideId } }));
+      hud.textContent = maxS > 0 ? `${idx + 1} / ${slides.length} · step ${step}/${maxS}` : `${idx + 1} / ${slides.length}`;
+      return publishState();
+    };
+    const advance = () => {
+      if (!slides.length) return getState();
+      const maxS = maxStepOf(slides[idx]);
+      if (step < maxS) return show(idx, step + 1);
+      if (idx < slides.length - 1) return show(idx + 1, 0);
+      return publishState();
+    };
+    const retreat = () => {
+      if (!slides.length) return getState();
+      if (step > 0) return show(idx, step - 1);
+      if (idx > 0) return show(idx - 1, maxStepOf(slides[idx - 1]));
+      return publishState();
+    };
+    const togglePauseMotion = (explicit) => {
+      const next = typeof explicit === 'boolean' ? explicit : document.documentElement.dataset.motionPaused !== 'true';
+      document.documentElement.dataset.motionPaused = next ? 'true' : 'false';
+      return publishState();
+    };
+    const setBlackout = (explicit) => {
+      const next = typeof explicit === 'boolean' ? explicit : blackout.getAttribute('data-on') !== 'true';
+      blackout.setAttribute('data-on', next ? 'true' : 'false');
+      return publishState();
+    };
+    const closeJump = () => {
+      jumpBox.setAttribute('data-open', 'false');
+      jumpInput.blur();
+    };
+    const openJump = () => {
+      if (!slides.length) return;
+      jumpInput.max = String(slides.length);
+      jumpInput.value = String(idx + 1);
+      jumpBox.setAttribute('data-open', 'true');
+      jumpInput.focus();
+      jumpInput.select();
+    };
+    jumpInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const n = Number(jumpInput.value);
+        if (Number.isInteger(n) && n >= 1 && n <= slides.length) show(n - 1, 0);
+        closeJump();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeJump();
+      }
+    });
+    jumpInput.addEventListener('blur', closeJump);
+    window.addEventListener('resize', fit);
+    // The position and the pointer show while the pointer moves; two seconds later the slide is alone again.
+    let idleTimer = 0;
+    let toldAt = 0;
+    const embedded = window.parent && window.parent !== window;
+    if (embedded) hud.style.display = 'none';
+    const wake = () => {
+      // The window that shows the player has its own controls: it is told that the pointer moves, at most twice a second.
+      if (embedded && Date.now() - toldAt > 400) {
+        toldAt = Date.now();
+        try { window.parent.postMessage({ type: 'codealta.slides.present.activity' }, '*'); } catch {}
+      }
+      hud.setAttribute('data-show', 'true');
+      document.documentElement.dataset.pointerIdle = 'false';
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        hud.setAttribute('data-show', 'false');
+        document.documentElement.dataset.pointerIdle = 'true';
+      }, 2000);
+    };
+    window.addEventListener('pointermove', wake, { passive: true });
+    window.addEventListener('pointerdown', wake, { passive: true });
+    const handleCommand = (msg) => {
+      if (!msg) return getState();
+      if (msg.cmd === 'next') return advance();
+      if (msg.cmd === 'prev') return retreat();
+      if (msg.cmd === 'blackout') return setBlackout(typeof msg.on === 'boolean' ? msg.on : undefined);
+      if (msg.cmd === 'pauseMotion') return togglePauseMotion(typeof msg.paused === 'boolean' ? msg.paused : undefined);
+      if (msg.cmd === 'jump') {
+        const targetIdx = typeof msg.slideId === 'string'
+          ? slides.findIndex(s => s.dataset.slideId === msg.slideId)
+          : Number(msg.index);
+        if (targetIdx >= 0 && targetIdx < slides.length) return show(targetIdx, Number(msg.step) || 0);
+      }
+      return publishState();
+    };
+    window.__codealtaPresentCommand = handleCommand;
+    window.__codealtaPresentState = getState;
+    window.addEventListener('message', (e) => {
+      if (e.source !== window.parent) return;
+      const msg = e.data;
+      if (!msg || msg.type !== 'codealta.slides.present.command') return;
+      handleCommand(msg);
+    });
+    window.addEventListener('keydown', (e) => {
+      if (jumpBox.getAttribute('data-open') === 'true') return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        try { if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'codealta.slides.present.exit' }, '*'); } catch {}
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ' || e.key === 'PageDown' || e.key === 'Enter') { e.preventDefault(); advance(); }
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'Backspace') { e.preventDefault(); retreat(); }
+      else if (e.key === 'Home') { e.preventDefault(); show(0, 0); }
+      else if (e.key === 'End') { e.preventDefault(); show(slides.length - 1, 0); }
+      else if (e.key === 'b' || e.key === 'B' || e.key === '.') { setBlackout(); }
+      else if (e.key === 'p' || e.key === 'P') { togglePauseMotion(); }
+      else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); openJump(); }
+    });
+    fit();
+    show(0, 0);
+  })();
+  </script>
+<script>
+(() => {
+  if (typeof hljs !== 'undefined' && typeof hljs.highlightElement === 'function') {
+    for (const code of document.querySelectorAll('pre code[class*="language-"]')) {
+      try {
+        const cls = Array.from(code.classList).find(c => c.startsWith('language-'));
+        const lang = cls ? cls.slice('language-'.length).toLowerCase() : '';
+        if (lang && lang !== 'text' && lang !== 'plaintext' && lang !== 'plain') {
+          const pre = code.closest('pre');
+          if (pre && !pre.dataset.codeLang) pre.dataset.codeLang = lang;
+        }
+        hljs.highlightElement(code);
+      } catch { /* Keep plain code if language is unknown. */ }
+    }
+  }
+})();
+</script>
+</body>
+</html>
