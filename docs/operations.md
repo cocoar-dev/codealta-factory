@@ -156,11 +156,10 @@ It installs this checkout into a throwaway CodeAlta profile with a service of it
 
 ## Release
 
-A release is the tool `Cocoar.CodeAlta.Factory` on nuget.org and a GitHub release with its notes. Its version is `FactoryVersion` in [`Contracts.cs`](../plugin/factory/Contracts.cs), which the plugin, the service and the package share.
+A release is the tool `Cocoar.CodeAlta.Factory` on nuget.org and a GitHub release with its notes. **The tag is the version:** a tag `v<version>` on `main` releases that version, and nothing in the repository holds it. `FactoryVersion` in [`Contracts.cs`](../plugin/factory/Contracts.cs), which the plugin, the service and the package share, says `0.0.0-dev` there, the version of a build from a checkout; the release run writes the version of its tag into it before it packs.
 
-1. Set the version in `Contracts.cs`, in a pull request.
-2. Before the tag: `./scripts/verify.sh`, the smoke test of the canvas with `--agent`, and `dotnet pack service/Factory.Installer -o <folder>` installed as a tool into a throwaway profile (`ALTA_PLUGINS`, `FACTORY_HOME`). A package on nuget.org cannot be deleted, only hidden.
-3. Push the tag `v<version>` on `main`. [`release.yml`](../.github/workflows/release.yml) checks that the tag is the version, runs the checks of CI, publishes the package to nuget.org and, last, makes the GitHub release with the package and its notes.
+1. Before the tag: `./scripts/verify.sh`, the smoke test of the canvas with `--agent`, and `dotnet pack service/Factory.Installer -o <folder>` installed as a tool into a throwaway profile (`ALTA_PLUGINS`, `FACTORY_HOME`). A package on nuget.org cannot be deleted, only hidden.
+2. Push the tag `v<version>` on `main`. [`release.yml`](../.github/workflows/release.yml) takes the version from the tag, runs the checks of CI, publishes the package to nuget.org and, last, makes the GitHub release with the package and its notes.
 
 **The notes are generated**, by [dotnet-releaser](https://github.com/xoofx/dotnet-releaser) ([`dotnet-releaser.toml`](../dotnet-releaser.toml)): one line for each pull request merged since the release before, with its title, and one for each commit made on `main` without a pull request. How a title starts (`Add`, `Fix`, `Enhance`, …) decides its section; [`AGENTS.md`](../AGENTS.md) lists the words. How to install the version stands above the changes. To read the notes of a version that has its tag, without changing anything:
 

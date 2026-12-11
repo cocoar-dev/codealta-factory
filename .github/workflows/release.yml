@@ -1,7 +1,8 @@
 name: Release
 
-# A tag v<version> publishes that version: the tag must be the version of FactoryVersion in plugin/factory/Contracts.cs.
-# The checks of CI run first; then the tool goes to nuget.org, and last the GitHub release is made with the package and
+# A tag v<version> publishes that version. The tag is the version: nothing in the repository holds it, and this run
+# writes it into FactoryVersion of plugin/factory/Contracts.cs before it packs, so that the plugin, the service and the
+# package of a release carry it. The checks of CI run first; then the tool goes to nuget.org, and last the GitHub release is made with the package and
 # with notes that dotnet-releaser generates from the pull requests and commits since the release before
 # (dotnet-releaser.toml).
 #
@@ -27,17 +28,21 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "11.0.x"
-      - name: Check the tag against the version
+      - name: Take the version from the tag and write it into the source
         id: version
         run: |
-          version=$(sed -n 's/.*FactoryVersion { public const string Value = "\([^"]*\)".*/\1/p' plugin/factory/Contracts.cs)
-          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::The tag $GITHUB_REF_NAME is not v$version, the version in plugin/factory/Contracts.cs."
+          version="${GITHUB_REF_NAME#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-z]+(\.[0-9a-z]+)*)?$ ]]; then
+            echo "::error::The tag $GITHUB_REF_NAME is not v<version>, such as v0.2.0 or v0.2.0-beta.1."
             exit 1
           fi
+          sed -i "s/\(FactoryVersion { public const string Value = \"\)[^\"]*/\1$version/" plugin/factory/Contracts.cs
+          grep -q "FactoryVersion { public const string Value = \"$version\"" plugin/factory/Contracts.cs
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Pack the tool
-        run: dotnet pack service/Factory.Installer --configuration Release --output "$RUNNER_TEMP/packages"
+        run: |
+          dotnet pack service/Factory.Installer --configuration Release --output "$RUNNER_TEMP/packages"
+          test -f "$RUNNER_TEMP/packages/Cocoar.CodeAlta.Factory.${{ steps.version.outputs.version }}.nupkg"
       - name: Sign in to nuget.org
         id: nuget
         if: github.repository == 'cocoar-dev/codealta-factory'

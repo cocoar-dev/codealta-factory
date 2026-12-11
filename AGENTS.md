@@ -26,5 +26,5 @@ the section of the notes it stands in:
 - **A pull request has one purpose**, since it is one line of the notes. Its commits do not appear there, and still
   follow the same form.
 - A pull request with the label `skip-release-notes` is left out of the notes.
-- The version (`FactoryVersion` in `plugin/factory/Contracts.cs`) changes only for a release, in a pull request titled
-  `Update the version to <version>`.
+- Nothing in the repository holds the version of a release: the tag is the version. `FactoryVersion` in
+  `plugin/factory/Contracts.cs` stays `0.0.0-dev`; the release run writes the version of its tag into it.

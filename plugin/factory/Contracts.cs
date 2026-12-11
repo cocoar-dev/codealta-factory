@@ -129,7 +129,9 @@ public sealed record RunInfo(string Id, string Workflow, string Project, string 
 
 // The version of the plugin and of the service, which are built from one checkout: a service that says another one
 // is older or newer than the plugin, and a restart brings the one that was installed with the plugin.
-public static class FactoryVersion { public const string Value = "0.1.2"; }
+// A release has the version of its tag: release.yml writes it here before it packs, and nothing in the repository
+// holds it. What stands here is the version of a build from a checkout.
+public static class FactoryVersion { public const string Value = "0.0.0-dev"; }
 
 // The arguments of cmd.exe that run a command line as it is written, for the service and the plugin. They are given
 // whole, as ProcessStartInfo.Arguments: through ArgumentList the quotes of the line would come as \", which cmd.exe
