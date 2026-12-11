@@ -32,6 +32,9 @@ jobs:
           for run in $(seq "$RUNS"); do
             dotnet test "$project" --configuration Release --no-build --verbosity quiet --logger "trx;LogFileName=run-$run.trx" --results-directory results > /dev/null 2>&1 || true
           done
+          # Without a result of every run, nothing is known: no failure found would say nothing.
+          ran=$(ls results/*.trx 2>/dev/null | wc -l | tr -d ' ')
+          if [ "$ran" != "$RUNS" ]; then echo "::error::Only $ran of $RUNS runs wrote results: the tests did not run each time."; exit 1; fi
           failed=$(grep -ho '<UnitTestResult [^>]*outcome="Failed"' results/*.trx | sed -E 's/.*testName="([^"(]*).*/\1/' | sort | uniq -c | sort -rn || true)
           if [ -z "$failed" ]; then echo "No test failed in $RUNS runs." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
           { echo "Failed at least once in $RUNS runs (times, test):"; echo '```'; echo "$failed"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
