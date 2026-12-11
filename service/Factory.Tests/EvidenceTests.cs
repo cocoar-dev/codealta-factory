@@ -324,6 +324,29 @@ public class EvidenceTests
     }
 
     [Fact]
+    public async Task The_counts_can_be_narrowed_to_one_group_of_runs()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("plain", [Command("work", "exit 0")], ["start.next -> work", "work.pass -> end"]);
+        RunSource Issue(string id, params string[] labels) => new("issue", id, "An issue", "https://github.com/acme/ui/issues/" + id, null, labels, []);
+        foreach (var source in new[] { Issue("1", "bug"), Issue("2", "bug", "ui"), Issue("3", "feature"), null })
+        {
+            var run = await factory.Core.Engine.Start(factory.Load("plain"), factory.Request("plain", "Task " + source?.Id) with { Source = source }, "alta-1");
+            await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        }
+
+        var all = Of(JsonNode.Parse(await factory.Core.Engine.Stats("project-1"))!, "plain");
+        Assert.Equal(4, all["counts"]!["runs"]!.GetValue<int>());
+        var bugs = Of(JsonNode.Parse(await factory.Core.Engine.Stats("project-1", group: "label:bug"))!, "plain");
+        Assert.Equal(2, bugs["counts"]!["runs"]!.GetValue<int>());
+        Assert.Equal(2, bugs["blocks"]!.AsArray().Single()!["runs"]!.GetValue<int>());
+        // The other groups are still named, over all runs, so that one of them can be chosen next.
+        Assert.Equal(["label:bug", "label:feature", "label:ui", "source:issue", "source:text"], bugs["groups"]!.AsArray().Select(g => g!["group"]!.GetValue<string>()));
+        Assert.Equal(1, Of(JsonNode.Parse(await factory.Core.Engine.Stats("project-1", group: "source:text"))!, "plain")["counts"]!["runs"]!.GetValue<int>());
+        Assert.Empty(JsonNode.Parse(await factory.Core.Engine.Stats("project-1", group: "label:none"))!["workflows"]!.AsArray());
+    }
+
+    [Fact]
     public async Task A_script_counts_the_runs_of_its_project_and_checks_a_workflow()
     {
         await using var factory = new TestFactory();

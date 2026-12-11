@@ -307,6 +307,19 @@ def run_steps(window, project, agent):
                      "the output of the command shows as text with its exit code, not as JSON")
         click(window, ".ff-stepview-head button[aria-label=\"Close\"]", "", "the close button of the step")
 
+    def counts_the_runs():
+        # Insights counts the run that just finished, without a model: one run, nothing sent back, and the decision
+        # that was made in the canvas a moment ago, with who made it.
+        click(window, ".ff-seg button", "Insights")
+        window.until("() => { const tile = [...document.querySelectorAll('.ff-ins .ff-tile')].find(t => t.innerText.includes('Runs')); return tile?.querySelector('b')?.textContent === '1'; }",
+                     "Insights counts one run", 30)
+        back = window.eval("() => [...document.querySelectorAll('.ff-ins .ff-tile')].find(t => t.innerText.includes('Sent back'))?.querySelector('b')?.textContent")
+        assert back == "0", f"the Sent back tile counts {back}"
+        decided = window.eval("() => [...document.querySelectorAll('.ff-ins-box')].find(b => b.querySelector('h2')?.innerText.startsWith('Decisions'))?.innerText")
+        assert decided and "approve" in decided and "in the canvas" in decided, f"the decisions do not say what was chosen, and where: {decided!r}"
+        blocks = window.eval("() => [...document.querySelectorAll('.ff-ins-box')].find(b => b.querySelector('h2')?.innerText.startsWith('Blocks'))?.innerText")
+        assert blocks and "changes" in blocks and "100%" in blocks, f"the blocks do not show the command of the workflow with its first pass: {blocks!r}"
+
     def offers_presets():
         click(window, ".ff-seg button", "Editor")
         click(window, ".ff-pal", "Check", "the preset Check in the palette")
@@ -392,6 +405,7 @@ def run_steps(window, project, agent):
     check("The row of a waiting run decides, and the run finishes", decides)
     check("The report of the finished run renders", reports)
     check("The output of a command reads as text, not JSON", shows_output_to_read)
+    check("Insights counts the runs: what was decided, and where", counts_the_runs)
     check("The palette offers an agent preset; its open ports are problems, and the inspector connects them", offers_presets)
     check("The palette adds labels and git blocks from their templates, and a Quality gates block", adds_git_and_github_blocks)
     check("The workflow menu duplicates and deletes a workflow", duplicates_and_deletes)

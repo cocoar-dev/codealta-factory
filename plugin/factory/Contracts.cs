@@ -263,8 +263,9 @@ public interface IFactoryService
     // How the result of a run was judged afterwards: good, acceptable or bad.
     Task<RunInfo> SetVerdict(string runId, string verdict, string? note = null, RunOrigin? by = null);
     // The counts of the runs of a project, as JSON: per workflow (all, or the one named) over the runs that started in
-    // the last days (0: all that are kept), also those whose record has gone and whose facts are kept.
-    Task<string> GetStats(string project, string? workflow = null, int days = 0);
+    // the last days (0: all that are kept), also those whose record has gone and whose facts are kept. group: only the
+    // runs of one group, as the counts name them, such as label:bug, source:issue or input:environment=staging.
+    Task<string> GetStats(string project, string? workflow = null, int days = 0, string? group = null);
     Task<RunInfo> CleanupWorktree(string runId);
     Task DeleteRun(string runId);
     // Removes the finished and cancelled runs of a project (every project when empty) that ended more than days ago

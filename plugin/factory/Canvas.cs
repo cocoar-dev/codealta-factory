@@ -33,7 +33,7 @@ public sealed partial class FactoryPlugin
         string? SourceKind = null, string? SourceId = null, string? TargetBranch = null, string? Language = null,
         ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null, int Days = 0, string? Session = null,
         string? When = null, string? Label = null, string? Cron = null, bool Shared = false, bool FromStart = false, Dictionary<string, string>? Inputs = null,
-        bool OneRunAtATime = false);
+        bool OneRunAtATime = false, string? Group = null);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
@@ -237,6 +237,8 @@ public sealed partial class FactoryPlugin
                 Handle("models.save", (factory, _, request, _) => factory.SaveModelProfile(request.Profile ?? new ModelProfile("", null, null, null), request.Previous));
                 Handle("models.delete", (factory, _, request, _) => factory.DeleteModelProfile(request.Name ?? ""));
                 Handle("runs.list", (factory, _, _, _) => factory.ListRuns(project));
+                // The counts of the runs of the project, for the Insights view: every workflow, over the last days, for one group.
+                Handle("stats", async (factory, _, request, _) => JsonSerializer.Deserialize<JsonElement>(await factory.GetStats(project, null, request.Days, request.Group)));
                 Handle("runs.get", async (factory, _, request, _) => request.RunId == null ? null : await factory.GetRun(request.RunId, false));
                 Handle("runs.output", async (factory, _, request, _) =>
                 {

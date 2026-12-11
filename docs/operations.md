@@ -105,7 +105,7 @@ When a clean-up removes a run that is past its days, its **facts** stay for a ye
 | `versions` | The same counts per version of the workflow. The fingerprint of a version follows what a run does (blocks, connections, subflows, presets, scripts, the commands of checks), not where the canvas draws a block or what the workflow is called. |
 | `groups` | The same counts per label of the source (`label:bug`), per kind of source (`source:issue`), and per value of an input that has `choices` (`input:environment=staging`). |
 
-Every number is counted over the runs named beside it. With few runs, or with runs on different kinds of task, a difference between two versions says little: compare within a group, and take a count as a place to look, not as a proof.
+Every number is counted over the runs named beside it. With few runs, or with runs on different kinds of task, a difference between two versions says little: compare within a group (`--group label:bug`), and take a count as a place to look, not as a proof. The **Insights** view of the canvas shows the same counts (see [Insights](canvas.md#insights)).
 
 ## The CLI
 
@@ -127,7 +127,7 @@ alta factory cancel <run-id> [--note "…"]                                   En
 alta factory restart <run-id>                                               Cancel it and start the workflow as it is now, same source, task and inputs
 alta factory cleanup <run-id>                                               Remove the worktree of a finished run
 alta factory report <run-id>                                                The completion report as Markdown
-alta factory stats [--workflow issue-to-merge] [--days 30]                  The counts of the runs, per workflow
+alta factory stats [--workflow issue-to-merge] [--days 30] [--group label:bug]   The counts of the runs, per workflow
 alta factory verdict <run-id> --as good|acceptable|bad [--note "…"]         How the result of a run turned out
 alta factory check issue-to-merge                                           The faults of a workflow: ok and faults
 alta factory samples list | install [--presets] [--workflows] [--automation] [--update] [--project …] [--label …]

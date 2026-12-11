@@ -239,11 +239,21 @@ public static class Stats
 
     private const int ProblemsShown = 8;
 
+    // The groups a run belongs to besides its workflow: each label of its source, the kind of its source, and each
+    // value of an input that has fixed choices.
+    private static IEnumerable<string> GroupsOf(RunFact run) =>
+        run.Labels.Select(label => "label:" + label).Concat(run.Groups.Select(g => "input:" + g.Key + "=" + g.Value)).Append("source:" + run.SourceKind).Distinct();
+
     // said: what the blocks of the runs that are still kept said the problem was, by run, block and round.
-    public static string Of(IEnumerable<RunFact> all, string? workflow, int days, DateTime now, IReadOnlyDictionary<(string Run, string Block, int Round), string>? said = null)
+    // group: only the runs of this group, as GroupsOf names it. The groups of a workflow are named over all its runs, so
+    // that the others can still be chosen.
+    public static string Of(IEnumerable<RunFact> all, string? workflow, int days, DateTime now, IReadOnlyDictionary<(string Run, string Block, int Round), string>? said = null,
+        string? group = null)
     {
-        var chosen = all.Where(r => (workflow == null || r.Workflow == workflow || r.Workflow.EndsWith("/" + workflow, StringComparison.Ordinal))
+        var inTime = all.Where(r => (workflow == null || r.Workflow == workflow || r.Workflow.EndsWith("/" + workflow, StringComparison.Ordinal))
             && (days <= 0 || r.CreatedAt >= now.AddDays(-days))).ToList();
+        var groupsOf = inTime.GroupBy(r => r.Workflow).ToDictionary(g => g.Key, g => g.ToList());
+        var chosen = group == null ? inTime : inTime.Where(r => GroupsOf(r).Contains(group)).ToList();
         var workflows = chosen.GroupBy(r => r.Workflow).OrderBy(g => g.Key, StringComparer.Ordinal).Select(group =>
         {
             var runs = group.OrderBy(r => r.CreatedAt).ToList();
@@ -305,9 +315,9 @@ public static class Stats
                 };
             }).ToList();
             var versions = runs.GroupBy(r => r.Fingerprint).OrderBy(v => v.Min(r => r.CreatedAt)).Select(version => new { fingerprint = version.Key, counts = Summary(version.ToList()) }).ToList();
-            var groups = runs.SelectMany(r => r.Labels.Select(label => "label:" + label).Concat(r.Groups.Select(g => "input:" + g.Key + "=" + g.Value)).Append("source:" + r.SourceKind)
-                    .Distinct().Select(key => (Key: key, Run: r)))
-                .GroupBy(x => x.Key).Where(g => g.Count() < runs.Count).OrderBy(g => g.Key, StringComparer.Ordinal)
+            var every = groupsOf[group.Key];
+            var groups = every.SelectMany(r => GroupsOf(r).Select(key => (Key: key, Run: r)))
+                .GroupBy(x => x.Key).Where(g => g.Count() < every.Count).OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => new { group = g.Key, counts = Summary(g.Select(x => x.Run).ToList()) }).ToList();
             return new
             {
@@ -317,6 +327,6 @@ public static class Stats
                 blocks, rework, checks, decisions, versions, groups, runIds = runs.Select(r => r.Id).ToArray()
             };
         }).ToList();
-        return JsonSerializer.Serialize(new { days, runs = chosen.Count, workflows }, Facts.Json);
+        return JsonSerializer.Serialize(new { days, group, runs = chosen.Count, workflows }, Facts.Json);
     }
 }

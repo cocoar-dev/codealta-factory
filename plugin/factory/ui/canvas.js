@@ -13,6 +13,7 @@ import {WorkflowSettings, ModelProfiles, SubflowMaker, EndsPanel, Inspector} fro
 import {Palette} from "./palette.js";
 import {RunsOverview, RunHead, StepView, RunPanel} from "./runview.js";
 import {StartDialog, CleanupDialog} from "./dialogs.js";
+import {Insights} from "./insights.js";
 
 // What the canvas lets the host open: a script of the workflow is a plain file name, a preset a Markdown file in a
 // folder of agents. Nothing else, such as a name with ../ in it, goes to the host.
@@ -128,7 +129,8 @@ export default function FactoryFlow() {
     const [creating, setCreating] = useState(null);
     const [managing, setManaging] = useState(false);
     // The editor shows one workflow; the runs are all runs of the project, and one of them on its workflow.
-    const [view, setView] = useState(saved.view === "runs" ? "runs" : "editor");
+    // Insights counts the runs of the project, per workflow.
+    const [view, setView] = useState(["runs", "insights"].includes(saved.view) ? saved.view : "editor");
     const [listing, setListing] = useState({filter: "all", query: "", workflow: "", group: saved.group ?? "status"});
     const [starting, setStarting] = useState(false);
     const [cleaning, setCleaning] = useState(false);
@@ -269,6 +271,7 @@ export default function FactoryFlow() {
     useEffect(() => { if (viewing && runId && viewing.id !== runId) setViewing(null); }, [runId]);
     const readStep = (id, block) => setViewing({id, block, round: null});
     const showRuns = () => { if (view === "runs") setRunId(null); setView("runs"); select(null); setMarked([]); };
+    const showInsights = () => { setView("insights"); select(null); setMarked([]); setManaging(false); };
     // Back to the editor, with the workflow of a run when one is given.
     const toEditor = flow => {
         if (flow && flow !== name) {
@@ -665,15 +668,17 @@ export default function FactoryFlow() {
 
     return html`<div ref=${app} className="ff-app" style=${themeVars(theme)}><style>${styles}</style>
         <header className="ff-bar"><span className="ff-emblem">${icon("workflow", 16)}</span><strong className="ff-title">${t("Factory")}</strong>
-            <${Segmented} label=${t("View")} value=${view} change=${next => next === "editor" ? toEditor(null) : showRuns()}
+            <${Segmented} label=${t("View")} value=${view} change=${next => next === "editor" ? toEditor(null) : next === "insights" ? showInsights() : showRuns()}
                 options=${[{value: "editor", label: t("Editor")}, {value: "runs", label: t("Runs"),
-                    end: needing > 0 ? html`<span className="ff-count" title=${t("{count} runs need you", {count: needing})}>${needing}</span>` : null}]}/>
+                    end: needing > 0 ? html`<span className="ff-count" title=${t("{count} runs need you", {count: needing})}>${needing}</span>` : null},
+                    {value: "insights", label: t("Insights")}]}/>
             <span className="ff-divider"></span>
-            ${view === "editor" ? editorBar : runBar}
+            ${view === "editor" ? editorBar : view === "insights" ? html`<span className="ff-hint">${t("How the runs of the project do")}</span><span className="ff-grow"></span>` : runBar}
             <${Tag} minimal round intent=${connected ? "success" : "danger"} title=${state.data?.state ?? ""} icon=${icon(connected ? "plug-zap" : "unplug", 12)}>${connected ? t("connected") : t("not connected")}<//>
         </header>
         ${notices.length > 0 && html`<div className="ff-notices">${notices}</div>`}
-        ${view === "runs" && !runId ? html`<main className="ff-work ff-runs-main">${runs.data === undefined
+        ${view === "insights" ? html`<main className="ff-work ff-runs-main"><${Insights} workflows=${workflows} preferred=${name} open=${openRun}/></main>`
+        : view === "runs" && !runId ? html`<main className="ff-work ff-runs-main">${runs.data === undefined
             ? runs.error ? html`<${NonIdealState} icon=${icon("circle-x", 40)} description=${t("The runs could not be read.")} action=${html`<${Action} symbol="rotate-cw" onClick=${() => runs.reload()} text=${t("Retry")}/>`}/>`
                 : html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
             : html`<${RunsOverview} runs=${runs.data} workflows=${workflows} plans=${plans} listing=${listing} change=${setListing}

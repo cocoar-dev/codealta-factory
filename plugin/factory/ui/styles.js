@@ -305,6 +305,41 @@ export const styles = `
 .ff-marks .ff-mark-failed {background:var(--red)}.ff-marks .ff-mark-cancelled {background:var(--line-strong)}
 .ff-row-actions {display:flex;justify-content:flex-end;gap:4px}
 .ff-runs-empty {padding:40px 0}
+
+/* Insights: the counts of the runs of a workflow. */
+.ff-ins {flex:1;min-width:0;padding:14px 18px 24px}
+.ff-ins-tools {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px}
+.ff-ins .ff-tile {cursor:default}
+.ff-ins .ff-tile:hover {border-color:var(--line)}
+.ff-ins .ff-tile small {display:block;margin-top:2px;color:var(--sub);font-size:11.5px}
+.ff-ins-box {margin-top:12px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);overflow:hidden}
+.ff-ins-box>h2 {display:flex;align-items:baseline;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel2)}
+.ff-ins-box>h2 small {font-weight:400;color:var(--sub);font-size:12px}
+.ff-ins-box .ff-table {margin-top:0}
+.ff-ins-box .ff-table th,.ff-ins-box .ff-table td {padding:8px 12px;vertical-align:top}
+.ff-ins-box .ff-table th {white-space:nowrap}
+.ff-ins-box .ff-chip {margin:0 4px 3px 0}
+.ff-ins-none {padding:12px;color:var(--sub)}
+.ff-ins-two {display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:0 12px}
+.ff-ins-way {font-weight:600;white-space:nowrap}
+.ff-ins-way i {font-style:normal;font-weight:400;color:var(--orange)}
+.ff-ins-row {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px}
+.ff-meter {display:inline-block;width:96px;height:6px;margin-right:6px;border-radius:3px;background:var(--panel3);vertical-align:middle;overflow:hidden}
+.ff-meter>i {display:block;height:100%;border-radius:3px;background:var(--green)}
+.ff-meter.ff-cost>i {background:var(--violet)}
+.ff-nowrap {white-space:nowrap}
+.ff-table .ff-bad {color:var(--red);font-weight:600}
+.ff-chip.ff-fault-work {color:var(--blue);border-color:color-mix(in srgb,var(--blue) 45%,transparent)}
+.ff-chip.ff-fault-check {color:var(--amber);border-color:color-mix(in srgb,var(--amber) 45%,transparent)}
+.ff-chip.ff-fault-environment {color:var(--red);border-color:color-mix(in srgb,var(--red) 45%,transparent)}
+.ff-chip.ff-chip-warn {color:var(--amber);border-color:color-mix(in srgb,var(--amber) 45%,transparent);background:color-mix(in srgb,var(--amber) 10%,transparent)}
+.ff-ins-said {margin-top:4px}
+.ff-ins-said summary {color:var(--sub);font-size:12px;cursor:pointer}
+.ff-ins-said button {display:block;width:100%;margin-top:4px;padding:5px 8px;border:0;border-left:2px solid var(--line-strong);border-radius:0 6px 6px 0;background:var(--panel2);color:inherit;font:inherit;text-align:left;cursor:pointer}
+.ff-ins-said button:hover {background:var(--panel3)}
+.ff-ins-said small {color:var(--sub)}
+.ff-ins-few {opacity:.62}
+.ff-ins-foot {margin-top:10px;color:var(--sub);font-size:12px}
 /* A narrow tab leaves out the workflow of a run. */
 @container (max-width: 1000px) {
     .ff-row {grid-template-columns:100px minmax(180px,1fr) minmax(160px,1fr) 104px 160px}

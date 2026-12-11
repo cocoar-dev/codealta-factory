@@ -146,7 +146,7 @@ An **automation of CodeAlta** starts a workflow by itself, with the script `fact
 
 ## Looking at how a workflow does
 
-`alta factory stats --workflow <name> [--days 30]` counts its runs without a model: how they ended, `rework` (which block and port sent work back to which, where the agents saw the fault: `work`, `check` or `environment`, and in `problems` what they said the problem was), `checks` that fail, `decisions` at each wait block and by whom, `unplanned` touches of a person (questions, retries, cancels, restarts, round limits), time, tokens and cost, and the same per version of the workflow and per group of runs. Every number is counted over the runs named beside it; with few runs, or runs on different kinds of task, conclude little. `alta factory show <run-id>` gives the record of one run, with its `events`.
+`alta factory stats --workflow <name> [--days 30] [--group label:bug]` counts its runs without a model (the **Insights** view of the canvas shows the same to the person): how they ended, `rework` (which block and port sent work back to which, where the agents saw the fault: `work`, `check` or `environment`, and in `problems` what they said the problem was), `checks` that fail, `decisions` at each wait block and by whom, `unplanned` touches of a person (questions, retries, cancels, restarts, round limits), time, tokens and cost, and the same per version of the workflow and per group of runs. Every number is counted over the runs named beside it; with few runs, or runs on different kinds of task, conclude little. `alta factory show <run-id>` gives the record of one run, with its `events`.
 
 When the person asks what to improve, or you change a workflow because of what its runs show:
 

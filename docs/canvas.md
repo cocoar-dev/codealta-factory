@@ -1,6 +1,6 @@
 # The canvas
 
-The **Factory** canvas of a project builds its workflows and follows their runs. Open it with Search (`Ctrl+P` → "Open canvas: Factory") or with `alta canvas open factory`. Its header switches between two views: **Editor** builds workflows, **Runs** follows them. The canvas keeps the view, the workflow and the run you had open, also in a window of its own; the filters of the Runs view start empty each time.
+The **Factory** canvas of a project builds its workflows and follows their runs. Open it with Search (`Ctrl+P` → "Open canvas: Factory") or with `alta canvas open factory`. Its header switches between three views: **Editor** builds workflows, **Runs** follows them, and **Insights** counts how they do. The canvas keeps the view, the workflow and the run you had open, also in a window of its own; the filters of the Runs view start empty each time.
 
 **Factory settings…** in the **⋯** menu beside the workflow, in the bar of the Editor, opens the page for the whole plugin (see [Operations](operations.md#the-settings-page)).
 
@@ -85,3 +85,16 @@ A `flow` block shows the most urgent state inside it (such as `running · tests`
 
 - **A question** of an agent shows on its step card, and CodeAlta sends a notification. **Answer…** opens the step with an answer field; the answer goes to the agent's session as its next prompt. For a run from an issue or pull request, it is posted there too. See [Questions](workflow-reference.md#questions).
 - **A decision** shows what the block asks (its `prompt`), a summary of the run when the block has one, the outputs of the blocks that lead to it, a note, and a button for each port. The note goes to an agent that the chosen port leads to, such as `implement` after **rework** (see [Decisions](workflow-reference.md#decisions)).
+
+## Insights
+
+Insights shows the [counts of the runs](operations.md#counting-the-runs) of a workflow, as `alta factory stats` gives them. No model is used; the view loads at once, and **Count again** reads them anew.
+
+- **Workflow, Period and Runs** choose what is counted: one workflow of the project, the runs that started in the last days, and one group of them, such as those from an issue with the label `bug`. Runs on different kinds of task are best counted apart.
+- **The tiles** say how the runs ended, how often work was sent back and in how many runs, what a person had to do that the workflow did not plan (questions, retries, cancels, restarts, round limits), how long a run took and how much of that it waited for a person, and what the runs cost. A tile for verdicts shows once a run has one.
+- **Where work goes back** is the centre of the view: which block and port sent work back to which, how often and in how many runs, where the agents saw the fault (in the work, in the check, or in the environment), which checks had failed, and, to open, what the agents said the problem was. A click on a sentence opens its run.
+- **Blocks** shows for each step how often its first round was its last, how long it takes, how often it asked a person, its share of the cost and the models that answered. Two models in one row mean that a second model of a tier took over.
+- **Checks** and **Decisions** show which check of a Quality gates block fails and whether in the first round, and what was chosen at each wait block, by whom, and how long it waited. A port chosen three times or more in a row is marked: it says how often, not why.
+- **Versions of the workflow** puts the same counts side by side for each version. A version with fewer than ten runs is dimmed and says that it is too few to compare.
+
+The counts of a run kept before the Factory recorded them are partly empty: no cost, and nobody named at a decision. The sentences of the agents come from the runs that are still kept.

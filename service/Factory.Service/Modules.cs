@@ -627,14 +627,15 @@ public sealed class FactoryModule(BlockContext block, IScriptEngine engine) : IJ
     private static object? Setting(IDictionary<string, object?>? options, string name) =>
         options?.FirstOrDefault(s => string.Equals(s.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
 
-    [Description("Counts the runs of the project of this run, per workflow, without a model: how they ended, which block sent work back to which, which checks fail, what was decided at each wait block, time, tokens and cost, by version of the workflow and by label or input. options: { workflow?: string, days?: number } for one workflow and for the runs that started in the last days. Returns { days, runs, workflows: [{ workflow, counts, blocks, rework, checks, decisions, versions, groups, runIds }] }.")]
+    [Description("Counts the runs of the project of this run, per workflow, without a model: how they ended, which block sent work back to which, which checks fail, what was decided at each wait block, time, tokens and cost, by version of the workflow and by label or input. options: { workflow?: string, days?: number, group?: string } for one workflow, for the runs that started in the last days, and for the runs of one group (such as \"label:bug\"). Returns { days, runs, workflows: [{ workflow, counts, blocks, rework, checks, decisions, versions, groups, runIds }] }.")]
     public async Task<object?> Stats(IDictionary<string, object?>? options = null)
     {
         var workflow = Setting(options, "workflow")?.ToString();
         var days = int.TryParse(Setting(options, "days")?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var given) ? Math.Max(0, given)
             : double.TryParse(Setting(options, "days")?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number) ? Math.Max(0, (int)number) : 0;
         // Recorded like a call with an effect: after a restart of the service the script reads the counts it read before.
-        var json = await block.Recorded("factory.stats", JsonSerializer.Serialize(new { workflow, days }), _ => block.Results.Stats(block.Project, workflow, days), resumable: true);
+        var group = Setting(options, "group")?.ToString();
+        var json = await block.Recorded("factory.stats", JsonSerializer.Serialize(new { workflow, days, group }), _ => block.Results.Stats(block.Project, workflow, days, group), resumable: true);
         return engine.JsonParse(json);
     }
 

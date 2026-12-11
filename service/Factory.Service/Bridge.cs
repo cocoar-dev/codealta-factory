@@ -327,7 +327,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<RunInfo> Retry(string runId, string block, bool fromStart = false, RunOrigin? by = null) => Answer(() => core.Engine.Retry(runId, block, fromStart, by));
     public Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null) => Answer(() => core.Engine.Cancel(runId, note, by));
     public Task<RunInfo> SetVerdict(string runId, string verdict, string? note = null, RunOrigin? by = null) => Answer(() => core.Engine.SetVerdict(runId, verdict, note, by));
-    public Task<string> GetStats(string project, string? workflow = null, int days = 0) => Answer(() => core.Engine.Stats(project, workflow, days));
+    public Task<string> GetStats(string project, string? workflow = null, int days = 0, string? group = null) => Answer(() => core.Engine.Stats(project, workflow, days, group));
     public Task<RunInfo> CleanupWorktree(string runId) => Answer(() => core.Engine.CleanupWorktree(runId));
     public Task DeleteRun(string runId) => Answer(async () => { await core.Engine.DeleteRun(runId); return true; });
     public Task<RunCleanup> CleanupRuns(string project, int days) => Answer(() => core.Retention.Sweep(string.IsNullOrEmpty(project) ? null : project, Math.Max(0, days)));
