@@ -158,9 +158,19 @@ It installs this checkout into a throwaway CodeAlta profile with a service of it
 
 A release is the tool `Cocoar.CodeAlta.Factory` on nuget.org and a GitHub release with its notes. Its version is `FactoryVersion` in [`Contracts.cs`](../plugin/factory/Contracts.cs), which the plugin, the service and the package share.
 
-1. Set the version in `Contracts.cs` and write `docs/release-notes/<version>.md`, in a pull request.
+1. Set the version in `Contracts.cs`, in a pull request.
 2. Before the tag: `./scripts/verify.sh`, the smoke test of the canvas with `--agent`, and `dotnet pack service/Factory.Installer -o <folder>` installed as a tool into a throwaway profile (`ALTA_PLUGINS`, `FACTORY_HOME`). A package on nuget.org cannot be deleted, only hidden.
-3. Push the tag `v<version>` on `main`. [`release.yml`](../.github/workflows/release.yml) checks that the tag is the version and that its notes exist, runs the checks of CI, publishes the package to nuget.org and makes the GitHub release with the notes and the package. A version with a suffix, such as `0.2.0-beta.1`, is a pre-release.
+3. Push the tag `v<version>` on `main`. [`release.yml`](../.github/workflows/release.yml) checks that the tag is the version, runs the checks of CI, publishes the package to nuget.org and, last, makes the GitHub release with the package and its notes.
+
+**The notes are generated**, by [dotnet-releaser](https://github.com/xoofx/dotnet-releaser) ([`dotnet-releaser.toml`](../dotnet-releaser.toml)): one line for each pull request merged since the release before, with its title, and one for each commit made on `main` without a pull request. How a title starts (`Add`, `Fix`, `Enhance`, …) decides its section; [`AGENTS.md`](../AGENTS.md) lists the words. How to install the version stands above the changes. To read the notes of a version that has its tag, without changing anything:
+
+```sh
+dotnet-releaser changelog --github-token "$(gh auth token)" dotnet-releaser.toml <version>
+```
+
+- What a release is about, in a few sentences for its users, is written above the generated notes afterwards (`gh release edit v<version> --notes-file …`), when the release deserves it.
+- A version with a suffix, such as `0.2.0-beta.1`, is a pre-release, with the notes GitHub generates.
+- [`docs/release-notes/`](release-notes/) holds the notes of the versions up to 0.1.2, written by hand; later versions have theirs on GitHub only.
 
 The workflow signs in to nuget.org by trusted publishing: a policy of the owner of the package on nuget.org for this repository and `release.yml`, and the repository variable `NUGET_USER` with the name of the nuget.org account that holds the policy. No API key is kept in the repository.
 
