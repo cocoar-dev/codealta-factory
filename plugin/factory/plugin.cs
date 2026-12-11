@@ -1119,7 +1119,7 @@ public sealed partial class FactoryPlugin : PluginBase
         run.RestartOf, run.Verdict, run.Events,
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree,
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief,
-            b.StartedAt, b.EndedAt, b.Cause, b.Usage })
+            b.StartedAt, b.EndedAt, b.Cause, b.Usage, b.NotRun, b.Problem, b.Fault })
     };
 
     // The project of a command is the one --project names, else the one of the calling session. A command that needs

@@ -8,12 +8,11 @@ import {html, useRpc} from "codealta";
 import {Action, Select, icon, rich} from "./controls.js";
 import {names} from "./catalog.js";
 import {displayOf} from "./runs.js";
-import {duration, endings, enough, groupName, money, nameOf, parts, percent, periods, pick, shareOf, spent, tokens, unplannedOf, usedTokens} from "./stats.js";
+import {duration, endings, enough, faultName, groupName, money, nameOf, parts, percent, periods, pick, shareOf, spent, tokens, unplannedOf, usedTokens} from "./stats.js";
 
 const Meter = ({share, cost}) => html`<span className=${"ff-meter" + (cost ? " ff-cost" : "")} aria-hidden="true"><i style=${{width: Math.round((share ?? 0) * 100) + "%"}}></i></span>`;
 
-const faultNames = {work: "work", check: "check", environment: "environment"};
-const Faults = ({faults}) => parts(faults).map(([fault, count]) => html`<span key=${fault} className=${"ff-chip ff-fault-" + fault}>${t(faultNames[fault] ?? fault)} <b>${count}</b></span>`);
+const Faults = ({faults}) => parts(faults).map(([fault, count]) => html`<span key=${fault} className=${"ff-chip ff-fault-" + fault}>${faultName(fault)} <b>${count}</b></span>`);
 
 const Box = ({title, hint, children}) => html`<section className="ff-ins-box"><h2>${title}${hint && html`<small>${hint}</small>`}</h2>${children}</section>`;
 

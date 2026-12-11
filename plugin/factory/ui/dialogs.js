@@ -1,9 +1,9 @@
-// The dialogs over the canvas: start a run, clean up runs.
+// The dialogs over the canvas: start a run, cancel one, clean up runs.
 import {language, t} from "./i18n.js";
 import {useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, TextArea} from "@blueprintjs/core";
 import {html} from "codealta";
-import {at, displayOf, inputError, inputsOf} from "./runs.js";
+import {at, displayOf, headline, inputError, inputsOf} from "./runs.js";
 import {Action, Field, Segmented, Select, Text, useDialog} from "./controls.js";
 
 // The form that starts a run, over the canvas: of the workflow in the editor, or of one to choose.
@@ -87,6 +87,28 @@ export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, bus
         </section>`;
 }
 // Removes the finished and cancelled runs of the project that ended more than so many days ago, with their worktrees.
+// A run on its way is cancelled: why, in a few words, stays with the run for whoever looks at the runs later.
+export function CancelDialog({run, invoke, busy, failure, close}) {
+    const box = useRef(null);
+    useDialog(box);
+    const [note, setNote] = useState("");
+    const cancel = async () => { if (await invoke("runs.cancel", {runId: run.id, note: note.trim() || null})) close(); };
+    return html`<div className="ff-backdrop" onClick=${close}></div>
+        <section ref=${box} className="ff-dialog" role="dialog" aria-label=${t("Cancel this run?")} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
+            <header className="ff-dialog-head"><h2>${t("Cancel this run?")}</h2>
+                <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></header>
+            <div className="ff-dialog-body">
+                <p><b>${headline(run)}</b> <span className="ff-mono ff-hint">${run.id}</span></p>
+                <p className="ff-hint">${t("Its commands are stopped and nothing more starts. The sessions of its agents and its worktree stay.")}</p>
+                <${Field} label=${t("Why? It is kept with the run (optional)")}>
+                    <${InputGroup} autoFocus value=${note} onChange=${e => setNote(e.target.value)} onKeyDown=${e => { if (e.key === "Enter" && !busy) cancel(); }}/><//>
+                ${failure && html`<${Callout} compact intent="danger" style=${{marginTop: 10}} role="alert">${failure}<//>`}
+            </div>
+            <footer className="ff-dialog-foot">
+                <${Action} variant="minimal" onClick=${close} text=${t("Let it run")}/>
+                <${Action} intent="danger" symbol="square" iconSize=${12} disabled=${busy} onClick=${cancel} text=${t("Cancel the run")}/></footer>
+        </section>`;
+}
 export function CleanupDialog({runs, invoke, busy, failure, done, close}) {
     const box = useRef(null);
     useDialog(box);

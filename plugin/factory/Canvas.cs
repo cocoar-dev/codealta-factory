@@ -33,7 +33,7 @@ public sealed partial class FactoryPlugin
         string? SourceKind = null, string? SourceId = null, string? TargetBranch = null, string? Language = null,
         ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null, int Days = 0, string? Session = null,
         string? When = null, string? Label = null, string? Cron = null, bool Shared = false, bool FromStart = false, Dictionary<string, string>? Inputs = null,
-        bool OneRunAtATime = false, string? Group = null);
+        bool OneRunAtATime = false, string? Group = null, string? Verdict = null);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
@@ -294,7 +294,8 @@ public sealed partial class FactoryPlugin
                 Handle("runs.decide", (factory, _, request, _) => factory.Decide(request.RunId ?? "", request.Block ?? "", request.Port ?? "", request.Note, request.Round, new RunOrigin("canvas")));
                 Handle("runs.retry", (factory, _, request, _) => factory.Retry(request.RunId ?? "", request.Block ?? "", request.FromStart, new RunOrigin("canvas")));
                 Handle("runs.answer", (_, _, request, token) => AnswerQuestion(request.RunId ?? "", request.Block ?? "", request.Answer ?? "", token, request.Round));
-                Handle("runs.cancel", (factory, _, request, _) => factory.Cancel(request.RunId ?? "", null, new RunOrigin("canvas")));
+                Handle("runs.cancel", (factory, _, request, _) => factory.Cancel(request.RunId ?? "", request.Note, new RunOrigin("canvas")));
+                Handle("runs.verdict", (factory, _, request, _) => factory.SetVerdict(request.RunId ?? "", request.Verdict ?? "", request.Note, new RunOrigin("canvas")));
                 Handle("runs.restart", (factory, _, request, token) => Restart(factory, project, canvas.SpaceId, request.Language == "de" ? "de" : "en",
                     request.RunId ?? "", new RunOrigin("canvas"), token));
                 Handle("runs.cleanup", (factory, _, request, _) => factory.CleanupWorktree(request.RunId ?? ""));

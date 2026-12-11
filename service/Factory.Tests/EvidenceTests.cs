@@ -106,6 +106,8 @@ public class EvidenceTests
         var first = await factory.Start("hold");
         var cancelled = await factory.Core.Engine.Cancel(first.Id, "Wrong issue.", new RunOrigin("canvas"));
         Assert.Contains(cancelled.Events!, e => e is { Kind: "cancel", Detail: "Wrong issue.", By.Kind: "canvas" });
+        // The list of the runs has the events too: a row says why its run was cancelled.
+        Assert.Contains((await factory.Core.Engine.List("project-1")).Single().Events!, e => e is { Kind: "cancel", Detail: "Wrong issue." });
 
         var again = await factory.Core.Engine.Start(factory.Load("hold"), factory.Request("hold") with { RestartOf = first.Id, Origin = new RunOrigin("alta") }, "alta-1");
         Assert.Equal(first.Id, again.RestartOf);
@@ -167,6 +169,12 @@ public class EvidenceTests
         // What the agent said the problem was stands beside the count, as one line, while the run is kept.
         var said = back["problems"]!.AsArray().Single()!;
         Assert.Equal(("work", "The review took the old file for the new one."), (said["saidBy"]!.GetValue<string>(), said["problem"]!.GetValue<string>()));
+        // The run shows it at the round that said it, with why that round ran; a list of runs does not read the outputs for it.
+        var again = (await factory.Core.Engine.Get(run.Id, false)).Blocks.Single(b => b is { Block: "work", Round: 1 });
+        Assert.Equal(("The review took the old file for the new one.", "check", new BlockCause("review", "rework", 0), null),
+            (again.Problem, again.Fault, again.Cause, again.Output));
+        Assert.All((await factory.Core.Engine.Get(run.Id, false)).Blocks.Where(b => b != again), b => Assert.Null(b.Problem ?? b.Fault));
+        Assert.All((await factory.Core.Engine.List("project-1")).Single().Blocks, b => Assert.Null(b.Problem ?? b.Fault));
         // It is the word of an agent, so it is not among the facts that outlive the run.
         await using var db = factory.Core.Store.Open();
         var fact = Facts.Of((await db.Runs.FindAsync(run.Id))!, db.Blocks.Where(b => b.RunId == run.Id).ToList(), db.Events.Where(e => e.RunId == run.Id).ToList());

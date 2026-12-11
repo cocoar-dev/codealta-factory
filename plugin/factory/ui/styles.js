@@ -259,7 +259,7 @@ export const styles = `
 .ff-seg {display:inline-flex;gap:2px;padding:2px;border-radius:6px;background:var(--panel3)}
 .ff-seg button {display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:22px;padding:2px 10px;border:0;border-radius:4px;background:transparent;color:var(--sub);font:inherit;cursor:pointer;white-space:nowrap}
 .ff-seg button:hover {color:var(--ink)}
-.ff-seg button[aria-checked=true] {background:var(--sheet);color:var(--ink);font-weight:550;box-shadow:0 1px 2px rgba(0,0,0,.18)}
+.ff-seg button[aria-checked=true],.ff-seg button[aria-pressed=true] {background:var(--sheet);color:var(--ink);font-weight:550;box-shadow:0 1px 2px rgba(0,0,0,.18)}
 .ff-seg-fill {display:flex}.ff-seg-fill button {flex:1}
 .ff-chip {display:inline-flex;align-items:center;gap:4px;padding:0 7px;border:1px solid var(--line);border-radius:999px;color:var(--sub);font-size:11.5px;line-height:18px;white-space:nowrap}
 .ff-chip b {color:var(--ink);font-weight:550}
@@ -285,7 +285,7 @@ export const styles = `
 .ff-group-head[aria-expanded=false] {border-bottom:0}
 .ff-group-head>svg {color:var(--sub)}
 .ff-group-head b {font-weight:600}
-.ff-row {display:grid;grid-template-columns:104px minmax(220px,2.2fr) minmax(150px,1.2fr) minmax(190px,1.5fr) 112px 160px;align-items:center;gap:12px;padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer}
+.ff-row {display:grid;grid-template-columns:104px minmax(220px,2.2fr) minmax(150px,1.2fr) minmax(190px,1.5fr) 76px 96px 112px 160px;align-items:center;gap:12px;padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer}
 .ff-row:last-child {border-bottom:0}
 .ff-row:hover {background:color-mix(in srgb,var(--accent) 6%,transparent)}
 .ff-app .ff-row:focus-visible {outline-offset:-2px}
@@ -304,6 +304,9 @@ export const styles = `
 .ff-marks .ff-mark-done {background:var(--green)}.ff-marks .ff-mark-running {background:var(--accent)}.ff-marks .ff-mark-asking,.ff-marks .ff-mark-waiting {background:var(--amber)}
 .ff-marks .ff-mark-failed {background:var(--red)}.ff-marks .ff-mark-cancelled {background:var(--line-strong)}
 .ff-row-actions {display:flex;justify-content:flex-end;gap:4px}
+.ff-c-cost {text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* Work that was sent back. */
+.ff-back {color:var(--amber)}
 .ff-runs-empty {padding:40px 0}
 
 /* Insights: the counts of the runs of a workflow. */
@@ -332,6 +335,9 @@ export const styles = `
 .ff-chip.ff-fault-work {color:var(--blue);border-color:color-mix(in srgb,var(--blue) 45%,transparent)}
 .ff-chip.ff-fault-check {color:var(--amber);border-color:color-mix(in srgb,var(--amber) 45%,transparent)}
 .ff-chip.ff-fault-environment {color:var(--red);border-color:color-mix(in srgb,var(--red) 45%,transparent)}
+.ff-chip.ff-verdict-good {color:var(--green);border-color:color-mix(in srgb,var(--green) 45%,transparent)}
+.ff-chip.ff-verdict-acceptable {color:var(--amber);border-color:color-mix(in srgb,var(--amber) 45%,transparent)}
+.ff-chip.ff-verdict-bad {color:var(--red);border-color:color-mix(in srgb,var(--red) 45%,transparent)}
 .ff-chip.ff-chip-warn {color:var(--amber);border-color:color-mix(in srgb,var(--amber) 45%,transparent);background:color-mix(in srgb,var(--amber) 10%,transparent)}
 .ff-ins-said {margin-top:4px}
 .ff-ins-said summary {color:var(--sub);font-size:12px;cursor:pointer}
@@ -342,13 +348,20 @@ export const styles = `
 .ff-ins-foot {margin-top:10px;color:var(--sub);font-size:12px}
 /* A narrow tab leaves out the workflow of a run. */
 @container (max-width: 1000px) {
-    .ff-row {grid-template-columns:100px minmax(180px,1fr) minmax(160px,1fr) 104px 160px}
+    .ff-row {grid-template-columns:100px minmax(180px,1fr) minmax(160px,1fr) 70px 92px 104px 160px}
     .ff-row .ff-c-wf {display:none}
 }
 
 /* A run on its board: a head with its way back and what it comes from. */
 .ff-detail-head {display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex:none;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--sheet)}
 .ff-detail-head h2 {min-width:0;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+/* Under the head of a run: how it turned out, as a person says it, and what the whole run cost. */
+.ff-summary {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;flex:none;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--sheet)}
+.ff-summary-note {width:260px}
+.ff-summary-sum b,.ff-cost {color:var(--ink);font-weight:550}
+.ff-summary .ff-seg button[aria-pressed=true][data-value=good] {color:var(--green)}
+.ff-summary .ff-seg button[aria-pressed=true][data-value=acceptable] {color:var(--amber)}
+.ff-summary .ff-seg button[aria-pressed=true][data-value=bad] {color:var(--red)}
 .ff-detail-meta {display:flex;flex-wrap:wrap;gap:6px;flex:none;padding:6px 12px 8px;border-bottom:1px solid var(--line);background:var(--sheet)}
 .ff-app .ff-run-panel {width:350px;padding-top:0}
 .ff-tabs {display:flex;gap:2px;margin:0 -14px 12px;padding:0 10px;border-bottom:1px solid var(--line)}
@@ -359,6 +372,15 @@ export const styles = `
 .ff-tl::before {content:"";position:absolute;left:-23px;top:12px;width:12px;height:12px;border-radius:50%;background:var(--sheet);border:2px solid var(--status,var(--line-strong))}
 .ff-app .ff-tl .ff-step {margin-top:0}
 .ff-tl.ff-hl .ff-step {border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+/* What a block said was wrong, and what happened to a run besides the results of its blocks. */
+.ff-said {margin-top:6px;font-size:12.5px;overflow-wrap:anywhere}
+.ff-events {display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.ff-event {display:grid;grid-template-columns:auto 8px minmax(0,1fr);align-items:baseline;gap:8px;font-size:12.5px;overflow-wrap:anywhere}
+.ff-event time {color:var(--sub);font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ff-event i {width:8px;height:8px;border-radius:50%;background:var(--blue)}
+.ff-event-ok i {background:var(--green)}
+.ff-event-warn i {background:var(--amber)}
+.ff-event-bad i {background:var(--red)}
 .ff-fact {display:flex;flex-direction:column;gap:3px;margin-top:12px;color:var(--sub);font-size:12px}
 .ff-fact>div {color:var(--ink);font-size:13px;overflow-wrap:anywhere}
 .ff-prose-text {white-space:pre-wrap}

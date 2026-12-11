@@ -125,3 +125,62 @@ export function actionOf(run, definition) {
     if (run.status === "running" || run.status === "queued") return {kind: "cancel"};
     return null;
 }
+
+// What the agents of a run cost together, over the rounds of its blocks: {turns, models, inputTokens, outputTokens,
+// cost, costUnit}; null when no round has usage. A cost only where every round that reports one names the same unit.
+export function usageOf(blocks) {
+    const used = blocks.map(b => b.usage).filter(Boolean);
+    if (used.length === 0) return null;
+    const sum = key => used.reduce((total, usage) => total + (usage[key] ?? 0), 0);
+    const priced = used.filter(usage => usage.cost != null);
+    const units = new Set(priced.map(usage => (usage.costUnit || "USD").toUpperCase()));
+    return {turns: sum("turns"), models: [...new Set(used.flatMap(usage => usage.models ?? []))], inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"),
+        cost: priced.length > 0 && units.size === 1 ? priced.reduce((total, usage) => total + usage.cost, 0) : null, costUnit: priced[0]?.costUnit ?? null};
+}
+
+// The later rounds of the blocks of a run that began because work was sent back, as the counts of the runs name them:
+// by a block that first ran after the one it sent the work to, or by the block itself. The rounds that follow in the
+// loop, such as the review after the reworked work, are not ways back.
+export function sentBack(run) {
+    const first = {};
+    run.blocks.forEach((b, index) => { if (!b.notRun && !(b.block in first)) first[b.block] = index; });
+    return run.blocks.filter(b => !b.notRun && b.round > 0 && b.cause && (b.cause.block === b.block || first[b.cause.block] > first[b.block]));
+}
+
+// The decision of a round of a wait block, as the events of its run keep it; undefined when none was made.
+export const decisionOf = (run, block) => run.events?.findLast(e => e.kind === "decide" && e.block === block.block && e.round === block.round);
+
+// How long a run waited for a person, in milliseconds: its wait blocks, and the questions of its agents until they
+// were answered. A wait block is one its workflow calls so, or one where a decision was made. What still waits, waits
+// until now, or until its run ended.
+export function waitedOf(run, definition, now) {
+    const span = (from, to) => from ? Math.max(0, (to ?? run.endedAt ? at(to ?? run.endedAt) : now) - at(from)) : 0;
+    return run.blocks.reduce((total, b) => {
+        const waits = definition?.blocks.find(d => d.id === b.block)?.type === "wait" || b.status === "waiting" || decisionOf(run, b);
+        return total + (waits ? span(b.startedAt, b.endedAt) : (b.dialog ?? []).reduce((asked, entry) => asked + span(entry.askedAt, entry.answeredAt ?? b.endedAt), 0));
+    }, 0);
+}
+
+// What happened to a run besides the results of its blocks, in the order it happened, with its start and its end:
+// [{at, kind, block, round, by, detail}]. kind: start, the kinds of the events of the run (failed, round-limit, retry,
+// decide, cancel, restart, verdict), and finish. A retry has what it cleared as its detail: {reason, fromStart}.
+export function happenings(run) {
+    const events = (run.events ?? []).map(event => {
+        if (event.kind !== "retry") return event;
+        let detail = null;
+        try { detail = JSON.parse(event.detail ?? "null"); } catch { detail = null; }
+        return {...event, detail: {reason: detail?.reason ?? null, fromStart: detail?.fromStart === true}};
+    });
+    const end = run.endedAt ?? run.createdAt;
+    const ended = run.status === "finished" ? [{at: end, kind: "finish", detail: run.outcome ?? null}]
+        // A run cancelled before the events were kept has none that says so.
+        : run.status === "cancelled" && !events.some(e => e.kind === "cancel") ? [{at: end, kind: "cancel"}] : [];
+    // A verdict comes after the end of its run.
+    return [{at: run.createdAt, kind: "start", by: run.origin ?? null}, ...events, ...ended].sort((a, b) => at(a.at) - at(b.at));
+}
+
+// Why a run was cancelled, as the person said it; null without a note, and for a run cancelled to start it again.
+export function cancelNote(run) {
+    const note = run.events?.findLast(e => e.kind === "cancel")?.detail;
+    return note && note !== "restart" ? note : null;
+}

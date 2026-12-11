@@ -12,7 +12,7 @@ import {types, lines, Legend, detailOf} from "./board.js";
 import {WorkflowSettings, ModelProfiles, SubflowMaker, EndsPanel, Inspector} from "./inspector.js";
 import {Palette} from "./palette.js";
 import {RunsOverview, RunHead, StepView, RunPanel} from "./runview.js";
-import {StartDialog, CleanupDialog} from "./dialogs.js";
+import {StartDialog, CancelDialog, CleanupDialog} from "./dialogs.js";
 import {Insights} from "./insights.js";
 
 // What the canvas lets the host open: a script of the workflow is a plain file name, a preset a Markdown file in a
@@ -134,6 +134,7 @@ export default function FactoryFlow() {
     const [listing, setListing] = useState({filter: "all", query: "", workflow: "", group: saved.group ?? "status"});
     const [starting, setStarting] = useState(false);
     const [cleaning, setCleaning] = useState(false);
+    const [cancelling, setCancelling] = useState(null);    // the run a person is about to cancel
     // The step read over the board of its run: {id, block, round}; round null for the newest of the block.
     const [viewing, setViewing] = useState(null);
     // The definitions of the runs the overview shows that are not over, read once each: a run keeps its definition.
@@ -598,6 +599,7 @@ export default function FactoryFlow() {
         : workflows.some(w => w.name === flow && w.errors === 0));
     const keyOf = flow => flow === name && draft?.name === name ? draft.definition?.concurrencyKey ?? null : undefined;
     const startRun = () => { setFailure(null); setStarting(true); };
+    const cancelRun = run => { setFailure(null); setCancelling(run); };
 
     const notices = [
         !connected && state.data && html`<${Callout} key="service" compact intent="warning"><div className="ff-notice-row">${t("The Factory service is not running.")}
@@ -683,9 +685,9 @@ export default function FactoryFlow() {
             ? runs.error ? html`<${NonIdealState} icon=${icon("circle-x", 40)} description=${t("The runs could not be read.")} action=${html`<${Action} symbol="rotate-cw" onClick=${() => runs.reload()} text=${t("Retry")}/>`}/>`
                 : html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
             : html`<${RunsOverview} runs=${runs.data} workflows=${workflows} plans=${plans} listing=${listing} change=${setListing}
-            open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${readStep} decide=${readStep}/>`}</main>`
-        : html`${shown && html`<${RunHead} run=${shown} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
-            back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now}
+            open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${readStep} decide=${readStep} cancel=${cancelRun}/>`}</main>`
+        : html`${shown && html`<${RunHead} run=${shown} definition=${definition} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
+            back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now} cancel=${cancelRun}
             restart=${async () => { const next = await invoke("runs.restart", {runId: shown.id, language: language()}); if (next) openRun(next.id); }}/>`}
         <div className="ff-work">
             ${editing && sides.palette && html`<${Palette} presets=${presets.data ?? []} add=${addAfterSelected} selected=${selected} problems=${problems}
@@ -760,6 +762,7 @@ export default function FactoryFlow() {
         ${starting && (editing || view === "runs") && html`<${StartDialog} workflows=${workflows} name=${view === "editor" ? name : shown ? flowOf(shown, workflows) : listing.workflow || name}
             fixed=${view === "editor"} readyOf=${readyOf} keyOf=${keyOf} invoke=${invoke} busy=${busy}
             failure=${failure} started=${started => { setStarting(false); runs.reload(); openRun(started.id); }} close=${() => setStarting(false)}/>`}
+        ${cancelling && view === "runs" && html`<${CancelDialog} run=${cancelling} invoke=${invoke} busy=${busy} failure=${failure} close=${() => setCancelling(null)}/>`}
         ${cleaning && view === "runs" && html`<${CleanupDialog} runs=${runs.data ?? []} invoke=${invoke} busy=${busy} failure=${failure} close=${() => setCleaning(false)}
             done=${outcome => { setCleaning(false); runs.reload();
                 alta.host.notify(outcome.kept.length > 0 ? t("Removed {count} runs; kept {kept}: their worktree has changes not committed.", {count: outcome.removed.length, kept: outcome.kept.length})

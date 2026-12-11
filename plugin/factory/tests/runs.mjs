@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {actionOf, countsOf, flowOf, groupRuns, headline, inputError, inputsOf, outcomeOf, runState, sourceOf} from "../ui/runs.js";
+import {actionOf, cancelNote, countsOf, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, outcomeOf, runState, sentBack, sourceOf, usageOf, waitedOf} from "../ui/runs.js";
 
 const block = (name, status, more = {}) => ({block: name, round: 0, status, ...more});
 const run = (id, status, blocks, more = {}) => ({id, status, blocks, workflow: "projects/shop/issue-fix", task: "Task " + id,
@@ -86,6 +86,59 @@ assert.equal(inputError({name: "x"}, "a\nb")?.message, "{label}: a value has at 
 // A start sends what was filled in; the service takes the defaults for the rest.
 assert.deepEqual(inputsOf([version, channel], {version: " v1.2.3 ", channel: ""}), {version: "v1.2.3"});
 assert.equal(inputsOf([version, channel], {}), null);
+
+// What a run cost, where its work went back, how long it waited for a person, and what happened to it.
+{
+    const usage = (cost, more = {}) => ({turns: 1, models: ["fable"], inputTokens: 1000, outputTokens: 100, cost, costUnit: cost == null ? null : "USD", ...more});
+    const told = run("t", "finished", [
+        block("implement", "done", {port: "next", usage: usage(0.4), startedAt: "2026-12-09T08:00:00", endedAt: "2026-12-09T08:03:00"}),
+        block("gates", "done", {port: "pass", cause: {block: "implement", port: "next", round: 0}}),
+        block("review", "done", {port: "rework", usage: usage(0.1, {models: ["opus"]}), cause: {block: "gates", port: "pass", round: 0}}),
+        block("implement", "done", {round: 1, port: "next", usage: usage(0.2), cause: {block: "review", port: "rework", round: 0},
+            dialog: [{question: "Which?", askedAt: "2026-12-09T08:05:00", answer: "This.", answeredAt: "2026-12-09T08:07:00"}]}),
+        // The rounds that follow in the loop are not ways back, and a round the limit refused did not run.
+        block("gates", "done", {round: 1, port: "pass", cause: {block: "implement", port: "next", round: 1}}),
+        block("review", "done", {round: 1, port: "pass", cause: {block: "gates", port: "pass", round: 1}}),
+        block("implement", "failed", {round: 2, notRun: true, cause: {block: "review", port: "rework", round: 1}}),
+        block("approval", "done", {port: "approve", startedAt: "2026-12-09T08:10:00", endedAt: "2026-12-09T08:13:00"})],
+        {createdAt: "2026-12-09T08:00:00", endedAt: "2026-12-09T08:13:00", outcome: "success", origin: {kind: "canvas"}, events: [
+            {at: "2026-12-09T08:04:00", kind: "retry", block: "review", round: 0, by: {kind: "canvas"}, detail: '{"reason":"exit 1","fromStart":true}'},
+            {at: "2026-12-09T08:13:00", kind: "decide", block: "approval", round: 0, by: {kind: "canvas"}, detail: "approve"},
+            {at: "2026-12-09T08:20:00", kind: "verdict", by: {kind: "canvas"}, detail: "good"}]});
+    const all = usageOf(told.blocks);
+    assert.deepEqual([all.turns, all.models, all.inputTokens, all.outputTokens, all.costUnit], [3, ["fable", "opus"], 3000, 300, "USD"]);
+    assert.ok(Math.abs(all.cost - 0.7) < 1e-9);
+    assert.equal(usageOf([block("lint", "done")]), null);
+    // Costs in two units are no sum, and a provider that reports no cost leaves the tokens.
+    assert.equal(usageOf([{usage: usage(1)}, {usage: usage(1, {costUnit: "EUR"})}]).cost, null);
+    assert.equal(usageOf([{usage: usage(null)}]).cost, null);
+    assert.equal(usageOf([{usage: usage(null)}, {usage: usage(0.5)}]).cost, 0.5);
+
+    assert.deepEqual(sentBack(told).map(b => b.block + "#" + b.round), ["implement#1"]);
+    assert.deepEqual(sentBack(run("s", "running", [block("fix", "done"), block("fix", "running", {round: 1, cause: {block: "fix", port: "again", round: 0}})])).length, 1);
+
+    assert.equal(decisionOf(told, told.blocks.at(-1)).detail, "approve");
+    assert.equal(decisionOf(told, told.blocks[0]), undefined);
+    // The question waited two minutes and the wait block three; a block that is one by its workflow counts without a decision.
+    assert.equal(waitedOf(told, null, 0), 5 * 60000);
+    const open = run("w", "running", [block("hold", "running", {startedAt: "2026-12-09T08:00:00"})]);
+    assert.equal(waitedOf(open, null, Date.parse("2026-12-09T08:02:00Z")), 0);
+    assert.equal(waitedOf(open, {blocks: [{id: "hold", type: "wait"}]}, Date.parse("2026-12-09T08:02:00Z")), 2 * 60000);
+    assert.equal(waitedOf({...open, endedAt: "2026-12-09T08:01:00"}, {blocks: [{id: "hold", type: "wait"}]}, Date.parse("2026-12-09T09:00:00Z")), 60000);
+
+    // The end of the run stands where it happened: after the decision that led to it, before the verdict on it.
+    assert.deepEqual(happenings(told).map(e => e.kind), ["start", "retry", "decide", "finish", "verdict"]);
+    assert.deepEqual(happenings(told)[1].detail, {reason: "exit 1", fromStart: true});
+    assert.deepEqual([happenings(told)[0].by.kind, happenings(told)[3].detail], ["canvas", "success"]);
+    // A run cancelled before the events were kept still ends with its cancel; one with the event shows it once.
+    const old = run("o", "cancelled", [block("hold", "cancelled")], {endedAt: "2026-12-09T08:01:00"});
+    assert.deepEqual(happenings(old).map(e => e.kind), ["start", "cancel"]);
+    const noted = {...old, events: [{at: "2026-12-09T08:01:00", kind: "cancel", by: {kind: "canvas"}, detail: "Wrong issue."}]};
+    assert.deepEqual(happenings(noted).map(e => e.kind), ["start", "cancel"]);
+    assert.equal(cancelNote(noted), "Wrong issue.");
+    assert.equal(cancelNote(old), null);
+    assert.equal(cancelNote({...old, events: [{kind: "cancel", detail: "restart"}]}), null);
+}
 console.log("PASS the runs of a project");
 
 // A run that waits in line, in a project with one run at a time, counts as on its way and can be cancelled.

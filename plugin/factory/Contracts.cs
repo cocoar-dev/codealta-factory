@@ -128,10 +128,13 @@ public sealed record EnvironmentValues(Dictionary<string, string>? Values, strin
 // Status is running, asking (an agent needs an answer: Question, in its Session, and at QuestionUrl when it was put
 // to the source of the run), waiting (for a decision), failed, done, or cancelled (with its run).
 // StartedAt and EndedAt are times in UTC.
-// Cause: what led to this round. Usage: what its agents cost.
+// Cause: what led to this round. Usage: what its agents cost. NotRun: the round did not start, as the round limit was
+// reached. Problem and Fault: what the block said was wrong, in a sentence, and where the fault lay (work, check or
+// environment); a list of runs leaves both out.
 public sealed record BlockInfo(string Block, int Round, string Status, string? Port, string? Output, Message? Reason,
     string? Session = null, string? Question = null, string? StartedAt = null, string? EndedAt = null, string? QuestionUrl = null,
-    DialogEntry[]? Dialog = null, string? Brief = null, BlockCause? Cause = null, BlockUsage? Usage = null);
+    DialogEntry[]? Dialog = null, string? Brief = null, BlockCause? Cause = null, BlockUsage? Usage = null, bool NotRun = false,
+    string? Problem = null, string? Fault = null);
 
 // A question an agent of a block asked the person, and its answer once there is one. AnsweredIn: source (the issue
 // or pull request of the run), session (the agent's session) or canvas (the Factory canvas or alta factory answer).
@@ -140,7 +143,7 @@ public sealed record DialogEntry(string Question, string? QuestionUrl, string As
 // Definition is the workflow as it was when the run started, without the text of its scripts; a list of runs leaves it out.
 // Outcome: how a finished run ended, success, stopped or failed, as its end blocks say.
 // RestartOf: the run this one replaced. Verdict: how its result was judged afterwards. Events: what happened to it
-// besides the results of its blocks; a list of runs leaves them out.
+// besides the results of its blocks.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
     string CreatedAt, string Task, string? Definition, RunSource? Source = null, string? Worktree = null,
     string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null, string? QuestionTag = null,

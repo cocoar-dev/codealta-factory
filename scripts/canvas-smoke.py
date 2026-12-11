@@ -262,13 +262,13 @@ def run_steps(window, project, agent):
         window.until(CONNECTED, "the canvas connects to the service", 45)
         window.until("() => document.querySelector('.ff-app').innerText.includes('Release check · release')", "the editor lists the workflow")
 
-    def starts_a_run():
+    def starts_a_run(task=TASK):
         click(window, ".ff-seg button", "Runs")
         click(window, ".ff-app button", "New run")
         window.until("() => !!document.querySelector('.ff-dialog')", "the start dialog")
         assert window.eval("() => !document.querySelector('[aria-modal=\"true\"]')"), "the start dialog is modal and holds the window"
         window.until(f"() => ({SELECT})('release')", "the workflow release is chosen")
-        window.eval(f"() => ({TYPE})('.ff-dialog textarea', {json.dumps(TASK)})")
+        window.eval(f"() => ({TYPE})('.ff-dialog textarea', {json.dumps(task)})")
         click(window, ".ff-dialog-foot button", "Start run")
         window.until("() => !document.querySelector('.ff-dialog')", "the dialog closes")
 
@@ -306,6 +306,36 @@ def run_steps(window, project, agent):
             return !!out && out.innerText.includes('init') && out.innerText.includes('exit code 0') && !out.innerText.includes('"exitCode"'); }""",
                      "the output of the command shows as text with its exit code, not as JSON")
         click(window, ".ff-stepview-head button[aria-label=\"Close\"]", "", "the close button of the step")
+
+    def judges():
+        # A run that has ended takes a verdict with one click. Its steps say where its decision was made, and its
+        # events what happened to it in order: the decision, its end, and the verdict after it.
+        click(window, ".ff-summary .ff-seg button", "good")
+        window.until("() => document.querySelector('.ff-summary .ff-seg button[aria-pressed=\"true\"]')?.textContent === 'good'", "the verdict stays", 20)
+        decided = window.eval("() => [...document.querySelectorAll('.ff-step')].some(s => s.innerText.includes('decided in the canvas'))")
+        assert decided, "no step says where its decision was made"
+        click(window, ".ff-tabs button", "Events")
+        window.until("""() => { const text = document.querySelector('.ff-events')?.innerText ?? '';
+            const places = ['Started', 'Decided approve at', 'Finished', 'Verdict good'].map(part => text.indexOf(part));
+            return places.every((place, index) => place >= 0 && (index === 0 || place > places[index - 1])) && text.includes('in the canvas'); }""",
+                     "the events of the run in their order", 20)
+        click(window, ".ff-app button", "All runs")
+        row = "[...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes(%s))" % json.dumps(TASK)
+        window.until(f"() => {row}?.querySelector('.ff-verdict-good')?.textContent === 'good'", "the row of the run shows the verdict", 20)
+
+    def cancels_with_a_reason():
+        # A run on its way is cancelled in a dialog that asks why; the reason stays with the run and shows in its row.
+        starts_a_run("Smoke test: a run nobody needs")
+        click(window, ".ff-detail-head button", "Cancel the run")
+        window.until("() => document.querySelector('.ff-dialog h2')?.textContent === 'Cancel this run?'", "the dialog that cancels a run")
+        window.eval(f"() => ({TYPE.replace('HTMLTextAreaElement', 'HTMLInputElement')})('.ff-dialog input', 'No longer needed.')")
+        click(window, ".ff-dialog-foot button", "Cancel the run")
+        window.until("() => !document.querySelector('.ff-dialog')", "the dialog closes", 30)
+        click(window, ".ff-tabs button", "Events")
+        window.until("() => (document.querySelector('.ff-events')?.innerText ?? '').includes('Cancelled, in the canvas: “No longer needed.”')", "the events say why the run was cancelled", 20)
+        click(window, ".ff-app button", "All runs")
+        window.until("() => [...document.querySelectorAll('.ff-row')].some(r => r.innerText.includes('a run nobody needs') && r.querySelector('.ff-stands').innerText.includes('“No longer needed.”'))",
+                     "the row of the cancelled run says why", 20)
 
     def counts_the_runs():
         # Insights counts the run that just finished, without a model: one run, nothing sent back, and the decision
@@ -405,7 +435,9 @@ def run_steps(window, project, agent):
     check("The row of a waiting run decides, and the run finishes", decides)
     check("The report of the finished run renders", reports)
     check("The output of a command reads as text, not JSON", shows_output_to_read)
+    check("A finished run takes a verdict, and its events say what happened to it", judges)
     check("Insights counts the runs: what was decided, and where", counts_the_runs)
+    check("A run is cancelled with a reason, and its row says it", cancels_with_a_reason)
     check("The palette offers an agent preset; its open ports are problems, and the inspector connects them", offers_presets)
     check("The palette adds labels and git blocks from their templates, and a Quality gates block", adds_git_and_github_blocks)
     check("The workflow menu duplicates and deletes a workflow", duplicates_and_deletes)

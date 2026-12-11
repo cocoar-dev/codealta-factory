@@ -138,19 +138,23 @@ public static class Facts
 
     private const int ProblemLength = 240;
 
-    // What a block said the problem was (its output field "problem"), as one line of limited length; null when it said
-    // none. It is the word of an agent, read from a run that is still kept, and never part of the facts.
-    public static string? Problem(string? output)
+    // What a block said was wrong: the problem (its output field "problem") as one line of limited length, and where
+    // the fault lay (its field "fault"); null for what it did not say. The sentence is the word of an agent, read from
+    // a run that is still kept, and never part of the facts.
+    public static (string? Problem, string? Fault) Said(string? output)
     {
         try
         {
             using var parsed = JsonDocument.Parse(output ?? "null");
-            if (parsed.RootElement.ValueKind != JsonValueKind.Object || Text(parsed.RootElement, "problem") is not { } said) return null;
-            var line = string.Join(' ', said.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-            return line.Length == 0 ? null : line.Length <= ProblemLength ? line : line[..(ProblemLength - 1)] + "…";
+            if (parsed.RootElement.ValueKind != JsonValueKind.Object) return default;
+            var line = string.Join(' ', (Text(parsed.RootElement, "problem") ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            return (line.Length == 0 ? null : line.Length <= ProblemLength ? line : line[..(ProblemLength - 1)] + "…",
+                Text(parsed.RootElement, "fault") is { } fault && Faults.Contains(fault) ? fault : null);
         }
-        catch (JsonException) { return null; }
+        catch (JsonException) { return default; }
     }
+
+    public static string? Problem(string? output) => Said(output).Problem;
 
     internal static BlockCause? Cause(BlockRow row) => row.Cause == null ? null : JsonSerializer.Deserialize<BlockCause>(row.Cause, WorkflowDefinition.Json);
 

@@ -52,6 +52,9 @@ export function groupName(key) {
     return value.replace("=", ": ");
 }
 
+// Where the fault lay when work went back, as a block said it (its output field "fault"), for a person.
+export const faultName = fault => ({work: t("work"), check: t("check"), environment: t("environment")})[fault] ?? fault;
+
 // How the runs ended, the commonest first: "19 success · 3 cancelled".
 export const endings = outcomes => Object.entries(outcomes ?? {}).sort((a, b) => b[1] - a[1]).map(([name, count]) => count + " " + t(name)).join(" · ");
 

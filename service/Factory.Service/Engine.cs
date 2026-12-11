@@ -921,7 +921,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         var definition = Definition(run);
         var shown = JsonSerializer.Serialize(definition with { Blocks = definition.Blocks.Select(b => b with { Script = null }).ToArray() }, WorkflowDefinition.Json);
         return Describe(run, await db.Blocks.AsNoTracking().Where(b => b.RunId == runId).ToListAsync(), includeOutputs, shown,
-            await db.Events.AsNoTracking().Where(e => e.RunId == runId).OrderBy(e => e.Id).ToListAsync());
+            await db.Events.AsNoTracking().Where(e => e.RunId == runId).OrderBy(e => e.Id).ToListAsync(), said: true);
     }
 
     // What a run on its way started with, to compare with its workflow now; null for a run that has ended.
@@ -941,23 +941,30 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     public async Task<RunInfo[]> List(string project)
     {
         await using var db = store.Open();
+        await using var snapshot = await db.Database.BeginTransactionAsync();
         var runs = await db.Runs.AsNoTracking().Where(r => r.Project == project).OrderByDescending(r => r.CreatedAt).Take(50).ToListAsync();
         var ids = runs.Select(r => r.Id).ToList();
-        var blocks = await db.Blocks.AsNoTracking().Where(b => ids.Contains(b.RunId)).ToListAsync();
-        return runs.Select(run => Describe(run, blocks.Where(b => b.RunId == run.Id).ToList(), false, null)).ToArray();
+        var blocks = (await db.Blocks.AsNoTracking().Where(b => ids.Contains(b.RunId)).ToListAsync()).ToLookup(b => b.RunId);
+        var events = (await db.Events.AsNoTracking().Where(e => ids.Contains(e.RunId)).OrderBy(e => e.Id).ToListAsync()).ToLookup(e => e.RunId);
+        return runs.Select(run => Describe(run, blocks[run.Id].ToList(), false, null, events[run.Id].ToList())).ToArray();
     }
 
-    private static RunInfo Describe(RunRow run, List<BlockRow> blocks, bool outputs, string? definition, List<EventRow>? events = null) => new(run.Id, run.Workflow, run.Project, run.Status,
+    // said: with what the blocks said was wrong, read from their outputs.
+    private static RunInfo Describe(RunRow run, List<BlockRow> blocks, bool outputs, string? definition, List<EventRow> events, bool said = false) => new(run.Id, run.Workflow, run.Project, run.Status,
         run.Error == null ? null : Message.FromWire(run.Error),
         blocks.Where(b => b.Status != BlockStatus.Done).Select(b => b.BlockId).Distinct().Order().ToArray(),
-        blocks.OrderBy(b => b.Id).Select(b => new BlockInfo(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
-            b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
-            b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief, Facts.Cause(b),
-            b.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(b.Usage, WorkflowDefinition.Json))).ToArray(),
+        blocks.OrderBy(b => b.Id).Select(b =>
+        {
+            var (problem, fault) = said ? Facts.Said(b.Output) : default;
+            return new BlockInfo(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
+                b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
+                b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief, Facts.Cause(b),
+                b.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(b.Usage, WorkflowDefinition.Json), b.NotRun, problem, fault);
+        }).ToArray(),
         run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"), run.ConcurrencyKey, run.QuestionTag,
         run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json), run.Outcome, InputsOf(run),
         RestartOf: run.RestartOf, Verdict: run.Verdict == null ? null : JsonSerializer.Deserialize<RunVerdict>(run.Verdict, WorkflowDefinition.Json),
-        Events: events?.Select(e => new RunEvent(e.At.ToString("O"), e.Kind, e.BlockId, e.Round,
+        Events: events.Select(e => new RunEvent(e.At.ToString("O"), e.Kind, e.BlockId, e.Round,
             e.By == null ? null : JsonSerializer.Deserialize<RunOrigin>(e.By, WorkflowDefinition.Json), e.Detail)).ToArray());
 
     internal static Dictionary<string, string> InputsOf(RunRow run) =>
