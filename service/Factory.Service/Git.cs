@@ -34,6 +34,29 @@ public static partial class Git
         return CommitId().IsMatch(commit) ? commit : throw new FactoryException(Message.Same("git rev-parse: " + commit));
     }
 
+    // The folder of a further repository of a run: absolute, there, and in a git working tree. Gives the top folder of
+    // that working tree, spelled as the folder was given, and the common git folder, which two folders of one repository
+    // share, a worktree of it too.
+    public static async Task<(string Top, string Common)> Repository(string directory)
+    {
+        if (!Path.IsPathFullyQualified(directory))
+            throw new FactoryException(new($"den vollen Pfad seines Ordners angeben, nicht {directory}.", $"give the full path of its folder, not {directory}."));
+        if (!Directory.Exists(directory)) throw new FactoryException(new($"den Ordner {directory} gibt es nicht.", $"there is no folder {directory}."));
+        var up = await Run(directory, "rev-parse", "--show-cdup");
+        var common = await Run(directory, "rev-parse", "--path-format=absolute", "--git-common-dir");
+        return (Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(directory, up))), Path.TrimEndingDirectorySeparator(common));
+    }
+
+    // The branch origin names as its default, such as main.
+    public static async Task<string> DefaultBranch(string directory)
+    {
+        const string head = "ref: refs/heads/";
+        var line = (await Run(directory, "ls-remote", "--symref", "origin", "HEAD")).Split('\n').FirstOrDefault(l => l.StartsWith(head, StringComparison.Ordinal));
+        return line?[head.Length..].Split('\t')[0] is { Length: > 0 } branch ? branch
+            : throw new FactoryException(new("origin nennt keinen Standardbranch: Dem Repository im Workflow einen Branch geben.",
+                "origin names no default branch: give the repository a branch in the workflow."));
+    }
+
     // Makes a worktree on a new branch at a commit (null: where the project stands). One that is there on that branch
     // already, as when the service ended before it kept the worktree, is taken as it is.
     public static async Task AddWorktree(string directory, string path, string branch, string? commit)

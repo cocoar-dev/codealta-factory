@@ -145,6 +145,12 @@ ASKING = {
     "connections": [{"from": "start", "port": "next", "to": "ask"}, {"from": "ask", "port": "next", "to": "end"}]}
 
 
+REPOS = {
+    "version": 2, "displayName": "Library check", "worktree": False, "repos": [{"name": "lib", "label": "Library", "branch": "main"}],
+    "blocks": [{"id": "log", "type": "command", "repo": "lib", "command": "git log --oneline -1"}],
+    "connections": [{"from": "start", "port": "next", "to": "log"}, {"from": "log", "port": "pass", "to": "end"}]}
+
+
 def prepare(base, agent):
     project = os.path.join(base, "project")
     flows = os.path.join(project, ".alta", "factory", "workflows", "release")
@@ -164,6 +170,16 @@ def prepare(base, agent):
     os.makedirs(os.path.join(project, ".alta", "factory", "agents"))
     with open(os.path.join(project, ".alta", "factory", "agents", "check.md"), "w") as f:
         f.write("---\ndisplayName: Check\ndescription: Checks the release notes.\nports: pass, rework\n---\nCheck the release notes against the commits.\n")
+    # A workflow that works in a further repository as well, whose folder the start dialog asks for.
+    library = os.path.join(base, "library")
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", library + ".git"], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", library], check=True)
+    subprocess.run(["git", "-c", "user.name=smoke", "-c", "user.email=smoke@example.invalid", "commit", "-q", "--allow-empty", "-m", "library"], cwd=library, check=True)
+    subprocess.run(["git", "remote", "add", "origin", library + ".git"], cwd=library, check=True)
+    subprocess.run(["git", "push", "-q", "origin", "main"], cwd=library, check=True)
+    os.makedirs(os.path.join(project, ".alta", "factory", "workflows", "repos"))
+    with open(os.path.join(project, ".alta", "factory", "workflows", "repos", "workflow.json"), "w") as f:
+        json.dump(REPOS, f, indent=2)
     if agent:
         os.makedirs(os.path.join(project, ".alta", "factory", "workflows", "ask"))
         with open(os.path.join(project, ".alta", "factory", "workflows", "ask", "workflow.json"), "w") as f:
@@ -374,6 +390,29 @@ def run_steps(window, project, agent):
         made = [r for r in window.alta("automation", "list") if r.get("type") == "alta.automation" and r.get("name") == f"Factory: {shown} on the label release-me"]
         assert made and made[0].get("script") == "factory/start" and not made[0].get("enabled"), f"the automation is not as made: {made}"
 
+    def starts_a_run_with_a_repository():
+        click(window, ".ff-seg button", "Runs")
+        window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")
+        click(window, ".ff-app button", "New run")
+        window.until(f"() => ({SELECT})('repos')", "the workflow repos is chosen")
+        window.until("() => [...document.querySelectorAll('.ff-dialog .ff-field')].some(f => f.innerText.includes('Repository Library'))", "the dialog asks where the repository lies")
+        window.eval(f"() => ({TYPE})('.ff-dialog textarea', 'Look at the library.')")
+        assert window.eval("() => [...document.querySelectorAll('.ff-dialog-foot button')].find(b => b.textContent.includes('Start run')).disabled"), \
+            "the dialog starts a run without the folder of the repository"
+        library = os.path.join(os.path.dirname(project), "library")
+        window.eval(f"() => ({TYPE.replace('HTMLTextAreaElement', 'HTMLInputElement')})('.ff-dialog input[placeholder=\"Full path of its folder, or a project\"]', {json.dumps(library)})")
+        click(window, ".ff-dialog-foot button", "Start run")
+        window.until("() => !document.querySelector('.ff-dialog')", "the dialog closes")
+        # The run opens: its details list the repository, with its target branch and its folder.
+        click(window, ".ff-tabs button", "Details")
+        window.until("() => [...document.querySelectorAll('.ff-fact')].some(f => f.innerText.startsWith('Repositories') && f.innerText.includes('lib') && f.innerText.includes('main')"
+                     " && f.innerText.includes('library'))", "the details list the repository", 45)
+        # The state tag beside the title of the run says how it ended, in lower case.
+        state = "() => [...document.querySelectorAll('h2')].find(h => h.title === 'Look at the library.')?.nextElementSibling?.innerText.trim() ?? ''"
+        window.until(f"() => ['finished', 'failed', 'blocked', 'cancelled'].some(s => ({state})().startsWith(s))", "the run in the library ends", 45)
+        ended = window.eval(state)
+        assert ended == "finished", f"the run in the library ended as {ended!r}"
+
     def moves_to_its_own_window():
         # The canvas comes back where it was: in the runs, which it shows when it opens in the other window.
         click(window, ".ff-seg button", "Runs")
@@ -396,6 +435,7 @@ def run_steps(window, project, agent):
     check("The palette adds labels and git blocks from their templates, and a Quality gates block", adds_git_and_github_blocks)
     check("The workflow menu duplicates and deletes a workflow", duplicates_and_deletes)
     check("The workflow settings create an automation that starts the workflow", creates_an_automation)
+    check("The start dialog asks where a further repository lies, and the run lists it", starts_a_run_with_a_repository)
     def cleans_up_runs():
         click(window, ".ff-seg button", "Runs")
         window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")

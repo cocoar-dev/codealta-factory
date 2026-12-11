@@ -613,6 +613,7 @@ public sealed partial class FactoryPlugin : PluginBase
             task: { type: "string", description: "What the run is to do, for an automation on a schedule.", optional: true },
             event: { type: "object", description: "What started the run: the issue or pull request, as an automation gives it.", optional: true },
             inputs: { type: "object", description: "The values of the inputs of the workflow, by name.", optional: true },
+            repos: { type: "object", description: "The folders of the further repositories of the workflow, by name: a full path, or the id or slug of a CodeAlta project.", optional: true },
           },
         };
 
@@ -626,8 +627,10 @@ public sealed partial class FactoryPlugin : PluginBase
         }
 
         const event = args.event;
-        const inputs = args.inputs && typeof args.inputs === "object" && Object.keys(args.inputs).length > 0
-          ? { inputs: JSON.stringify(Object.fromEntries(Object.entries(args.inputs).map(([name, value]) => [name, String(value)]))) } : {};
+        // The inputs and the folders of the repositories go to alta factory start as JSON objects of texts.
+        const texts = given => given && typeof given === "object" && Object.keys(given).length > 0
+          ? JSON.stringify(Object.fromEntries(Object.entries(given).map(([name, value]) => [name, String(value)]))) : null;
+        const values = { ...(texts(args.inputs) ? { inputs: texts(args.inputs) } : {}), ...(texts(args.repos) ? { repos: texts(args.repos) } : {}) };
         if (Number.isInteger(event?.number)) {
           const pull = /pull/i.test(event.kind ?? "");
           const source = (pull ? "PR #" : "issue #") + event.number;
@@ -642,13 +645,13 @@ public sealed partial class FactoryPlugin : PluginBase
               throw new Error(`${source} has none of the labels ${Object.keys(args.routes).join(", ")}: no workflow started. Add one, then set the label of the automation again.`);
           }
           if (!workflow) throw new Error("factory/start needs a workflow, or routes from the labels of the issue or pull request to workflows.");
-          const run = await start({ workflow, ...inputs, ...(pull ? { pr: String(event.number) } : { issue: String(event.number) }) });
+          const run = await start({ workflow, ...values, ...(pull ? { pr: String(event.number) } : { issue: String(event.number) }) });
           return { workflow, source, label, run };
         }
         if (!args.workflow) throw new Error("factory/start needs a workflow for a run on a schedule; routes choose one only for an issue or pull request.");
         if (typeof args.task !== "string" || !args.task.trim())
           throw new Error("factory/start needs an issue or pull request that started the automation, or a task in its arguments for a schedule.");
-        const run = await start({ workflow: args.workflow, ...inputs, stdin: args.task });
+        const run = await start({ workflow: args.workflow, ...values, stdin: args.task });
         return { workflow: args.workflow, task: args.task, run };
         """;
 
@@ -807,8 +810,28 @@ public sealed partial class FactoryPlugin : PluginBase
             || !File.Exists(Path.Combine(Home, "workflows", workflow, "workflow.json"))
             ? workflow : "shared/" + workflow;
 
+    // The folders of the further repositories a start names: a full path is taken as it is, anything else is read as the
+    // id or slug of a project of CodeAlta. The service checks that each is a repository.
+    private async Task<Dictionary<string, string>?> RepoFolders(string project, Dictionary<string, string>? repos, CancellationToken token)
+    {
+        if (repos is not { Count: > 0 }) return null;
+        var folders = new Dictionary<string, string>();
+        foreach (var (name, value) in repos)
+        {
+            var given = value.Trim();
+            if (given.Length == 0 || Path.IsPathFullyQualified(given)) { folders[name] = given; continue; }
+            try { folders[name] = Facts((await Alta(project, "alta.project.detail", ["project", "show", given], null, token)).Single()).Directory; }
+            catch (Exception error) when (error is IOException or InvalidOperationException or KeyNotFoundException)
+            {
+                throw Refused($"Repository '{name}': '{given}' ist kein voller Pfad und kein Projekt von CodeAlta.", $"Repository '{name}': '{given}' is no full path and no project of CodeAlta.");
+            }
+        }
+        return folders;
+    }
+
     private async Task<RunInfo> StartRun(IFactoryService factory, string project, string? space, string language, string workflow,
-        string? kind, string? id, string? task, string? targetBranch, string? concurrencyKey, RunOrigin origin, CancellationToken token, Dictionary<string, string>? inputs = null)
+        string? kind, string? id, string? task, string? targetBranch, string? concurrencyKey, RunOrigin origin, CancellationToken token, Dictionary<string, string>? inputs = null,
+        Dictionary<string, string>? repos = null)
     {
         var directory = await ProjectDirectory(project, token);
         var name = Path.GetFileName(directory);
@@ -818,11 +841,13 @@ public sealed partial class FactoryPlugin : PluginBase
         var source = await Source(project, kind, id, task, targetBranch, language, token);
         var named = WorkflowName(directory, workflow);
         var address = named.Contains('/') ? named : $"projects/{name}/{named}";
-        return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch, concurrencyKey, origin, inputs));
+        return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch, concurrencyKey, origin, inputs,
+            await RepoFolders(project, repos, token)));
     }
 
     // Cancels a run on its way and starts its workflow again, as the workflow is now, from the same source, with the
-    // same task and inputs: a run keeps the workflow it started with, so a change to the workflow needs a new run.
+    // same task, inputs and folders of repositories: a run keeps the workflow it started with, so a change to the
+    // workflow needs a new run.
     // The target branch of an issue or pull request is read again, as at any start; a run of text keeps its own.
     private async Task<RunInfo> Restart(IFactoryService factory, string project, string? space, string language, string runId, RunOrigin origin, CancellationToken token)
     {
@@ -831,7 +856,8 @@ public sealed partial class FactoryPlugin : PluginBase
         if (run.Status is "running" or "blocked") await factory.Cancel(runId);
         var kind = run.Source?.Kind ?? "text";
         return await StartRun(factory, project, space, language, run.Workflow, kind, run.Source?.Id, run.Task,
-            kind is "issue" or "pr" ? null : run.TargetBranch, null, origin, token, run.Inputs is { Count: > 0 } inputs ? inputs : null);
+            kind is "issue" or "pr" ? null : run.TargetBranch, null, origin, token, run.Inputs is { Count: > 0 } inputs ? inputs : null,
+            run.Repos is { Length: > 0 } repos ? repos.ToDictionary(r => r.Name, r => r.Directory) : null);
     }
 
     private static string Markdown(RunReport report, string language)
@@ -885,9 +911,27 @@ public sealed partial class FactoryPlugin : PluginBase
             foreach (var (name, text) in given ?? throw new InvalidOperationException("Give --inputs as a JSON object of names and texts, such as {\"version\":\"1.2.0\"}."))
                 inputs[name] = text;
         });
+        // A malformed value is reported when the command runs, as the fault of the start, rather than while its options are read.
+        var repos = new Dictionary<string, string>();
+        string? reposFault = null;
+        start.Add("repo=", "Where a further repository of the workflow lies, as name=folder: a full path, or the id or slug of a project of CodeAlta; once per repository.", value =>
+        {
+            var equals = value?.IndexOf('=') ?? -1;
+            if (value == null || equals <= 0) reposFault ??= "Give a repository as name=folder.";
+            else repos[value[..equals].Trim()] = value[(equals + 1)..];
+        });
+        start.Add("repos=", "The folders of the further repositories of the workflow as one JSON object of names and folders, as a script gives them.", value =>
+        {
+            Dictionary<string, string>? given;
+            try { given = JsonSerializer.Deserialize<Dictionary<string, string>>(value ?? ""); }
+            catch (JsonException) { given = null; }
+            if (given == null) reposFault ??= "Give --repos as a JSON object of names and folders, such as {\"service\":\"/src/service\"}.";
+            else foreach (var (name, folder) in given) repos[name] = folder;
+        });
         start.Add((_, _) => Run(context, "start", async (factory, project, token) =>
         {
             if (string.IsNullOrWhiteSpace(workflow)) throw new InvalidOperationException("Name the workflow with --workflow.");
+            if (reposFault != null) throw new InvalidOperationException(reposFault);
             var sources = new[] { issue, pr, workItem }.Count(v => v != null);
             if (sources > 1) throw new InvalidOperationException("Give one source: --issue, --pr or --work-item.");
             if (sources == 0 && !stdin) throw new InvalidOperationException("Give the task with --stdin, or a source with --issue, --pr or --work-item.");
@@ -895,12 +939,12 @@ public sealed partial class FactoryPlugin : PluginBase
             var task = stdin ? await context.Stdin.ReadToEndAsync(token) : null;
             var sourceKind = issue != null ? "issue" : pr != null ? "pr" : workItem != null ? "workItem" : "text";
             return Shown(await StartRun(factory, project, space, HostLanguage, workflow, sourceKind, issue ?? pr ?? workItem, task, target, concurrencyKey, origin, token,
-                inputs.Count == 0 ? null : inputs));
+                inputs.Count == 0 ? null : inputs, repos.Count == 0 ? null : repos));
         }, projectRef));
         root.Add(start);
 
         string? restarted = null;
-        var restart = new AltaCommand("restart", "Cancel a run on its way and start its workflow again as it is now, from the same source, with the same task and inputs: a run keeps the workflow it started with, so a changed workflow needs a new run.") { new CommandUsage(), new HelpOption() };
+        var restart = new AltaCommand("restart", "Cancel a run on its way and start its workflow again as it is now, from the same source, with the same task, inputs and folders of repositories: a run keeps the workflow it started with, so a changed workflow needs a new run.") { new CommandUsage(), new HelpOption() };
         restart.Add("<run-id>", "The id of the run.", value => restarted = value);
         restart.Add((_, _) => Run(context, "restart", async (factory, project, token) =>
         {
@@ -910,7 +954,7 @@ public sealed partial class FactoryPlugin : PluginBase
         root.Add(restart);
 
         string? stopped = null;
-        var cancel = new AltaCommand("cancel", "End a run that is on its way: its commands are stopped and nothing more starts. The sessions of its agents and its worktree stay.") { new CommandUsage(), new HelpOption() };
+        var cancel = new AltaCommand("cancel", "End a run that is on its way: its commands are stopped and nothing more starts. The sessions of its agents and its worktrees stay, those of its further repositories too.") { new CommandUsage(), new HelpOption() };
         cancel.Add("<run-id>", "The id of the run.", value => stopped = value);
         cancel.Add((_, _) => Run(context, "cancel", async (factory, _, _) => Shown(await factory.Cancel(Required(stopped, "the id of the run"))), needsProject: false));
         root.Add(cancel);
@@ -1027,7 +1071,7 @@ public sealed partial class FactoryPlugin : PluginBase
         root.Add(check);
 
         string? cleaned = null;
-        var cleanup = new AltaCommand("cleanup", "Remove the git worktree of a finished or cancelled run (only when clean), and its branch when the target branch of origin has its work.") { new CommandUsage(), new HelpOption() };
+        var cleanup = new AltaCommand("cleanup", "Remove the git worktrees of a finished or cancelled run, its own and those of its further repositories (each only when clean), and the branch of each when the target branch of origin has its work. A worktree git keeps does not keep the others; the message names it.") { new CommandUsage(), new HelpOption() };
         cleanup.Add("<run-id>", "The id of the run.", value => cleaned = value);
         cleanup.Add((_, _) => Run(context, "cleanup", async (factory, _, _) => Shown(await factory.CleanupWorktree(Required(cleaned, "the id of the run"))), needsProject: false));
         root.Add(cleanup);
@@ -1065,7 +1109,7 @@ public sealed partial class FactoryPlugin : PluginBase
     private static object Shown(RunInfo run) => new
     {
         run.Id, run.Workflow, run.Project, run.Status, run.Outcome, Error = run.Error?.In(HostLanguage), run.WorkflowChanged, run.Waiting, run.Task, run.Inputs, run.CreatedAt, run.ConcurrencyKey, run.Origin,
-        Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree,
+        Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree, run.Repos,
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief })
     };
 

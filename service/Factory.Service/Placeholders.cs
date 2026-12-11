@@ -23,18 +23,29 @@ public static partial class Placeholders
 
     // The names a text uses that it cannot have: the values of the run, its inputs and the fields of the blocks of its
     // workflow; a comment also the report.
-    public static string[] Unknown(string? text, bool comment, IReadOnlySet<string> blocks, IReadOnlySet<string>? inputs = null) =>
+    public static string[] Unknown(string? text, bool comment, IReadOnlySet<string> blocks, IReadOnlySet<string>? inputs = null, IReadOnlySet<string>? repos = null) =>
         Names(text).Where(name => !OfRun.Contains(name) && !(comment && name == Report) && !(name.Contains('.') && blocks.Contains(name.Split('.')[0]))
-            && !(name.StartsWith(WorkflowDefinition.InputPrefix + ".", StringComparison.Ordinal) && inputs?.Contains(name[(WorkflowDefinition.InputPrefix.Length + 1)..]) == true))
+            && !(name.StartsWith(WorkflowDefinition.InputPrefix + ".", StringComparison.Ordinal) && inputs?.Contains(name[(WorkflowDefinition.InputPrefix.Length + 1)..]) == true)
+            && !(WorkflowDefinition.RepoField(name) is var (repo, field) && repos?.Contains(repo) == true && WorkflowDefinition.RepoFields.Contains(field)))
             .Distinct().ToArray();
 
-    // A value of a git or gh block or a comment: an input of the run ({input.version}), a field of the output of a block,
-    // or a value of the run.
+    // A value of a git or gh block or a comment: an input of the run ({input.version}), a value of a further repository
+    // ({repos.service.base}), a field of the output of a block, or a value of the run.
     public static string? Of(string name, IReadOnlyDictionary<string, string> inputs, IReadOnlyDictionary<string, string> outputs, RunSource? source,
-        string? targetCommit, string? targetBranch) =>
+        string? targetCommit, string? targetBranch, IReadOnlyDictionary<string, RunRepo>? repos = null) =>
         name.StartsWith(WorkflowDefinition.InputPrefix + ".", StringComparison.Ordinal) ? inputs.GetValueOrDefault(name[(WorkflowDefinition.InputPrefix.Length + 1)..])
+        : WorkflowDefinition.RepoField(name) is var (repo, field) && repos?.GetValueOrDefault(repo) is { } known ? OfRepo(known, field)
         : name.Contains('.') ? OfOutput(name, outputs)
         : OfRunValue(name, source, targetCommit, targetBranch);
+
+    // A value of a further repository of the run: none for a worktree not made yet, or a field it does not have.
+    public static string? OfRepo(RunRepo repo, string field) => field switch
+    {
+        "worktree" => repo.Worktree,
+        "target" => repo.TargetBranch,
+        "base" => repo.TargetCommit,
+        _ => null,
+    };
 
     // Text with the values of secrets in it blacked out, the longest first, so that what is kept of a command holds none.
     public static string Redact(string text, IReadOnlyCollection<string> secrets)

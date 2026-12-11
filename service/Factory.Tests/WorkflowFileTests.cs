@@ -94,7 +94,8 @@ public class WorkflowFileTests
         var text = ModuleTypes.Declarations;
         Assert.Contains("declare module 'cli' {", text);
         Assert.Contains("declare module 'source' {", text);
-        Assert.Contains("export function Run(command: string): Promise<CliResult>;", text);
+        Assert.Contains("export function Run(command: string, options?: Record<string, any>): Promise<CliResult>;", text);
+        Assert.Contains("export const Repos: any;", text);
         Assert.Contains("Ask(prompt: string, options?: Record<string, any>): Promise<AgentAnswer>;", text);
         Assert.Contains("export const Outputs: any;", text);
         Assert.Contains("interface CliResult {\n    exitCode: number;\n    stdout: string;\n    stderr: string;\n}", text);

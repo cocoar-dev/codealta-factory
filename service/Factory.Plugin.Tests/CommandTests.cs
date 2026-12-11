@@ -57,6 +57,67 @@ public class CommandTests
         Assert.Contains("'environment' is one of: staging, production.", scripted.Error);
     }
 
+    // A git repository with an origin whose main has one commit.
+    private static string GitRepository(string folder)
+    {
+        var origin = folder + ".git";
+        Git(Path.GetDirectoryName(folder)!, "init", "--quiet", "--bare", "-b", "main", origin);
+        Git(Path.GetDirectoryName(folder)!, "init", "--quiet", "-b", "main", folder);
+        Git(folder, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "init");
+        Git(folder, "remote", "add", "origin", origin);
+        Git(folder, "push", "--quiet", "origin", "main");
+        Git(origin, "symbolic-ref", "HEAD", "refs/heads/main");
+        return folder;
+
+        static void Git(string directory, params string[] args)
+        {
+            var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            using var git = Process.Start(start)!;
+            git.WaitForExit();
+            Assert.True(git.ExitCode == 0, "git " + string.Join(' ', args) + ": " + git.StandardError.ReadToEnd());
+        }
+    }
+
+    [Fact]
+    public async Task A_start_gives_the_folders_of_the_repositories_by_path_or_by_project_and_show_and_restart_carry_them()
+    {
+        await using var bridge = await WithWorkflow();
+        var root = TestFolders.New("repos");
+        Directory.CreateDirectory(root);
+        var lib = GitRepository(Path.Combine(root, "lib"));
+        var service = bridge.Project("p-svc", "svc");
+        Directory.Delete(service.Path);
+        GitRepository(service.Path);
+        var folder = Path.Combine(bridge.Here.Path, ".alta", "factory", "workflows", "release");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "workflow.json"), """
+            { "version": 2, "repos": [{ "name": "svc" }, { "name": "lib" }],
+              "blocks": [{ "id": "hold", "type": "wait", "ports": ["go"] }],
+              "connections": [{ "from": "start", "port": "next", "to": "hold" }, { "from": "hold", "port": "go", "to": "end" }] }
+            """);
+
+        // A folder is a full path, anything else the id or slug of a project of CodeAlta.
+        var started = await bridge.Session(bridge.Here.Id, "Release", null, "start", "--workflow", "release", "--stdin", "--repo", "svc=svc", "--repo", "lib=" + lib);
+        Assert.Equal(0, started.ExitCode);
+        string[] Folders(JsonNode run) => run["repos"]!.AsArray().Select(r => r!["name"]!.GetValue<string>() + "=" + Path.GetFileName(r["directory"]!.GetValue<string>())).ToArray();
+        Assert.Equal(["lib=lib", "svc=svc"], Folders(started.Result));
+        var id = started.Result["id"]!.GetValue<string>();
+        Assert.Equal(["lib=lib", "svc=svc"], Folders(await bridge.Show(id)));
+
+        var restarted = await bridge.Flow(bridge.Here.Id, "restart", id);
+        Assert.Equal(0, restarted.ExitCode);
+        Assert.NotEqual(id, restarted.Result["id"]!.GetValue<string>());
+        Assert.Equal(["lib=lib", "svc=svc"], Folders(restarted.Result));
+
+        var malformed = await bridge.Session(bridge.Here.Id, "Release", null, "start", "--workflow", "release", "--stdin", "--repo", "svc");
+        Assert.Equal(1, malformed.ExitCode);
+        Assert.Contains("Give a repository as name=folder.", malformed.Error);
+        var unknown = await bridge.Session(bridge.Here.Id, "Release", null, "start", "--workflow", "release", "--stdin", "--repos", $$"""{"svc":"nowhere","lib":"{{lib.Replace("\\", "\\\\")}}"}""");
+        Assert.Equal(1, unknown.ExitCode);
+        Assert.Contains("Repository 'svc': 'nowhere' is no full path and no project of CodeAlta.", unknown.Error);
+    }
+
     [Fact]
     public async Task Model_profiles_are_listed_set_renamed_and_deleted_from_the_command_line()
     {

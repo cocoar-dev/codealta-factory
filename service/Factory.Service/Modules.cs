@@ -85,9 +85,15 @@ public static class Cli
 // import * as cli from 'cli'
 public sealed class CliModule(BlockContext block) : IJsModule
 {
-    [Description("Runs a command line through the shell, in the worktree of the run or else the folder of the project. A command that has a result is not run again after a restart of the service.")]
-    public Task<CliResult> Run(string command) =>
-        block.Recorded("cli.run", command, async _ => await block.RunCommand(await block.WorkDirectory(), command, null));
+    [Description("Runs a command line through the shell, in the worktree of the run or else the folder of the project. options: { repo?: string } runs it in the worktree of that further repository of the run. A command that has a result is not run again after a restart of the service.")]
+    public Task<CliResult> Run(string command, IDictionary<string, object?>? options = null)
+    {
+        var repo = options?.FirstOrDefault(s => string.Equals(s.Key, "repo", StringComparison.OrdinalIgnoreCase)).Value?.ToString();
+        // Without a repository the recorded call is the command as it always was, so that a block that runs again after an
+        // upgrade still matches the calls it recorded.
+        var argument = repo == null ? command : JsonSerializer.Serialize(new { command, repo });
+        return block.Recorded("cli.run", argument, async _ => await block.RunCommand(await block.WorkDirectory(repo), command, null));
+    }
 }
 
 public sealed record AgentAnswer(string? Text, string? NeedsInput);
@@ -203,6 +209,8 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             var id = call.Id;
             var (model, tier, reasoning) = await Model(block, settings);
             var worktree = await block.Results.Worktree(block.Execution.RunId, id, block.Cancellation);
+            // The agent is told the worktrees of the further repositories: they are there before it starts.
+            await block.RepoWorktrees();
             await ReadSource(block);
             var prompt = Prompt(block, settings, id);
             var state = WorkState.Read(await block.CallState(call));
@@ -417,7 +425,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         if (followup) text.Append(german
             ? "Auftrag, Quelle und Kontext stehen in deinen früheren Prompts dieser Session; diese Runde bringt Folgendes dazu.\n"
             : "Your task, its source and the context are in your earlier prompts of this session; this round adds what follows.\n");
-        else Head(block, settings, text, german, comments);
+        else Head(block, settings, text, german, comments, works: ending);
         var why = Why(block, german);
         if (why is { } reason) text.Append('\n').Append(reason.Text).Append('\n');
         Results(block, text, german, why?.HasOutput == true ? block.Trigger!.Block : null);
@@ -472,7 +480,9 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
     // What the first prompt of a block's session holds besides the briefing: the context of the workflow, the task of
     // the block and of the run, its source, and the base commit. A block that reads the summary of the source gets what it
     // is and where, without its text and comments.
-    static void Head(BlockContext block, AgentSettings settings, StringBuilder text, bool german, bool comments = true)
+    // works: the prompt of an agent that works, whose worktrees of the further repositories are made before it; the
+    // summary of a wait block makes none and only lists the repositories.
+    static void Head(BlockContext block, AgentSettings settings, StringBuilder text, bool german, bool comments = true, bool works = true)
     {
         var summary = Spec(block)?.Source == "summary";
         if (!string.IsNullOrWhiteSpace(block.Definition.Context)) text.Append(block.Definition.Context.Trim()).Append("\n\n");
@@ -489,6 +499,18 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
                 : "Questions of the Factory in the comments (marked `factory:question`) and their answers hold. Ask only what is still open after them. An existing plan in the comments (marked `factory:plan`, the latest holds) is the baseline; when planning again, revise it using the newer comments.\n");
         if (block.TargetCommit != null)
             text.Append(german ? $"Basis: {block.TargetBranch} bei {block.TargetCommit}\n" : $"Base: {block.TargetBranch} at {block.TargetCommit}\n");
+        if (block.Repos.Count == 0) return;
+        // An agent works in the repository of the run; the others it reaches by their worktrees, which a sandbox may keep it
+        // from writing to. What goes into those repositories is the workflow's to commit and publish.
+        text.Append('\n').Append(german
+            ? "Weitere Repositorys des Laufs (Name: Zielbranch bei Commit, Worktree auf dem Branch factory/" + block.Execution.RunId + "):\n"
+            : "Further repositories of the run (name: target branch at commit, worktree on the branch factory/" + block.Execution.RunId + "):\n");
+        foreach (var repo in block.Repos)
+            text.Append($"- {repo.Name}: {repo.TargetBranch} {(german ? "bei" : "at")} {repo.TargetCommit}, ")
+                .Append(repo.Worktree ?? (german ? "noch kein Worktree" : "no worktree yet")).Append('\n');
+        if (works) text.Append(german
+            ? "Du kannst in diesen Worktrees arbeiten. Commits und Pull Requests dort macht der Workflow, nicht du.\n"
+            : "You may work in these worktrees. Commits and pull requests there are the workflow's, not yours.\n");
     }
 
     // Why this block runs, put before the results so that an agent does not pass over it: the note of the decision of
@@ -539,6 +561,8 @@ public sealed class RunModule(BlockContext block, IScriptEngine engine) : IJsMod
     public string? TargetCommit => block.TargetCommit;
     [Description("The values of the inputs the run was started with, by name.")]
     public object? Inputs => engine.JsonParse(JsonSerializer.Serialize(block.Inputs));
+    [Description("The further repositories of the run, by name: { targetBranch, targetCommit, worktree }. Their worktrees are made before the script starts.")]
+    public object? Repos => engine.JsonParse(JsonSerializer.Serialize(block.Repos.ToDictionary(r => r.Name, r => new { targetBranch = r.TargetBranch, targetCommit = r.TargetCommit, worktree = r.Worktree })));
     [Description("The latest output of every block that is done, by block id.")]
     public object? Outputs => engine.JsonParse("{" + string.Join(",", block.Outputs.Select(o => JsonSerializer.Serialize(o.Key) + ":" + o.Value)) + "}");
 }

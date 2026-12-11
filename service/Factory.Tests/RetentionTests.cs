@@ -188,6 +188,77 @@ public class RetentionTests
         Assert.Equal(["main", "mine"], Branches(factory.Project));
     }
 
+    private static readonly object TwoRepos = new { repos = new object[] { new { name = "svc" }, new { name = "lib" } } };
+
+    private static async Task<RunInfo> RunIn(TestFactory factory, string workflow, Dictionary<string, string> repos)
+    {
+        var run = await factory.Core.Engine.Start(factory.Load(workflow), factory.Request(workflow) with { Repos = repos }, "alta-1");
+        return await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+    }
+
+    [Fact]
+    public async Task A_run_that_finishes_removes_the_worktrees_of_its_repositories_unless_its_workflow_keeps_them()
+    {
+        await using var factory = new TestFactory();
+        var svc = RepoTests.Repo(factory, "svc");
+        var lib = RepoTests.Repo(factory, "lib");
+        object[] blocks = [new { id = "a", type = "command", repo = "svc", command = "exit 0" }, new { id = "b", type = "command", repo = "lib", command = "exit 0" }];
+        string[] lines = ["start.next -> a", "a.pass -> b", "b.pass -> end"];
+        factory.Workflow("plain", TwoRepos, blocks, lines);
+        factory.Workflow("keeps", new { keepWorktree = true, repos = new object[] { new { name = "svc" }, new { name = "lib" } } }, blocks, lines);
+
+        var plain = await RunIn(factory, "plain", new() { ["svc"] = svc, ["lib"] = lib });
+        await factory.Until(() => factory.Core.Engine.Get(plain.Id, false).Result.Repos!.All(r => r.Worktree == null), "the worktrees go");
+        Assert.All(plain.Repos!, r => Assert.False(Directory.Exists(r.Worktree)));
+        // Their branches had no commit of their own, so they go too.
+        Assert.Equal(["main", "release"], RepoTests.Branches(svc));
+        Assert.Equal(["main", "release"], RepoTests.Branches(lib));
+
+        var keeps = await RunIn(factory, "keeps", new() { ["svc"] = svc, ["lib"] = lib });
+        await Task.Delay(200);
+        Assert.All((await factory.Core.Engine.Get(keeps.Id, false)).Repos!, r => Assert.True(Directory.Exists(r.Worktree)));
+    }
+
+    [Fact]
+    public async Task A_worktree_of_one_repository_that_git_keeps_stays_while_the_others_go_and_the_message_names_it()
+    {
+        await using var factory = new TestFactory();
+        var svc = RepoTests.Repo(factory, "svc");
+        var lib = RepoTests.Repo(factory, "lib");
+        factory.Workflow("busy", new { keepWorktree = true, repos = new object[] { new { name = "svc" }, new { name = "lib" } } },
+            [
+                new { id = "a", type = "command", repo = "svc", command = "echo work > notes.txt" },
+                new { id = "b", type = "command", repo = "lib", command = "echo work > work.txt && git add work.txt && git -c user.name=t -c user.email=t@example.invalid commit --quiet -m work" }
+            ],
+            ["start.next -> a", "a.pass -> b", "b.pass -> end"]);
+        var run = await RunIn(factory, "busy", new() { ["svc"] = svc, ["lib"] = lib });
+        var svcTree = run.Repos!.Single(r => r.Name == "svc").Worktree!;
+        var libTree = run.Repos!.Single(r => r.Name == "lib").Worktree!;
+
+        var error = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.CleanupWorktree(run.Id));
+        Assert.Contains("'svc'", error.Text.En);
+        Assert.Contains("'svc'", error.Text.De);
+        Assert.DoesNotContain("'lib'", error.Text.En);
+        Assert.True(Directory.Exists(svcTree));
+        Assert.False(Directory.Exists(libTree));
+        // The branch with a commit that origin does not have stays; only the worktree went.
+        Assert.Contains("factory/" + run.Id, RepoTests.Branches(lib));
+        var after = await factory.Core.Engine.Get(run.Id, false);
+        Assert.Equal((svcTree, (string?)null), (after.Repos!.Single(r => r.Name == "svc").Worktree, after.Repos!.Single(r => r.Name == "lib").Worktree));
+
+        var sweep = await factory.Core.Retention.Sweep("project-1", 0);
+        Assert.Equal([run.Id], sweep.Kept);
+        Assert.Contains("'svc'", sweep.Reasons![run.Id].En);
+        Assert.Single(Left(factory));
+
+        // Once the work is put away, the run goes with its rows.
+        File.Delete(Path.Combine(svcTree, "notes.txt"));
+        Assert.Equal([run.Id], (await factory.Core.Retention.Sweep("project-1", 0)).Removed);
+        Assert.False(Directory.Exists(svcTree));
+        await using var db = factory.Core.Store.Open();
+        Assert.Empty(db.RunRepos.Where(r => r.RunId == run.Id));
+    }
+
     private static string Worktree(TestFactory factory, string runId, string name, string? branch = null)
     {
         var path = Path.Combine(Path.GetDirectoryName(factory.Project)!, "tree-" + name);

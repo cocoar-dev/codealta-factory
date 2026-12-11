@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {automationText, automationWorkflows, ERROR, canFail, commandOf, handlesOf, outputOf, placeholderValue, addBlock, arrange, briefingOf, checksOf, loopsOf, openPorts, pathOf, placeAfter, problemsOf, tagOf, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, pointsOf, crosses, portsOf, removeBlock, renameBlock, routesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
+import {automationText, checksParagraph, automationWorkflows, ERROR, canFail, commandOf, repoPlaceholders, repoProblems, handlesOf, outputOf, placeholderValue, addBlock, arrange, briefingOf, checksOf, loopsOf, openPorts, pathOf, placeAfter, problemsOf, tagOf, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, pointsOf, crosses, portsOf, removeBlock, renameBlock, routesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
 
 // An agent block has one port until it is given others; what the workflow says for all agents is left out when it is empty.
 const withAgent = addBlock(emptyWorkflow(), "agent");
@@ -255,6 +255,9 @@ const gated = {displayName: "Feature", blocks: [{id: "triage", type: "agent"}, {
 assert.deepEqual(portsOf("gates", gated), ["pass", "fail"]);
 assert.deepEqual(openPorts({...gated, connections: []}, "gates"), ["pass"]);
 assert.deepEqual(checksOf(gated).map(c => c.name), ["build", "tests"]);
+// A check that runs in a further repository says so, as the service tells the agents.
+assert.match(checksParagraph({blocks: [{id: "g", type: "checks", repo: "svc", checks: [{name: "build", command: "make"}]}], connections: []}),
+    /build \(`make`, in the repository svc\)/);
 assert.equal(briefingOf(gated, "feature", "implement", "r1").checks, false);
 const told = {...gated, runsChecks: true};
 assert.equal(briefingOf(told, "feature", "implement", "r1").text, "You work in a workflow of the CodeAlta Factory: “Feature” (feature), run r1, block implement, round 1. "
@@ -315,6 +318,27 @@ assert.equal(outputOf("publish.missing", ranWith), null);
 // A run without the value, as a list of runs without outputs or a run without that input, shows no command line.
 assert.equal(commandOf({type: "git", args: "tag {input.other}"}, ranWith), null);
 assert.equal(commandOf({type: "github", args: "pr view {publish.pullRequest}"}, {...ranWith, blocks: [{block: "publish", round: 0, status: "done"}]}), null);
+
+// The values of the further repositories of a run, in the command line and as placeholders the editor offers.
+const inRepos = {...ranWith, repos: [{name: "svc", directory: "/src/svc", targetBranch: "main", targetCommit: "def456", worktree: "/w/svc-run"}]};
+assert.equal(commandOf({type: "git", args: "log -1 {repos.svc.base} --format=%H"}, inRepos), "git log -1 def456 --format=%H");
+assert.equal(placeholderValue("repos.svc.worktree", inRepos), "/w/svc-run");
+assert.equal(placeholderValue("repos.svc.target", inRepos), "main");
+assert.equal(placeholderValue("repos.lib.target", inRepos), null);
+assert.equal(commandOf({type: "git", args: "-C {repos.svc.worktree} status"}, {...inRepos, repos: [{...inRepos.repos[0], worktree: null}]}), null);
+const twoRepos = {version: 2, repos: [{name: "svc"}, {name: "lib", branch: "release"}], blocks: [], connections: []};
+assert.deepEqual(repoPlaceholders(twoRepos), ["repos.svc.worktree", "repos.svc.target", "repos.svc.base", "repos.lib.worktree", "repos.lib.target", "repos.lib.base"]);
+// A comment names no folder of this computer.
+assert.deepEqual(repoPlaceholders(twoRepos, true), ["repos.svc.target", "repos.svc.base", "repos.lib.target", "repos.lib.base"]);
+assert.deepEqual(repoPlaceholders(emptyWorkflow()), []);
+// A block that names a repository the workflow does not have is a problem of the draft, before it is saved, once.
+const naming = {...twoRepos, blocks: [{id: "build", type: "command", command: "make", repo: "web"}, {id: "push", type: "git", args: "push", repo: "svc"},
+    {id: "ask", type: "agent", prompt: "Go.", repo: "svc"}]};
+assert.deepEqual(repoProblems(naming).map(p => [p.block, p.message.en]),
+    [["build", "build: the workflow has no repository 'web'."], ["ask", "ask: 'repo' is for commands, checks, git, gh and merge."]]);
+assert.ok(repoProblems(naming).every(p => p.message.de.length > 0));
+assert.equal(problemsOf(naming, [{en: "build: the workflow has no repository 'web'.", de: "x"}]).filter(p => p.block === "build" && !p.port).length, 1);
+assert.ok(problemsOf(naming).some(p => p.block === "build" && p.message?.en === "build: the workflow has no repository 'web'."));
 
 console.log("PASS editing a workflow definition");
 

@@ -74,6 +74,10 @@ public sealed record BlockDefinition
     // How long a command, a check, git or gh may run before it is ended and the block fails, or an agent may work on a
     // turn before the block fails (not while it waits for an answer of a person): seconds, or hh:mm:ss.
     public string? Timeout { get; init; }
+    // A command, checks, git, github or merge block: the further repository of the run it works in, by its name; without
+    // it, the repository of the run.
+    public string? Repo { get; init; }
+    public static bool CanHaveRepo(string type) => type is "command" or "checks" or "git" or "github" or "merge";
 
     // The time limit of the block, or null for none or a text that is no time.
     public TimeSpan? TimeLimit => Timeout is not { Length: > 0 } text ? null
@@ -155,6 +159,13 @@ public sealed partial record WorkflowDefinition
     public WorkflowInput[]? Inputs { get; init; }
     // What {input.<name>} refers to; no block may have this id when the workflow has inputs.
     public const string InputPrefix = "input";
+    // The further repositories a run works in; where each lies is given when it starts. A subflow works in those of the
+    // workflow that uses it.
+    public WorkflowRepo[]? Repos { get; init; }
+    // What {repos.<name>.<field>} refers to; no block may have this id when the workflow has repositories.
+    public const string RepoPrefix = "repos";
+    // The values of a repository: the folder of its worktree, its target branch, and the commit the run pinned.
+    public static readonly string[] RepoFields = ["worktree", "target", "base"];
     public BlockDefinition[] Blocks { get; init; } = [];
     public ConnectionDefinition[] Connections { get; init; } = [];
     // Only in the definition of a run: the subflows put in when it started.
@@ -180,7 +191,8 @@ public sealed partial record WorkflowDefinition
     // block does not have, as far as its type or its preset says which fields it has.
     private IEnumerable<Message> Unknown(BlockDefinition block, string? text, bool comment)
     {
-        foreach (var name in Placeholders.Unknown(text, comment, Blocks.Select(b => b.Id).ToHashSet(), (Inputs ?? []).Select(i => i.Name).ToHashSet()))
+        foreach (var name in Placeholders.Unknown(text, comment, Blocks.Select(b => b.Id).ToHashSet(), (Inputs ?? []).Select(i => i.Name).ToHashSet(),
+            (Repos ?? []).Select(r => r.Name).ToHashSet()))
             yield return M($"{block.Id}: {{{name}}} ist kein Platzhalter.", $"{block.Id}: {{{name}}} is not a placeholder.");
         foreach (var name in Placeholders.Names(text).Where(n => n.Contains('.')).Distinct())
         {
@@ -192,6 +204,17 @@ public sealed partial record WorkflowDefinition
     }
 
     public static readonly string[] MergePorts = ["merged", "checks-failed", "refused"];
+
+    // The repository and the field a placeholder {repos.<name>.<field>} names, or null for another placeholder.
+    public static (string Repo, string Field)? RepoField(string name) =>
+        name.Split('.') is [RepoPrefix, var repo, var field] ? (repo, field) : null;
+
+    // The repositories a block of this workflow names: its repo, and those its placeholders name. Only a workflow that
+    // declares repositories reads {repos.<name>.<field>} so: in one that does not, a block may have the id repos, and
+    // the placeholder is a field of its output.
+    public IEnumerable<string> ReposNamed(BlockDefinition block) =>
+        (Repos is { Length: > 0 } ? new[] { block.Args, block.Body, block.PullRequest, block.Head }.SelectMany(Placeholders.Names).Select(RepoField).Where(f => f != null).Select(f => f!.Value.Repo) : [])
+            .Concat(block.Repo is { } repo ? [repo] : []).Distinct();
 
     public string[] PortsOf(BlockDefinition block) => block.Type switch
     {
@@ -220,6 +243,12 @@ public sealed partial record WorkflowDefinition
 
     // The name of the variable an input is in the environment of commands: INPUT_ and its name in capitals, '-' as '_'.
     public static string VariableOf(WorkflowInput input) => "INPUT_" + input.Name.ToUpperInvariant().Replace('-', '_');
+
+    // The names of the variables of a repository start so: REPO_ and its name in capitals, '-' as '_', then '_'.
+    public static string RepoVariablePrefix(string name) => "REPO_" + name.ToUpperInvariant().Replace('-', '_') + "_";
+
+    // The variable of a value of a repository in the environment of commands, such as REPO_SERVICE_WORKTREE.
+    public static string RepoVariable(string name, string field) => RepoVariablePrefix(name) + field.ToUpperInvariant();
 
     private static bool IsPattern(string pattern)
     {
@@ -269,6 +298,22 @@ public sealed partial record WorkflowDefinition
         return errors.Count == 0 ? values : throw new WorkflowException(errors);
     }
 
+    // The folders of the further repositories of a run, by name, as the start gives them. A name the workflow does not
+    // have, or a repository without a folder, refuses the start; whether a folder is a repository is checked with git.
+    public Dictionary<string, string> ReposOf(IReadOnlyDictionary<string, string>? given)
+    {
+        var errors = new List<Message>();
+        var folders = new Dictionary<string, string>();
+        foreach (var name in (given?.Keys ?? []).Where(name => Repos?.Any(r => r.Name == name) != true))
+            errors.Add(M($"Der Workflow hat kein Repository '{name}'.", $"The workflow has no repository '{name}'."));
+        foreach (var repo in Repos ?? [])
+        {
+            if (given?.GetValueOrDefault(repo.Name)?.Trim() is { Length: > 0 } folder) folders[repo.Name] = folder;
+            else errors.Add(M($"Den Ordner des Repositorys '{repo.Name}' angeben.", $"Give the folder of the repository '{repo.Name}'."));
+        }
+        return errors.Count == 0 ? folders : throw new WorkflowException(errors);
+    }
+
     private static Message M(string de, string en) => new(de, en);
 
     internal static Message? ConcurrencyKeyError(string? value) =>
@@ -311,6 +356,24 @@ public sealed partial record WorkflowDefinition
         }
         if (Inputs is { Length: > 0 } && Blocks.Any(b => b.Id == InputPrefix))
             errors.Add(M($"'{InputPrefix}' ist der Name der Eingaben des Laufs: Den Baustein anders nennen.", $"'{InputPrefix}' is the name of the inputs of the run: give the block another id."));
+        foreach (var repo in Repos ?? [])
+        {
+            if (repo.Name is not { } name || !Identifier().IsMatch(name))
+            {
+                errors.Add(M($"Repository '{repo.Name}': Buchstaben, Ziffern, '-' und '_' verwenden, mit einem Buchstaben beginnen.",
+                    $"Repository '{repo.Name}': use letters, digits, '-' and '_', starting with a letter."));
+                continue;
+            }
+            if (Repos!.Count(r => r.Name == name) > 1) errors.Add(M($"Repository '{name}': Der Name kommt mehrfach vor.", $"Repository '{name}': the name is used more than once."));
+            if (repo.Branch != null && (repo.Branch.Trim().Length == 0 || repo.Branch.StartsWith('-') || repo.Branch.Any(char.IsWhiteSpace)))
+                errors.Add(M($"Repository '{name}': Den Zielbranch nennen, etwa main.", $"Repository '{name}': name the target branch, such as main."));
+        }
+        // Two names whose variables are the same, such as a-b and a_b, would give one command the values of the other.
+        foreach (var same in (Repos ?? []).Select(r => r.Name).Where(n => n != null && Identifier().IsMatch(n)).Distinct().GroupBy(RepoVariablePrefix).Where(g => g.Count() > 1))
+            errors.Add(M($"Die Repositorys {string.Join(" und ", same.Select(n => $"'{n}'"))} ergeben dieselben Variablen ({same.Key}…): Eines anders nennen.",
+                $"Repositories {string.Join(" and ", same.Select(n => $"'{n}'"))} give the same variables ({same.Key}…): rename one."));
+        if (Repos is { Length: > 0 } && Blocks.Any(b => b.Id == RepoPrefix))
+            errors.Add(M($"'{RepoPrefix}' ist der Name der Repositorys des Laufs: Den Baustein anders nennen.", $"'{RepoPrefix}' is the name of the repositories of the run: give the block another id."));
         if (KeepRuns < 0) errors.Add(M("Die Tage, die ein Lauf bleibt, sind 0 (für immer) oder mehr.", "The days a run is kept are 0 (for good) or more."));
         if (DefaultModelProfile is { } standard && modelProfiles?.Contains(standard) == false)
             errors.Add(M($"Das Standard-Modellprofil '{standard}' gibt es auf diesem Rechner nicht.", $"This computer has no model profile '{standard}', the default of the workflow."));
@@ -379,6 +442,10 @@ public sealed partial record WorkflowDefinition
                     if (block.Marker is { } marker && !Identifier().IsMatch(marker))
                         errors.Add(M($"{block.Id}: Die Marke besteht aus Buchstaben, Ziffern, '-' und '_' und beginnt mit einem Buchstaben.", $"{block.Id}: the marker is letters, digits, '-' and '_', starting with a letter."));
                     errors.AddRange(Unknown(block, block.Body, comment: true));
+                    // A comment goes to the issue or pull request: a folder of this computer does not.
+                    foreach (var folder in Placeholders.Names(block.Body).Where(n => RepoField(n) is (var repo, "worktree") && Repos?.Any(r => r.Name == repo) == true).Distinct())
+                        errors.Add(M($"{block.Id}: Ein Kommentar kann den Ordner eines Repositorys nicht nennen ({{{folder}}}).",
+                            $"{block.Id}: a comment cannot name the folder of a repository ({{{folder}}})."));
                     break;
                 case "merge":
                     if (string.IsNullOrWhiteSpace(block.PullRequest))
@@ -448,6 +515,13 @@ public sealed partial record WorkflowDefinition
                     errors.Add(M($"{block.Id}: Die Sperre besteht aus Buchstaben, Ziffern, '-' und '_' und beginnt mit einem Buchstaben.",
                         $"{block.Id}: the lock is letters, digits, '-' and '_', starting with a letter."));
             }
+            if (block.Repo is { } repoName)
+            {
+                if (!BlockDefinition.CanHaveRepo(block.Type))
+                    errors.Add(M($"{block.Id}: 'repo' gibt es für Befehle, Prüfungen, git, gh und Merge.", $"{block.Id}: 'repo' is for commands, checks, git, gh and merge."));
+                else if (Repos?.Any(r => r.Name == repoName) != true)
+                    errors.Add(M($"{block.Id}: Der Workflow hat kein Repository '{repoName}'.", $"{block.Id}: the workflow has no repository '{repoName}'."));
+            }
             if (block.Env is { } env)
             {
                 if (block.Type is not ("command" or "checks" or "git" or "github" or "script"))
@@ -457,6 +531,9 @@ public sealed partial record WorkflowDefinition
                     if (!Variable().IsMatch(variable) || variable.StartsWith("INPUT_", StringComparison.OrdinalIgnoreCase))
                         errors.Add(M($"{block.Id}: '{variable}' ist kein Name einer Umgebungsvariable (Buchstaben, Ziffern, '_'; INPUT_ gehört den Eingaben).",
                             $"{block.Id}: '{variable}' is no name of an environment variable (letters, digits, '_'; INPUT_ is for the inputs)."));
+                    else if (Repos?.Any(r => r.Name != null && variable.StartsWith(RepoVariablePrefix(r.Name), StringComparison.OrdinalIgnoreCase)) == true)
+                        errors.Add(M($"{block.Id}: '{variable}' ist die Variable eines Repositorys des Laufs; die Factory setzt sie.",
+                            $"{block.Id}: '{variable}' is the variable of a repository of the run; the Factory sets it."));
                     else if (value == null || BadReference().IsMatch(value))
                         errors.Add(M($"{block.Id}.{variable}: Einen Verweis als ${{secret:NAME}}, ${{var:NAME}} oder ${{env:NAME}} schreiben.",
                             $"{block.Id}.{variable}: write a reference as ${{secret:NAME}}, ${{var:NAME}} or ${{env:NAME}}."));

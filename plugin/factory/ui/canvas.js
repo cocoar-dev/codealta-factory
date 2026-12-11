@@ -5,7 +5,7 @@ import {Callout, NonIdealState, Spinner, Tag} from "@blueprintjs/core";
 import {Background, ControlButton, Controls, MarkerType, ReactFlow} from "@xyflow/react";
 import {html, useAlta, useRpc, useTheme, useVisible} from "codealta";
 import {styles, themeVars} from "./styles.js";
-import {at, countsOf, flowOf, groupRuns} from "./runs.js";
+import {at, cleanupText, countsOf, flowOf, groupRuns} from "./runs.js";
 import {Action, Field, Segmented, Select, Text, icon, rich} from "./controls.js";
 import {stops, workflowName, fitOptions, attempts, live, span} from "./catalog.js";
 import {types, lines, Legend, detailOf} from "./board.js";
@@ -751,12 +751,11 @@ export default function FactoryFlow() {
         ${step && html`<${StepView} run=${viewed} block=${step} definition=${viewed === shown ? definition : plans[viewed.id]} invoke=${invoke} busy=${busy} failure=${failure}
             close=${() => setViewing(null)} go=${b => setViewing({id: viewed.id, block: b.block, round: b.round})}
             openSession=${openSession} openLink=${url => alta.host.openLink(url)}/>`}
-        ${starting && (editing || view === "runs") && html`<${StartDialog} workflows=${workflows} name=${view === "editor" ? name : shown ? flowOf(shown, workflows) : listing.workflow || name}
+        ${starting && (editing || view === "runs") && html`<${StartDialog} workflows=${workflows} runs=${runs.data ?? []} name=${view === "editor" ? name : shown ? flowOf(shown, workflows) : listing.workflow || name}
             fixed=${view === "editor"} readyOf=${readyOf} keyOf=${keyOf} invoke=${invoke} busy=${busy}
             failure=${failure} started=${started => { setStarting(false); runs.reload(); openRun(started.id); }} close=${() => setStarting(false)}/>`}
         ${cleaning && view === "runs" && html`<${CleanupDialog} runs=${runs.data ?? []} invoke=${invoke} busy=${busy} failure=${failure} close=${() => setCleaning(false)}
             done=${outcome => { setCleaning(false); runs.reload();
-                alta.host.notify(outcome.kept.length > 0 ? t("Removed {count} runs; kept {kept}: their worktree has changes not committed.", {count: outcome.removed.length, kept: outcome.kept.length})
-                    : t("Removed {count} runs.", {count: outcome.removed.length}), {tone: "success"}); }}/>`}
+                alta.host.notify(cleanupText(outcome), {tone: "success"}); }}/>`}
     </div>`;
 }

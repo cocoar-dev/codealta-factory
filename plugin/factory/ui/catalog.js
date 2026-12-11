@@ -11,12 +11,12 @@ export const hints = {agent:"With a task of your own",script:"TypeScript or Java
     labels:"Add or remove labels",comment:"Post Markdown",git:"git with arguments of your own",github:"gh with arguments of your own",merge:"Waits for the checks, merges the approved commit",
     checks:"Checks the work in order; the first that fails stops"};
 export const does = {agent:"Gives its own task to an agent; the agent chooses one of the ports in its result.",script:"Runs a script of this workflow, TypeScript or JavaScript; its result names the port.",
-    command:"Runs a command line in the worktree of the run, or in the project without one.",wait:"Waits until a person chooses one of its ports.",flow:"Runs another workflow of the project; its exits are the ports of this block.",
+    command:"Runs a command line in the worktree of the run, or of the repository it names; in the project without one.",wait:"Waits until a person chooses one of its ports.",flow:"Runs another workflow of the project; its exits are the ports of this block.",
     exit:"Ends this workflow as a subflow; its id is the port of the subflow block.",start:"Where every run begins: it hands the task to the first block.",end:"A run that reaches it is finished.",
     labels:"Changes the labels of the issue or pull request of the run, on GitHub, with your sign-in.",comment:"Posts a comment on the issue or pull request of the run, on GitHub, with your sign-in.",
-    git:"Runs git in the worktree of the run. Exit code 0 passes, else fail.",github:"Runs the GitHub CLI with your sign-in, in the worktree of the run. Exit code 0 passes, else fail.",
+    git:"Runs git in the worktree of the run, or of the repository it names. Exit code 0 passes, else fail.",github:"Runs the GitHub CLI with your sign-in, in the worktree of the run or of the repository it names. Exit code 0 passes, else fail.",
     merge:"Waits for the checks of the pull request and merges exactly the commit that was approved, with your sign-in; GitHub refuses when the branch has moved past it.",
-    checks:"Runs the checks of the workflow in order, in the worktree of the run. The first that fails stops the others and takes fail."};
+    checks:"Runs the checks of the workflow in order, in the worktree of the run or of the repository it names. The first that fails stops the others and takes fail."};
 // What an end block does, which the end of the workflow does not say.
 export const endBlockDoes = "Ends its branch: a run that reaches it is finished, with the outcome chosen here. When parallel branches reach several, the run says the worst.";
 // How a finished run ended, as its end blocks say: the names, and the tones of the window for them.

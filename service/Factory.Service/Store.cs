@@ -43,6 +43,21 @@ public sealed class RunRow
     public string? Inputs { get; set; }
 }
 
+// A further repository of a run: the folder the start gave, the branch and commit it is pinned to (no commit while the
+// run waits in line), and its worktree with the request that makes it and the branch it was made with, as for the
+// worktree of the run.
+public sealed class RunRepoRow
+{
+    public string RunId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Directory { get; set; } = "";
+    public string? TargetBranch { get; set; }
+    public string? TargetCommit { get; set; }
+    public string? Worktree { get; set; }
+    public string? WorktreeOwner { get; set; }
+    public string? WorktreeBranch { get; set; }
+}
+
 public sealed class RunStateRow
 {
     public string RunId { get; set; } = "";
@@ -104,6 +119,7 @@ public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(o
 {
     public DbSet<RunRow> Runs => Set<RunRow>();
     public DbSet<RunStateRow> States => Set<RunStateRow>();
+    public DbSet<RunRepoRow> RunRepos => Set<RunRepoRow>();
     public DbSet<BlockRow> Blocks => Set<BlockRow>();
     public DbSet<CallRow> Calls => Set<CallRow>();
     public DbSet<ModelProfileRow> ModelProfiles => Set<ModelProfileRow>();
@@ -116,6 +132,7 @@ public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(o
             run.HasIndex(r => new { r.Project, r.SourceKey, r.ConcurrencyKey, r.Status });
         });
         model.Entity<RunStateRow>().ToTable("run_state").HasKey(s => s.RunId);
+        model.Entity<RunRepoRow>().ToTable("run_repos").HasKey(r => new { r.RunId, r.Name });
         model.Entity<BlockRow>(block =>
         {
             block.ToTable("outputs").HasKey(b => b.Id);
@@ -173,7 +190,9 @@ public sealed class FactoryStore
         // End blocks say how a run ended.
         ["ALTER TABLE runs ADD COLUMN Outcome TEXT NULL", "UPDATE runs SET Outcome = 'success' WHERE Status = 'finished'"],
         // A run starts with the values of the inputs of its workflow.
-        ["ALTER TABLE runs ADD COLUMN Inputs TEXT NULL"]
+        ["ALTER TABLE runs ADD COLUMN Inputs TEXT NULL"],
+        // A run works in further repositories besides its own.
+        ["CREATE TABLE run_repos (RunId TEXT NOT NULL, Name TEXT NOT NULL, Directory TEXT NOT NULL, TargetBranch TEXT NULL, TargetCommit TEXT NULL, Worktree TEXT NULL, WorktreeOwner TEXT NULL, WorktreeBranch TEXT NULL, CONSTRAINT PK_run_repos PRIMARY KEY (RunId, Name))"]
     ];
 
     private readonly DbContextOptions<FactoryDb> options;

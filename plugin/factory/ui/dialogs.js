@@ -3,11 +3,11 @@ import {language, t} from "./i18n.js";
 import {useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, TextArea} from "@blueprintjs/core";
 import {html} from "codealta";
-import {at, displayOf, inputError, inputsOf} from "./runs.js";
+import {at, displayOf, inputError, inputsOf, lastRepos, repoError, reposOf} from "./runs.js";
 import {Action, Field, Segmented, Select, Text, useDialog} from "./controls.js";
 
 // The form that starts a run, over the canvas: of the workflow in the editor, or of one to choose.
-export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, busy, failure, started, close}) {
+export function StartDialog({workflows, runs = [], name, fixed, readyOf, keyOf, invoke, busy, failure, started, close}) {
     const box = useRef(null);
     useDialog(box);
     const [flow, setFlow] = useState(name ?? workflows[0]?.name ?? "");
@@ -22,7 +22,11 @@ export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, bus
     const defaults = () => Object.fromEntries(inputs.map(input => [input.name, input.default ?? ""]));
     const [values, setValues] = useState(defaults);
     useEffect(() => { setValues(defaults()); }, [flow, JSON.stringify(inputs)]);
-    const wrong = inputs.map(input => inputError(input, values[input.name])).find(Boolean);
+    // The further repositories the workflow names: where each lies, as the latest run of the workflow had it to begin with.
+    const repos = workflows.find(w => w.name === flow)?.repos ?? [];
+    const [folders, setFolders] = useState(() => lastRepos(runs, flow, workflows));
+    useEffect(() => { setFolders(lastRepos(runs, flow, workflows)); }, [flow, JSON.stringify(repos)]);
+    const wrong = inputs.map(input => inputError(input, values[input.name])).find(Boolean) ?? repos.map(repo => repoError(repo, folders[repo.name])).find(Boolean);
     const choose = async kind => {
         setSource(kind);
         setSourceId("");
@@ -39,7 +43,8 @@ export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, bus
         : !filled ? (source === "text" ? t("Enter the task.") : t("Choose the source of the task.")) : null;
     const start = async () => {
         const run = await invoke("runs.start", {name: flow, task: task.trim(), sourceKind: source, sourceId: source === "text" ? null : sourceId.trim(),
-            targetBranch: branch.trim() || null, concurrencyKey: concurrencyKey.trim() || null, language: language(), inputs: inputsOf(inputs, values)});
+            targetBranch: branch.trim() || null, concurrencyKey: concurrencyKey.trim() || null, language: language(), inputs: inputsOf(inputs, values),
+            repos: reposOf(repos, folders)});
         if (run) started(run);
     };
     // Not aria-modal: the dialog covers only this canvas, and CodeAlta holds every tab of the window while a modal dialog is open.
@@ -73,6 +78,14 @@ export function StartDialog({workflows, name, fixed, readyOf, keyOf, invoke, bus
                             placeholder=${input.pattern ? t("Form {pattern}", {pattern: input.pattern}) : ""}/>`}
                         ${input.description && html`<span className="ff-hint">${input.description}</span>`}<//>`;
                 })}
+                ${repos.map(repo => {
+                    const value = folders[repo.name] ?? "";
+                    return html`<${Field} key=${"repo/" + repo.name} label=${t("Repository {label}", {label: repo.label || repo.name}) + " *"}>
+                        <${Text} value=${value} change=${next => setFolders(current => ({...current, [repo.name]: next}))} spellCheck=${false} aria-required=${true}
+                            placeholder=${t("Full path of its folder, or a project")}/>
+                        <span className="ff-hint">${repo.description ? repo.description + " · " : ""}${repo.branch
+                            ? t("Target branch {branch}", {branch: repo.branch}) : t("Target branch: the default branch of origin")}</span><//>`;
+                })}
                 <${Field} label=${t("Target branch (optional)")}>
                     <${Text} value=${branch} placeholder=${t("default branch")} spellCheck=${false} change=${setBranch}/><//>
                 <${Field} label=${t("Concurrency key (optional)")}>
@@ -103,7 +116,7 @@ export function CleanupDialog({runs, invoke, busy, failure, done, close}) {
             <div className="ff-dialog-body">
                 <${Field} label=${t("Finished and cancelled runs that ended more than so many days ago")}>
                     <${InputGroup} type="number" min="0" className="ff-narrow" autoFocus value=${days} onChange=${e => setDays(e.target.value)}/><//>
-                <p className="ff-hint">${t("Their worktrees go with them; a run whose worktree has changes not committed stays. Runs that are on their way stay too. 0: all finished and cancelled runs.")}</p>
+                <p className="ff-hint">${t("Their worktrees go with them, those of their further repositories too; a run with a worktree that has changes not committed stays. Runs that are on their way stay too. 0: all finished and cancelled runs.")}</p>
                 <p className="ff-hint">${t("Without this, a run goes after the days its workflow keeps runs (30 when it says nothing).")}</p>
                 ${failure && html`<${Callout} compact intent="danger" style=${{marginTop: 10}} role="alert">${failure}<//>`}
             </div>

@@ -4,9 +4,10 @@ using Microsoft.EntityFrameworkCore;
 namespace Factory.Service;
 
 // Removes the finished and cancelled runs that are past the days their workflow keeps them (keepRuns, 30 when it says
-// nothing, 0 for good), with their worktrees. What the workflow says now counts, read from its file; the definition
-// the run started with when the file is gone. A run whose worktree git does not remove, as one with changes not
-// committed, stays with it, so that no work is lost and the list of runs still shows it.
+// nothing, 0 for good), with their worktrees, those of their further repositories too. What the workflow says now
+// counts, read from its file; the definition the run started with when the file is gone. A run with a worktree git does
+// not remove, as one with changes not committed, stays with it, so that no work is lost and the list of runs still
+// shows it; the others of its worktrees go.
 public sealed class Retention(FactoryStore store, RunEngine engine, IClientTransport transport, string sharedRoot, TimeProvider clock)
 {
     // A run that finished has its work on its branch and its results in its rows: its worktree goes at once, when
@@ -17,7 +18,7 @@ public sealed class Retention(FactoryStore store, RunEngine engine, IClientTrans
     {
         var definition = System.Text.Json.JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json);
         if (definition == null) return;
-        if (definition.KeepWorktree != true && !string.IsNullOrEmpty(run.Worktree))
+        if (definition.KeepWorktree != true && await engine.HasWorktree(run))
         {
             try { await engine.CleanupWorktree(run.Id); }
             catch (Exception error) when (error is not OperationCanceledException) { }
@@ -64,18 +65,20 @@ public sealed class Retention(FactoryStore store, RunEngine engine, IClientTrans
                 .ToListAsync(token);
         var removed = new List<string>();
         var kept = new List<string>();
+        var reasons = new Dictionary<string, Message>();
         var keeps = new Dictionary<(string, string), int>();
         foreach (var run in over)
         {
             token.ThrowIfCancellationRequested();
             var keep = days ?? (keeps.TryGetValue((run.ProjectDirectory, run.Workflow), out var known) ? known : keeps[(run.ProjectDirectory, run.Workflow)] = KeepOf(run));
             if (days == null && keep == 0 || (run.EndedAt ?? run.CreatedAt).AddDays(keep) > now) continue;
-            if (!string.IsNullOrEmpty(run.Worktree))
+            if (await engine.HasWorktree(run))
             {
                 try { await engine.CleanupWorktree(run.Id); }
                 catch (Exception error) when (error is not OperationCanceledException)
                 {
                     kept.Add(run.Id);
+                    reasons[run.Id] = error is IHasText said ? said.Text : Message.Same(error.Message);
                     continue;
                 }
             }
@@ -84,7 +87,7 @@ public sealed class Retention(FactoryStore store, RunEngine engine, IClientTrans
             await engine.DeleteRun(run.Id);
             removed.Add(run.Id);
         }
-        return new RunCleanup([.. removed], [.. kept]);
+        return new RunCleanup([.. removed], [.. kept], reasons);
     }
 
     private int KeepOf(RunRow run)

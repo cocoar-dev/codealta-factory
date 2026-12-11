@@ -48,7 +48,7 @@ alta automation create --name "Factory: bugfix, feature on the label factory-imp
 - Name it with every workflow of its routes, `Factory: bugfix, feature …`: the canvas lists it under each of them.
 - The labels themselves are set by a person or by another workflow, such as one that an automation on `issue@opened` starts to classify new issues with a `labels` block per port.
 
-`inputs`, such as `{"workflow":"release","task":"Weekly release","inputs":{"environment":"staging"}}`, gives the [inputs](workflow-reference.md#inputs) of the workflow, as `--input` does (the script passes them as `--inputs '{…}'`).
+`inputs`, such as `{"workflow":"release","task":"Weekly release","inputs":{"environment":"staging"}}`, gives the [inputs](workflow-reference.md#inputs) of the workflow, as `--input` does (the script passes them as `--inputs '{…}'`). `repos`, such as `{"repos":{"service":"/src/service"}}`, gives the folders of its [further repositories](workflow-reference.md#repositories), as `--repo` does (passed as `--repos '{…}'`).
 
 The run shows **alta command** as its origin in the Runs view. Its result names the run, and the run of the automation fails with the reason when the Factory refuses to start one, such as when another run holds the [concurrency key](#concurrency-keys).
 
@@ -99,7 +99,7 @@ The Factory admits one active run for each project, source and key. A run holds 
 - Issues, pull requests and work items use the key `default`, unless the workflow sets `concurrencyKey` (**Concurrency key** in its settings). A start by hand can give another one, in the dialog or with `--concurrency-key`.
 - Give workflows that write to the same source the same key. Different keys, such as `analysis:opus` and `analysis:fable`, let separate analyses run at the same time. Keys are case-sensitive; spaces around them are dropped.
 - Runs of text, such as those of a schedule, overlap unless the workflow sets a key, which then groups the runs of the project that have no source.
-- With the key `default`, starting the same workflow again returns the run that is active. With a key the workflow sets, the same workflow, task, target branch, space, language and inputs return the active run. Any other start on a key that is held is refused with the run that holds it.
+- With the key `default`, starting the same workflow again returns the run that is active. With a key the workflow sets, the same workflow, task, target branch, space, language, inputs and folders of repositories return the active run. Any other start on a key that is held is refused with the run that holds it.
 
 To compare models on one pull request, give each workflow its model profile and a key of its own:
 
