@@ -226,6 +226,8 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 
 A release is the tool `Cocoar.CodeAlta.Factory` on nuget.org and a GitHub release with its notes. **The tag is the version:** a tag `v<version>` on `main` releases that version, and nothing in the repository holds it. `FactoryVersion` in [`Contracts.cs`](../plugin/factory/Contracts.cs), which the plugin, the service and the package share, says `0.0.0-dev` there, the version of a build from a checkout; the release run writes the version of its tag into it before it packs.
 
+In this repository the workflow `release` of its own Factory (`.alta/factory/workflows/release`) does the steps below as a run, started with the version: it runs the checks, lets an agent write what the release is about, waits for a person before the tag, then tags, waits for the release run and nuget.org, and puts the tour above the generated notes. By hand:
+
 1. Before the tag: `./scripts/verify.sh`, the smoke test of the canvas with `--agent`, and `dotnet pack service/Factory.Installer -o <folder>` installed as a tool into a throwaway profile (`ALTA_PLUGINS`, `FACTORY_HOME`). A package on nuget.org cannot be deleted, only hidden.
 2. Push the tag `v<version>` on `main`. [`release.yml`](../.github/workflows/release.yml) takes the version from the tag, runs the checks of CI, publishes the package to nuget.org and, last, makes the GitHub release with the package and its notes.
 

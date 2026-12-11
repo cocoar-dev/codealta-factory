@@ -1,0 +1,265 @@
+{
+  "version": 2,
+  "displayName": "Release a version",
+  "context": "This repository is the CodeAlta Factory itself: a plugin of CodeAlta (plugin/factory) and a local service (service/Factory.Service), shipped together as the tool Cocoar.CodeAlta.Factory. This workflow releases a version of it, and is the only one that changes the version and tags. Its steps that change something outside (the pull request, the tag, the release notes) are blocks of the workflow: you do your part and nothing of theirs. Work only inside the worktree of the run. The Factory that carries this run is the installed one: never install the Factory, reload the plugin, or stop or start the service. Never push to main, never tag, never publish. The repository is public: what you write for the release is read by its users.",
+  "defaultModelProfile": "build",
+  "worktree": true,
+  "runsChecks": true,
+  "maxRounds": 4,
+  "questionsOnSource": false,
+  "sources": [
+    "text"
+  ],
+  "inputs": [
+    {
+      "name": "version",
+      "label": "Version",
+      "required": true,
+      "pattern": "\\d+\\.\\d+\\.\\d+(-[0-9a-z]+(\\.[0-9a-z]+)*)?",
+      "description": "The version to release, without v: 0.2.0, or 0.2.0-beta.1 for a pre-release."
+    }
+  ],
+  "blocks": [
+    {
+      "id": "preflight",
+      "type": "command",
+      "timeout": "00:02:00",
+      "command": "set -e; git fetch -q origin main --tags; if git ls-remote --exit-code --tags origin \"v$INPUT_VERSION\" >/dev/null; then echo \"The tag v$INPUT_VERSION exists already.\"; exit 1; fi; test \"$(git rev-parse HEAD)\" = \"$(git rev-parse origin/main)\" || { echo 'The run did not start from the main of origin as it is now: start it again.'; exit 1; }; last=$(git describe --tags --abbrev=0 --match 'v*'); echo \"Release before: $last, on $(git log -1 --format=%cs \"$last\")\"; echo \"Version now: $(sed -n 's/.*FactoryVersion { public const string Value = \"\\([^\"]*\\)\".*/\\1/p' plugin/factory/Contracts.cs)\"; echo \"Commits since $last:\"; git log --format='- %h %s' \"$last..HEAD\""
+    },
+    {
+      "id": "version",
+      "type": "command",
+      "command": "perl -pi -e 's/(FactoryVersion \\{ public const string Value = \")[^\"]*/${1}$ENV{INPUT_VERSION}/' plugin/factory/Contracts.cs && grep -q \"Value = \\\"$INPUT_VERSION\\\"\" plugin/factory/Contracts.cs && git diff --stat"
+    },
+    {
+      "id": "gates",
+      "type": "flow",
+      "flow": "quality-gates",
+      "ports": [
+        "pass",
+        "fail"
+      ]
+    },
+    {
+      "id": "publish",
+      "type": "agent",
+      "use": "publish",
+      "modelProfile": "routine",
+      "prompt": "The only change is the version in plugin/factory/Contracts.cs, set by the block `version`. The target branch is main. Name the branch `release/v<version>`. The subject of the commit and the title of the pull request are exactly `Update the version to <version>`; the body of the pull request says in one sentence that it is the version of the release, and nothing more."
+    },
+    {
+      "id": "label",
+      "type": "github",
+      "args": "label create skip-release-notes --force --color ededed --description \"Left out of the generated release notes\""
+    },
+    {
+      "id": "mark",
+      "type": "github",
+      "args": "pr edit {publish.pullRequest} --add-label skip-release-notes"
+    },
+    {
+      "id": "notes",
+      "type": "agent",
+      "ports": [
+        "tour",
+        "patch"
+      ],
+      "prompt": "Read every change since the release before: `preflight` names its tag and lists the commits; read the pull requests merged since then (`gh pr list --state merged --search \"merged:>=<day of that release>\"`, `gh pr view`) and the code of what their titles do not explain. Return:\n\n- `changes`: what a user of the Factory sees, as a Markdown list: what is new, what works differently, what was fixed, each with the numbers of its pull requests. Group the pull requests of one feature.\n- `titles`: the pull requests and commits whose title starts with none of the words of AGENTS.md and so stand under Misc in the generated notes, each with the title it should have. An empty text when there is none. A person changes a title on GitHub; you do not.\n- `pictures`: the pictures under docs/img that no longer show the canvas as it is after these changes, each with what changed. An empty text when all hold.\n- `tour`: for a version that brings features, the tour of the release, in this form:\n\n```markdown\n# ✨ The <version> tour\n\nOne short paragraph: what this release is about, in the words of a user, and \"Here is the tour of what is new since <tag before>.\"\n\n## <emoji> <Feature, as a user would name it>\n\n![<what the picture shows>](https://raw.githubusercontent.com/<owner>/<repository>/v<version>/docs/img/<picture>.webp)\n\nTwo short paragraphs at most: what it does for the user, how to reach it (the view of the canvas, the command, the field of workflow.json), what an agent can do with it. [More →](https://github.com/<owner>/<repository>/blob/v<version>/docs/<page>.md#<heading>) (#<pull request>)\n\n## 🎁 And also\n\n- **Smaller improvement.** One sentence each. (#<pull request>)\n```\n\n  One section per feature a user should hear about, the most important first; the rest under **And also**. A picture only where docs/img has one that shows the feature as it is now; a section may stand without one. Every link names the tag, so that it holds when main moves on; owner and repository are those of the run (`gh repo view --json nameWithOwner`). Thank contributors other than the maintainers by `@login` in a last section **Thank you**. Nothing that the changes do not do, and no word about what comes next.\n\nChoose `tour` with the tour. Choose `patch` when the version only fixes things (a third number above 0, and nothing new a user would look for): then `tour` is an empty text, and the release keeps its generated notes. If a person sent the notes back at `approval`, rework them as the note says.",
+      "reads": [
+        "preflight"
+      ]
+    },
+    {
+      "id": "approval",
+      "type": "wait",
+      "ports": [
+        "release",
+        "rework",
+        "stop"
+      ],
+      "prompt": "This is the last step before the release of **v{input.version}**. Read `changes` and the tour of `notes`, and the pull request of `publish` that sets the version. Titles listed under `titles` stand under Misc in the generated notes unless you change them on GitHub first; pictures listed under `pictures` are out of date.\n\n**release** merges the pull request once its checks are green, tags the merge commit `v{input.version}` and pushes the tag. The tag publishes the package to nuget.org, which cannot be taken back, only hidden. Then the run waits for the release run and for nuget.org, and puts the tour above the generated notes. **rework** sends the notes back to `notes` with your note. **stop** closes the pull request and ends the run; nothing is released.",
+      "source": "summary",
+      "reads": [
+        "notes",
+        "publish",
+        "gates"
+      ]
+    },
+    {
+      "id": "merge",
+      "type": "merge",
+      "pullRequest": "{publish.pullRequest}",
+      "head": "{publish.head}",
+      "timeout": "01:00:00"
+    },
+    {
+      "id": "fetch",
+      "type": "git",
+      "args": "fetch origin main"
+    },
+    {
+      "id": "tag",
+      "type": "git",
+      "args": "tag v{input.version} {merge.mergeCommit}"
+    },
+    {
+      "id": "push-tag",
+      "type": "git",
+      "args": "push origin v{input.version}"
+    },
+    {
+      "id": "release-run",
+      "type": "command",
+      "timeout": "01:30:00",
+      "command": "id=''; for try in $(seq 30); do id=$(gh run list --workflow release.yml --branch \"v$INPUT_VERSION\" --limit 1 --json databaseId -q '.[0].databaseId'); [ -n \"$id\" ] && break; sleep 10; done; [ -n \"$id\" ] || { echo \"GitHub started no release run for v$INPUT_VERSION.\"; exit 1; }; gh run watch \"$id\" --exit-status --interval 30 > /dev/null || { echo \"The release run failed:\"; gh run view \"$id\" --json jobs -q '.jobs[] | \"\\(.name): \\(.conclusion)\"'; gh run view \"$id\" --json url -q .url; exit 1; }; gh run view \"$id\" --json url,conclusion -q '\"\\(.conclusion): \\(.url)\"'"
+    },
+    {
+      "id": "nuget",
+      "type": "command",
+      "timeout": "01:15:00",
+      "command": "repo=$(gh repo view --json nameWithOwner -q .nameWithOwner); if [ \"$repo\" != cocoar-dev/codealta-factory ]; then echo \"$repo is a copy of the repository: it publishes nothing, so there is no package to wait for.\"; exit 0; fi; want=$(printf %s \"$INPUT_VERSION\" | tr A-Z a-z); for try in $(seq 140); do if curl -fsS https://api.nuget.org/v3-flatcontainer/cocoar.codealta.factory/index.json | grep -q \"\\\"$want\\\"\"; then echo \"Cocoar.CodeAlta.Factory $want is on nuget.org.\"; exit 0; fi; sleep 30; done; echo \"nuget.org does not list $want after 70 minutes.\"; exit 1"
+    },
+    {
+      "id": "set-tour",
+      "type": "script",
+      "file": "set-tour.ts",
+      "ports": [
+        "set",
+        "none",
+        "fail"
+      ]
+    },
+    {
+      "id": "close",
+      "type": "github",
+      "args": "pr close {publish.pullRequest} --delete-branch"
+    },
+    {
+      "id": "stopped",
+      "type": "end",
+      "outcome": "stopped"
+    },
+    {
+      "id": "failed",
+      "type": "end",
+      "outcome": "failed"
+    }
+  ],
+  "connections": [
+    {
+      "from": "start",
+      "port": "next",
+      "to": "preflight"
+    },
+    {
+      "from": "preflight",
+      "port": "pass",
+      "to": "version"
+    },
+    {
+      "from": "version",
+      "port": "pass",
+      "to": "gates"
+    },
+    {
+      "from": "gates",
+      "port": "pass",
+      "to": "publish"
+    },
+    {
+      "from": "gates",
+      "port": "fail",
+      "to": "failed"
+    },
+    {
+      "from": "publish",
+      "port": "next",
+      "to": "label"
+    },
+    {
+      "from": "label",
+      "port": "pass",
+      "to": "mark"
+    },
+    {
+      "from": "mark",
+      "port": "pass",
+      "to": "notes"
+    },
+    {
+      "from": "notes",
+      "port": "tour",
+      "to": "approval"
+    },
+    {
+      "from": "notes",
+      "port": "patch",
+      "to": "approval"
+    },
+    {
+      "from": "approval",
+      "port": "release",
+      "to": "merge"
+    },
+    {
+      "from": "approval",
+      "port": "rework",
+      "to": "notes"
+    },
+    {
+      "from": "approval",
+      "port": "stop",
+      "to": "close"
+    },
+    {
+      "from": "close",
+      "port": "pass",
+      "to": "stopped"
+    },
+    {
+      "from": "merge",
+      "port": "merged",
+      "to": "fetch"
+    },
+    {
+      "from": "fetch",
+      "port": "pass",
+      "to": "tag"
+    },
+    {
+      "from": "tag",
+      "port": "pass",
+      "to": "push-tag"
+    },
+    {
+      "from": "push-tag",
+      "port": "pass",
+      "to": "release-run"
+    },
+    {
+      "from": "release-run",
+      "port": "pass",
+      "to": "nuget"
+    },
+    {
+      "from": "nuget",
+      "port": "pass",
+      "to": "set-tour"
+    },
+    {
+      "from": "set-tour",
+      "port": "set",
+      "to": "end"
+    },
+    {
+      "from": "set-tour",
+      "port": "none",
+      "to": "end"
+    },
+    {
+      "from": "set-tour",
+      "port": "fail",
+      "to": "failed"
+    }
+  ]
+}
