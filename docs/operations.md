@@ -169,7 +169,7 @@ dotnet-releaser changelog --github-token "$(gh auth token)" dotnet-releaser.toml
 ```
 
 - What a release is about, in a few sentences for its users, is written above the generated notes afterwards (`gh release edit v<version> --notes-file …`), when the release deserves it.
-- A version with a suffix, such as `0.2.0-beta.1`, is a pre-release, with the notes GitHub generates.
+- A version with a suffix, such as `0.2.0-beta.1`, is a pre-release. The notes of a version compare it with the tag before it, a pre-release included: the notes of `0.2.0` after `0.2.0-beta.1` list what changed since that beta.
 - [`docs/release-notes/`](release-notes/) holds the notes of the versions up to 0.1.2, written by hand; later versions have theirs on GitHub only.
 
 Only `cocoar-dev/codealta-factory` publishes to nuget.org. In a copy of the repository, such as a private sandbox to try a release in, the same tag runs the checks, packs, and makes the GitHub release of the copy with its notes and the package; nothing leaves for nuget.org.
