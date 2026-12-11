@@ -793,6 +793,8 @@ export const german = {
     "restarts": "Neustarts",
     "round limits": "Rundenlimits",
     "queued": "in der Warteschlange",
+    "Ask an agent…": "Einen Agenten fragen…",
+    "Opens a session in which an agent reads these counts and the runs behind them, and says what it would change. Only then does it cost tokens.": "Öffnet eine Session, in der ein Agent diese Zahlen und die Läufe dahinter liest und sagt, was er ändern würde. Erst dann kostet es Tokens.",
 };
 
 export function language() {

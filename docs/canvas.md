@@ -96,5 +96,6 @@ Insights shows the [counts of the runs](operations.md#counting-the-runs) of a wo
 - **Blocks** shows for each step how often its first round was its last, how long it takes, how often it asked a person, its share of the cost and the models that answered. Two models in one row mean that a second model of a tier took over.
 - **Checks** and **Decisions** show which check of a Quality gates block fails and whether in the first round, and what was chosen at each wait block, by whom, and how long it waited. A port chosen three times or more in a row is marked: it says how often, not why.
 - **Versions of the workflow** puts the same counts side by side for each version. A version with fewer than ten runs is dimmed and says that it is too few to compare.
+- **Ask an agent…** opens a session of the project in which an agent reads the counts shown, for the workflow, period and group chosen, and at most five of the runs behind what repeats, and says what it would change. It changes nothing, and only this costs tokens; you go on in the session.
 
 The counts of a run kept before the Factory recorded them are partly empty: no cost, and nobody named at a decision. The sentences of the agents come from the runs that are still kept.

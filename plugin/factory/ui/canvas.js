@@ -677,7 +677,8 @@ export default function FactoryFlow() {
             <${Tag} minimal round intent=${connected ? "success" : "danger"} title=${state.data?.state ?? ""} icon=${icon(connected ? "plug-zap" : "unplug", 12)}>${connected ? t("connected") : t("not connected")}<//>
         </header>
         ${notices.length > 0 && html`<div className="ff-notices">${notices}</div>`}
-        ${view === "insights" ? html`<main className="ff-work ff-runs-main"><${Insights} workflows=${workflows} preferred=${name} open=${openRun}/></main>`
+        ${view === "insights" ? html`<main className="ff-work ff-runs-main"><${Insights} workflows=${workflows} preferred=${name} open=${openRun} busy=${busy}
+            ask=${async input => { const session = await invoke("insights.ask", {...input, language: language()}, false); if (session) alta.host.openSession(session); }}/></main>`
         : view === "runs" && !runId ? html`<main className="ff-work ff-runs-main">${runs.data === undefined
             ? runs.error ? html`<${NonIdealState} icon=${icon("circle-x", 40)} description=${t("The runs could not be read.")} action=${html`<${Action} symbol="rotate-cw" onClick=${() => runs.reload()} text=${t("Retry")}/>`}/>`
                 : html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`

@@ -26,7 +26,8 @@ function Said({problems, open}) {
             <small> · ${said.saidBy} · ${t("run {id}", {id: said.run.slice(0, 6)})} · ${t("round {round}", {round: said.round})}</small></button>`)}</details>`;
 }
 
-export function Insights({workflows, preferred, open}) {
+// ask: opens a session in which an agent looks at the counts shown and at the runs behind them.
+export function Insights({workflows, preferred, open, ask, busy}) {
     const [days, setDays] = useState(30);
     const [group, setGroup] = useState("");
     const [wanted, setWanted] = useState(preferred ?? null);
@@ -44,7 +45,9 @@ export function Insights({workflows, preferred, open}) {
         <label className="ff-tool">${t("Runs")}<${Select} fill=${false} value=${group} change=${setGroup}
             options=${[{value: "", label: t("All")}, ...[...new Set([...(shown?.groups ?? []).map(g => g.group), ...(group ? [group] : [])])].map(key => ({value: key, label: groupName(key)}))]}/></label>
         <span className="ff-grow"></span>
-        <${Action} variant="minimal" symbol="rotate-cw" onClick=${() => stats.reload()} text=${t("Count again")}/></div>`;
+        <${Action} variant="minimal" symbol="rotate-cw" onClick=${() => stats.reload()} text=${t("Count again")}/>
+        <${Action} symbol="bot" disabled=${!shown || busy} onClick=${() => ask({name: nameOf(shown.workflow), days, group: group || null})} text=${t("Ask an agent…")}
+            title=${t("Opens a session in which an agent reads these counts and the runs behind them, and says what it would change. Only then does it cost tokens.")}/></div>`;
 
     if (stats.data === undefined)
         return html`<div className="ff-ins">${tools}<div className="ff-runs-empty">${stats.error
