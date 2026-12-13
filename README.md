@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/cocoar-dev/codealta-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/cocoar-dev/codealta-factory/actions/workflows/ci.yml)
 
-The Factory builds and runs workflows of agents, checks and decisions in CodeAlta: from an issue to a merged pull request, a review of a pull request, or any other work that breaks down into repeatable steps. You draw a workflow on a canvas, start it on an issue, a pull request, a work item or a task of text, and follow each run as it goes; a person answers the questions of its agents and decides where the workflow asks.
+Build a workflow in CodeAlta, then run it on an issue, a pull request, a work item or a task you describe. For example, an agent can implement a fix, Quality Gates can run your tests, and a reviewer can send the work back or ask you to approve the merge. Follow each step on the canvas.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/img/factory-overview-light.webp">
@@ -13,9 +13,16 @@ The Factory builds and runs workflows of agents, checks and decisions in CodeAlt
 
 A factory made of agent prompts alone asks the agent to run the tests, to stay in scope and to open the pull request, and trusts it to. An agent can skip a step, report the tests as passed without running them, or spend a model's tokens on `git push`. The Factory puts what must happen into the workflow:
 
-- **Checks that always run.** A Quality gates block runs the build, lint and tests of the project after the agent, in the worktree of the run, every time. The agent cannot skip it or report it done: the run goes on only through `pass`, and on `fail` the agent gets the output of the check that failed.
+- **Make checks part of the workflow.** A Quality Gates block runs your build, lint and test commands in the run’s worktree. The exit codes come from the commands, not the agent. Route `fail` back to the agent with the output it needs to fix the problem.
+- **Merge what passed.** When local gates have run for the same repository, Factory compares the approved PR head’s Git tree with the latest round of each gate. Missing or mismatched evidence sends the run to `checks-failed` before any merge attempt. The [run report](docs/canvas.md#following-a-run) shows the comparison. This verifies the PR head, not the resulting merge commit.
 - **No tokens for plumbing.** Commands, `git` and `gh` steps, labels, comments and merging a pull request run as they are, without a model. Agents do what needs judgement (implementing, reviewing, writing for people), each on the tier its work needs.
 - **A person decides where it matters.** A wait block holds the run until someone chooses, and the workflow, not the agent, says what comes next.
+
+## Draw the workflow your team will read
+
+Give a block a title like “Review the fix” without changing its ID. Resize it, choose a color and icon, then drag a return path around the steps it would otherwise cross. Try a compact, horizontal or vertical layout. If you prefer your hand-drawn routes, **Undo** brings them back.
+
+The [Editor](docs/canvas.md#building) keeps up to 100 changes in the current draft. Use the arrows beside the zoom controls or **Cmd/Ctrl+Z** and **Cmd/Ctrl+Shift+Z**. Visual changes don’t change what the workflow runs.
 
 ## It begins to learn from its runs
 
@@ -62,6 +69,12 @@ A workflow is a folder with a `workflow.json` and a file per script block, in a 
 
 Or ask an agent: the plugin brings the skill `codealta-factory`, with which an agent in a session of a project builds and checks workflows, writes presets, adds automations, and starts and follows runs.
 
+## Updating Factory
+
+A dotted download arrow beside **Factory** opens **Settings › Extensions › Factory**. Nothing installs automatically. **Update now** checks the formats of saved project and shared workflows before you confirm installation. If a format is unsupported or cannot be verified, the update pauses. Factory never converts workflows as part of an update.
+
+Coming from v0.2.0? [Use the manual update steps](INSTALL.md#updating). Finish runs waiting for merge approval first if possible: older gates did not record the Git evidence required for a merge.
+
 ## Documentation
 
 | Guide | Contents |
@@ -84,7 +97,7 @@ Or ask an agent: the plugin brings the skill `codealta-factory`, with which an a
 
 It checks the scripts of the canvas, runs its unit tests and runs `dotnet test service/Factory.slnx`. See [Operations](docs/operations.md#tests) for the tests and the smoke test in a real CodeAlta Desktop.
 
-The notes of a release are generated from the titles of the pull requests: [AGENTS.md](AGENTS.md) says how to write a title, and what a change brings with it in the docs and their pictures.
+Release notes use pull request titles and the subjects of commits made directly on `main`: [AGENTS.md](AGENTS.md) says how to write a title, and what a change brings with it in the docs and their pictures.
 
 ## License
 

@@ -180,7 +180,7 @@ The service saves the original bytes under `$FACTORY_HOME/backups/migrations/`, 
 | What happens | What the Factory does |
 | --- | --- |
 | The plugin reloads, or CodeAlta restarts | The service goes on with the runs. When the plugin connects again, it finds the agent sessions at work by their title, and sends nothing twice. |
-| The service restarts | The runs go on where they were. A call that finished returns what it returned, and an agent that works or asks is followed on. A command, comment or label change that was under way pauses its block until **Retry**, which repeats only that call. |
+| The service restarts | The runs go on where they were. A call that finished returns what it returned, and an agent that works or asks is followed on. An interrupted command, comment or label change pauses its block until **Retry**. For [Quality Gates](workflow-reference.md#blocks), Retry reuses a successful check only if its recorded Git tree and HEAD still match. Outside Git, all checks run again. |
 | A script fails | **Retry** starts it over. |
 
 Open questions on GitHub are not posted again, and the service goes on looking for their answers.

@@ -64,7 +64,7 @@ A sample that exists is kept as it is. `list` and the settings page call a copy 
 
 Then, in the **Factory** canvas:
 
-1. Put the commands of your stack into the Quality gates block of `quality-gates`, such as `pnpm build` and `pnpm test`, or click **Take the gates of AGENTS.md** in its inspector.
+1. Put the commands of your stack into the Quality gates block of `quality-gates`, such as `pnpm build` and `pnpm test`, or click **Take the gates of AGENTS.md** in its inspector. Use a check-only formatter such as `dotnet format --verify-no-changes`. Run tools that rewrite source files before the gate and ignore disposable build output in `.gitignore`: [changing the Git tree during checks](workflow-reference.md#blocks) fails the gate even when the commands succeed.
 2. Write the rules of your repository into the `context` of the workflows, if the agents need them.
 3. Choose model profiles where you want other models than the tiers.
 
