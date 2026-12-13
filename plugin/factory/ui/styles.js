@@ -166,6 +166,9 @@ export const styles = `
 .ff-panel {width:352px;flex:none;padding:12px 14px;border-left:1px solid var(--line);background:var(--sheet);overflow:auto}
 .ff-panel-head {display:flex;align-items:center;gap:8px;margin:10px 0 4px}
 .ff-board {position:relative;flex:1;min-width:0;container-type:inline-size}
+/* React Flow fills its zoom glyphs. The editor tools are stroke icons and need their open contours. */
+.ff-board .react-flow__controls-button svg[fill="none"] {fill:none;width:16px;height:16px;max-width:16px;max-height:16px}
+.ff-board .react-flow__controls-button:disabled svg[fill="none"] {opacity:.42}
 
 /* Fields: a label above its control. */
 .ff-app .ff-field {display:flex;flex-direction:column;align-items:stretch;gap:4px;margin-top:12px;color:var(--sub);font-size:12px}

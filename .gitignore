@@ -2,6 +2,7 @@
 bin/
 obj/
 .artifacts/
+artifacts/*/generated/
 TestResults/
 
 # Local state

@@ -217,6 +217,12 @@ def run_steps(window, project, agent):
             assert window.eval(viewport) == manual, "resizing the board reset a manual viewport"
         click(window, ".ff-layouts button", "Vertical")
         window.until("() => !historyButton('Undo').disabled", "undo enabled")
+        assert window.eval("""() => {
+            const tools = openFactory.querySelectorAll('.react-flow__controls button svg[fill="none"]');
+            const style = action => getComputedStyle(historyButton(action).querySelector('svg'));
+            return tools.length >= 5 && [...tools].every(svg => getComputedStyle(svg).fill === 'none')
+                && Number(style('Undo').opacity) > Number(style('Redo').opacity);
+        }"""), "editor tools keep their outlines and distinguish disabled actions"
         window.eval("() => { historyButton('Undo').click(); return true; }")
         window.until("() => !document.querySelector('.ff-unsaved') && !historyButton('Redo').disabled", "undo restores clean state")
         window.eval("() => { historyButton('Redo').click(); return true; }")
