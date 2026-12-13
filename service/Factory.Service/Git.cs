@@ -111,9 +111,28 @@ public static partial class Git
         }
         finally
         {
-            // On Windows a terminating Git process can briefly hold the index open. Never mask cancellation.
-            try { temp.Delete(true); }
-            catch (Exception error) when (token.IsCancellationRequested && error is IOException or UnauthorizedAccessException) { }
+            try
+            {
+                // Git writes loose objects read-only. Windows refuses to delete them even after Git exits.
+                // Only touch files in the private object directory, never links or the repository's objects.
+                if (OperatingSystem.IsWindows())
+                {
+                    var options = new EnumerationOptions
+                    {
+                        RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false
+                    };
+                    foreach (var file in temp.EnumerateFiles("*", options))
+                        if (file.IsReadOnly) file.IsReadOnly = false;
+                }
+                temp.Delete(true);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // A terminating process may still hold the index. Preserve timeout and cancellation.
+                token.ThrowIfCancellationRequested();
+                throw new FactoryException(new("Temporäre Git-Prüfdateien konnten nicht gelöscht werden. Dateisperren und Zugriffsrechte prüfen.",
+                    "Could not delete temporary Git snapshot files. Check file locks and permissions."));
+            }
         }
     }
 

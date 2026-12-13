@@ -44,6 +44,28 @@ public class QualityGateTests
     }
 
     [Fact]
+    public async Task A_snapshot_with_new_git_objects_leaves_the_repository_and_file_attributes_alone()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet");
+        RepoTests.Commit(factory.Project, "base");
+        var objects = Path.Combine(factory.Project, ".git", "objects");
+        var before = Directory.GetFiles(objects, "*", SearchOption.AllDirectories)
+            .ToDictionary(path => path, File.GetAttributes);
+        var input = factory.File("new.txt");
+        File.WriteAllText(input, "uncommitted content");
+        File.SetAttributes(input, File.GetAttributes(input) | FileAttributes.ReadOnly);
+
+        // Creating a new blob and tree exercises cleanup of read-only loose objects on Windows.
+        var snapshot = await Git.Snapshot(factory.Project, default);
+        Assert.NotNull(snapshot);
+        Assert.NotEqual(RepoTests.Output(factory.Project, "rev-parse", "HEAD^{tree}"), snapshot.Tree);
+        Assert.True(File.GetAttributes(input).HasFlag(FileAttributes.ReadOnly));
+        Assert.Equal(before.Count, Directory.GetFiles(objects, "*", SearchOption.AllDirectories).Length);
+        foreach (var (path, attributes) in before) Assert.Equal(attributes, File.GetAttributes(path));
+    }
+
+    [Fact]
     public async Task A_new_round_checks_the_new_files_without_touching_the_index()
     {
         await using var factory = new TestFactory();
