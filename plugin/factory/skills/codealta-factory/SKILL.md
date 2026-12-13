@@ -26,7 +26,7 @@ The Factory runs **workflows** of a project: blocks joined by ports, from `start
 
 Ask the person before you: install samples, create an automation, change or delete a model profile (every project uses it), change a shared workflow or preset (it changes every project), delete a workflow, or start a run that pushes, comments on GitHub or opens a pull request.
 
-A dotted download icon beside Factory opens **Settings › Extensions › Factory**. The page shows the installed plugin and latest stable NuGet version. Tell the person to save drafts and finish active work before choosing **Update now** and confirming **Install and reload**. **Update now** checks the target release manifest against saved project and shared workflow formats. If it pauses, review affected files and the release notes; do not bypass the check with the installer. An advertised migration needs its own preview and explicit approval. Never install an update just because one is available. Development builds do not check automatically.
+A dotted download icon beside Factory opens **Settings › Extensions › Factory**. The page shows the installed plugin and offers a newer stable NuGet release only after verifying its GitHub format manifest. Tell the person to save drafts and finish active work before choosing **Update now** and confirming **Install and reload**. **Update now** checks the target release manifest against saved project and shared workflow formats. If it pauses, review affected files and the release notes; do not bypass the check with the installer. An advertised migration needs its own preview and explicit approval. Never install an update just because one is available. Development builds do not check automatically.
 
 ## workflow.json
 

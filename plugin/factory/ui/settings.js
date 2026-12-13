@@ -67,7 +67,7 @@ function Updates({info, invoke, busy}) {
                 text=${t("Release notes")}/>`}
             <${Action} symbol="refresh-cw" variant="minimal" disabled=${busy || updates.loading} onClick=${check} text=${t("Check for updates")}/>
             ${data?.development && html`<span className="ff-hint">${t("Development build · Automatic checks are off.")}</span>`}
-            ${checkedManually && data?.offline && html`<span className="ff-hint">${t("NuGet could not be reached. Showing the last known version.")}</span>`}
+            ${checkedManually && data?.offline && html`<span className="ff-hint">${t("Could not verify the release. Try checking again later.")}</span>`}
         </div>
         ${blocked && html`<div className="ff-banner" role="alert"><div>
             <b>${t("Update paused: {n} of {total} workflows need review.", {n: preview.issues.length, total: preview.count})}</b>

@@ -18,7 +18,7 @@ export const german = {
     "Updating…": "Wird aktualisiert…",
     "Install and reload": "Installieren und neu laden",
     "Development build · Automatic checks are off.": "Entwicklungsversion · Automatische Prüfung deaktiviert.",
-    "NuGet could not be reached. Showing the last known version.": "NuGet nicht erreichbar. Angezeigt wird der letzte bekannte Stand.",
+    "Could not verify the release. Try checking again later.": "Die Veröffentlichung konnte nicht geprüft werden. Versuche es später erneut.",
     "Start the service first.": "Zuerst den Service starten.",
     "Close other CodeAlta instances first.": "Andere CodeAlta-Instanzen zuerst schließen.",
     "Save your drafts first. This replaces the plugin and restarts the Factory service.": "Speichere zuerst deine Entwürfe. Das Plugin wird ersetzt und der Factory-Service neu gestartet.",

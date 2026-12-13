@@ -83,3 +83,6 @@ jobs:
           printf '\n%s\n' "$(cat "$RUNNER_TEMP/workflow-formats.txt")" >> "$RUNNER_TEMP/release.md"
           gh release edit "$GITHUB_REF_NAME" --title "Factory $version" --notes-file "$RUNNER_TEMP/release.md" "${kind[@]}"
           gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/packages/*.nupkg "$RUNNER_TEMP/workflow-formats.json" --clobber
+          # The in-app updater needs the manifest for this exact version.
+          gh release download "$GITHUB_REF_NAME" --pattern workflow-formats.json --output "$RUNNER_TEMP/uploaded-formats.json"
+          cmp "$RUNNER_TEMP/workflow-formats.json" "$RUNNER_TEMP/uploaded-formats.json"

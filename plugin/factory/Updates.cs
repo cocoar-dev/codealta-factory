@@ -9,7 +9,7 @@ public sealed partial class FactoryPlugin
     private const string Feed = "https://azuresearch-usnc.nuget.org/query?q=packageid:" + Package + "&prerelease=false&semVerLevel=2.0.0";
     private readonly SemaphoreSlim updateCheck = new(1, 1);
     private readonly SemaphoreSlim updateInstall = new(1, 1);
-    private const string UpdateKey = "stable-release";
+    private const string UpdateKey = "verified-stable-release";
     internal sealed record ReleaseCheck(DateTimeOffset Attempted, DateTimeOffset? Checked, string? Latest);
     internal sealed record UpdateInfo(string? Latest, DateTimeOffset? Checked, bool Available, bool Offline, bool Development);
 
@@ -35,9 +35,12 @@ public sealed partial class FactoryPlugin
         return new(latest?.ToString(), check?.Checked, available, check?.Attempted != check?.Checked, development);
     }
 
+    private static string ManifestUrl(string version) =>
+        $"https://github.com/cocoar-dev/codealta-factory/releases/download/v{version}/workflow-formats.json";
+
     // One user-wide check across all canvases, including offline attempts. Do not delay loading the workflow.
     internal async Task<UpdateInfo> CheckUpdates(bool manual, CancellationToken token, string installed = FactoryVersion.Value,
-        Func<CancellationToken, Task<string>>? fetch = null)
+        Func<string, CancellationToken, Task<string>>? fetch = null)
     {
         await updateCheck.WaitAsync(token);
         try
@@ -47,7 +50,15 @@ public sealed partial class FactoryPlugin
             if (!manual && (installed == "0.0.0-dev" || previous != null && now - previous.Attempted < TimeSpan.FromDays(1)))
                 return UpdateFor(installed, previous);
             string? latest = null;
-            try { latest = LatestStable(await (fetch?.Invoke(token) ?? Http.GetStringAsync(Feed, token))); }
+            try
+            {
+                fetch ??= Http.GetStringAsync;
+                var candidate = LatestStable(await fetch(Feed, token));
+                // NuGet can index a package before its release assets are public. Cache only verified offers.
+                if (candidate != null && UpdateFor(installed, new(now, now, candidate)).Available)
+                    TargetFormats(candidate, await fetch(ManifestUrl(candidate), token));
+                latest = candidate;
+            }
             catch (Exception error) when (!token.IsCancellationRequested && error is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException) { }
             var check = latest == null ? new ReleaseCheck(now, previous?.Checked, previous?.Latest) : new ReleaseCheck(now, now, latest);
             await Services.State.WriteJsonAsync(PluginStateScope.User, UpdateKey, check, token);
@@ -88,8 +99,7 @@ public sealed partial class FactoryPlugin
         WorkflowFormats target;
         try
         {
-            var url = $"https://github.com/cocoar-dev/codealta-factory/releases/download/v{requested}/workflow-formats.json";
-            target = TargetFormats(requested, await Http.GetStringAsync(url, token));
+            target = TargetFormats(requested, await Http.GetStringAsync(ManifestUrl(requested), token));
         }
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException or JsonException)
         {

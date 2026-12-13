@@ -23,12 +23,40 @@ public class UpdateTests
         Assert.Null(FactoryPlugin.UpdateFor("0.1.0", check with { Latest = "1.0.0 --other" }).Latest);
     }
 
+    private const string Manifest = """
+        {"factoryVersion":"0.10.0","current":2,"readable":[2],"executable":[2],"writable":[2],"migratable":[]}
+        """;
+
+    [Fact]
+    public async Task A_package_without_matching_release_metadata_is_not_advertised()
+    {
+        await using var bridge = await Bridge.Start();
+        string? asset = null;
+        Task<string> Fetch(string url, CancellationToken _)
+        {
+            if (url.Contains("nuget.org")) return Task.FromResult(Feed);
+            Assert.EndsWith("/releases/download/v0.10.0/workflow-formats.json", url);
+            return Task.FromResult(asset ?? throw new HttpRequestException());
+        }
+        var missing = await bridge.Plugin.CheckUpdates(false, default, "0.9.0", Fetch);
+        Assert.False(missing.Available);
+        Assert.Null(missing.Latest);
+        asset = Manifest.Replace("0.10.0", "0.9.0");
+        Assert.False((await bridge.Plugin.CheckUpdates(true, default, "0.9.0", Fetch)).Available);
+        asset = Manifest;
+        Assert.True((await bridge.Plugin.CheckUpdates(true, default, "0.9.0", Fetch)).Available);
+    }
+
     [Fact]
     public async Task The_check_survives_reload_and_offline_attempts_do_not_erase_a_release()
     {
         await using var bridge = await Bridge.Start();
         var count = 0;
-        Task<string> Fetch(CancellationToken _) { count++; return Task.FromResult(Feed); }
+        Task<string> Fetch(string url, CancellationToken _)
+        {
+            if (url.Contains("nuget.org")) { count++; return Task.FromResult(Feed); }
+            return Task.FromResult(Manifest);
+        }
         var dev = await bridge.Plugin.CheckUpdates(false, default, "0.0.0-dev", Fetch);
         Assert.True(dev.Development);
         Assert.Equal(0, count);
@@ -38,7 +66,7 @@ public class UpdateTests
         await bridge.Reload();
         Assert.True((await bridge.Plugin.CheckUpdates(false, default, "0.9.0", Fetch)).Available);
         Assert.Equal(1, count);
-        var offline = await bridge.Plugin.CheckUpdates(true, default, "0.9.0", _ => throw new HttpRequestException());
+        var offline = await bridge.Plugin.CheckUpdates(true, default, "0.9.0", (_, _) => throw new HttpRequestException());
         Assert.True(offline.Offline);
         Assert.True(offline.Available);
         Assert.Equal(results[0].Checked, offline.Checked);
