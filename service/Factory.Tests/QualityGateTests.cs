@@ -81,7 +81,7 @@ public class QualityGateTests
     public async Task A_command_that_changes_the_checked_files_cannot_leave_a_green_gate()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("writes", [Gates("gate", null, ("test", "echo changed > code.txt"))],
+        factory.Workflow("writes", [Gates("gate", null, ("test", "echo changed >> code.txt"))],
             ["start.next -> gate", "gate.pass -> end", "gate.fail -> end"]);
         RepoTests.Git(factory.Project, "init", "--quiet");
         RepoTests.Commit(factory.Project, "base");
@@ -90,17 +90,147 @@ public class QualityGateTests
         var gate = Assert.Single(run.Blocks);
         Assert.Equal("fail", gate.Port);
         Assert.Contains("\"changed\":true", gate.Output);
+        Assert.Contains(".gitignore", gate.Output);
+        Assert.Contains("formatters before", gate.Output);
+        var again = await factory.Start("writes");
+        again = await factory.Until(again.Id, r => r.Status == RunStatus.Finished, "the check writes again");
+        Assert.Equal("fail", Assert.Single(again.Blocks).Port);
     }
 
-    [Fact]
-    public async Task Retry_after_an_edit_does_not_reuse_the_first_checks_old_success()
+    // Git runs clean filters through its own shell on every platform. Only the new file triggers this filter.
+    private static void BreakSnapshot(TestFactory factory, bool timeout)
+    {
+        RepoTests.Git(factory.Project, "config", "filter.probe.required", "true");
+        RepoTests.Git(factory.Project, "config", "filter.probe.clean", timeout ? "sleep 10; cat" : "exit 1");
+        File.WriteAllText(factory.File(".gitattributes"), "probe.txt filter=probe\n");
+        File.WriteAllText(factory.File("probe.txt"), "new");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_unreadable_snapshot_takes_fail_without_running_unverified_commands(bool timeout)
     {
         await using var factory = new TestFactory();
-        factory.Workflow("retry", [Gates("gate", null, ("first", TestShell.Exists("first.txt")), ("second", TestShell.Exists("second.txt")))],
+        factory.Workflow("snapshot", [new { id = "gate", type = "checks", timeout = "2", runAll = true,
+            checks = new[] { new { name = "first", command = "echo ran > first.txt" },
+                new { name = "next", command = "echo ran > next.txt" } } }],
+            ["start.next -> gate", "gate.pass -> end", "gate.fail -> end"]);
+        RepoTests.Git(factory.Project, "init", "--quiet");
+        RepoTests.Commit(factory.Project, "base");
+        BreakSnapshot(factory, timeout);
+        var run = await factory.Start("snapshot");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "snapshot failed");
+        var gate = Assert.Single(run.Blocks);
+        Assert.Equal("fail", gate.Port);
+        Assert.Contains(timeout ? "Git snapshot timed out" : "Git snapshot failed", gate.Output);
+        Assert.DoesNotContain("\"revision\"", gate.Output);
+        Assert.False(File.Exists(factory.File("first.txt")));
+        Assert.False(File.Exists(factory.File("next.txt")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Retry_keeps_the_failure_until_a_snapshot_can_be_verified(bool timeout)
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("retry", [new { id = "gate", type = "checks", timeout = "2",
+            checks = new[] { new { name = "first", command = TestShell.Exists("first.txt") },
+                new { name = "second", command = TestShell.Exists("second.txt") } } }],
             ["start.next -> gate", "gate.pass -> end"]);
         RepoTests.Git(factory.Project, "init", "--quiet");
         File.WriteAllText(factory.File("first.txt"), "yes");
         RepoTests.Commit(factory.Project, "base");
+        var run = await factory.Start("retry");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the second check fails");
+        Assert.Contains("\"failed\":\"second\"", Assert.Single(run.Blocks).Output);
+        BreakSnapshot(factory, timeout);
+        var error = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Retry(run.Id, "gate"));
+        Assert.Contains(timeout ? "Git snapshot timed out" : "Git snapshot failed", error.Text.En);
+        Assert.Equal(RunStatus.Blocked, (await factory.Core.Engine.Get(run.Id, true)).Status);
+        File.Delete(factory.File("probe.txt"));
+        File.Move(factory.File("first.txt"), factory.File("second.txt"));
+        await factory.Core.Engine.Retry(run.Id, "gate");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the old success is not reused");
+        Assert.Contains("\"failed\":\"first\"", Assert.Single(run.Blocks).Output);
+    }
+
+    [Fact]
+    public async Task A_failed_snapshot_after_the_command_warns_about_side_effects()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("post", [Gates("gate", null, ("write", "echo new > probe.txt"))],
+            ["start.next -> gate", "gate.pass -> end", "gate.fail -> end"]);
+        RepoTests.Git(factory.Project, "init", "--quiet");
+        RepoTests.Commit(factory.Project, "base");
+        BreakSnapshot(factory, false);
+        File.Delete(factory.File("probe.txt"));
+        var run = await factory.Start("post");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "snapshot failed after writing");
+        var gate = Assert.Single(run.Blocks);
+        Assert.Equal("fail", gate.Port);
+        Assert.Contains("command already ran", gate.Output);
+        Assert.DoesNotContain("\"revision\"", gate.Output);
+        Assert.True(File.Exists(factory.File("probe.txt")));
+    }
+
+    [Fact]
+    public async Task Cancelling_during_the_first_snapshot_does_not_record_a_failed_check()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("stop", [Gates("gate", null, ("first", "echo ran > first.txt"))],
+            ["start.next -> gate", "gate.pass -> end", "gate.fail -> end"]);
+        RepoTests.Git(factory.Project, "init", "--quiet");
+        RepoTests.Commit(factory.Project, "base");
+        BreakSnapshot(factory, true);
+        RepoTests.Git(factory.Project, "config", "filter.probe.clean", "echo started > marker.txt; sleep 20; cat");
+        var run = await factory.Start("stop");
+        await factory.Until(() => File.Exists(factory.File("marker.txt")), "Git started the filter");
+        await factory.Core.Engine.Cancel(run.Id).WaitAsync(TimeSpan.FromSeconds(8));
+        var cancelled = await factory.Core.Engine.Get(run.Id, true);
+        Assert.Equal(RunStatus.Cancelled, cancelled.Status);
+        Assert.Null(Assert.Single(cancelled.Blocks).Output);
+        Assert.False(File.Exists(factory.File("first.txt")));
+    }
+
+    [Fact]
+    public async Task Cancelling_a_run_interrupts_a_slow_retry_snapshot()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("stop", [Gates("gate", null, ("first", "exit 0"), ("second", "exit 1")), Wait("parallel", "ok")],
+            ["start.next -> gate", "gate.pass -> end", "start.next -> parallel", "parallel.ok -> end"]);
+        RepoTests.Git(factory.Project, "init", "--quiet");
+        RepoTests.Commit(factory.Project, "base");
+        var run = await factory.Start("stop");
+        await factory.Until(run.Id, r => r.Waiting.Contains("parallel") && r.Blocks.Any(b => b.Status == BlockStatus.Failed), "the second check fails");
+        BreakSnapshot(factory, true);
+        RepoTests.Git(factory.Project, "config", "filter.probe.clean", "echo started > marker.txt; sleep 20; cat");
+        var retry = factory.Core.Engine.Retry(run.Id, "gate");
+        await factory.Until(() => File.Exists(factory.File("marker.txt")), "Git started the filter");
+        await factory.Core.Engine.Decide(run.Id, "parallel", "ok", null).WaitAsync(TimeSpan.FromSeconds(5));
+        var duplicate = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Retry(run.Id, "gate", fromStart: true));
+        Assert.Contains("already checking", duplicate.Message);
+        await factory.Core.Engine.Cancel(run.Id).WaitAsync(TimeSpan.FromSeconds(8));
+        var cancelled = await Assert.ThrowsAsync<FactoryException>(() => retry.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Contains("cancelled", cancelled.Message);
+        Assert.Equal(RunStatus.Cancelled, (await factory.Core.Engine.Get(run.Id, true)).Status);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Retry_after_an_edit_does_not_reuse_the_first_checks_old_success(bool git)
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("retry", [Gates("gate", null, ("first", TestShell.Exists("first.txt")), ("second", TestShell.Exists("second.txt")))],
+            ["start.next -> gate", "gate.pass -> end"]);
+        File.WriteAllText(factory.File("first.txt"), "yes");
+        if (git)
+        {
+            RepoTests.Git(factory.Project, "init", "--quiet");
+            RepoTests.Commit(factory.Project, "base");
+        }
         var run = await factory.Start("retry");
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the second check fails");
         Assert.Contains("\"failed\":\"second\"", Assert.Single(run.Blocks).Output);

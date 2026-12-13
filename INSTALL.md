@@ -55,6 +55,8 @@ Then open the **Factory** canvas of a project, choose `issue-triage`, click **St
 
 ## Updating
 
+**Coming from v0.2.0?** Finish runs waiting for merge approval before updating if possible. They can resume, but their earlier Quality Gates did not record Git trees. Approval alone will route a merge to `checks-failed`. Run those gates again, then review and approve the checked head. See [Quality Gates and merge evidence](docs/workflow-reference.md#blocks).
+
 In **Settings › Extensions › Factory**, compare the installed plugin and the latest stable version on NuGet. Open **Release notes**, or use **Check for updates** to check again. Save drafts and finish active runs first: restarting the service can interrupt commands. Close other CodeAlta instances. Choose **Update now** to check saved workflows against the target release’s [format manifest](docs/operations.md#workflow-compatibility-and-migration). If the check passes, confirm **Install and reload**. If it stops, review the affected workflows and the release notes. The manual commands below do not perform this check. The update uses a temporary copy of the exact installer shown, not the global tool. It replaces the global Factory plugin and service, not workflows, runs or settings. If CodeAlta still shows the old version, restart CodeAlta to finish the update.
 
 To update the global tool as well, or when using a custom service command, use the manual steps:

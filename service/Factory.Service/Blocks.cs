@@ -524,7 +524,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
     }
 
     // A check that ran, as it is kept: its exit code, how long it took, and what it printed.
-    private sealed record CheckRun(int ExitCode, double Seconds, string Output, CheckedRevision? Revision = null);
+    private sealed record CheckRun(int? ExitCode, double Seconds, string Output, CheckedRevision? Revision = null, string? SnapshotError = null);
 
     // What a check that failed keeps of its output, for the block it leads to: the end of stderr and of stdout, each
     // in its share and named, together under what a prompt keeps of one text, so that nothing is cut twice.
@@ -552,9 +552,10 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         string? failed = null;
         var passed = 0;
         CheckedRevision? revision = null;
+        string? snapshotError = null;
         foreach (var check in block.Checks!)
         {
-            if (failed != null && block.RunAll != true)
+            if (snapshotError != null || failed != null && block.RunAll != true)
             {
                 checks.Add(new { name = check.Name, status = "skip" });
                 continue;
@@ -562,17 +563,28 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             var run = await context.Recorded("cli.run", check.Command, async _ =>
             {
                 // Keep the revision with the recorded call, not the replay after a service restart.
-                var before = await Git.Snapshot(directory, context.Cancellation);
+                CheckedRevision? before;
+                try { before = await Git.Snapshot(directory, context.Cancellation, block.TimeLimit); }
+                catch (FactoryException error) { return new CheckRun(null, 0, "", SnapshotError: error.Text.In(context.Language)); }
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 // The time limit of the block holds for each of its checks.
                 var result = await context.RunCommand(directory, check.Command, block.TimeLimit);
                 clock.Stop();
-                var after = await Git.Snapshot(directory, context.Cancellation);
-                var version = CheckedRevision.Combine(before, after);
-                return new CheckRun(result.ExitCode, Math.Round(clock.Elapsed.TotalSeconds, 1), CheckOutput(result), version);
+                var seconds = Math.Round(clock.Elapsed.TotalSeconds, 1);
+                CheckedRevision? after;
+                try { after = await Git.Snapshot(directory, context.Cancellation, block.TimeLimit); }
+                catch (FactoryException error)
+                {
+                    var note = new Message("Der Befehl lief bereits. Vor dem Wiederholen seine Auswirkungen prüfen.",
+                        "The command already ran. Check its effects before retrying.");
+                    return new CheckRun(null, seconds, CheckOutput(result),
+                        SnapshotError: error.Text.In(context.Language) + " " + note.In(context.Language));
+                }
+                return new CheckRun(result.ExitCode, seconds, CheckOutput(result), CheckedRevision.Combine(before, after));
             });
+            snapshotError = run.SnapshotError;
             revision = checks.Count == 0 ? run.Revision : CheckedRevision.Combine(revision, run.Revision);
-            if (run.ExitCode == 0)
+            if (run.ExitCode == 0 && snapshotError == null)
             {
                 passed++;
                 checks.Add(new { name = check.Name, status = "pass", seconds = run.Seconds });
@@ -587,9 +599,14 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         var summary = failed == null
             ? new Message($"{passed} von {total} Prüfungen bestanden.", $"{passed} of {total} checks passed.")
             : new Message($"{passed} von {total} Prüfungen bestanden; {failed} ist gescheitert.", $"{passed} of {total} checks passed; {failed} failed.");
-        if (revision?.Changed == true && failed == null)
-            summary = new("Der Git-Stand hat sich während der Prüfungen geändert. Alle Prüfungen erneut ausführen.",
-                "The Git revision changed during checks. Run all checks again.");
+        if (snapshotError != null)
+            return (false, new { summary = snapshotError, failed, checks });
+        if (revision?.Changed == true)
+        {
+            var hint = new Message("Der Git-Stand hat sich während der Prüfungen geändert. Formatierer vorher ausführen und generierte Dateien über .gitignore ausschließen. Danach erneut prüfen.",
+                "Git changed during checks. Run formatters before the gate and exclude generated files with .gitignore, then rerun the checks.");
+            summary = failed == null ? hint : new Message(summary.De + " " + hint.De, summary.En + " " + hint.En);
+        }
         return (failed == null && revision?.Changed != true, new { summary = summary.In(context.Language), failed, revision, checks });
     }
 

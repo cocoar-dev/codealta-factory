@@ -36,11 +36,46 @@ public static partial class Git
 
     // HEAD describes the base, not necessarily what the checks read. Compute the Git tree a commit
     // of the current files would have, without staging them or leaving untracked blobs in the repository.
-    internal static async Task<CheckedRevision?> Snapshot(string directory, CancellationToken token)
+    internal static async Task<CheckedRevision?> Snapshot(string directory, CancellationToken cancellation, TimeSpan? timeout = null)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        var duration = timeout ?? TimeSpan.FromMinutes(1);
+        limit.CancelAfter(duration);
+        try
+        {
+            if (!Directory.Exists(directory)) throw new DirectoryNotFoundException();
+            var revision = await Capture(directory, limit.Token);
+            limit.Token.ThrowIfCancellationRequested();
+            return revision;
+        }
+        catch (Exception error) when (limit.IsCancellationRequested && error is OperationCanceledException or IOException or UnauthorizedAccessException)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            throw new FactoryException(new($"Git-Prüfstand nach {duration:g} abgebrochen. Große Build-Ausgaben ignorieren oder das Zeitlimit der Prüfungen erhöhen.",
+                $"Git snapshot timed out after {duration:g}. Ignore large build outputs or increase the checks timeout."));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new FactoryException(new("Git-Prüfstand nicht lesbar. Arbeitsverzeichnis, Dateirechte und freien Speicher prüfen.",
+                "Cannot read the Git snapshot. Check the worktree, file permissions and free space."));
+        }
+    }
+
+    private static async Task<CheckedRevision?> Capture(string directory, CancellationToken token)
     {
         var paths = await Cli.RunProgramAsync(directory, "git",
-            ["rev-parse", "--path-format=absolute", "--git-path", "index", "--git-path", "objects"], token);
-        if (paths.ExitCode != 0) return null; // A project need not use Git.
+            ["rev-parse", "--path-format=absolute", "--git-path", "index", "--git-path", "objects"], token,
+            environment: new Dictionary<string, string> { ["LC_ALL"] = "C" });
+        if (paths.ExitCode != 0)
+        {
+            // Only a project outside Git can proceed without evidence. A damaged worktree is not one.
+            var folder = new DirectoryInfo(directory);
+            while (folder != null && !Path.Exists(Path.Combine(folder.FullName, ".git"))) folder = folder.Parent;
+            if (folder == null && paths.ExitCode == 128 && paths.Stderr.Contains("not a git repository", StringComparison.Ordinal)) return null;
+            throw new FactoryException(new("Git-Prüfstand nicht verfügbar. Git-Installation und Arbeitsverzeichnis prüfen.",
+                "Git snapshot unavailable. Check that Git is installed and the worktree is accessible."));
+        }
         var files = paths.Stdout.TrimEnd('\r', '\n').Split('\n');
         if (files.Length != 2) throw new FactoryException(new("Git-Pfade sind nicht eindeutig.", "Cannot determine Git paths."));
         var temp = Directory.CreateTempSubdirectory("factory-tree-");
@@ -59,18 +94,27 @@ public static partial class Git
             async Task<string> Read(params string[] args)
             {
                 var result = await Cli.RunProgramAsync(directory, "git", ["-c", "core.hooksPath=" + temp.FullName,
-                    "-c", "core.fsmonitor=false", .. args], token, TimeSpan.FromMinutes(1), env);
-                if (result.ExitCode != 0) throw new FactoryException(new("Git-Prüfstand nicht lesbar: git " + args[0],
-                    "Cannot read the checked tree: git " + args[0]));
+                    "-c", "core.fsmonitor=false", .. args], token, environment: env);
+                if (result.ExitCode != 0) throw new FactoryException(new($"Git-Prüfstand fehlgeschlagen: git {args[0]}. Dateirechte, Git-Index und ungelöste Konflikte prüfen.",
+                    $"Git snapshot failed at git {args[0]}. Check file permissions, the Git index and unresolved conflicts."));
                 return result.Stdout.Trim();
             }
 
-            var head = await Cli.RunProgramAsync(directory, "git", ["rev-parse", "--verify", "HEAD"], token);
+            var head = await Cli.RunProgramAsync(directory, "git", ["rev-parse", "--verify", "--quiet", "HEAD"], token);
+            // An unborn branch has no HEAD yet. Other Git errors must not become a missing base commit.
+            if (head.ExitCode is not (0 or 1))
+                throw new FactoryException(new("Git-Prüfstand fehlgeschlagen. HEAD im Arbeitsverzeichnis prüfen.",
+                    "Git snapshot failed. Check HEAD in the worktree."));
             await Read("add", "--all", "--", ":/");
             var tree = await Read("write-tree");
             return new CheckedRevision(head.ExitCode == 0 ? head.Stdout.Trim() : null, tree);
         }
-        finally { temp.Delete(true); }
+        finally
+        {
+            // On Windows a terminating Git process can briefly hold the index open. Never mask cancellation.
+            try { temp.Delete(true); }
+            catch (Exception error) when (token.IsCancellationRequested && error is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     internal static bool IsCommitId(string? value) => value is { Length: 40 or 64 } && CommitId().IsMatch(value);

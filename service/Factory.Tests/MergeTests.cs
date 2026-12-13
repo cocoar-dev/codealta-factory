@@ -97,8 +97,49 @@ public class MergeTests
         history.Add(new BlockRow { BlockId = "gate", Round = 1, Status = BlockStatus.Running });
         var pending = await MergeModule.Verify(factory.Project, head, definition, merge, history, default);
         Assert.False(pending!.Matches);
+        gh = new Gh();
+        var (_, waiting) = await MergeModule.Land("42", head, "merge", false, gh.Run, gh.Wait, verification: pending);
+        Assert.DoesNotContain("Older Factory", Assert.IsType<MergeModule.ChecksFailed>(waiting).Summary);
+        history[^1].Status = BlockStatus.Done;
+        history[^1].Port = "fail";
+        history[^1].Output = """{"summary":"Git snapshot failed."}""";
+        var snapshotFailure = await MergeModule.Verify(factory.Project, head, definition, merge, history, default);
+        var (_, refused) = await MergeModule.Land("42", head, "merge", false, gh.Run, gh.Wait, verification: snapshotFailure);
+        Assert.DoesNotContain("Older Factory", Assert.IsType<MergeModule.ChecksFailed>(refused).Summary);
+        Assert.Empty(gh.Calls);
         var otherRepo = definition with { Blocks = definition.Blocks.Select(b => b.Id == "merge" ? b with { Repo = "svc" } : b).ToArray() };
         Assert.Null(await MergeModule.Verify(factory.Project, head, otherRepo, merge, history, default));
+    }
+
+    [Fact]
+    public async Task Approval_after_upgrade_explains_why_a_v020_gate_needs_new_evidence()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("upgrade", [
+            new { id = "gate", type = "checks", checks = new[] { new { name = "test", command = "exit 0" } } },
+            new { id = "publish", type = "git", args = "rev-parse HEAD" },
+            TestFactory.Wait("approval", "ok"), new { id = "merge", type = "merge", pullRequest = "42", head = "{publish.stdout}" }],
+            ["start.next -> gate", "gate.pass -> publish", "publish.pass -> approval", "approval.ok -> merge",
+                "merge.merged -> end", "merge.checks-failed -> end"]);
+        RepoTests.Git(factory.Project, "init", "--quiet");
+        RepoTests.Commit(factory.Project, "base");
+        var run = await factory.Start("upgrade");
+        await factory.Until(run.Id, r => r.Waiting.Contains("approval"), "waiting for approval");
+        await using (var db = factory.Core.Store.Open())
+        {
+            // v0.2.0 recorded the passing command but not the Git revision.
+            var gate = db.Blocks.Single(b => b.RunId == run.Id && b.BlockId == "gate");
+            gate.Output = """{"summary":"1 of 1 checks passed.","checks":[{"name":"test","status":"pass"}]}""";
+            await db.SaveChangesAsync();
+        }
+        await factory.Restart();
+        await factory.Core.Engine.Decide(run.Id, "approval", "ok", null);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "merge refused");
+        var merge = run.Blocks.Single(b => b.Block == "merge");
+        Assert.Equal("checks-failed", merge.Port);
+        var failure = JsonSerializer.Deserialize<MergeModule.ChecksFailed>(merge.Output!, WorkflowDefinition.Json)!;
+        Assert.Contains("Gate 'gate' has no Git evidence", failure.Summary);
+        Assert.Contains("Run the gate again", failure.Summary);
     }
 
     [Fact]

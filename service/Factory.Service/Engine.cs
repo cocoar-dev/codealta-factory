@@ -77,6 +77,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
 
     // The runs being cancelled, until their work has ended; how long a cancel or a start waits for that at most.
     private readonly ConcurrentDictionary<string, Task> stopping = new();
+    // Register and remove under the run lock, but never hold that lock while Git is running.
+    private readonly ConcurrentDictionary<(string Run, string Block), CancellationTokenSource> retrySnapshots = new();
     private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(15);
     // A wait block starts to wait (block: its id), or the run has stopped on a failed block (block: empty).
     public Action<RunRow, string, Message>? OnAttention { get; set; }
@@ -808,9 +810,16 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         try
         {
             await using var db = store.Open();
-            var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
-            if (run.Status == RunStatus.Cancelled) throw new FactoryException(M("Der Lauf wurde abgebrochen.", "The run was cancelled."));
-            if (run.Status == RunStatus.Finished) throw new FactoryException(M("Der Lauf ist schon beendet.", "The run has ended already."));
+            async Task<RunRow> ActiveRun()
+            {
+                var current = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
+                if (current.Status == RunStatus.Cancelled) throw new FactoryException(M("Der Lauf wurde abgebrochen.", "The run was cancelled."));
+                if (current.Status == RunStatus.Finished) throw new FactoryException(M("Der Lauf ist schon beendet.", "The run has ended already."));
+                return current;
+            }
+            var run = await ActiveRun();
+            if (retrySnapshots.ContainsKey((runId, block)))
+                throw new FactoryException(M("Die Wiederholung wird bereits geprüft.", "Retry is already checking the Git snapshot."));
             var rows = await db.Blocks.Where(b => b.RunId == runId).ToListAsync();
             // A block that failed, or one that asks and whose session is gone, such as one a person deleted.
             var row = rows.FirstOrDefault(r => r.BlockId == block && r.Status == BlockStatus.Failed)
@@ -828,8 +837,34 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             {
                 var directory = checks.Repo == null ? run.Worktree ?? run.ProjectDirectory
                     : (await RepoRow(db, runId, checks.Repo)).Worktree;
-                var current = directory == null ? null : await Git.Snapshot(directory, default);
-                fromStart = calls.Where(Succeeded).Any(c => !SameRevision(c, current));
+                if (directory == null) fromStart = true;
+                else
+                {
+                    using var stop = new CancellationTokenSource();
+                    retrySnapshots[(runId, block)] = stop;
+                    CheckedRevision? current;
+                    gate.Release();
+                    try { current = await Git.Snapshot(directory, stop.Token, checks.TimeLimit); }
+                    catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                    {
+                        throw new FactoryException(M("Der Lauf wurde abgebrochen.", "The run was cancelled."));
+                    }
+                    finally
+                    {
+                        await gate.WaitAsync();
+                        retrySnapshots.TryRemove((runId, block), out _);
+                    }
+
+                    // Parallel branches may have advanced. Use fresh rows for SetStatus and never restart a cancelled run.
+                    var failedId = row.Id;
+                    db.ChangeTracker.Clear();
+                    run = await ActiveRun();
+                    rows = await db.Blocks.Where(b => b.RunId == runId).ToListAsync();
+                    row = rows.SingleOrDefault(r => r.Id == failedId && r.Status == BlockStatus.Failed)
+                        ?? throw new FactoryException(M($"'{block}' ist nicht gescheitert.", $"'{block}' has not failed."));
+                    calls = await db.Calls.Where(c => c.RunId == runId && c.Key.StartsWith(prefix)).ToListAsync();
+                    fromStart = current == null || calls.Where(Succeeded).Any(c => !SameRevision(c, current));
+                }
             }
             db.Calls.RemoveRange(fromStart || asking ? calls : calls.Where(c => !Succeeded(c)));
             // What the retry clears of the block stays as an event: why it had failed, and when that attempt ran.
@@ -854,7 +889,7 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         return await Get(runId, true);
     }
 
-    private static bool SameRevision(CallRow call, CheckedRevision? current)
+    private static bool SameRevision(CallRow call, CheckedRevision current)
     {
         using var result = JsonDocument.Parse(call.Result!);
         return CheckedRevision.From(result.RootElement) == current;
@@ -895,6 +930,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             run.EndedAt = now;
             Record(db, runId, "cancel", by: by, detail: string.IsNullOrWhiteSpace(note) ? null : note.Trim());
             await db.SaveChangesAsync();
+            foreach (var (key, snapshot) in retrySnapshots)
+                if (key.Run == runId) snapshot.Cancel();
             changed?.Invoke(run.Connection, run.Id, run.Project);
         }
         finally { gate.Release(); }

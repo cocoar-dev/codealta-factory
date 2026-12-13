@@ -9,7 +9,10 @@ public static class MergeModule
 {
     public sealed record FailedCheck(string Name, string? State, string? Link);
 
-    public sealed record Gate(string Block, int Round, string? Tree, bool Passed);
+    public sealed record Gate(string Block, int Round, string? Tree, bool Passed)
+    {
+        internal bool PassedWithoutRevision { get; init; }
+    }
     public sealed record Verification(string? Head, string? Tree, Gate[] Gates, BlockCause[] Path)
     {
         public bool Matches => Tree != null && Gates.All(g => g.Passed && g.Tree == Tree);
@@ -31,8 +34,11 @@ public static class MergeModule
             var row = group.MaxBy(b => b.Round)!;
             using var output = JsonDocument.Parse(row.Output ?? "{}");
             var revision = CheckedRevision.From(output.RootElement);
-            var passed = row.Status == BlockStatus.Done && row.Port == "pass" && revision is { Changed: false };
-            gates.Add(new(row.BlockId, row.Round, revision?.Tree, passed));
+            var passed = row.Status == BlockStatus.Done && row.Port == "pass";
+            gates.Add(new(row.BlockId, row.Round, revision?.Tree, passed && revision is { Changed: false })
+            {
+                PassedWithoutRevision = passed && revision == null
+            });
         }
         if (gates.Count == 0) return null;
 
@@ -60,9 +66,14 @@ public static class MergeModule
         Func<string[], Task<CliResult>> gh, Func<TimeSpan, Task> wait, TimeSpan? grace = null, Verification? verification = null)
     {
         if (verification != null && (!verification.Matches || verification.Head != head))
-            return ("checks-failed", new ChecksFailed(pullRequest, [], verification.Tree == null
+        {
+            var missing = verification.Gates.FirstOrDefault(g => g.PassedWithoutRevision);
+            return ("checks-failed", new ChecksFailed(pullRequest, [], missing != null
+                ? $"Gate '{missing.Block}' has no Git evidence. Older Factory versions did not record it. Run the gate again in Git before approving the merge."
+                : verification.Tree == null
                 ? "The local gates need a full PR head commit available in this repository. No merge was attempted."
                 : "The PR head does not have a passing set of local checks for its tree. Run the gates again.", verification));
+        }
         var checks = "passed";
         var waited = TimeSpan.Zero;
         while (true)

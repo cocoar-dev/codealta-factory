@@ -58,6 +58,8 @@ public static class Cli
         catch (OperationCanceledException)
         {
             try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            // Kill requests termination; callers may need to remove files held by the process.
+            await process.WaitForExitAsync();
             if (cancellation.IsCancellationRequested) throw;
             // Out of its time: what it printed so far, and why it ended.
             static async Task<string> So(Task<string> read) { try { return await read; } catch (OperationCanceledException) { return ""; } }
