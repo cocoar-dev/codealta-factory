@@ -30,16 +30,15 @@
       "id": "gates",
       "type": "checks",
       "lock": "quality-gates",
+      "timeout": "00:20:00",
       "checks": [
         {
           "name": "verify",
-          "command": "./scripts/verify.sh",
-          "timeout": "00:20:00"
+          "command": "./scripts/verify.sh"
         },
         {
           "name": "canvas-smoke",
-          "command": "./scripts/canvas-smoke.py",
-          "timeout": "00:15:00"
+          "command": "./scripts/canvas-smoke.py"
         }
       ]
     },

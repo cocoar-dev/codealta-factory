@@ -7,15 +7,14 @@
       "id": "checks",
       "type": "checks",
       "lock": "quality-gates",
+      "timeout": "00:20:00",
       "checks": [
         {
           "name": "verify",
-          "command": "./scripts/verify.sh",
-          "timeout": "00:20:00"
+          "command": "./scripts/verify.sh"
         },
         {
           "name": "canvas-smoke",
-          "timeout": "00:15:00",
           "command": "base=$(git merge-base HEAD origin/main) && if git diff --quiet \"$base\" -- plugin/factory service scripts/canvas-smoke.py && [ -z \"$(git status --porcelain -- plugin/factory service scripts/canvas-smoke.py)\" ]; then echo 'Neither the plugin nor the service changed: no smoke test.'; else ./scripts/canvas-smoke.py; fi"
         }
       ]
