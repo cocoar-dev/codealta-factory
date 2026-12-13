@@ -40,6 +40,54 @@ public class ExampleWorkflowTests
         }
     }
 
+    [Theory]
+    [InlineData("release", "tour", "pass")]
+    [InlineData("release", "patch", "blocked")]
+    [InlineData("release-preview", "tour", "blocked")]
+    [InlineData("release-preview", "patch", "pass")]
+    public async Task Release_notes_are_checked_again_after_rework(string name, string kind, string verdict)
+    {
+        await using var factory = new TestFactory();
+        var root = Path.GetFullPath(Path.Combine(ExamplesRoot(), "..", "..", "..", ".alta", "factory", "workflows"));
+        var workflow = WorkflowFiles.Load(Path.Combine(root, name), null, factory.Core.SharedWorkflowsRoot, root);
+        var release = name == "release";
+        Assert.Equal("inventory", Assert.Single(workflow.Connections, c => c.From == (release ? "gates" : "preflight") && c.Port == "pass").To);
+        if (release)
+        {
+            var tag = Assert.Single(workflow.Connections, c => c.To == "tag");
+            Assert.Equal(("approval", "release"), (tag.From, tag.Port));
+            Assert.Equal("notes", Assert.Single(workflow.Connections, c => c.From == "approval" && c.Port == "rework").To);
+        }
+        Assert.Equal("failed", Assert.Single(workflow.Connections, c => c.From == "inventory" && c.Port == "blocked").To);
+
+        // Only exercise the editorial part. Never run the repository commands, tag or push in a test.
+        string[] ids = ["inventory", "notes", "audit", "approval", "failed", "stopped"];
+        var editorial = workflow with
+        {
+            Worktree = false, DefaultModelProfile = null,
+            Blocks = workflow.Blocks.Where(b => ids.Contains(b.Id)).ToArray(),
+            Connections = [new("start", "next", "inventory"), .. workflow.Connections.Where(c => ids.Contains(c.From) && c.To != "tag")]
+        };
+        string[] answers = ["ready", kind, "rework", kind, verdict];
+        var turn = 0;
+        factory.Alta.Answer = _ =>
+        {
+            var index = turn++;
+            return TestFactory.Result(answers[index], $"evidence-{index}");
+        };
+        var request = factory.Request(name) with { Inputs = new() { ["version"] = "0.3.0" } };
+        var run = await factory.Core.Engine.Start(editorial, request, "alta-1");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished || r.Waiting.Contains("approval"), "the audit decides");
+        var prompts = factory.Alta.Sent.Select(s => s.Request.Prompt).ToArray();
+        Assert.Equal(5, prompts.Length);
+        Assert.Contains("evidence-0", prompts[1]);
+        Assert.Contains("evidence-1", prompts[2]);
+        Assert.Contains("evidence-2", prompts[3]);
+        Assert.Contains("evidence-3", prompts[4]);
+        if (release && verdict == "pass") Assert.Contains("approval", run.Waiting);
+        else Assert.Equal(verdict == "blocked" ? "failed" : "success", run.Outcome);
+    }
+
     [Fact]
     public void Every_example_workflow_loads_without_errors_and_its_presets_are_resolved()
     {

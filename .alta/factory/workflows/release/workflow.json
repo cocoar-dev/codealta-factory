@@ -24,7 +24,7 @@
       "id": "preflight",
       "type": "command",
       "timeout": "00:02:00",
-      "command": "set -e; git fetch -q origin main --tags; if git ls-remote --exit-code --tags origin \"v$INPUT_VERSION\" >/dev/null; then echo \"The tag v$INPUT_VERSION exists already.\"; exit 1; fi; test \"$(git rev-parse HEAD)\" = \"$(git rev-parse origin/main)\" || { echo 'The run did not start from the main of origin as it is now: start it again.'; exit 1; }; last=$(git describe --tags --abbrev=0 --match 'v*'); echo \"Release before: $last, on $(git log -1 --format=%cs \"$last\")\"; echo \"Commits since $last:\"; git log --format='- %h %s' \"$last..HEAD\""
+      "command": "set -e; git fetch -q origin main --tags; if git ls-remote --exit-code --tags origin \"v$INPUT_VERSION\" >/dev/null; then echo \"The tag v$INPUT_VERSION exists already.\"; exit 1; fi; test \"$(git rev-parse HEAD)\" = \"$(git rev-parse origin/main)\" || { echo 'The run did not start from the main of origin as it is now: start it again.'; exit 1; }; last=$(git describe --tags --abbrev=0 --match 'v*'); echo \"Release before: $last, on $(git log -1 --format=%cs \"$last\")\"; base=$(git rev-parse \"$last^{commit}\"); tip=$(git rev-parse HEAD); echo \"Commits since $last: $(git rev-list --count \"$base..$tip\")\"; echo \"Range (BASE TIP): $base $tip\""
     },
     {
       "id": "gates",
@@ -43,11 +43,33 @@
       ]
     },
     {
+      "id": "inventory",
+      "type": "agent",
+      "use": "release-inventory",
+      "reads": [
+        "preflight"
+      ]
+    },
+    {
       "id": "notes",
       "type": "agent",
       "use": "release-notes",
       "reads": [
-        "preflight"
+        "preflight",
+        "inventory",
+        "audit",
+        "approval"
+      ]
+    },
+    {
+      "id": "audit",
+      "type": "agent",
+      "use": "release-audit",
+      "reads": [
+        "preflight",
+        "inventory",
+        "notes",
+        "approval"
       ]
     },
     {
@@ -58,10 +80,12 @@
         "rework",
         "stop"
       ],
-      "prompt": "This is the last step before the release of **v{input.version}**. Read `changes` and the tour of `notes`. Titles listed under `titles` stand under Misc in the generated notes unless you change them on GitHub first; pictures listed under `pictures` are out of date.\n\n**release** tags the commit this run checked, the main of origin as it was when the run started, as `v{input.version}` and pushes the tag. The tag publishes the package to nuget.org, which cannot be taken back, only hidden. Then the run waits for the release run and for nuget.org, and puts the tour above the generated notes. **rework** sends the notes back to `notes` with your note. **stop** ends the run; nothing is released.",
+      "prompt": "This is the last step before the release of **v{input.version}**. Read the inventory, the latest `changes` and tour from `notes`, and the coverage and findings from `audit`. Check any evidence gaps before releasing. Titles listed under `titles` stand under Misc in the generated notes unless you change them on GitHub first; pictures listed under `pictures` are out of date.\n\n**release** tags the commit this run checked, the main of origin as it was when the run started, as `v{input.version}` and pushes the tag. The tag publishes the package to nuget.org, which cannot be taken back, only hidden. Then the run waits for the release run and for nuget.org, and puts the tour above the generated notes. **rework** sends the notes back to `notes` with your note. **stop** ends the run; nothing is released.",
       "source": "summary",
       "reads": [
+        "inventory",
         "notes",
+        "audit",
         "gates"
       ]
     },
@@ -122,17 +146,42 @@
     {
       "from": "gates",
       "port": "pass",
+      "to": "inventory"
+    },
+    {
+      "from": "inventory",
+      "port": "ready",
       "to": "notes"
+    },
+    {
+      "from": "inventory",
+      "port": "blocked",
+      "to": "failed"
     },
     {
       "from": "notes",
       "port": "tour",
-      "to": "approval"
+      "to": "audit"
     },
     {
       "from": "notes",
       "port": "patch",
+      "to": "audit"
+    },
+    {
+      "from": "audit",
+      "port": "pass",
       "to": "approval"
+    },
+    {
+      "from": "audit",
+      "port": "rework",
+      "to": "notes"
+    },
+    {
+      "from": "audit",
+      "port": "blocked",
+      "to": "failed"
     },
     {
       "from": "approval",

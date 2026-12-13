@@ -22,16 +22,41 @@
       "id": "preflight",
       "type": "command",
       "timeout": "00:02:00",
-      "command": "set -e; git fetch -q origin main --tags; ahead=$(git rev-list --count origin/main..HEAD); behind=$(git rev-list --count HEAD..origin/main); if [ \"$ahead\" = 0 ] && [ \"$behind\" = 0 ]; then echo \"Previewing the main of origin, $(git rev-parse --short HEAD).\"; else echo \"Previewing $(git rev-parse --short HEAD), which is not the main of origin: $ahead of its commits are not on main yet, and it lacks $behind of main. A release is made of main only.\"; fi; last=$(git describe --tags --abbrev=0 --match 'v*'); echo \"Release before: $last, on $(git log -1 --format=%cs \"$last\")\"; echo \"Commits since $last:\"; git log --format='- %h %s' \"$last..HEAD\""
+      "command": "set -e; git fetch -q origin main --tags; ahead=$(git rev-list --count origin/main..HEAD); behind=$(git rev-list --count HEAD..origin/main); if [ \"$ahead\" = 0 ] && [ \"$behind\" = 0 ]; then echo \"Previewing the main of origin, $(git rev-parse --short HEAD).\"; else echo \"Previewing $(git rev-parse --short HEAD), which is not the main of origin: $ahead of its commits are not on main yet, and it lacks $behind of main. A release is made of main only.\"; fi; last=$(git describe --tags --abbrev=0 --match 'v*'); echo \"Release before: $last, on $(git log -1 --format=%cs \"$last\")\"; base=$(git rev-parse \"$last^{commit}\"); tip=$(git rev-parse HEAD); echo \"Commits since $last: $(git rev-list --count \"$base..$tip\")\"; echo \"Range (BASE TIP): $base $tip\""
+    },
+    {
+      "id": "inventory",
+      "type": "agent",
+      "use": "release-inventory",
+      "reads": [
+        "preflight"
+      ]
     },
     {
       "id": "notes",
       "type": "agent",
       "use": "release-notes",
       "reads": [
-        "preflight"
+        "preflight",
+        "inventory",
+        "audit"
       ],
       "prompt": "This is a preview: the tag does not exist, so links that name it do not answer yet; write them as the release would have them. When this checkout has no AGENTS.md, the words a title starts with are: Breaking Change, Add, Fix, Bugfix, Enhance, Refactor, Improve Perf, Update, Bump."
+    },
+    {
+      "id": "audit",
+      "type": "agent",
+      "use": "release-audit",
+      "reads": [
+        "preflight",
+        "inventory",
+        "notes"
+      ]
+    },
+    {
+      "id": "failed",
+      "type": "end",
+      "outcome": "failed"
     }
   ],
   "connections": [
@@ -43,17 +68,42 @@
     {
       "from": "preflight",
       "port": "pass",
+      "to": "inventory"
+    },
+    {
+      "from": "inventory",
+      "port": "ready",
       "to": "notes"
+    },
+    {
+      "from": "inventory",
+      "port": "blocked",
+      "to": "failed"
     },
     {
       "from": "notes",
       "port": "tour",
-      "to": "end"
+      "to": "audit"
     },
     {
       "from": "notes",
       "port": "patch",
+      "to": "audit"
+    },
+    {
+      "from": "audit",
+      "port": "pass",
       "to": "end"
+    },
+    {
+      "from": "audit",
+      "port": "rework",
+      "to": "notes"
+    },
+    {
+      "from": "audit",
+      "port": "blocked",
+      "to": "failed"
     }
   ]
 }
