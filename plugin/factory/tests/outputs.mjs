@@ -30,6 +30,16 @@ assert.deepEqual(sectionsOf(JSON.stringify({exitCode: 0, stdout: "", stderr: ""}
 assert.deepEqual(sectionsOf(JSON.stringify({port: "approve", note: "Ship it **today**."})), [{kind: "markdown", title: null, content: "Ship it **today**."}]);
 assert.deepEqual(sectionsOf(JSON.stringify({port: "approve", note: null})), []);
 
+// A merge names the gate round, the decisions that led to it and the exact head, even when it could not merge.
+const verification = {head: "abc", tree: "123", matches: false,
+    gates: [{block: "gates.checks", round: 1, passed: true, tree: "456"}],
+    path: [{block: "review", round: 1, port: "pass"}, {block: "approve", round: 0, port: "go"}]};
+const [proof, summary] = sectionsOf(JSON.stringify({verification, summary: "Check again"}), "merge");
+assert.equal(proof.title, "PR has no matching checks");
+assert.match(proof.content, /abc.*123.*gates\.checks.*Round 2.*456.*review.*pass.*approve.*go/s);
+assert.equal(summary.content, "Check again");
+assert.equal(sectionsOf(JSON.stringify({verification: {...verification, matches: true}}), "merge")[0].title, "PR matches the checked tree");
+
 // A script: text is Markdown, anything else JSON; an output that is no JSON shows as it is.
 assert.deepEqual(sectionsOf(JSON.stringify("ready")), [{kind: "markdown", title: null, content: "ready"}]);
 assert.deepEqual(sectionsOf(JSON.stringify([1, 2])), [{kind: "code", title: null, content: "[\n  1,\n  2\n]", language: "json"}]);

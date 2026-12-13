@@ -9,9 +9,47 @@ public static class MergeModule
 {
     public sealed record FailedCheck(string Name, string? State, string? Link);
 
-    public sealed record Merged(string PullRequest, string? Head, string? MergeCommit, string Checks, bool BranchDeleted);
-    public sealed record ChecksFailed(string PullRequest, FailedCheck[] Failed, string Summary);
-    public sealed record Refused(string PullRequest, string Reason);
+    public sealed record Gate(string Block, int Round, string? Tree, bool Passed);
+    public sealed record Verification(string? Head, string? Tree, Gate[] Gates, BlockCause[] Path)
+    {
+        public bool Matches => Tree != null && Gates.All(g => g.Passed && g.Tree == Tree);
+    }
+
+    public sealed record Merged(string PullRequest, string? Head, string? MergeCommit, string Checks, bool BranchDeleted, Verification? Verification = null);
+    public sealed record ChecksFailed(string PullRequest, FailedCheck[] Failed, string Summary, Verification? Verification = null);
+    public sealed record Refused(string PullRequest, string Reason, Verification? Verification = null);
+
+    internal static async Task<Verification?> Verify(string directory, string? head, WorkflowDefinition definition,
+        BlockExecution merge, IReadOnlyList<BlockRow> history, CancellationToken token)
+    {
+        var repo = definition.Block(merge.BlockId).Repo;
+        var ids = definition.Blocks.Where(b => b.Type == "checks" && b.Repo == repo).Select(b => b.Id).ToHashSet();
+        // Include parallel gates too. A new round that hasn't passed yet supersedes an earlier green one.
+        var gates = new List<Gate>();
+        foreach (var group in history.Where(b => ids.Contains(b.BlockId)).GroupBy(b => b.BlockId))
+        {
+            var row = group.MaxBy(b => b.Round)!;
+            using var output = JsonDocument.Parse(row.Output ?? "{}");
+            var revision = CheckedRevision.From(output.RootElement);
+            var passed = row.Status == BlockStatus.Done && row.Port == "pass" && revision is { Changed: false };
+            gates.Add(new(row.BlockId, row.Round, revision?.Tree, passed));
+        }
+        if (gates.Count == 0) return null;
+
+        // Follow recorded transitions, not block names or the newest review of an unrelated branch.
+        var rounds = history.ToDictionary(b => (b.BlockId, b.Round));
+        var path = new List<BlockCause>();
+        var step = rounds[(merge.BlockId, merge.Round)];
+        while (Facts.Cause(step) is { } cause && rounds.TryGetValue((cause.Block, cause.Round), out var prior))
+        {
+            path.Add(cause);
+            if (ids.Contains(cause.Block)) break;
+            step = prior;
+        }
+        path.Reverse();
+        var tree = await Git.CommitTree(directory, head, token);
+        return new(Git.IsCommitId(head) ? head : null, tree, gates.ToArray(), path.ToArray());
+    }
 
     // How long a pull request without checks is looked at again before it counts as one without CI, and how often.
     public static readonly TimeSpan NoChecksGrace = TimeSpan.FromMinutes(2), LookAgain = TimeSpan.FromSeconds(15);
@@ -19,8 +57,12 @@ public static class MergeModule
     // method: merge, squash or rebase. head: the commit that may be merged; GitHub refuses when the branch has
     // moved past it. deleteBranch: the branch of the pull request on GitHub; the local one goes with the worktree.
     public static async Task<(string Port, object Output)> Land(string pullRequest, string? head, string method, bool deleteBranch,
-        Func<string[], Task<CliResult>> gh, Func<TimeSpan, Task> wait, TimeSpan? grace = null)
+        Func<string[], Task<CliResult>> gh, Func<TimeSpan, Task> wait, TimeSpan? grace = null, Verification? verification = null)
     {
+        if (verification != null && (!verification.Matches || verification.Head != head))
+            return ("checks-failed", new ChecksFailed(pullRequest, [], verification.Tree == null
+                ? "The local gates need a full PR head commit available in this repository. No merge was attempted."
+                : "The PR head does not have a passing set of local checks for its tree. Run the gates again.", verification));
         var checks = "passed";
         var waited = TimeSpan.Zero;
         while (true)
@@ -36,17 +78,17 @@ public static class MergeModule
                 continue;
             }
             if (watched.ExitCode == Cli.TimedOut)
-                return ("checks-failed", new ChecksFailed(pullRequest, [], "The checks did not finish within the time limit of the block."));
+                return ("checks-failed", new ChecksFailed(pullRequest, [], "The checks did not finish within the time limit of the block.", verification));
             var failed = await FailedChecks(pullRequest, gh);
             var summary = failed.Length == 0 ? Said(watched)
                 : $"{failed.Length} check{(failed.Length == 1 ? "" : "s")} failed: " + string.Join(", ", failed.Select(c => c.Name));
-            return ("checks-failed", new ChecksFailed(pullRequest, failed, summary));
+            return ("checks-failed", new ChecksFailed(pullRequest, failed, summary, verification));
         }
 
         List<string> merge = ["pr", "merge", pullRequest, "--" + method];
         if (!string.IsNullOrWhiteSpace(head)) merge.AddRange(["--match-head-commit", head]);
         var merged = await gh([.. merge]);
-        if (merged.ExitCode != 0) return ("refused", new Refused(pullRequest, Said(merged)));
+        if (merged.ExitCode != 0) return ("refused", new Refused(pullRequest, Said(merged), verification));
 
         string? mergeCommit = null, branch = null;
         var view = await gh(["pr", "view", pullRequest, "--json", "mergeCommit,headRefName"]);
@@ -63,7 +105,7 @@ public static class MergeModule
         }
         var deleted = deleteBranch && branch != null
             && (await gh(["api", "-X", "DELETE", "repos/{owner}/{repo}/git/refs/heads/" + branch])).ExitCode == 0;
-        return ("merged", new Merged(pullRequest, head, mergeCommit, checks, deleted));
+        return ("merged", new Merged(pullRequest, head, mergeCommit, checks, deleted, verification));
     }
 
     private static bool NoChecks(CliResult result) =>

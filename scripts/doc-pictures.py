@@ -54,7 +54,8 @@ def usage(model, input_tokens, output_tokens, cost, seconds, turns=1, tools=12):
             "reasoningTokens": int(output_tokens * 0.3), "cost": cost, "costUnit": "USD", "toolCalls": tools, "durationMs": seconds * 1000, "promptChars": 6200}
 
 
-CHECKS = lambda failed=None: {"summary": "3 of 3 checks passed." if not failed else f"{failed} failed.", **({"failed": failed} if failed else {}), "checks": [
+CHECKS = lambda failed=None: {"revision": {"head": "6550c0a1462edd48aee52b0b3dee2500113ffb53", "tree": "63c801be4ed3acb35b72158ce4afa82492ebd724", "changed": False},
+    "summary": "3 of 3 checks passed." if not failed else f"{failed} failed.", **({"failed": failed} if failed else {}), "checks": [
     {"name": "build", "status": "pass", "seconds": 6.1},
     {"name": "format", "status": "fail" if failed == "format" else "pass", "seconds": 1.4, **({"output": "src/library.js: line 41 is not formatted."} if failed == "format" else {})},
     {"name": "tests", "status": "skip" if failed == "format" else "fail" if failed == "tests" else "pass", "seconds": 0 if failed == "format" else 9.8,

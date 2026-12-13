@@ -59,8 +59,8 @@ public static partial class Placeholders
     public static string[]? FieldsOf(BlockDefinition block) => block.Type switch
     {
         "command" or "git" or "github" => ["exitCode", "stdout", "stderr"],
-        "checks" => ["summary", "failed", "checks"],
-        "merge" => ["pullRequest", "head", "mergeCommit", "checks", "branchDeleted", "failed", "summary", "reason"],
+        "checks" => ["summary", "failed", "checks", "revision"],
+        "merge" => ["pullRequest", "head", "mergeCommit", "checks", "branchDeleted", "failed", "summary", "reason", "verification"],
         "labels" => ["summary", "added", "removed"],
         "comment" => ["summary", "url"],
         "wait" => ["port", "note"],

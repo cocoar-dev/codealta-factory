@@ -33,10 +33,18 @@ function fields(object) {
 const isObject = value => value != null && typeof value === "object" && !Array.isArray(value);
 const hasOnly = (object, keys) => Object.keys(object).every(key => keys.includes(key));
 
-export function sectionsOf(text) {
+export function sectionsOf(text, type) {
     if (text == null || text === "") return [];
     let value;
     try { value = JSON.parse(text); } catch { return [code(text, null, "text")]; }
+    if (type === "merge" && isObject(value) && value.verification) {
+        const {verification, ...rest} = value;
+        const {head, tree, gates, path, matches} = verification;
+        const steps = path.map(s => `\`${s.block}\` (${t("Round {round}", {round: s.round + 1})}) → \`${s.port}\``);
+        const lines = gates.map(g => `- \`${g.block}\` (${t("Round {round}", {round: g.round + 1})}) · ${g.passed ? "✓" : "✗"} \`${g.tree ?? "—"}\``);
+        return [markdown([`PR HEAD · \`${head ?? "—"}\`\n\nGit tree · \`${tree ?? "—"}\``, lines.join("\n"), steps.join(" · ")].join("\n\n"),
+            matches ? t("PR matches the checked tree") : t("PR has no matching checks")), ...fields(rest)];
+    }
     if (isObject(value) && "exitCode" in value && hasOnly(value, ["exitCode", "stdout", "stderr"])) {
         const sections = [];
         if (isText(value.stdout)) sections.push(code(value.stdout.trimEnd(), t("Output · exit code {code}", {code: value.exitCode}), "text"));

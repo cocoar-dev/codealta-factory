@@ -1,12 +1,24 @@
 using System.Diagnostics;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Factory.Contracts;
 
 namespace Factory.Service;
 
+// The tree identifies the files, including edits that have not yet been committed.
+internal sealed record CheckedRevision(string? Head, string Tree, bool Changed = false)
+{
+    public static CheckedRevision? From(JsonElement result) =>
+        result.ValueKind == JsonValueKind.Object && result.TryGetProperty("revision", out var value)
+            ? value.Deserialize<CheckedRevision>(WorkflowDefinition.Json) : null;
+
+    public static CheckedRevision? Combine(CheckedRevision? first, CheckedRevision? next) =>
+        first == next ? first : (first ?? next!) with { Changed = true };
+}
+
 public static partial class Git
 {
-    [GeneratedRegex("^[0-9a-f]{40,64}$")]
+    [GeneratedRegex("^[0-9a-f]{40,64}\\z")]
     private static partial Regex CommitId();
 
     private static async Task<string> Run(string directory, params string[] arguments)
@@ -20,6 +32,56 @@ public static partial class Git
         if (process.ExitCode != 0)
             throw new FactoryException(Message.Same($"git {arguments[0]}: {(await problem).Trim()}"));
         return (await output).Trim();
+    }
+
+    // HEAD describes the base, not necessarily what the checks read. Compute the Git tree a commit
+    // of the current files would have, without staging them or leaving untracked blobs in the repository.
+    internal static async Task<CheckedRevision?> Snapshot(string directory, CancellationToken token)
+    {
+        var paths = await Cli.RunProgramAsync(directory, "git",
+            ["rev-parse", "--path-format=absolute", "--git-path", "index", "--git-path", "objects"], token);
+        if (paths.ExitCode != 0) return null; // A project need not use Git.
+        var files = paths.Stdout.TrimEnd('\r', '\n').Split('\n');
+        if (files.Length != 2) throw new FactoryException(new("Git-Pfade sind nicht eindeutig.", "Cannot determine Git paths."));
+        var temp = Directory.CreateTempSubdirectory("factory-tree-");
+        try
+        {
+            var index = Path.Combine(temp.FullName, "index");
+            var original = files[0].TrimEnd('\r');
+            if (File.Exists(original)) File.Copy(original, index);
+            var env = new Dictionary<string, string>
+            {
+                ["GIT_INDEX_FILE"] = index,
+                ["GIT_OBJECT_DIRECTORY"] = temp.FullName,
+                ["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = files[1],
+                ["GIT_NO_REPLACE_OBJECTS"] = "1"
+            };
+            async Task<string> Read(params string[] args)
+            {
+                var result = await Cli.RunProgramAsync(directory, "git", ["-c", "core.hooksPath=" + temp.FullName,
+                    "-c", "core.fsmonitor=false", .. args], token, TimeSpan.FromMinutes(1), env);
+                if (result.ExitCode != 0) throw new FactoryException(new("Git-Prüfstand nicht lesbar: git " + args[0],
+                    "Cannot read the checked tree: git " + args[0]));
+                return result.Stdout.Trim();
+            }
+
+            var head = await Cli.RunProgramAsync(directory, "git", ["rev-parse", "--verify", "HEAD"], token);
+            await Read("add", "--all", "--", ":/");
+            var tree = await Read("write-tree");
+            return new CheckedRevision(head.ExitCode == 0 ? head.Stdout.Trim() : null, tree);
+        }
+        finally { temp.Delete(true); }
+    }
+
+    internal static bool IsCommitId(string? value) => value is { Length: 40 or 64 } && CommitId().IsMatch(value);
+
+    // Only a full object id can be used as the approved head. Do not follow replacement objects.
+    internal static async Task<string?> CommitTree(string directory, string? head, CancellationToken token)
+    {
+        if (!IsCommitId(head)) return null;
+        var result = await Cli.RunProgramAsync(directory, "git",
+            ["--no-replace-objects", "rev-parse", "--verify", "--end-of-options", head + "^{commit}^{tree}"], token);
+        return result.ExitCode == 0 ? result.Stdout.Trim() : null;
     }
 
     // Fetches a branch of origin and says the commit it is on. A run pins it: its worktree starts there.

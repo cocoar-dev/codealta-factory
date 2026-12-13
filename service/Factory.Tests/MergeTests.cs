@@ -57,6 +57,89 @@ public class MergeTests
     }
 
     [Fact]
+    public async Task Only_a_commit_of_the_checked_files_can_reach_GitHub()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("checked", [
+            new { id = "gate", type = "checks", checks = new[] { new { name = "test", command = "exit 0" } } },
+            TestFactory.Wait("approval", "ok"), new { id = "merge", type = "merge", pullRequest = "42", head = "unused" }],
+            ["start.next -> gate", "gate.pass -> approval", "approval.ok -> merge", "merge.merged -> end"]);
+        var definition = factory.Load("checked");
+        RepoTests.Git(factory.Project, "init", "--quiet");
+        RepoTests.Commit(factory.Project, "base");
+        File.WriteAllText(factory.File("new.txt"), "reviewed");
+        var run = await factory.Start("checked");
+        run = await factory.Until(run.Id, r => r.Waiting.Contains("approval"), "the decision");
+        var gate = run.Blocks.Single(b => b.Block == "gate");
+        var merge = new BlockExecution(run.Id, "merge", 0);
+        List<BlockRow> history = [new() { BlockId = gate.Block, Status = gate.Status, Port = gate.Port, Output = gate.Output },
+            new() { BlockId = merge.BlockId }];
+        RepoTests.Commit(factory.Project, "publish");
+        var head = RepoTests.Output(factory.Project, "rev-parse", "HEAD");
+        var proof = await MergeModule.Verify(factory.Project, head, definition, merge, history, default);
+        Assert.True(proof!.Matches);
+        var gh = new Gh();
+        var (port, result) = await MergeModule.Land("42", head, "merge", false, gh.Run, gh.Wait, verification: proof);
+        Assert.Equal("merged", port);
+        Assert.Equal(proof, Assert.IsType<MergeModule.Merged>(result).Verification);
+
+        File.AppendAllText(factory.File("new.txt"), "not checked");
+        RepoTests.Commit(factory.Project, "late change");
+        var other = RepoTests.Output(factory.Project, "rev-parse", "HEAD");
+        foreach (var target in new[] { other, null, "HEAD" })
+        {
+            gh = new Gh();
+            var drift = await MergeModule.Verify(factory.Project, target, definition, merge, history, default);
+            var (failed, _) = await MergeModule.Land("42", target, "merge", false, gh.Run, gh.Wait, verification: drift);
+            Assert.Equal("checks-failed", failed);
+            Assert.Empty(gh.Calls);
+        }
+        history.Add(new BlockRow { BlockId = "gate", Round = 1, Status = BlockStatus.Running });
+        var pending = await MergeModule.Verify(factory.Project, head, definition, merge, history, default);
+        Assert.False(pending!.Matches);
+        var otherRepo = definition with { Blocks = definition.Blocks.Select(b => b.Id == "merge" ? b with { Repo = "svc" } : b).ToArray() };
+        Assert.Null(await MergeModule.Verify(factory.Project, head, otherRepo, merge, history, default));
+    }
+
+    [Fact]
+    public async Task A_late_edit_after_review_routes_the_approved_head_to_checks_failed_with_its_history()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("late", [
+            new { id = "gate", type = "checks", checks = new[] { new { name = "test", command = "exit 0" } } },
+            TestFactory.Wait("review", "pass", "rework"),
+            new { id = "publish", type = "git", args = "rev-parse HEAD" },
+            TestFactory.Wait("approval", "ok"),
+            new { id = "merge", type = "merge", pullRequest = "42", head = "{publish.stdout}" }],
+            ["start.next -> gate", "gate.pass -> review", "review.rework -> gate", "review.pass -> publish",
+                "publish.pass -> approval", "approval.ok -> merge", "merge.merged -> end", "merge.checks-failed -> end"]);
+        RepoTests.Git(factory.Project, "init", "--quiet");
+        RepoTests.Commit(factory.Project, "base");
+        var run = await factory.Start("late");
+        await factory.Until(run.Id, r => r.Waiting.Contains("review"), "the first review");
+        File.WriteAllText(factory.File("code.txt"), "rework");
+        await factory.Core.Engine.Decide(run.Id, "review", "rework", null);
+        await factory.Until(run.Id, r => r.Blocks.Any(b => b.Block == "review" && b.Round == 1), "the second review");
+        File.AppendAllText(factory.File("code.txt"), "late edit");
+        RepoTests.Commit(factory.Project, "publish");
+        var head = RepoTests.Output(factory.Project, "rev-parse", "HEAD");
+        await factory.Core.Engine.Decide(run.Id, "review", "pass", null);
+        await factory.Until(run.Id, r => r.Waiting.Contains("approval"), "approval");
+        await factory.Core.Engine.Decide(run.Id, "approval", "ok", null);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the merge is prevented");
+        var merge = run.Blocks.Single(b => b.Block == "merge");
+        Assert.Equal("checks-failed", merge.Port);
+        var proof = JsonSerializer.Deserialize<MergeModule.ChecksFailed>(merge.Output!, WorkflowDefinition.Json)!.Verification!;
+        Assert.False(proof.Matches);
+        Assert.Equal(head, proof.Head);
+        Assert.Equal(1, Assert.Single(proof.Gates).Round);
+        Assert.Equal(["gate:1:pass", "review:1:pass", "publish:0:pass", "approval:0:ok"],
+            proof.Path.Select(p => $"{p.Block}:{p.Round}:{p.Port}"));
+        var report = await factory.Core.Engine.Report(run.Id);
+        Assert.Contains(report.Sections.SelectMany(s => s.Lines), line => line.Contains(head));
+    }
+
+    [Fact]
     public async Task Squash_without_a_head_and_keeping_the_branch_is_what_the_block_says()
     {
         var gh = new Gh();

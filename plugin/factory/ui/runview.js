@@ -218,9 +218,9 @@ export function RunHead({run, definition, workflows, position, count, step, back
         </div><//></div>`}`;
 }
 // The output of a block to read: its text as Markdown, the output of a command as text, and the JSON on request.
-export function Output({text, shortened}) {
+export function Output({text, shortened, type}) {
     const [raw, setRaw] = useState(false);
-    const sections = sectionsOf(text);
+    const sections = sectionsOf(text, type);
     return html`<div className="ff-output">
         ${sections.length === 0 ? html`<p className="ff-hint">${t("No output")}</p>` : sections.map((section, index) => html`<div key=${index}>
             ${section.title && html`<h4>${section.title}</h4>`}
@@ -304,6 +304,10 @@ export function ChecksResult({text, run, block, definition}) {
     const round = started ? started.round + 1 : next ? Math.max(-1, ...run.blocks.filter(b => b.block === next).map(b => b.round)) + 2 : 0;
     return html`<div className="ff-checks-run">
         <p className="ff-hint">${result.summary}</p>
+        ${result.revision && html`<div className="ff-info">${icon("git-commit-horizontal", 14)}<span>
+            ${result.revision.changed ? t("Git changed during checks") : t("Checked tree")} · <code>${result.revision.tree}</code>
+            ${result.revision.head && html`<br/>HEAD · <code>${result.revision.head}</code>`}
+        </span></div>`}
         ${checks.map(check => html`<div key=${check.name} className=${"ff-crun ff-crun-" + check.status}>
             <span className="ff-crun-ico">${icon(check.status === "pass" ? "circle-check" : check.status === "fail" ? "circle-x" : "circle-minus", 16)}</span>
             <b className="ff-mono">${check.name}</b><span className="ff-hint">${check.status === "skip" ? t("not run") : check.seconds + " s"}</span>
@@ -321,7 +325,7 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
     const gates = spec?.type === "checks";
     useEffect(() => {
         setOutput(null);
-        if (block.status === "done" || gates && block.status === "failed")
+        if (block.status === "done" || (gates || spec?.type === "merge") && block.status === "failed")
             invoke("runs.output", {runId: run.id, block: block.block, round: block.round}, false).then(result => setOutput(result));
     }, [run.id, block.block, block.round, block.status]);
     const source = run.source && run.source.kind !== "text" ? run.source : null;
@@ -352,7 +356,7 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
                 : html`<p className="ff-hint ff-inline"><${Spinner} size=${12}/>${t("The decision is being read…")}</p>`)}
             ${failure && html`<${Callout} compact intent="danger" role="alert" style=${{marginTop: 12}}>${failure}<//>`}
             ${gates && (block.status === "done" || block.status === "failed") && output?.text ? html`<${ChecksResult} text=${output.text} run=${run} block=${block} definition=${definition}/>`
-                : block.status === "done" && (output ? html`<${Output} text=${output.text} shortened=${output.shortened}/>` : html`<${Spinner} size=${20}/>`)}
+                : (block.status === "done" || spec?.type === "merge" && block.status === "failed") && (output ? html`<${Output} text=${output.text} shortened=${output.shortened} type=${spec?.type}/>` : html`<${Spinner} size=${20}/>`)}
             ${block.status === "failed" && html`<div className="ff-foot"><div className="ff-actions"><${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
                 title=${t("Goes on from the failure: what the block did before, such as a comment it posted, is not done again.")}
                 onClick=${async () => { if (await invoke("runs.retry", {runId: run.id, block: block.block})) close(); }} text=${t("Retry")}/>

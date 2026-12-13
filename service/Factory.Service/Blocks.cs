@@ -397,18 +397,20 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         WorkflowDefinition definition;
         BlockTrigger? trigger;
         List<RunRepoRow> repos;
+        List<BlockRow> history;
         await using (var db = store.Open())
         {
             run = await db.Runs.AsNoTracking().SingleAsync(r => r.Id == execution.RunId);
             // A run cancelled, or a block ended, before this work came to it: there is nothing to do. The work is in the
             // list of active work by now, so a cancel that comes later stops it.
-            var row = await db.Blocks.AsNoTracking().SingleOrDefaultAsync(b => b.RunId == execution.RunId && b.BlockId == execution.BlockId && b.Round == execution.Round);
+            history = await db.Blocks.AsNoTracking().Where(b => b.RunId == execution.RunId).OrderBy(b => b.Id).ToListAsync();
+            var row = history.SingleOrDefault(b => b.BlockId == execution.BlockId && b.Round == execution.Round);
             if (run.Status is RunStatus.Cancelled or RunStatus.Finished || row?.Status is not (BlockStatus.Running or BlockStatus.Waiting or BlockStatus.Asking)) return;
-            var done = await db.Blocks.AsNoTracking().Where(b => b.RunId == execution.RunId && b.Status == BlockStatus.Done && b.Output != null).OrderBy(b => b.Id).ToListAsync();
+            definition = JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
+            var done = history.Where(b => b.Status == BlockStatus.Done && b.Output != null).ToList();
             outputs = done.GroupBy(b => b.BlockId).ToDictionary(g => g.Key, g => g.Last().Output!);
             latest = done.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.EndedAt ?? b.StartedAt).ThenBy(b => b.Id)
                 .Select(b => new BlockResult(b.BlockId, b.Round, b.Port, b.Output!)).ToList();
-            definition = JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
             repos = await db.RunRepos.AsNoTracking().Where(r => r.RunId == execution.RunId).ToListAsync();
             trigger = done.LastOrDefault(b => definition.Connections.Any(c => c.From == b.BlockId && c.Port == b.Port && c.To == execution.BlockId)) is { } last
                 ? new BlockTrigger(last.BlockId, last.Port!, last.Round, last.Output!) : null;
@@ -464,10 +466,12 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                         return words.Count == 1 ? words[0] : throw new FactoryException(new($"'{text}' ist kein einzelner Wert.", $"'{text}' is not one value."));
                     }
                     var limit = block.TimeLimit ?? TimeSpan.FromHours(1);
-                    var (mergePort, landed) = await MergeModule.Land(Value(block.PullRequest)!, Value(block.Head), block.Method ?? "merge", block.DeleteBranch ?? true,
+                    var head = Value(block.Head);
+                    var (mergePort, landed) = await MergeModule.Land(Value(block.PullRequest)!, head, block.Method ?? "merge", block.DeleteBranch ?? true,
                         async arguments => await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend("gh")),
                             async _ => await context.RunProgram(directory, "gh", arguments, arguments is ["pr", "checks", _, "--watch", ..] ? limit : null)),
-                        span => Task.Delay(span, context.Cancellation));
+                        span => Task.Delay(span, context.Cancellation),
+                        verification: await MergeModule.Verify(directory, head, definition, execution, history, cancellation));
                     await results.Completed(execution, mergePort, JsonSerializer.SerializeToElement(landed, landed.GetType(), WorkflowDefinition.Json));
                     return;
                 case "labels":
@@ -520,7 +524,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
     }
 
     // A check that ran, as it is kept: its exit code, how long it took, and what it printed.
-    private sealed record CheckRun(int ExitCode, double Seconds, string Output);
+    private sealed record CheckRun(int ExitCode, double Seconds, string Output, CheckedRevision? Revision = null);
 
     // What a check that failed keeps of its output, for the block it leads to: the end of stderr and of stdout, each
     // in its share and named, together under what a prompt keeps of one text, so that nothing is cut twice.
@@ -547,6 +551,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         var checks = new List<object>();
         string? failed = null;
         var passed = 0;
+        CheckedRevision? revision = null;
         foreach (var check in block.Checks!)
         {
             if (failed != null && block.RunAll != true)
@@ -556,11 +561,17 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             }
             var run = await context.Recorded("cli.run", check.Command, async _ =>
             {
+                // Keep the revision with the recorded call, not the replay after a service restart.
+                var before = await Git.Snapshot(directory, context.Cancellation);
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 // The time limit of the block holds for each of its checks.
                 var result = await context.RunCommand(directory, check.Command, block.TimeLimit);
-                return new CheckRun(result.ExitCode, Math.Round(clock.Elapsed.TotalSeconds, 1), CheckOutput(result));
+                clock.Stop();
+                var after = await Git.Snapshot(directory, context.Cancellation);
+                var version = CheckedRevision.Combine(before, after);
+                return new CheckRun(result.ExitCode, Math.Round(clock.Elapsed.TotalSeconds, 1), CheckOutput(result), version);
             });
+            revision = checks.Count == 0 ? run.Revision : CheckedRevision.Combine(revision, run.Revision);
             if (run.ExitCode == 0)
             {
                 passed++;
@@ -576,7 +587,10 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         var summary = failed == null
             ? new Message($"{passed} von {total} Prüfungen bestanden.", $"{passed} of {total} checks passed.")
             : new Message($"{passed} von {total} Prüfungen bestanden; {failed} ist gescheitert.", $"{passed} of {total} checks passed; {failed} failed.");
-        return (failed == null, new { summary = summary.In(context.Language), failed, checks });
+        if (revision?.Changed == true && failed == null)
+            summary = new("Der Git-Stand hat sich während der Prüfungen geändert. Alle Prüfungen erneut ausführen.",
+                "The Git revision changed during checks. Run all checks again.");
+        return (failed == null && revision?.Changed != true, new { summary = summary.In(context.Language), failed, revision, checks });
     }
 
     private static readonly Message NoSource = new("Der Lauf hat kein Issue und keinen Pull Request: nichts geändert.",

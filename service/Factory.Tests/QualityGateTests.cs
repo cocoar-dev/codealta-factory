@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Factory.Contracts;
 using Factory.Service;
 using static Factory.Tests.TestFactory;
@@ -40,6 +41,74 @@ public class QualityGateTests
         Assert.Contains("1 of 2 checks passed; lint failed.", output);
         Assert.Contains("{\"name\":\"tests\",\"status\":\"pass\"", output);
         Assert.DoesNotContain("all good", output);
+    }
+
+    [Fact]
+    public async Task A_new_round_checks_the_new_files_without_touching_the_index()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("again", [Gates("gate", null, ("test", "exit 0")), Wait("review", "pass", "rework")],
+            ["start.next -> gate", "gate.pass -> review", "review.rework -> gate", "review.pass -> end"]);
+        RepoTests.Git(factory.Project, "init", "--quiet");
+        File.WriteAllText(factory.File(".gitignore"), "ignored.txt\n");
+        File.WriteAllText(factory.File("code.txt"), "base");
+        RepoTests.Commit(factory.Project, "base");
+        var head = RepoTests.Output(factory.Project, "rev-parse", "HEAD");
+        var run = await factory.Start("again");
+        await factory.Until(run.Id, r => r.Waiting.Contains("review"), "the first review");
+
+        File.WriteAllText(factory.File("code.txt"), "staged");
+        RepoTests.Git(factory.Project, "add", "code.txt");
+        var index = RepoTests.Output(factory.Project, "write-tree");
+        File.WriteAllText(factory.File("code.txt"), "changed again");
+        File.WriteAllText(factory.File("ignored.txt"), "ignored by Git");
+        File.WriteAllText(factory.File("new.txt"), "new file");
+        await factory.Core.Engine.Decide(run.Id, "review", "rework", null);
+        run = await factory.Until(run.Id, r => r.Blocks.Any(b => b.Block == "review" && b.Round == 1), "the second review");
+
+        var revisions = run.Blocks.Where(b => b.Block == "gate").Select(b =>
+            JsonDocument.Parse(b.Output!).RootElement.GetProperty("revision").Deserialize<CheckedRevision>(WorkflowDefinition.Json)!).ToArray();
+        Assert.Equal(2, revisions.Length);
+        Assert.Equal(new CheckedRevision(head, RepoTests.Output(factory.Project, "rev-parse", "HEAD^{tree}")), revisions[0]);
+        Assert.Equal(head, revisions[1].Head);
+        Assert.Equal(index, RepoTests.Output(factory.Project, "write-tree"));
+        Assert.NotEqual(index, revisions[1].Tree);
+        RepoTests.Commit(factory.Project, "publish");
+        Assert.Equal(RepoTests.Output(factory.Project, "rev-parse", "HEAD^{tree}"), revisions[1].Tree);
+    }
+
+    [Fact]
+    public async Task A_command_that_changes_the_checked_files_cannot_leave_a_green_gate()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("writes", [Gates("gate", null, ("test", "echo changed > code.txt"))],
+            ["start.next -> gate", "gate.pass -> end", "gate.fail -> end"]);
+        RepoTests.Git(factory.Project, "init", "--quiet");
+        RepoTests.Commit(factory.Project, "base");
+        var run = await factory.Start("writes");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the gate ends");
+        var gate = Assert.Single(run.Blocks);
+        Assert.Equal("fail", gate.Port);
+        Assert.Contains("\"changed\":true", gate.Output);
+    }
+
+    [Fact]
+    public async Task Retry_after_an_edit_does_not_reuse_the_first_checks_old_success()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("retry", [Gates("gate", null, ("first", TestShell.Exists("first.txt")), ("second", TestShell.Exists("second.txt")))],
+            ["start.next -> gate", "gate.pass -> end"]);
+        RepoTests.Git(factory.Project, "init", "--quiet");
+        File.WriteAllText(factory.File("first.txt"), "yes");
+        RepoTests.Commit(factory.Project, "base");
+        var run = await factory.Start("retry");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the second check fails");
+        Assert.Contains("\"failed\":\"second\"", Assert.Single(run.Blocks).Output);
+        File.Move(factory.File("first.txt"), factory.File("second.txt"));
+        await factory.Core.Engine.Retry(run.Id, "gate");
+        run = await factory.Until(run.Id, r => r.Status != RunStatus.Running, "the first check runs again");
+        Assert.Equal(RunStatus.Blocked, run.Status);
+        Assert.Contains("\"failed\":\"first\"", Assert.Single(run.Blocks).Output);
     }
 
     [Fact]

@@ -822,13 +822,22 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             // Only the calls that did not succeed run again: the one that was cut off or failed, and a command that ended
             // with an error. A block that asked starts anew in a new session.
             var calls = await db.Calls.Where(c => c.RunId == runId && c.Key.StartsWith(prefix)).ToListAsync();
+            var definition = Definition(run);
+            // A retry can follow a manual edit. A previous success is reusable only for the same files.
+            if (!fromStart && definition.Block(block) is { Type: "checks" } checks && calls.Any(Succeeded))
+            {
+                var directory = checks.Repo == null ? run.Worktree ?? run.ProjectDirectory
+                    : (await RepoRow(db, runId, checks.Repo)).Worktree;
+                var current = directory == null ? null : await Git.Snapshot(directory, default);
+                fromStart = calls.Where(Succeeded).Any(c => !SameRevision(c, current));
+            }
             db.Calls.RemoveRange(fromStart || asking ? calls : calls.Where(c => !Succeeded(c)));
             // What the retry clears of the block stays as an event: why it had failed, and when that attempt ran.
             Record(db, runId, "retry", block, row.Round, by, JsonSerializer.Serialize(new
             {
                 reason = row.Reason == null ? null : Message.FromWire(row.Reason).En, was = row.Status, row.StartedAt, row.EndedAt, fromStart, roundLimit = row.NotRun
             }, WorkflowDefinition.Json));
-            row.Status = Idle(Definition(run), block);
+            row.Status = Idle(definition, block);
             row.StartedAt = DateTime.UtcNow;
             row.EndedAt = null;
             row.NotRun = false;
@@ -843,6 +852,12 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         finally { gate.Release(); }
         Runner.Start(execution);
         return await Get(runId, true);
+    }
+
+    private static bool SameRevision(CallRow call, CheckedRevision? current)
+    {
+        using var result = JsonDocument.Parse(call.Result!);
+        return CheckedRevision.From(result.RootElement) == current;
     }
 
     // A call that a retry keeps: one with a result, and for a command one that ended with 0.

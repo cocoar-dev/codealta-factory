@@ -17,6 +17,8 @@ flowchart LR
 
 The checks run first, then the review: the reviewer reads only code that builds and passes its tests. Failed checks and the findings of the review go back to `implement` with their output. At `approval`, an agent on the tier `quick` sums up the run, and a person chooses: `approve`, `rework` (back to `implement`, with a note that says what is missing) or `stop`. The workflow runs the checks itself (`runsChecks`), so the agents are told the commands of `quality-gates` and do not run them too.
 
+The gates record the Git tree before `publish` commits. The merge block checks that the approved PR head contains exactly those files. If publishing changed the code, `checks-failed` sends it through implementation, checks, review and approval again. Open the merge output to see which gate round and decisions led to the comparison.
+
 ## Usage
 
 Install the samples on **Settings › Extensions › Factory** or with `alta factory samples install`: this workflow needs the subflow `quality-gates` and the agent presets beside it. Then adapt them in the **Factory** canvas:

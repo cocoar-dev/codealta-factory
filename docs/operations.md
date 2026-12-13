@@ -94,6 +94,8 @@ Renaming or deleting a workflow does not touch its runs: each keeps the definiti
 
 Besides the results of its blocks, a run keeps what happened to it, in the order it happened: a block that failed and why, a retry and who retried, a round limit that was reached, a decision with the port and who decided, a cancel with its note, the run it restarts, and a verdict on its result. A retry clears the failure of its block; the event keeps it. `alta factory show` gives them as `events`, and for each round of a block what led to it (`cause`: the block and port whose result started it) and what its agents cost (`usage`: the turns, the models that answered, tokens, the cost when the provider reports one, tool calls, and the size of what the Factory sent).
 
+For a run in Git, `alta factory show` includes the checked tree in the output of each Quality gates round (`revision`) and the comparison with the PR head in the merge output (`verification`). See [which code passed](workflow-reference.md#blocks). The completion report summarizes the latest rounds.
+
 When a clean-up removes a run that is past its days, its **facts** stay for a year (`Factory__KeepFacts`): how it ended, its rounds with their ports, causes, times and costs, its checks, who decided what, its events and its verdict, and the fingerprint of its workflow. They hold names, numbers and choices from fixed lists, and nothing that an agent, an issue or a person wrote: no output, no task, no note. The source of a run is kept as a hash, which tells that two runs had the same source without saying which; of its labels those that read as names; of the numbers a block reports those whose names are names. A run a person deletes (**Delete run**) goes with its facts.
 
 ### Counting the runs

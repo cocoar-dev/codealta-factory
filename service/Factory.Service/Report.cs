@@ -64,6 +64,11 @@ public static class CompletionReport
             }
             if (block.Type == "checks" && result.ValueKind == JsonValueKind.Object && result.TryGetProperty("checks", out var ran))
             {
+                if (CheckedRevision.From(result) is { } code)
+                {
+                    Add(At(code.Changed ? M("Git-Stand bei den Prüfungen geändert", "Git changed during checks") : M("Geprüfter Git-Baum", "Checked tree"), row.BlockId),
+                        $"{code.Tree} · HEAD {code.Head ?? "—"}");
+                }
                 Add(At(M("Prüfungen", "Checks"), row.BlockId), ran.EnumerateArray().Select(check =>
                 {
                     var status = check.GetProperty("status").GetString();
@@ -95,6 +100,19 @@ public static class CompletionReport
                 continue;
             }
             if (result.ValueKind != JsonValueKind.Object) continue;
+            if (block.Type == "merge" && result.TryGetProperty("verification", out var verification))
+            {
+                var proof = verification.Deserialize<MergeModule.Verification>(WorkflowDefinition.Json)!;
+                var heading = proof.Matches ? M("PR entspricht dem geprüften Git-Baum", "PR matches the checked tree")
+                    : M("Keine passenden Prüfungen für den PR", "PR has no matching checks");
+                var steps = string.Join(" → ", proof.Path.Select(s => $"{s.Block} #{s.Round + 1} ({s.Port})"));
+                var merged = result.TryGetProperty("mergeCommit", out var commit) ? commit.GetString() : null;
+                var lines = proof.Gates.Select(g => $"{g.Block} #{g.Round + 1} · {(g.Passed ? "✓" : "✗")} {g.Tree ?? "—"}").ToList();
+                if (steps.Length > 0) lines.Add(steps);
+                lines.Add($"PR HEAD {proof.Head ?? "—"} · {proof.Tree ?? "—"}");
+                if (merged != null) lines.Add($"Merge commit {merged}");
+                Add(At(heading, row.BlockId), lines.ToArray());
+            }
             if (result.TryGetProperty("summary", out var summary)) Add(At(M("Ergebnis", "Result"), row.BlockId), [.. Lines(summary), .. row.Port is null or "next" ? Array.Empty<string>() : [$"→ {row.Port}"]]);
             foreach (var (field, heading) in Facts)
                 if (result.TryGetProperty(field, out var fact)) Add(At(heading, row.BlockId), Lines(fact));

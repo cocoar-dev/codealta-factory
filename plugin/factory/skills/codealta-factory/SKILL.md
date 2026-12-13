@@ -100,6 +100,8 @@ Use `alta factory schema --json-schema <format>` for the file schema. The exampl
 | `exit` | none; its `id` is the port of the subflow | none |
 | `end` | `outcome`: `success`, `stopped` or `failed`: how the run ended | none |
 
+In Git, Quality gates record the base HEAD and the files as a Git tree (`revision.head`, `revision.tree`), including uncommitted changes. A change during checks takes `fail`; put commands that edit files before the gates. After gates on the same repository, give `merge` a full, locally available PR `head` such as `{publish.head}`. If its tree lacks matching passing checks, the block takes `checks-failed` without calling GitHub. Route that port back through the gates, review and approval. Inspect `verification` on the merge for the head, gate rounds and decisions.
+
 Placeholders in `args` and `body`: `{number}`, `{repo}`, `{url}` (the issue or pull request), `{base}`, `{target}`, `{input.<name>}`, `{repos.<name>.worktree}`, `{repos.<name>.target}`, `{repos.<name>.base}` (a comment cannot name the worktree), `{<block>.<field>}` (such as `{review.findings}`, `{fetch.stdout}`, `{publish.pullRequest}`; the field must be one the block gives); in a comment also `{report}`.
 
 **Secrets:** a `command`, `checks`, `git`, `github` or `script` block gets variables with `env`, whose values reference CodeAlta: `"env": { "NODE_AUTH_TOKEN": "${secret:NPM_TOKEN}" }` (also `${var:NAME}`, `${env:NAME}`). CodeAlta puts the value in when the block runs; the service never keeps it and blacks it out of what commands print. Never write a token into a workflow, a prompt, an input or a task: ask the person to add it under **Settings > Secrets and environment** and reference it. Agents never get the environment.
@@ -175,7 +177,7 @@ A run keeps the workflow it started with: blocks, subflows, presets, scripts and
 | `alta factory list` / `show <run-id>` | the runs of the project / one run with the output of every block, its `outcome`, and its `events` (failures, retries, decisions and who made them, a cancel with its note) |
 | `alta factory answer <run-id> --block <id> --stdin` | answers the question of an agent |
 | `alta factory decide <run-id> --block <id> --port <port> [--note]` | decides at a `wait` block. A person decides there: from your session it is refused, unless the block has `agentDecides`. Tell the person to decide in the canvas, or to run the command in a terminal |
-| `alta factory retry <run-id> --block <id> [--from-start]` | runs a failed block again from where it failed (calls that succeeded keep their result), or every call with `--from-start`; or a block at its round limit once more |
+| `alta factory retry <run-id> --block <id> [--from-start]` | runs a failed block again from where it failed (successful calls keep their result, except checks of a changed Git revision), or every call with `--from-start`; or a block at its round limit once more |
 | `alta factory restart <run-id>` | cancels a run and starts its workflow as it is now, same source, task, inputs and repositories |
 | `alta factory cancel <run-id> [--note "…"]` / `cleanup <run-id>` | ends a run, with why in the note / removes the worktrees of a finished one, those of its repositories too, and each branch once landed; one git keeps is named, the others go |
 | `alta factory report <run-id>` | the completion report as Markdown |
