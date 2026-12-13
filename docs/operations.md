@@ -135,6 +135,11 @@ alta factory cleanup <run-id>                                               Remo
 alta factory report <run-id>                                                The completion report as Markdown
 alta factory stats [--workflow issue-to-merge] [--days 30] [--group label:bug]   The counts of the runs, per workflow
 alta factory verdict <run-id> --as good|acceptable|bad [--note "…"]         How the result of a run turned out
+alta factory schema                                                        The installed version and supported workflow formats
+alta factory schema --workflow issue-to-merge                              Format capabilities for this file
+alta factory schema --json-schema 2                                        The offline JSON Schema, without a result wrapper
+alta factory migrate issue-to-merge --dry-run                              Preview one local file (shared/<name> for a shared file)
+alta factory migrate --all --dry-run                                       Preview each local file, never shared files
 alta factory check issue-to-merge                                           The faults of a workflow: ok and faults
 alta factory samples list | install [--presets] [--workflows] [--automation] [--update] [--project …] [--label …]
 alta factory models list                                                    The model profiles of this computer
@@ -152,6 +157,16 @@ alta factory models delete fast
 - `check` prints the name of the workflow, `ok` and its `faults`, and ends with 1 when there are faults, so that a command or a Quality gates block that runs it fails on a workflow that cannot start. `retry` takes the id of a block that failed, such as `gates.checks` for the Quality gates block inside the subflow `gates`.
 - `decide` is for a person: from the session of an agent it is refused, unless the wait block says that an agent may decide there (see [Decisions](workflow-reference.md#decisions)). The run keeps who decided, retried and cancelled: `canvas`, `agent` with its session, or `alta` for a terminal or a script of an automation.
 - `stats` and `verdict` are described under [What a run leaves behind](#what-a-run-leaves-behind) and [Counting the runs](#counting-the-runs).
+
+### Workflow compatibility and migration
+
+`schema` without a workflow needs no project. Its result lists `factoryVersion`, `current`, `readable`, `writable`, `executable` and `migratable` (source formats with a complete path to current). With `--workflow`, the additional `workflow` object describes only the format: version, allowed actions, reason and possible target. An unsupported version is a successful inspection, not a successful check. Use `check` to validate the workflow itself.
+
+`migrate` takes the project of the session or `--project`. Unlike `check`, a bare name **never falls back to a shared workflow**. A preview returns an array with the name, source, target, status, SHA-256 hash of the original bytes, steps, a diff of changed top-level fields and errors for each file. A file already in format 2 reports `current` without a rewrite. **This release has no migration paths**: an older or newer file reports `unsupported`. Errors, including a failed item in a batch, give exit code 1.
+
+When a path exists, review the diff before using `alta factory migrate <name> --confirm <confirmation> --to <target>`. Only a valid single-file transformation can be confirmed. The token binds the path, original bytes and resulting file, including its target format. A change requires a fresh preview. No bulk write, downgrade or automatic migration on open, save or start. Validate subflows separately first; the operation changes only the named JSON file, not scripts, subflows or snapshots of runs.
+
+The service saves the original bytes under `$FACTORY_HOME/backups/migrations/`, checks the file again and replaces it atomically. The result names the backup. To restore, stop editing, verify that the file has no newer changes to keep, and copy that backup over the named `workflow.json`. Use a Factory that supports the restored format. Backups and previews may contain the workflow's private text.
 
 ## Restart and recovery
 
@@ -200,6 +215,10 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 | Picture | Shows |
 | --- | --- |
 | `factory-editor` | The Editor with issue-to-merge and the inspector of its review block |
+| `factory-editor-line` | Grip on a return path in the editor |
+| `factory-editor-sides` | Choosing the sides of a connection in the editor |
+| `factory-editor-appearance` | Title, description, color and icon of a selected block |
+| `factory-editor-read-only` | Original workflow source when its format is unsupported |
 | `factory-editor-gates` | The inspector of a Quality gates block, with its checks |
 | `factory-editor-decision` | The inspector of a wait block |
 | `factory-editor-automations` | The settings of a workflow, with the form of a new automation |
@@ -229,7 +248,15 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 
 A release is the tool `Cocoar.CodeAlta.Factory` on nuget.org and a GitHub release with its notes. **The tag is the version:** a tag `v<version>` on `main` releases that version, and nothing in the repository holds it. `FactoryVersion` in [`Contracts.cs`](../plugin/factory/Contracts.cs), which the plugin, the service and the package share, says `0.0.0-dev` there, the version of a build from a checkout; the release run writes the version of its tag into it before it packs.
 
-In this repository the workflow `release` of its own Factory (`.alta/factory/workflows/release`) does the steps below as a run, started with the version: it runs the checks, lets an agent write what the release is about, waits for a person before the tag, then tags, waits for the release run and nuget.org, and puts the tour above the generated notes. By hand:
+The release notes include the workflow format capabilities; the attached `workflow-formats.json` records them for that exact tag. Both come from the service built after stamping the version. CI checks the packaged service, embedded schema and editor together. For the earlier tags `v0.1.0`, `v0.1.1`, `v0.1.2` and `v0.2.0`, the editor creates format 2 and the service validates only format 2 (see each tag’s `ui/graph.js` and `Definitions.cs`). This does not mean those editors preserve optional fields added later.
+
+The project's `release` workflow checks the main commit and runs the quality gates. The read-only `release-preview` workflow can also use an unmerged branch. Both analyze **committed changes only**, between the previous tag and the exact commit printed by preflight. They use three agent blocks with the same model profile:
+
+1. **Inventory** compares the complete Git diff with commits, PRs, tests, docs and pictures. One PR may contain several features. Direct commits and unmerged work use commit references.
+2. **Notes** turns that inventory into a change list and, for feature releases, a public tour. Inventory IDs stay out of the tour.
+3. **Audit** checks feature coverage, claims and links independently against the diff. Corrections go back to Notes and through Audit again, subject to the workflow's round limit. Unverifiable coverage stops the run before publication.
+
+A preview ends after a successful audit. In `release`, a person reviews the inventory, draft and findings before authorizing the tag. A requested revision goes through the audit again. Only after approval does the workflow tag, wait for the release run and nuget.org, and put the tour above the generated notes. The generated list itself remains one line per PR or direct commit. By hand:
 
 1. Before the tag: `./scripts/verify.sh`, the smoke test of the canvas with `--agent`, and `dotnet pack service/Factory.Installer -o <folder>` installed as a tool into a throwaway profile (`ALTA_PLUGINS`, `FACTORY_HOME`). A package on nuget.org cannot be deleted, only hidden.
 2. Push the tag `v<version>` on `main`. [`release.yml`](../.github/workflows/release.yml) takes the version from the tag, runs the checks of CI, publishes the package to nuget.org and, last, makes the GitHub release with the package and its notes.

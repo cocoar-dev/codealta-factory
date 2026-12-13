@@ -16,6 +16,35 @@ public class CommandTests
         return bridge;
     }
 
+    [Fact]
+    public async Task Schema_and_migrations_distinguish_format_support_from_validation()
+    {
+        await using var bridge = await WithWorkflow();
+        var formats = await bridge.Flow(null, "schema");
+        Assert.Equal(0, formats.ExitCode);
+        Assert.Equal(2, formats.Result["current"]!.GetValue<int>());
+        Assert.Empty(formats.Result["migratable"]!.AsArray());
+        var schema = await bridge.Flow(null, "schema", "--json-schema", "2");
+        Assert.Equal(0, schema.ExitCode);
+        Assert.Equal(2, JsonNode.Parse(schema.Stdout)!["properties"]!["version"]!["const"]!.GetValue<int>());
+        Assert.Equal(1, (await bridge.Flow(null, "schema", "--json-schema", "99")).ExitCode);
+        var project = bridge.Here.Id;
+        var current = await bridge.Flow(project, "migrate", "hold", "--dry-run");
+        Assert.Equal("current", current.Result[0]!["status"]!.GetValue<string>());
+        Assert.Equal(1, (await bridge.Flow(project, "migrate", "hold")).ExitCode);
+        Assert.Equal(1, (await bridge.Flow(project, "migrate", "--all", "--confirm", "x", "--to", "2")).ExitCode);
+        var file = Path.Combine(bridge.Here.Path, ".alta", "factory", "workflows", "hold", "workflow.json");
+        const string future = """{"version":99,"blocks":{"future":true}}""";
+        File.WriteAllText(file, future);
+        var info = (await bridge.Flow(project, "schema", "--workflow", "hold")).Result["workflow"]!;
+        Assert.Equal(99, info["version"]!.GetValue<int>());
+        Assert.False(info["canWrite"]!.GetValue<bool>());
+        var batch = await bridge.Flow(project, "migrate", "--all", "--dry-run");
+        Assert.Equal(1, batch.ExitCode);
+        Assert.Equal("unsupported", batch.Result[0]!["status"]!.GetValue<string>());
+        Assert.Equal(future, File.ReadAllText(file));
+    }
+
     private static string[] Runs(Output list) => list.Result.AsArray().Select(r => r!["id"]!.GetValue<string>()).ToArray();
 
     [Fact]

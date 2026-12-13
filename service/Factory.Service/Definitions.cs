@@ -7,8 +7,14 @@ using Factory.Contracts;
 
 namespace Factory.Service;
 
+// Optional canvas metadata. Keep it out of prompts and execution comparisons.
+public sealed record BlockAppearance(int? Width = null, int? Height = null, string? Color = null, string? Icon = null);
+
 public sealed record BlockDefinition
 {
+    public string? Label { get; init; }
+    public string? Description { get; init; }
+    public BlockAppearance? Appearance { get; init; }
     public string Id { get; init; } = "";
     public string Type { get; init; } = "";
     public string? File { get; init; }
@@ -94,7 +100,23 @@ public sealed record CheckDefinition
     public string Command { get; init; } = "";
 }
 
-public sealed record ConnectionDefinition(string From, string Port, string To);
+public sealed record ConnectionDefinition(string From, string Port, string To)
+{
+    // Optional attachment sides on the canvas, not part of the execution graph.
+    public string? FromSide { get; init; }
+    public string? ToSide { get; init; }
+    public double? FromOffset { get; init; }
+    public double? ToOffset { get; init; }
+    public double[][]? Waypoints { get; init; }
+
+    internal bool ValidGeometry()
+    {
+        static bool Valid(string? side, double? offset) =>
+            side is null ? offset is null : side is ("left" or "right" or "top" or "bottom") && offset is (null or >= 0 and <= 1);
+        return Valid(FromSide, FromOffset) && Valid(ToSide, ToOffset)
+            && (Waypoints == null || Waypoints.All(p => p is [var x, var y] && double.IsFinite(x) && double.IsFinite(y)));
+    }
+}
 
 // A subflow put into a run when it started: the id of its flow block, its name, the blocks it became, and its
 // workflow as its file says it, without scripts, for the run view to open.
@@ -102,6 +124,9 @@ public sealed record SubflowDefinition
 {
     public string Id { get; init; } = "";
     public string? Label { get; init; }
+    public string? DisplayLabel { get; init; }
+    public string? Description { get; init; }
+    public BlockAppearance? Appearance { get; init; }
     public string[] Blocks { get; init; } = [];
     public string? Flow { get; init; }
     public WorkflowDefinition? Definition { get; init; }
@@ -131,6 +156,7 @@ public sealed partial record WorkflowDefinition
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     public static readonly JsonSerializerOptions FileJson = new(Json) { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
+    public const int FormatVersion = WorkflowFormatsPolicy.Current;
     public int Version { get; init; }
     public string? DisplayName { get; init; }
     // What every agent of the workflow is told before its own prompt.
@@ -174,6 +200,15 @@ public sealed partial record WorkflowDefinition
     public SubflowDefinition[]? Subflows { get; init; }
     // Where the editor draws the blocks. The service does not read it.
     public Dictionary<string, double[]>? Layout { get; init; }
+
+    // Ignore drawing-only edits even in the nested snapshots of a run.
+    internal WorkflowDefinition WithoutDrawing() => this with
+    {
+        Layout = null,
+        Blocks = Blocks.Select(b => b with { Label = null, Description = null, Appearance = null }).ToArray(),
+        Connections = Connections.Select(c => new ConnectionDefinition(c.From, c.Port, c.To)).ToArray(),
+        Subflows = Subflows?.Select(s => s with { DisplayLabel = null, Description = null, Appearance = null, Definition = s.Definition?.WithoutDrawing() }).ToArray()
+    };
 
     public BlockDefinition Block(string id) => Blocks.Single(b => b.Id == id);
     public bool Connects(string block, string port) => Connections.Any(c => c.From == block && c.Port == port);
@@ -335,7 +370,7 @@ public sealed partial record WorkflowDefinition
     public Message[] Errors(IReadOnlySet<string>? modelProfiles = null)
     {
         var errors = new List<Message>();
-        if (Version != 2) errors.Add(M("Formatversion 2 verwenden.", "Use format version 2."));
+        if (!WorkflowFormatsPolicy.CanExecute(Version)) errors.Add(M($"Formatversion {FormatVersion} verwenden.", $"Use format version {FormatVersion}."));
         if (ConcurrencyKeyError(ConcurrencyKey) is { } keyError) errors.Add(keyError);
         if (MaxRounds < 0) errors.Add(M("Das Rundenlimit ist 0 (kein Limit) oder größer.", "The round limit is 0 (no limit) or more."));
         if (QuestionTag != null && (QuestionTag.Trim().Length is 0 or > 50 || QuestionTag.Contains(',')))
@@ -571,7 +606,9 @@ public sealed partial record WorkflowDefinition
             var error = connection.Port == ErrorPort && source != null && CanFail(source);
             if (string.IsNullOrWhiteSpace(connection.Port) || ports != null && !ports.Contains(connection.Port) && !error)
                 errors.Add(M($"{name}: '{connection.From}' hat keinen Port '{connection.Port}'.", $"{name}: '{connection.From}' has no port '{connection.Port}'."));
-            if (Connections.Count(c => c == connection) > 1) errors.Add(M($"{name}: Die Verbindung kommt mehrfach vor.", $"{name}: the connection is there more than once."));
+            if (!connection.ValidGeometry())
+                errors.Add(M($"{name}: Ungültige Anschlussseite, Position oder Wegpunkte.", $"{name}: invalid side, offset or waypoints."));
+            if (Connections.Count(c => c.From == connection.From && c.Port == connection.Port && c.To == connection.To) > 1) errors.Add(M($"{name}: Die Verbindung kommt mehrfach vor.", $"{name}: the connection is there more than once."));
             // A subflow is put in place of its block when a run starts: a line from it back to itself would lead nowhere.
             if (connection.From == connection.To && source?.Type == "flow")
                 errors.Add(M($"{name}: Ein Subflow kann nicht direkt zu sich selbst zurückführen. Über einen Baustein davor führen.",
@@ -689,6 +726,23 @@ public static partial class WorkflowFiles
         }
     }
 
+    // Inspect only the envelope: another format may not even have the same shape of blocks.
+    internal static WorkflowDefinition ParseWorkflow(string text, bool writing = false)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(text);
+            var root = json.RootElement;
+            var version = WorkflowFormatsPolicy.VersionOf(root);
+            if (WorkflowFormatsPolicy.CanRead(version) && (!writing || WorkflowFormatsPolicy.CanWrite(version)))
+                return root.Deserialize<WorkflowDefinition>(WorkflowDefinition.Json)!;
+        }
+        catch (JsonException error) { throw new WorkflowException([Message.Same("workflow.json: " + error.Message)]); }
+        throw new WorkflowException([M(
+            $"workflow.json: Unbekanntes Format. Diese Factory unterstützt nur Formatversion {WorkflowDefinition.FormatVersion}.",
+            $"workflow.json: Unknown format. This Factory supports only format version {WorkflowDefinition.FormatVersion}.")]);
+    }
+
     internal static (WorkflowDefinition Definition, Message[] Errors, string Version, string Text) ReadFolder(string folder, IReadOnlySet<string>? modelProfiles = null,
         PresetRoots? presets = null)
     {
@@ -699,8 +753,15 @@ public static partial class WorkflowFiles
         // An editor of Windows may write a byte order mark first; it is not part of the JSON.
         var text = Encoding.UTF8.GetString(content).TrimStart('\uFEFF');
         WorkflowDefinition definition;
-        try { definition = JsonSerializer.Deserialize<WorkflowDefinition>(text, WorkflowDefinition.Json) ?? new(); }
-        catch (JsonException error) { return (new(), [Message.Same("workflow.json: " + error.Message)], VersionOf(content), text); }
+        try { definition = ParseWorkflow(text); }
+        catch (WorkflowException error) { return (new(), error.Errors.ToArray(), VersionOf(content), text); }
+        var (resolved, errors) = ResolveFile(folder, definition, modelProfiles, presets);
+        return (resolved, errors, VersionOf(content), text);
+    }
+
+    internal static (WorkflowDefinition Definition, Message[] Errors) ResolveFile(string folder, WorkflowDefinition definition,
+        IReadOnlySet<string>? modelProfiles, PresetRoots? presets)
+    {
         // What a run says about its subflows is never part of a file.
         definition = definition with
         {
@@ -715,7 +776,7 @@ public static partial class WorkflowFiles
             }).ToArray()
         };
         var (resolved, faults) = Presets.Resolve(definition, presets ?? Presets.Roots(folder));
-        return (resolved, [.. faults, .. resolved.Errors(modelProfiles)], VersionOf(content), text);
+        return (resolved, [.. faults, .. resolved.Errors(modelProfiles)]);
     }
 
     // The workflow as a run starts it: without faults, and with its subflows put in.
@@ -732,14 +793,15 @@ public static partial class WorkflowFiles
         var folder = FolderOf(projectDirectory, name, sharedRoot);
         var file = Path.Combine(folder, "workflow.json");
         NotLinked(file, 3);
-        WorkflowDefinition definition;
-        try { definition = JsonSerializer.Deserialize<WorkflowDefinition>(definitionJson, WorkflowDefinition.Json) ?? new(); }
-        catch (JsonException error) { throw new WorkflowException([Message.Same("workflow.json: " + error.Message)]); }
+        var definition = ParseWorkflow(definitionJson, writing: true);
         definition = definition with { Subflows = null, Blocks = definition.Blocks.Select(b => b with { Script = null, UseVersion = null, Outputs = null }).ToArray() };
 
         // A save whose answer was lost is sent again: a file that already says the same is not a conflict.
         var text = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(definition, WorkflowDefinition.FileJson) + "\n");
         var written = File.Exists(file) ? File.ReadAllBytes(file) : null;
+        // Force bypasses a stale content hash, never a format mismatch.
+        if (written != null && ParseWorkflow(Encoding.UTF8.GetString(written).TrimStart('\uFEFF'), writing: true).Version != definition.Version)
+            throw new WorkflowException([M("Formatwechsel nur per Migration.", "Only a migration can change the workflow format.")]);
         if (written == null || !written.AsSpan().SequenceEqual(text))
         {
             var current = written == null ? "" : VersionOf(written);

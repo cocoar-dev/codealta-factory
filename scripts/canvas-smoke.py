@@ -122,12 +122,17 @@ def prepare(base, agent):
                    cwd=project, check=True)
     workflow = {
         "version": 2, "displayName": "Release check", "worktree": False,
+        "layout": {"start": [0, 0], "changes": [300, 0], "approval": [600, 90], "end": [900, 90]},
         "blocks": [{"id": "changes", "type": "command", "command": "git log --oneline -1"},
                    {"id": "approval", "type": "wait", "ports": ["approve", "reject"], "prompt": "Approve the release of **these changes**?"}],
         "connections": [{"from": "start", "port": "next", "to": "changes"}, {"from": "changes", "port": "pass", "to": "approval"},
                         {"from": "approval", "port": "approve", "to": "end"}, {"from": "approval", "port": "reject", "to": "end"}]}
     with open(os.path.join(flows, "workflow.json"), "w") as f:
         json.dump(workflow, f, indent=2)
+    future = os.path.join(os.path.dirname(flows), "unsupported")
+    os.makedirs(future)
+    with open(os.path.join(future, "workflow.json"), "w") as f:
+        json.dump({"version": 99, "blocks": {"futureField": True}}, f)
     # An agent preset the palette offers.
     os.makedirs(os.path.join(project, ".alta", "factory", "agents"))
     with open(os.path.join(project, ".alta", "factory", "agents", "check.md"), "w") as f:
@@ -182,6 +187,222 @@ def run_steps(window, project, agent):
     def opens():
         open_canvas(window, project)
         window.until("() => document.querySelector('.ff-app').innerText.includes('Release check · release')", "the editor lists the workflow")
+
+    def protects_formats():
+        choose = SELECT.replace(".ff-dialog select", ".ff-bar select")
+        window.until(f"() => ({choose})('unsupported')", "select unsupported workflow")
+        window.until("""() => document.querySelector('.ff-read-only pre')?.textContent.includes('futureField')
+            && document.querySelector('.ff-read-only').innerText.includes('format version 2')
+            && !document.querySelector('.ff-board, .ff-panel')
+            && ![...document.querySelectorAll('.ff-bar button')].some(b => ['Save','Run'].includes(b.textContent.trim()))""",
+            "source without editing actions")
+        window.until(f"() => ({choose})('release')", "return to format 2")
+
+    def arranges_blocks():
+        window.until("() => document.querySelector('.react-flow__node[data-id=approval] .ff-outputs')?.innerText.includes('reject')", "the decision shows its outputs")
+        for mode, axis in (("Vertical", "top"), ("Horizontal", "left"), ("Compact", "left")):
+            click(window, ".ff-layouts button", mode)
+            window.until("() => { const at = id => document.querySelector('.react-flow__node[data-id=' + id + ']').getBoundingClientRect();"
+                         f" return at('approval').{axis} > at('changes').{axis}; }}", mode + " placement")
+        window.eval("() => { document.querySelector('.react-flow__edge').dispatchEvent(new MouseEvent('mouseover', {bubbles:true})); return true; }")
+        window.until("() => !!document.querySelector('.ff-ptag:not(.ff-ptag-open)')", "hover shows the port name")
+        assert window.eval("""() => [...document.querySelectorAll('.react-flow__node, .react-flow__edge-path')]
+            .every(el => getComputedStyle(el).opacity === '1')"""), "hover dimmed the board"
+        window.eval("() => { document.querySelector('.react-flow__edge').dispatchEvent(new MouseEvent('mouseout', {bubbles:true})); return true; }")
+        handle = ".react-flow__node[data-id=start] .react-flow__handle.source"
+        assert window.eval(f"""() => document.querySelector('.ff-attach-hint')?.innerText.includes('Right-click')
+            && document.querySelector('{handle}').title.includes('Drag this handle')"""), "the legend and handle explain how to move connections"
+        for side, expected in (("bottom", "bottom"), ("", "right")):
+            window.eval(f"""() => {{ document.querySelector('{handle}').dispatchEvent(new MouseEvent('contextmenu', {{bubbles:true}})); return true; }}""")
+            window.until("() => !!document.querySelector('.ff-sides select')", "the output side menu")
+            window.eval(f"""() => {{ const s = document.querySelector('.ff-sides select');
+                Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '{side}');
+                s.dispatchEvent(new Event('change', {{bubbles:true}})); return true; }}""")
+            window.until(f"() => !!document.querySelector('{handle}.react-flow__handle-{expected}')", "the output moves to " + expected)
+        click(window, ".ff-app button", "Discard")
+
+    def styles_block():
+        window.until("() => !document.querySelector('.ff-unsaved')", "clean editor")
+        window.eval("""() => {
+            window.card = () => document.querySelector('.react-flow__node[data-id=changes]');
+            card().click(); return true;
+        }""")
+        window.until("() => !!card().querySelector('.react-flow__resize-control.top.left.handle')", "resize corners", 5)
+        window.eval("""() => {
+            document.querySelector('.ff-appearance').open = true;
+            const input = document.querySelector('.ff-appearance input');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Review release');
+            input.dispatchEvent(new Event('input', {bubbles:true}));
+            return true;
+        }""")
+        window.eval(f"() => ({TYPE})('.ff-appearance textarea', 'Check the latest commit.')")
+        for title in ("Violet", "video"):
+            window.eval(f"""() => {{ document.querySelector('.ff-appearance button[title="{title}"]').click(); return true; }}""")
+        window.eval("""() => {
+            const grip = card().querySelector('.react-flow__resize-control.top.left.handle');
+            const r = grip.getBoundingClientRect();
+            const before = card().getBoundingClientRect();
+            window.rightBefore = before.right;
+            const drag = (target, type, delta) => target.dispatchEvent(new MouseEvent(type, {view:window, bubbles:true,
+                cancelable:true, clientX:r.left+4+delta, clientY:r.top+4+delta, buttons:type==='mouseup'?0:1}));
+            drag(grip, 'mousedown', 0);
+            drag(window, 'mousemove', -45);
+            drag(window, 'mouseup', -45);
+            return true;
+        }""")
+        window.until("""() => card().offsetWidth > 240 && card().offsetHeight > 120 &&
+            Math.abs(card().getBoundingClientRect().right-rightBefore)<2 &&
+            card().querySelector('.ff-violet .ff-description')?.innerText === 'Check the latest commit.'""", "resize from top left", 5)
+        click(window, ".ff-bar button", "Save")
+        window.until("() => !document.querySelector('.ff-unsaved')", "saved appearance")
+        with open(os.path.join(project, ".alta", "factory", "workflows", "release", "workflow.json")) as stream:
+            block = json.load(stream)["blocks"][0]
+        assert block["id"] == "changes" and block["label"] == "Review release" and block["appearance"]["icon"] == "video", block
+        window.eval("() => { card().click(); return true; }")
+        click(window, ".ff-appearance button", "Reset appearance")
+        window.until("() => card().offsetWidth === 230 && card().querySelector('strong').innerText === 'changes'", "automatic size and title")
+        click(window, ".ff-bar button", "Discard")
+        window.until("() => card().offsetWidth > 240 && card().querySelector('strong').innerText === 'Review release'", "reload appearance")
+        window.eval("() => { card().click(); return true; }")
+        window.until("() => !!document.querySelector('.ff-appearance')", "appearance inspector")
+        window.eval("() => { document.querySelector('.ff-appearance').open = true; return true; }")
+        click(window, ".ff-appearance button", "Reset appearance")
+        click(window, ".ff-bar button", "Save")
+        window.until("() => !document.querySelector('.ff-unsaved')", "reset saved")
+
+    def edits_lines():
+        # Synthetic DOM events have no OS pointer to capture. Dispatch move/up to the
+        # board ourselves; only the browser's capture call is replaced for this test.
+        window.until("() => !document.querySelector('.ff-unsaved') && !!document.querySelector('.react-flow__edge-interaction')", "clean editor")
+        window.eval("""() => {
+            window.lineTest = (action, dy = 0) => {
+                const board = document.querySelector('.ff-board');
+                const line = document.querySelector('.react-flow__edge[data-id="start|next|changes"] .react-flow__edge-interaction');
+                const r = line.getBoundingClientRect();
+                if (action === 'down') {
+                    window.lineOrigin = [r.left + r.width/2, r.top + r.height/2];
+                    board.setPointerCapture = () => {};
+                }
+                const target = action === 'down' ? line : board;
+                target.dispatchEvent(new PointerEvent('pointer'+action, {bubbles:true, cancelable:true, pointerId:42, isPrimary:true,
+                    clientX:window.lineOrigin[0], clientY:window.lineOrigin[1]+dy, button:0, buttons:action==='up'?0:1}));
+                delete board.setPointerCapture;
+                return true;
+            };
+            return true;
+        }""")
+        # Pick the short first leg by its screen position, not by dispatching to a
+        # preselected edge. Check that the actual output follows and the input stays.
+        window.eval("""() => {
+            const board = document.querySelector('.ff-board');
+            const source = document.querySelector('.react-flow__node[data-id=changes] .source[data-handleid=pass]');
+            const target = document.querySelector('.react-flow__node[data-id=approval] .target');
+            const a = source.getBoundingClientRect(), b = target.getBoundingClientRect();
+            const x = (a.left+a.width/2)*.75 + (b.left+b.width/2)*.25, y = a.top+a.height/2;
+            window.portMotion = () => [source.getBoundingClientRect().top-a.top, target.getBoundingClientRect().top-b.top];
+            board.setPointerCapture = () => {};
+            document.elementFromPoint(x,y).dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, cancelable:true,
+                pointerId:43, isPrimary:true, clientX:x, clientY:y, button:0, buttons:1}));
+            delete board.setPointerCapture;
+            board.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, pointerId:43, isPrimary:true,
+                clientX:x, clientY:y-10, buttons:1}));
+            return true;
+        }""")
+        window.until("() => Math.abs(portMotion()[0]+10)<1 && Math.abs(portMotion()[1])<1", "only the source follows its short leg", 5)
+        window.eval("() => { document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true})); return true; }")
+        window.until("() => Math.abs(portMotion()[0])<1", "Escape restores the port", 5)
+        for zoom in ("zoomin", "zoomout"):
+            window.eval(f"() => {{ document.querySelector('.react-flow__controls-{zoom}').click(); return true; }}")
+            time.sleep(.35)
+            window.eval("() => lineTest('down')")
+            window.eval("() => lineTest('move', 90)")
+            window.until("""() => document.querySelector('.react-flow__edge[data-id="start|next|changes"] .react-flow__edge-path')
+                ?.getAttribute('d').includes('Q')""", "moving beyond the card adds bends", 5)
+            window.eval("() => lineTest('move', 0)")
+            window.until("""() => !document.querySelector('.react-flow__edge[data-id="start|next|changes"] .react-flow__edge-path')
+                ?.getAttribute('d').includes('Q')""", "returning straightens the line", 5)
+            window.eval("() => lineTest('move', 20)")
+            window.until("() => !!document.querySelector('.ff-line-tools')", "segment grip during preview", 5)
+            assert window.eval("() => !document.querySelector('.ff-unsaved')"), "a preview must not change the draft"
+            window.eval("() => { document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true})); return true; }")
+            window.until("() => !document.querySelector('.ff-line-tools') && !document.querySelector('.ff-unsaved')", "Escape cancels preview", 5)
+        window.eval("() => lineTest('down')")
+        window.eval("() => lineTest('move', 20)")
+        window.eval("() => lineTest('up', 20)")
+        window.until("() => !!document.querySelector('.ff-unsaved')", "release commits the line", 5)
+        click(window, ".ff-bar button", "Save")
+        window.until("() => !document.querySelector('.ff-unsaved')", "the line is saved", 10)
+        file = os.path.join(project, ".alta", "factory", "workflows", "release", "workflow.json")
+        with open(file) as stream:
+            c = json.load(stream)["connections"][0]
+        assert c["fromSide"] == "right" and c["fromOffset"] != .5, c
+        # Explicit arrangement releases even a pinned offset on an already horizontal line.
+        click(window, ".ff-layouts button", "Compact")
+        window.until("""() => {
+            const h = document.querySelector('.react-flow__node[data-id=start] .react-flow__handle-right.source');
+            return h && Math.abs(parseFloat(h.style.top) - h.closest('.ff-node').offsetHeight / 2) < 1;
+        }""", "Compact resets manual attachment positions", 5)
+        # Discard another layout to force a reload from the saved workflow.
+        click(window, ".ff-layouts button", "Vertical")
+        click(window, ".ff-bar button", "Discard")
+        window.until("""() => {
+            const h = document.querySelector('.react-flow__node[data-id=start] .react-flow__handle-right.source');
+            return h && parseFloat(h.style.top) > h.closest('.ff-node').offsetHeight / 2 + 5;
+        }""", "the saved handle offset survives a reload", 10)
+        window.eval("""() => {const edge = document.querySelector('.react-flow__edge[data-id="start|next|changes"]');
+            edge.focus(); edge.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowUp', bubbles:true, cancelable:true})); return true;}""")
+        window.until("() => !!document.querySelector('.ff-line-tools') && !!document.querySelector('.ff-unsaved')", "keyboard moves a segment", 5)
+        window.eval("""() => {document.querySelector('.react-flow__edge[data-id="start|next|changes"]').dispatchEvent(
+            new MouseEvent('contextmenu', {bubbles:true})); return true;}""")
+        click(window, ".ff-sides button", "Reset route")
+        click(window, ".ff-bar button", "Save")
+        window.until("() => !document.querySelector('.ff-unsaved')", "reset is saved")
+        with open(file) as stream:
+            assert set(json.load(stream)["connections"][0]) == {"from", "to", "port"}
+
+    def moves_handles():
+        # Move the input around the same card without changing its logical edge.
+        window.eval("""() => {
+            const board = document.querySelector('.ff-board');
+            const card = id => document.querySelector('.react-flow__node[data-id='+id+']');
+            window.dragDot = (selector, id, u, v) => {
+                const h = document.querySelector(selector);
+                const r = h.getBoundingClientRect(), box = card(id).getBoundingClientRect();
+                const send = (target, type, x, y) => target.dispatchEvent(new PointerEvent(type, {
+                    bubbles:true, cancelable:true, pointerId:44, isPrimary:true, button:0, buttons:type==='pointerup'?0:1,
+                    clientX:x, clientY:y}));
+                board.setPointerCapture = () => {};
+                send(h,'pointerdown',r.x+r.width/2,r.y+r.height/2);
+                delete board.setPointerCapture;
+                const x=box.x+box.width*u, y=box.y+box.height*v;
+                send(board,'pointermove',x,y);
+                window.dropDot = () => send(board,'pointerup',x,y);
+                return true;
+            };
+            return true;
+        }""")
+        handle = ".react-flow__node[data-id=approval] .target"
+        for side, u, v in (("bottom", .6, 1), ("left", 0, .35)):
+            window.eval(f"() => dragDot('{handle}', 'approval', {u}, {v})")
+            window.until(f"() => !!document.querySelector('{handle}.react-flow__handle-{side}')", "input preview on " + side, 5)
+            window.eval("() => dropDot()")
+        click(window, ".ff-bar button", "Save")
+        window.until("() => !document.querySelector('.ff-unsaved')", "the new input position is saved")
+        with open(os.path.join(project, ".alta", "factory", "workflows", "release", "workflow.json")) as stream:
+            edges = json.load(stream)["connections"]
+        c = next(c for c in edges if c["from"] == "changes")
+        assert len(edges) == 4 and c["port"] == "pass" and c["to"] == "approval" and c["toSide"] == "left" and abs(c["toOffset"]-.35)<.03, c
+        # At minimum zoom the inspector can cover End on a narrow board.
+        window.eval("""() => { document.querySelector('.ff-bar button[aria-label="Inspector"][aria-pressed=true]')?.click(); return true; }""")
+        window.until("""() => { const end = document.querySelector('.react-flow__node[data-id=end]');
+            const r = end.getBoundingClientRect();
+            return end.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2)); }""", "End is visible for the drop", 5)
+        window.eval(f"() => dragDot('{handle}', 'end', .5, .5)")
+        window.until("""() => !!document.querySelector('.react-flow__edge[data-id="changes|pass|end"]')""", "preview redirects to another card", 5)
+        window.eval("() => dropDot()")
+        window.until("() => !!document.querySelector('.ff-unsaved')", "drop redirects the line", 5)
+        click(window, ".ff-app button", "Discard")
+        window.eval("""() => { document.querySelector('.ff-bar button[aria-label="Inspector"][aria-pressed=false]')?.click(); return true; }""")
 
     def starts_a_run(task=TASK):
         click(window, ".ff-seg button", "Runs")
@@ -373,6 +594,11 @@ def run_steps(window, project, agent):
         return LOST_NOTE.format(times=lost) if lost else None
 
     check("The canvas opens, connects and shows the workflow", opens)
+    check("An unsupported workflow opens as read-only source", protects_formats)
+    check("The editor arranges blocks and highlights a connection", arranges_blocks)
+    check("A line previews, cancels, saves and resets without a modifier", edits_lines)
+    check("A connected input rounds a corner and can redirect to a different block", moves_handles)
+    check("A block resizes, saves, reloads and resets without changing its id", styles_block)
     check("A run starts from the dialog, which does not hold the window", starts_a_run)
     check("The row of a waiting run decides, and the run finishes", decides)
     check("The report of the finished run renders", reports)

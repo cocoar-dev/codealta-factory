@@ -225,7 +225,13 @@ public sealed record PresetSummary(string Name, string Origin, string Path, stri
 
 // Definition is the JSON of workflow.json. Version changes whenever the file does. Modules are the type declarations of what scripts import.
 // Folder is the full path of the workflow's folder: a shared workflow is not in the project.
-public sealed record WorkflowDocument(string Name, string Version, string Definition, Message[] Errors, string Modules, string Folder);
+public sealed record WorkflowDocument(string Name, string Version, string Definition, Message[] Errors, string Modules, string Folder, bool ReadOnly);
+
+public sealed record WorkflowFormats(string FactoryVersion, int Current, int[] Readable, int[] Executable, int[] Writable, int[] Migratable,
+    WorkflowFormat? Workflow = null);
+public sealed record WorkflowFormat(string Name, int? Version, bool CanRead, bool CanExecute, bool CanWrite, int? MigrationTarget, string Reason);
+public sealed record MigrationResult(string Name, int? Source, int Target, string Status, string? Hash, string[] Steps,
+    string[] Diff, string[] Errors, string? Confirmation = null, string? Backup = null);
 
 public sealed record SaveResult(string Version, Message[] Errors, bool Conflict);
 
@@ -293,6 +299,9 @@ public interface IFactoryService
     Task<ServiceStatus> Status();
     Task<WorkflowSummary[]> ListWorkflows(string projectDirectory);
     Task<PresetSummary[]> ListAgentPresets(string projectDirectory);
+    Task<WorkflowFormats> GetWorkflowFormats(string projectDirectory, string? name);
+    Task<string> GetWorkflowSchema(int version);
+    Task<MigrationResult[]> MigrateWorkflows(string projectDirectory, string? name, string? confirmation, int? target);
     Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name);
     // expectedVersion: the version that was read; "" for a workflow that must not exist yet; null to write whatever is there.
     Task<SaveResult> SaveWorkflow(string projectDirectory, string name, string definition, string? expectedVersion);

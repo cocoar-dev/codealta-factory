@@ -1097,6 +1097,56 @@ public sealed partial class FactoryPlugin : PluginBase
         });
         root.Add(check);
 
+        string? schemaName = null, schemaProject = null, schemaVersion = null;
+        var schema = new AltaCommand("schema", "Show workflow format capabilities, not the semantic checks of a workflow.") { new CommandUsage(), new HelpOption() };
+        schema.Add("workflow=", "Inspect the format of a workflow, or shared/<name>.", value => schemaName = value);
+        schema.Add("json-schema=", "Print only the JSON Schema of this format number.", value => schemaVersion = value);
+        schema.Add("project=", "The project of the workflow.", value => schemaProject = value);
+        schema.Add((_, _) => Run(context, "schema", async (factory, project, token) =>
+        {
+            if (schemaVersion != null)
+            {
+                if (schemaName != null || !int.TryParse(schemaVersion, out var version))
+                    throw new InvalidOperationException("Give --json-schema <number> without --workflow.");
+                return await factory.GetWorkflowSchema(version);
+            }
+            if (schemaName == null) return await factory.GetWorkflowFormats("", null);
+            var directory = await ProjectDirectory(project, token);
+            return await factory.GetWorkflowFormats(directory, WorkflowName(directory, schemaName));
+        }, schemaProject, needsProject: schemaName != null));
+        root.Add(schema);
+
+        string? migration = null, migrationProject = null, confirmation = null, destination = null;
+        bool allLocal = false, preview = false;
+        var migrate = new AltaCommand("migrate", "Preview a workflow migration. Apply only a single confirmed preview.") { new CommandUsage(), new HelpOption() };
+        migrate.Add("<workflow>?", "Local workflow name or explicitly shared/<name>.", value => migration = value);
+        migrate.Add("all", "Preview all local workflows.", _ => allLocal = true);
+        migrate.Add("dry-run", "Show changes and validation errors without writing.", _ => preview = true);
+        migrate.Add("confirm=", "The confirmation token from the preview.", value => confirmation = value);
+        migrate.Add("to=", "The target format from the preview.", value => destination = value);
+        migrate.Add("project=", "The project of the workflow.", value => migrationProject = value);
+        migrate.Add(async (_, _) =>
+        {
+            var failed = false;
+            var code = await Run(context, "migrate", async (factory, project, token) =>
+            {
+                int? target = null;
+                if (allLocal == (migration != null) || allLocal && !preview || preview && (confirmation != null || destination != null))
+                    throw new InvalidOperationException("Preview <workflow> or --all with --dry-run. Only a single workflow can be confirmed.");
+                if (!preview)
+                {
+                    Required(confirmation, "--dry-run first, then --confirm <token> --to <format>");
+                    if (!int.TryParse(destination, out var version)) throw new InvalidOperationException("Give --to <format>.");
+                    target = version;
+                }
+                var results = await factory.MigrateWorkflows(await ProjectDirectory(project, token), migration, confirmation, target);
+                failed = results.Any(r => r.Errors.Length != 0);
+                return results;
+            }, migrationProject);
+            return code == 0 && failed ? 1 : code;
+        });
+        root.Add(migrate);
+
         string? counted = null, countedProject = null, countedGroup = null; var countedDays = 0;
         var stats = new AltaCommand("stats", "Count the runs of the project, per workflow: how they ended, which block sent work back to which and how often, which checks fail, what was decided at each wait block and by whom, time and waiting, tokens and cost, by version of the workflow and by label or input. No model is used. Runs that a clean-up removed still count, by the facts kept of them.") { new CommandUsage(), new HelpOption() };
         stats.Add("workflow=", "Only this workflow: its name, or shared/<name>.", value => counted = value);

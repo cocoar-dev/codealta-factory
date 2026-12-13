@@ -50,7 +50,7 @@ public static class Facts
     // are kept change nothing a run does, and so do not change the fingerprint.
     public static string Fingerprint(WorkflowDefinition definition)
     {
-        var behaviour = definition with { Layout = null, DisplayName = null, KeepRuns = null, KeepWorktree = null, KeepSessions = null };
+        var behaviour = definition.WithoutDrawing() with { DisplayName = null, KeepRuns = null, KeepWorktree = null, KeepSessions = null };
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(behaviour, WorkflowDefinition.Json))))[..12].ToLowerInvariant();
     }
 

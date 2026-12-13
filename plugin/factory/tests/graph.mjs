@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
-import {automationText, checksParagraph, automationWorkflows, ERROR, canFail, commandOf, repoPlaceholders, repoProblems, handlesOf, outputOf, placeholderValue, addBlock, arrange, briefingOf, checksOf, loopsOf, openPorts, pathOf, placeAfter, problemsOf, tagOf, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, pointsOf, crosses, portsOf, removeBlock, renameBlock, routesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
+import {cardSize, presentation, setSide, automationText, checksParagraph, automationWorkflows, ERROR, canFail, commandOf, repoPlaceholders, repoProblems, handlesOf, outputOf, placeholderValue, addBlock, arrange, briefingOf, checksOf, loopsOf, openPorts, pathOf, placeAfter, problemsOf, tagOf, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, pointsOf, crosses, portsOf, removeBlock, renameBlock, routesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
 
 // An agent block has one port until it is given others; what the workflow says for all agents is left out when it is empty.
 const withAgent = addBlock(emptyWorkflow(), "agent");
 assert.deepEqual(withAgent.definition.blocks[0], {id: "agent-1", type: "agent", prompt: "", ports: ["next"]});
 assert.deepEqual(portsOf("a", {blocks: [{id: "a", type: "agent", prompt: "x"}], connections: []}), ["next"]);
 assert.deepEqual(portsOf("agent-1", updateBlock(withAgent.definition, "agent-1", {ports: ["pass", "rework"]})), ["pass", "rework"]);
+assert.equal(cardSize({color: "mint"}), undefined);
+assert.deepEqual(cardSize({width: 80, height: 15}), {width: 144, height: 60});
+const custom = {appearance: {color: "mint", width: 380, height: 180}};
+assert.deepEqual(presentation(custom, {width: null, height: null}), {appearance: {color: "mint"}});
+assert.deepEqual(presentation({appearance: {icon: "video"}}, {icon: null}), {appearance: null});
 let settings = updateWorkflow(emptyWorkflow(), {worktree: true, maxRounds: 0, context: "Ziel ist develop.", defaultModelProfile: "schnell"});
 assert.deepEqual([settings.worktree, settings.maxRounds, settings.context, settings.defaultModelProfile], [true, 0, "Ziel ist develop.", "schnell"]);
 settings = updateWorkflow(settings, {worktree: false, maxRounds: null, context: "", defaultModelProfile: null});
@@ -76,9 +81,22 @@ assert.deepEqual(layoutOf({...flat, layout: {[lint]: [5, 6]}})[lint], [5, 6]);
 const chain = {version: 2, blocks: ["a", "b", "c", "d", "e"].map(id => ({id, type: "command", command: "true"})),
     connections: [["start", "next", "a"], ["a", "pass", "b"], ["b", "pass", "c"], ["c", "pass", "d"], ["d", "pass", "e"], ["e", "pass", "end"], ["d", "fail", "a"]]
         .map(([from, port, to]) => ({from, port, to}))};
+const wide = updateBlock(chain, "a", custom);
+assert.equal(arrange(wide, "horizontal").b[0] - arrange(wide, "horizontal").a[0], 450);
+assert.equal(routesOf(wide, arrange(wide), () => ({w: 230, h: 108})).rects.a.w, 380);
+assert.ok(placeAfter(wide, "a")[0] >= layoutOf(wide).a[0] + 380);
 const snake = arrange(chain);
 assert.deepEqual([snake.start, snake.a, snake.b, snake.c], [[0, 0], [300, 0], [600, 0], [900, 0]]);
 assert.ok(snake.d[1] > 0 && snake.d[0] === 900 && snake.e[0] === 600 && snake.end[0] === 300);
+
+// A five-column chain folds 3 + 2 rather than leaving the end alone on the second row.
+const short = {blocks: chain.blocks.slice(0, 3), connections: chain.connections.slice(0, 3)};
+const compact = arrange(short);
+assert.equal(compact.b[0], compact.c[0]);
+assert.equal(compact.c[1], compact.end[1]);
+assert.ok(compact.end[0] < compact.c[0]);
+assert.ok(Object.values(arrange(chain, "horizontal")).every(([, y]) => y === 0));
+assert.ok(Object.values(arrange(chain, "vertical")).every(([x]) => x === 0));
 
 // A connection leaves on the side where its target lies. A loop to another row runs straight up when its blocks stand
 // in one column and nothing is in the way; else through the space between the rows, out of the top and into the
@@ -115,6 +133,59 @@ assert.deepEqual(bottoms.length, 2);
 assert.deepEqual(sides.handles("start").filter(h => h.target), []);
 assert.equal(routesOf({...chain, connections: [...chain.connections, {from: "a", port: "fail", to: "gone"}]}, snake).connections["a|fail|gone"], undefined);
 
+// The cards still overlap vertically even though their tops differ by more than 60.
+const offset = {blocks: [{id: "unmark", type: "labels"}], connections: [{from: "unmark", port: "next", to: "end"}]};
+const positions = {unmark: [0, 0], end: [310, 92]};
+const line = offset.connections[0], key = edgeKey(line);
+assert.deepEqual(sideOf(routesOf(offset, positions).connections[key]), {back: false, out: "right", in: "left"});
+for (const fromSide of ["top", "bottom", "left", "right"]) for (const toSide of ["top", "bottom", "left", "right"]) {
+    const pinned = setSide(setSide(offset, line, "fromSide", fromSide), line, "toSide", toSide);
+    const routed = routesOf(viewOf(pinned).definition, positions);
+    const route = routed.connections[key];
+    assert.deepEqual(sideOf(route), {back: false, out: fromSide, in: toSide});
+    const points = pointsOf(route, routed.rects.unmark, routed.rects.end);
+    assert.ok(!crosses(points, Object.values(routed.rects)), fromSide + " to " + toSide);
+    assert.ok(points.slice(1).every(([x, y], i) => x === points[i][0] || y === points[i][1]));
+    assert.deepEqual(setSide(setSide(pinned, line, "fromSide", ""), line, "toSide", ""), offset);
+}
+const fork = connect(offset, "unmark", "next", "other");
+const pinnedFork = setSide(setSide(fork, line, "fromSide", "top"), line, "toSide", "right");
+assert.deepEqual(pinnedFork.connections.map(c => [c.fromSide, c.toSide]), [["top", "right"], ["top", undefined]]);
+assert.equal(renameBlock(pinnedFork, "unmark", "label").connections[0].toSide, "right");
+
+// Bug → fix → pull request: lift unmark halfway towards approval. Both
+// connections should still use the side gaps; merge → post must stay straight.
+{
+    const blocks = ["merge", "approval", "post", "unmark"].map(id => ({id, type: "agent"}));
+    const links = ["merge", "post", "unmark", "end"];
+    const flow = {blocks, connections: links.slice(1).map((to, i) => ({from: links[i], port: "next", to}))};
+    const layout = {merge: [0, 0], approval: [300, 0], post: [0, 390], unmark: [300, 390], end: [600, 390]};
+    const size = id => ({w: id === "end" ? 124 : 230, h: 110});
+    const initial = routesOf(flow, layout, size).connections["merge|next|post"].points;
+    for (let lift = 0; lift <= 200; lift += 5) {
+        const placed = {...layout, unmark: [300, 390 - lift]};
+        const {connections} = routesOf(flow, placed, size);
+        assert.deepEqual(connections["merge|next|post"].points, initial);
+        for (const key of ["post|next|unmark", "unmark|next|end"]) {
+            assert.deepEqual(sideOf(connections[key]), {back: false, out: "right", in: "left"}, key + " at " + lift);
+        }
+    }
+    const tall = routesOf(flow, {...layout, unmark: [300, 760]}, size);
+    assert.equal(tall.connections["post|next|unmark"].out, "bottom");
+}
+
+// Opposing steps between two columns must not share the same vertical segment.
+const parallel = {blocks: [{id: "a", type: "wait", ports: ["yes", "no"]}, {id: "b", type: "agent"}],
+    connections: ["no", "yes"].map(port => ({from: "a", port, to: "b"}))};
+const steps = routesOf(parallel, {a: [0, 0], b: [300, 0]});
+const bends = parallel.connections.map(c => {
+    const route = steps.connections[edgeKey(c)];
+    const start = [230, steps.handles("a").find(h => h.id === c.port).offset];
+    const end = [300, steps.handles("b").find(h => h.id === route.target).offset];
+    return pointsOf({...route, start, end});
+});
+assert.notEqual(bends[0][1][0], bends[1][1][0]);
+
 // A loop in the same row runs in a lane over the row; one whose straight way is blocked runs around all blocks.
 const row = {version: 2, blocks: ["a", "b", "c"].map(id => ({id, type: "command", command: "true"})),
     connections: [["start", "next", "a"], ["a", "pass", "b"], ["b", "pass", "c"], ["c", "pass", "end"], ["c", "fail", "a"]].map(([from, port, to]) => ({from, port, to}))};
@@ -137,8 +208,17 @@ for (const name of readdirSync(examples)) {
     const file = new URL(name + "/workflow.json", examples);
     if (!existsSync(file)) continue;
     const definition = JSON.parse(readFileSync(file, "utf8"));
-    for (const placed of [layoutOf(definition), arrange(definition)]) {
-        const routes = routesOf(definition, placed);
+    if (name === "issue-to-merge") {
+        const folded = arrange(definition);
+        assert.equal(folded.merge[0], folded.implement[0]);
+        assert.equal(folded.merge[0], folded.summarize[0]);
+        const vertical = routesOf(definition, arrange(definition, "vertical"));
+        const tracks = ["review|rework|implement", "approval|rework|implement", "merge|checks-failed|implement"]
+            .map(key => vertical.connections[key].lane.x);
+        assert.equal(new Set(tracks).size, 3);
+    }
+    for (const placed of [layoutOf(definition), arrange(definition), arrange(definition, "horizontal"), arrange(definition, "vertical")]) {
+        const routes = routesOf(definition, placed, id => id === "start" || id === "end" ? {w: 124, h: 108} : null);
         for (const c of definition.connections) {
             const route = routes.connections[edgeKey(c)];
             if (!route) continue;
@@ -195,8 +275,12 @@ const ran = {version: 2, blocks: ["a", "gates.b", "gates.c", "e"].map(id => ({id
     connections: [["start", "next", "a"], ["a", "pass", "gates.b"], ["gates.b", "pass", "gates.c"], ["gates.c", "pass", "e"], ["gates.b", "fail", "a"], ["gates.c", "fail", "a"], ["e", "pass", "end"]]
         .map(([from, port, to]) => ({from, port, to})),
     subflows: [{id: "gates", flow: "quality-gates", label: "Quality gates", blocks: ["gates.b", "gates.c"]}]};
+Object.assign(ran.subflows[0], {...custom, displayLabel: "Verify", description: "Run tests"});
 const {definition: shown, merged} = viewOf(ran);
 assert.deepEqual(shown.blocks.map(b => [b.id, b.type]), [["a", "command"], ["e", "command"], ["gates", "flow"]]);
+assert.equal(shown.blocks[2].label, "Verify");
+assert.equal(shown.blocks[2].description, "Run tests");
+assert.deepEqual(shown.blocks[2].appearance, custom.appearance);
 assert.deepEqual(portsOf("gates", shown), ["pass", "fail"]);
 assert.deepEqual(merged["gates|fail|a"], ["gates.b|fail|a", "gates.c|fail|a"]);
 
@@ -339,6 +423,124 @@ assert.deepEqual(repoProblems(naming).map(p => [p.block, p.message.en]),
 assert.ok(repoProblems(naming).every(p => p.message.de.length > 0));
 assert.equal(problemsOf(naming, [{en: "build: the workflow has no repository 'web'.", de: "x"}]).filter(p => p.block === "build" && !p.port).length, 1);
 assert.ok(problemsOf(naming).some(p => p.block === "build" && p.message?.en === "build: the workflow has no repository 'web'."));
+
+
+// Direct manipulation uses unrounded points and screen-space tolerances.
+import {attachment, hitLine, reshape, setPath, simplify, snapPoint} from "../ui/line-edit.js";
+import {autoArrange, moveHandle, reconnect, reposition} from "../ui/graph.js";
+const straight = {blocks: [{id:"a", type:"agent"}, {id:"b", type:"agent"}],
+    connections: [{from:"a", port:"next", to:"b"}], layout: {a:[0,0], b:[480,0]}};
+const wire = straight.connections[0], wireKey = edgeKey(wire);
+const straightRoutes = routesOf(straight, straight.layout);
+const segment = straightRoutes.connections[wireKey];
+// At half zoom the 35-unit end legs used to fall entirely inside the port
+// and corner exclusion zones. Test the actual handle positions after routing.
+const staggered = {...straight, layout: {a: [0, 0], b: [300, 90]}};
+const staggeredRoutes = routesOf(staggered, staggered.layout);
+const stepLine = staggeredRoutes.connections[wireKey];
+for (const zoom of [.35, .5, .75, 1]) {
+    for (const i of [0, 2]) {
+        const [x, y] = stepLine.points[i];
+        const hit = hitLine(stepLine.points, [x + 17.5, y], zoom);
+        assert.equal(hit?.kind, "segment");
+        assert.equal(hit.i, i);
+        const geometry = reshape(stepLine.points, hit, [x + 17.5, y + 26],
+            staggeredRoutes.rects.a, staggeredRoutes.rects.b, stepLine);
+        const after = routesOf(setPath(staggered, wire, geometry), staggered.layout);
+        const source = after.handles("a").find(h => h.id === "next");
+        const target = after.handles("b").find(h => h.target);
+        assert.equal(source.offset, i === 0 ? 80 : 54);
+        assert.equal(target.offset, i === 2 ? 80 : 54);
+        assert.equal(after.connections[wireKey].points[i][1], y + 26);
+    }
+    assert.equal(hitLine(stepLine.points, stepLine.points[0], zoom), null);
+    assert.equal(hitLine(stepLine.points, stepLine.points[1], zoom).kind, "corner");
+}
+const handle = hitLine(segment.points, [345,54], 1);
+const draw = y => reshape(segment.points, handle, [345,y], straightRoutes.rects.a, straightRoutes.rects.b, segment);
+assert.equal(handle.kind, "segment");
+assert.equal(hitLine(segment.points, [233,54], 1), null);
+assert.equal(hitLine(segment.points, [250,54], 1).kind, "insert");
+assert.equal(draw(80).waypoints, undefined);
+assert.equal(draw(154).waypoints.length, 4);
+assert.deepEqual(draw(54), {fromSide:"right", fromOffset:.5, toSide:"left", toOffset:.5});
+const manualLine = setPath(straight, wire, draw(154));
+const routedLine = (d, size) => routesOf(d, d.layout, size).connections[wireKey].points;
+const bent = routedLine(manualLine);
+assert.deepEqual(bent, [[230,96],[248,96],[248,154],[462,154],[462,96],[480,96]]);
+assert.deepEqual(simplify(simplify(bent)), bent);
+const cornerHit = hitLine(bent, [248,154], 1);
+const adjusted = reshape(bent, cornerHit, [264,178], straightRoutes.rects.a, straightRoutes.rects.b, segment);
+assert.deepEqual(adjusted.waypoints, [[264,96],[264,178],[462,178],[462,96]]);
+const inserted = reshape(segment.points, hitLine(segment.points, [250,54], 1), [250,74],
+    straightRoutes.rects.a, straightRoutes.rects.b, segment);
+assert.deepEqual(inserted.waypoints, [[250,74],[250,54]]);
+assert.deepEqual(simplify([[0,0],[20,0],[20,0],[40,0],[40,50]]), [[0,0],[40,0],[40,50]]);
+assert.deepEqual(routedLine(setPath(straight, wire, {...inserted, waypoints: [[null]]})),
+    routedLine(setPath(straight, wire, {...inserted, waypoints: undefined})));
+const inside = {...manualLine, layout: {...manualLine.layout, start: [-300,0], end: [800,0]}, connections: [{from: "start", port: "next", to: "a"},
+    manualLine.connections[0], {from: "b", port: "next", to: "end", toSide: "top", toOffset: .3}]};
+const split = extract(inside, ["a", "b"], "pair");
+assert.deepEqual(split.inner.connections[1].waypoints[0], [548,96]);
+assert.equal(split.outer.connections.at(-1).toOffset, .3);
+assert.equal(hitLine(bent, [248,154], 1).kind, "corner");
+assert.deepEqual(snapPoint(handle, segment.points, [], [20,4], 2).point, handle.point);
+assert.deepEqual(snapPoint(handle, segment.points, [], [20,6], 2, [,54]).point, [345,60]);
+assert.equal(snapPoint(handle, segment.points, [], [0,-20], .5, [,54]).point[1], 34);
+assert.equal(snapPoint(handle, segment.points, [], [0,36], 1, [,80]).point[1], 80);
+assert.equal(snapPoint(handle, segment.points, [], [20,7], 2, [,54]).point[1], 61);
+assert.deepEqual(routedLine(JSON.parse(JSON.stringify(manualLine))), bent);
+assert.deepEqual(setPath(manualLine, wire, null), straight);
+assert.equal(setPath(straight, wire, null), straight);
+assert.equal(setPath(manualLine, wire, draw(154)), manualLine);
+assert.deepEqual(routedLine(reposition(manualLine, {a:[0,5], b:[480,0]})).slice(2), bent.slice(2));
+const shifted = reposition(manualLine, {a:[50,20], b:[530,20]});
+assert.deepEqual(routedLine(shifted), bent.map(([x,y]) => [x+50,y+20]));
+assert.deepEqual(copyOf(shifted, ["a","b"]).connections, manualLine.connections);
+const duplicate = paste(shifted, copyOf(shifted, ["a","b"])).definition;
+const [tx, ty] = duplicate.layout["a-2"];
+assert.deepEqual(duplicate.connections.at(-1).waypoints, draw(154).waypoints.map(([x,y]) => [x+tx,y+ty]));
+const retargeted = reconnect(manualLine, wireKey, "a", "next", "end").connections[0];
+assert.equal(retargeted.fromSide, "right");
+assert.ok(!retargeted.waypoints && !retargeted.toSide);
+const branched = connect(manualLine,"a","next","end");
+const card = {x: 300, y: 120, w: 230, h: 108};
+for (const [side, point] of [["left",[299,147]], ["right",[531,147]], ["top",[357.5,120]], ["bottom",[357.5,230]]]) {
+    assert.deepEqual(attachment(card, point, true), {toSide:side, toOffset:.25});
+    assert.deepEqual(attachment(card, point, false), {fromSide:side, fromOffset:.25});
+}
+const shiftedInput = moveHandle(branched, wire, true, attachment(card, [300,147], true));
+assert.equal(shiftedInput.connections[1], branched.connections[1]);
+assert.deepEqual(shiftedInput.connections[0], {...branched.connections[0], toSide:"left", toOffset:.25});
+const shiftedOutput = moveHandle(branched, wire, false, attachment(card, [357.5,230], false));
+assert.ok(shiftedOutput.connections.every(c => c.fromSide === "bottom" && c.fromOffset === .25));
+assert.deepEqual(shiftedOutput.connections.map(edgeKey), branched.connections.map(edgeKey));
+const resized = updateBlock(shiftedOutput, "a", custom);
+assert.equal(resized.connections, shiftedOutput.connections);
+const resizedRoute = routesOf(resized, resized.layout).connections[wireKey];
+assert.deepEqual(resizedRoute.points[0], [resized.layout.a[0] + 95, resized.layout.a[1] + 180]);
+const resetBranch = setPath(branched, wire, null);
+assert.equal(resetBranch.connections[0].fromOffset, branched.connections[1].fromOffset);
+assert.equal(resetBranch.connections[1], branched.connections[1]);
+const obstruction = {...manualLine, blocks:[...manualLine.blocks,{id:"x",type:"agent"}],layout:{...manualLine.layout,x:[300,130]}};
+const obstacle = routesOf(obstruction, obstruction.layout, id => id === "x" ? {w:90,h:70} : null);
+assert.ok(!crosses(obstacle.connections[wireKey].points, Object.values(obstacle.rects)));
+for (const mode of ["compact","horizontal","vertical"]) {
+    const big = id => id === "a" ? {w:440, h:210} : null;
+    const layout = arrange(chain, mode, big);
+    const rects = Object.values(routesOf(chain, layout, big).rects);
+    for (const r of rects) for (const q of rects) if (r !== q)
+        assert.ok(r.x+r.w <= q.x || q.x+q.w <= r.x || r.y+r.h <= q.y || q.y+q.h <= r.y);
+    const reset = autoArrange(shiftedOutput, mode, big);
+    assert.deepEqual(reset.layout, arrange(shiftedOutput, mode, big));
+    assert.deepEqual(reset.connections, [wire, {from: "a", port: "next", to: "end"}]);
+    assert.deepEqual(autoArrange(reset, mode, big), reset);
+    assert.equal(shiftedOutput.connections[0].fromSide, "bottom");
+    assert.ok(shiftedOutput.connections[0].waypoints.length);
+    const newLayout = arrange(manualLine, mode, big);
+    const result = routedLine(reposition(manualLine, newLayout, big), big);
+    assert.ok(result.slice(1).every(([x,y],i) => x === result[i][0] || y === result[i][1]));
+}
 
 console.log("PASS editing a workflow definition");
 

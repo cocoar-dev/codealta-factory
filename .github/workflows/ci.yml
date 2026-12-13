@@ -41,6 +41,7 @@ jobs:
           test -f "$ALTA_PLUGINS/factory/ui/canvas.js"
           test ! -e "$ALTA_PLUGINS/factory/tests"
           test -f "$FACTORY_HOME/bin/Factory.Service.dll"
+          node scripts/workflow-formats.mjs "$FACTORY_HOME/bin/Factory.Service.dll" "$ALTA_PLUGINS/factory" "$RUNNER_TEMP" 0.0.0-dev
       # Only .NET 11 is installed, as the installer of CodeAlta does: the service must start on it.
       - name: Start the installed service and ask it how it is
         env:

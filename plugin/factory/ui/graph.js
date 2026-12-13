@@ -1,8 +1,11 @@
 // What the editor does to a workflow definition. Every function returns a new definition and leaves the old one alone.
 
+import {sideAxis, simplify, translate, validPoint, withoutPath} from "./line-edit.js";
+
 export const START = "start", END = "end";
 
-export const emptyWorkflow = () => ({version: 2, blocks: [], connections: []});
+export const FORMAT_VERSION = 2;
+export const emptyWorkflow = () => ({version: FORMAT_VERSION, blocks: [], connections: []});
 
 export const edgeKey = c => c.from + "|" + c.port + "|" + c.to;
 
@@ -76,30 +79,72 @@ export function loopsOf(definition) {
 
 export const ACROSS = 300, DOWN = 150, PER_ROW = 4;
 
-// Columns by the distance from the start, four to a row, and every second row runs right to left like a snake, so
-// that a long workflow without positions stays in view. Blocks at the same distance stand below each other.
-export function arrange(definition) {
+// Balance compact rows so a final block never needs a row to itself. Each turn starts
+// directly below the previous column. Parallel branches share a column (a row vertically).
+export function arrange(definition, mode = "compact", size) {
     const depth = depthsOf(definition);
-    const stacks = {};
-    for (const id of [START, ...definition.blocks.map(b => b.id), END]) (stacks[depth[id]] ??= []).push(id);
+    const stacks = Array.from({length: depth[END] + 1}, () => []);
+    for (const id of [START, ...definition.blocks.map(b => b.id), END]) stacks[depth[id]].push(id);
     const layout = {};
-    let top = 0;
-    for (let row = 0; row * PER_ROW <= depth[END]; row++) {
+    const rows = mode === "compact" ? Math.ceil(stacks.length / PER_ROW) : 1;
+    let top = 0, column = 0, next = 0;
+    for (let row = 0; row < rows; row++) {
+        const count = Math.ceil((stacks.length - next) / (rows - row));
         let tallest = 1;
-        for (let column = 0; column < PER_ROW; column++) {
-            const stack = stacks[row * PER_ROW + column] ?? [];
-            const x = (row % 2 === 0 ? column : PER_ROW - 1 - column) * ACROSS;
-            stack.forEach((id, index) => { layout[id] = [x, top + index * DOWN]; });
+        for (let i = 0; i < count; i++) {
+            if (i) column += row % 2 ? -1 : 1;
+            const stack = stacks[next++];
+            stack.forEach((id, index) => {
+                layout[id] = mode === "vertical" ? [index * ACROSS, column * DOWN] : [column * ACROSS, top + index * DOWN];
+            });
             tallest = Math.max(tallest, stack.length);
         }
         top += tallest * DOWN + 90;
     }
+    // Expand only the tracks whose largest card needs extra space. The folded
+    // columns keep their common x even when their rows have different heights.
+    const dimensions = dimensionsOf(definition, size);
+    for (const axis of [0, 1]) {
+        const extra = new Map();
+        for (const [id, point] of Object.entries(layout)) {
+            const rect = dimensions(id);
+            const growth = axis ? rect.h - BLOCK.h : rect.w - BLOCK.w;
+            extra.set(point[axis], Math.max(extra.get(point[axis]) ?? 0, growth));
+        }
+        let shift = 0;
+        for (const pos of [...extra.keys()].sort((a, b) => a - b)) {
+            const growth = extra.get(pos);
+            extra.set(pos, shift);
+            shift += growth;
+        }
+        for (const p of Object.values(layout)) p[axis] += extra.get(p[axis]);
+    }
     return layout;
 }
 
-
 // The size of a block on the board when it has not been measured yet.
-export const BLOCK = {w: 200, h: 58};
+export const BLOCK = {w: 230, h: 108};
+export const MIN_CARD = {width: 144, height: 60};
+export function cardSize(appearance) {
+    const {width, height} = appearance ?? {};
+    if (width > 0 && height > 0) return {width: Math.max(MIN_CARD.width, Math.round(width)), height: Math.max(MIN_CARD.height, Math.round(height))};
+}
+
+// Explicit dimensions win even before the first measurement or just after a resize.
+function dimensionsOf(definition, measured) {
+    const fixed = new Map();
+    for (const block of definition.blocks) {
+        const dim = cardSize(block.appearance);
+        if (dim) fixed.set(block.id, {w: dim.width, h: dim.height});
+    }
+    return id => fixed.get(id) ?? measured?.(id) ?? BLOCK;
+}
+
+export function presentation(block, patch) {
+    const appearance = {...block.appearance, ...patch};
+    for (const key of Object.keys(appearance)) if (appearance[key] == null) delete appearance[key];
+    return {appearance: Object.keys(appearance).length ? appearance : null};
+}
 const GAP = 26, STEP = 12, NEAR = 4;
 
 // Where a handle on a side of a block sits: the middle of that side.
@@ -112,14 +157,16 @@ export function anchorOf(rect, side) {
 // lane takes the default step path: across or down to the middle, then over and on.
 export function pointsOf(route, from, to) {
     const [s, t] = [route.start ?? anchorOf(from, route.out), route.end ?? anchorOf(to, route.in)];
+    if (route.via) return [s, ...route.via, t];
     const lane = route.lane;
+    if (lane?.kind === "side") return [s, [lane.x, s[1]], [lane.x, t[1]], t];
     if (lane?.kind === "outer") return [s, [lane.x, s[1]], [lane.x, lane.y], [t[0], lane.y], t];
     if (lane) return [s, [s[0], lane.y], [t[0], lane.y], t];
     if (route.out === "left" || route.out === "right") {
-        const middle = (s[0] + t[0]) / 2;
+        const middle = route.mid ?? (s[0] + t[0]) / 2;
         return s[1] === t[1] ? [s, t] : [s, [middle, s[1]], [middle, t[1]], t];
     }
-    const middle = (s[1] + t[1]) / 2;
+    const middle = route.mid ?? (s[1] + t[1]) / 2;
     return s[0] === t[0] ? [s, t] : [s, [s[0], middle], [t[0], middle], t];
 }
 
@@ -167,32 +214,124 @@ export function crosses(points, rects) {
     return false;
 }
 
+const sidesOfBlock = ["top", "right", "bottom", "left"];
+
+// An output is shared by all branches of its port; an input belongs to one connection.
+export function setSide(definition, edge, field, side) {
+    return {...definition, connections: definition.connections.map(c => {
+        if (c.from !== edge.from || c.port !== edge.port || (field === "toSide" && c.to !== edge.to)) return c;
+        const changed = {...c};
+        delete changed[field === "fromSide" ? "fromOffset" : "toOffset"];
+        if (side) changed[field] = side;
+        else delete changed[field];
+        return changed;
+    })};
+}
+
+// A pinned handle can face away from its destination. Leave both cards normally,
+// then search the horizontal and vertical corridors along the edges of the cards.
+// Only used when the ordinary step or lane would cut through a card.
+function detour(start, end, route, rects) {
+    const outside = ([x, y], side) => {
+        if (!side) return [x, y];
+        const [dx, dy] = {top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0]}[side];
+        for (const gap of [18, 8, 2]) {
+            const point = [x + dx * gap, y + dy * gap];
+            if (!crosses([[x, y], point], rects)) return point;
+        }
+        return [x, y];
+    };
+    const a = outside(start, route.out), b = outside(end, route.in);
+    const xs = new Set([b[0], a[0]]), ys = new Set([b[1], a[1]]);
+    for (const r of rects) {
+        xs.add(r.x - STEP).add(r.x + r.w + STEP);
+        ys.add(r.y - STEP).add(r.y + r.h + STEP);
+    }
+    // Breadth first by number of bends. Prefer the shortest path in the first
+    // layer that reaches b. Never expand a point reached in an earlier layer.
+    const key = p => p.join(",");
+    const seen = new Set();
+    let layer = new Map([[key(a), {point: a, path: [a], length: 0}]]);
+    while (layer.size && seen.size < 4096) {
+        const found = layer.get(key(b));
+        if (found) return found.path;
+        let best;
+        for (const {point, path, length} of layer.values()) {
+            if (point[0] !== b[0] && point[1] !== b[1]) continue;
+            const cost = length + Math.abs(point[0] - b[0]) + Math.abs(point[1] - b[1]);
+            if ((!best || cost < best.cost) && !crosses([point, b], rects)) best = {cost, path};
+        }
+        if (best) return [...best.path, b];
+        const next = new Map();
+        for (const id of layer.keys()) seen.add(id);
+        for (const {point, path, length} of layer.values()) {
+            const [x, y] = point;
+            const visit = p => {
+                const id = key(p);
+                const cost = length + Math.abs(x - p[0]) + Math.abs(y - p[1]);
+                if (seen.has(id) || next.get(id)?.length <= cost || crosses([point, p], rects)) return;
+                next.set(id, {point: p, path: [...path, p], length: cost});
+            };
+            for (const u of xs) visit([u, y]);
+            for (const v of ys) visit([x, v]);
+        }
+        layer = next;
+    }
+}
+
+// Preserve the unaffected parts of a hand-drawn line. Align its outside legs
+// to the actual ports after measurement. Only reroute obstructed spans.
+function repair(c, route, start, end, rects) {
+    if (!Array.isArray(c.waypoints) || !c.waypoints.length || !c.waypoints.every(validPoint)) return;
+    const inner = c.waypoints.map(p => [...p]);
+    const out = sideAxis(route.out), into = sideAxis(route.in);
+    if (inner.length > 1 || out !== into) {
+        inner[0][1 - out] = start[1 - out];
+        inner.at(-1)[1 - into] = end[1 - into];
+    }
+    const points = [start, ...inner.filter(p => !crosses([p, p], rects)), end];
+    const path = [start];
+    for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1], b = points[i];
+        const first = i === 1, last = i === points.length - 1;
+        const aligned = a[0] === b[0] || a[1] === b[1];
+        if (!aligned || (first && a[out] === b[out]) || (last && a[into] === b[into]) || crosses([a, b], rects)) {
+            const via = detour(a, b, {out: first && route.out, in: last && route.in}, rects);
+            if (!via) return;
+            path.push(...via);
+        }
+        path.push(b);
+    }
+    const clean = simplify(path);
+    if (clean.length >= 2 && !crosses(clean, rects)) return clean.slice(1, -1);
+}
+
 // Where every connection leaves its block and enters the next one, and the lane it runs in when the direct way would
 // pass behind a block. A connection that leads back (a loop) in the same row leaves and enters from
 // above and runs in a lane over the row; from another row it runs straight up or down when its blocks stand in one
-// column and nothing is in the way, and else leaves on the outer side, runs up beside all blocks and over them, and comes down into the top of its block.
-// Any other connection leaves on the side where its target lies; when that way would pass behind a block, it runs in a
-// lane under its row.
+// column and nothing is in the way. Detours run between rows, beside a column or around the board.
 // Lanes that run side by side keep a step apart. A port has one side: that of its first connection.
 // size(id): the measured size of a block, {w, h}.
-export function routesOf(definition, layout, size = () => BLOCK) {
+export function routesOf(definition, layout, size) {
+    const dimensions = dimensionsOf(definition, size);
     const loops = loopsOf(definition);
-    const rectOf = id => layout[id] && {x: layout[id][0], y: layout[id][1], ...(size(id) ?? BLOCK)};
+    const rectOf = id => layout[id] && {x: layout[id][0], y: layout[id][1], ...dimensions(id)};
     const ids = Object.keys(layout).filter(id => layout[id]);
     const rects = Object.fromEntries(ids.map(id => [id, rectOf(id)]));
     const all = Object.values(rects);
     const bounds = all.length === 0 ? {left: 0, right: 0, top: 0}
         : {left: Math.min(...all.map(r => r.x)), right: Math.max(...all.map(r => r.x + r.w)), top: Math.min(...all.map(r => r.y))};
     const others = (...skip) => ids.filter(id => !skip.includes(id)).map(id => rects[id]);
-    const lanes = [];
-    // The next free lane of a kind over the span from a to b: a step further out for every lane it would overlap.
-    const laneOf = (kind, a, b, base) => {
-        const [low, high] = [Math.min(a, b), Math.max(a, b)];
-        const taken = lanes.filter(l => l.kind === kind && l.high >= low && l.low <= high).length;
-        lanes.push({kind, low, high});
-        return base + (kind === "bottom" ? 1 : -1) * (GAP + taken * STEP);
-    };
+    // Choose tracks after placing the handles: only then are the actual spans known.
+    const laneOf = (kind, base) => base + (kind === "bottom" ? GAP : -GAP);
     const connections = {}, outputs = {}, entering = {};
+    const offsets = new Map(), outgoing = new Map(), incomingCount = new Map();
+    for (const c of definition.connections) {
+        outgoing.set(c.from, (outgoing.get(c.from) ?? 0) + 1);
+        incomingCount.set(c.to, (incomingCount.get(c.to) ?? 0) + 1);
+        if (Number.isFinite(c.fromOffset) && c.fromSide) offsets.set(c.from + "|" + c.port, c.fromOffset);
+        if (sidesOfBlock.includes(c.fromSide)) (outputs[c.from] ??= {})[c.port] ??= c.fromSide;
+    }
     let outers = 0;
     // The blocks beside a connection's row band and span: what a lane under or over that row must clear.
     const bandOf = (from, to) => all.filter(r => r.x + r.w > Math.min(from.x, to.x) && r.x < Math.max(from.x + from.w, to.x + to.w)
@@ -206,7 +345,11 @@ export function routesOf(definition, layout, size = () => BLOCK) {
         // A connection to a block that is not there is an error the editor shows; it is not drawn.
         if (!from || !to) continue;
         const back = loops(c);
-        const sameRow = Math.abs(from.y - to.y) <= 60;
+        // A step between facing handles needs actual space between the cards.
+        // Comparing just their top edges breaks as soon as the cards overlap vertically.
+        const dx = Math.max(to.x - from.x - from.w, from.x - to.x - to.w);
+        const dy = Math.max(to.y - from.y - from.h, from.y - to.y - to.h);
+        const sameRow = dx >= 0 && dy < 0;
         // A port keeps the side of its first connection: its other connections leave there too.
         const fixed = outputs[c.from]?.[c.port];
         const horizontal = to.x + to.w / 2 < from.x + from.w / 2 ? "left" : "right";
@@ -214,13 +357,29 @@ export function routesOf(definition, layout, size = () => BLOCK) {
         const clear = route => !crosses(pointsOf(route, from, to), others(c.from, c.to));
         let route;
         if (back && sameRow && (!fixed || fixed === "top")) {
-            route = {out: "top", in: "top", lane: {kind: "top", y: laneOf("top", from.x + from.w / 2, to.x + to.w / 2, Math.min(...bandOf(from, to).map(r => r.y)))}};
+            route = {out: "top", in: "top", lane: {kind: "top", y: laneOf("top", Math.min(...bandOf(from, to).map(r => r.y)))}};
         } else {
-            // The way straight across or down first, then the other one; for a loop between rows, up or down first.
-            const sides = fixed ? [fixed] : back ? [vertical, horizontal] : sameRow ? [horizontal, vertical] : [vertical, horizontal];
+            // Use the same geometry during drag, on release and on reload. When
+            // both directions are open, prefer the dominant centre-to-centre axis
+            // instead of switching to vertical as soon as a gap opens up.
+            const across = Math.abs(from.x + from.w / 2 - to.x - to.w / 2);
+            const down = Math.abs(from.y + from.h / 2 - to.y - to.h / 2);
+            // At forks and joins keep the separate vertical approaches for branches.
+            const chain = !back && outgoing.get(c.from) === 1 && incomingCount.get(c.to) === 1;
+            const order = chain && across >= down && dx >= 2 * STEP ? [horizontal, vertical] : [vertical, horizontal];
+            const sides = fixed ? [fixed] : order.filter(side => side === vertical ? dy >= 0 : dx >= 0);
             // A loop between rows runs straight up or down only when its blocks stand in one column; else around.
-            const aligned = Math.abs(from.x + from.w / 2 - (to.x + to.w / 2)) < 40;
+            // Start and end are narrower cards, aligned by their left edge.
+            const aligned = from.x === to.x || across < 40;
             route = sides.map(out => ({out, in: entry(out, from, to)})).find(r => clear(r) && (!back || aligned));
+            // In a vertical chain a detour above the whole graph would re-enter through
+            // every preceding block. Keep it alongside the column instead.
+            if (!route && aligned && !sameRow && !fixed) {
+                const side = back ? "left" : "right";
+                const x = back ? bounds.left - GAP : bounds.right + GAP;
+                const beside = {out: side, in: side, lane: {kind: "side", x}};
+                if (clear(beside)) route = beside;
+            }
             if (!route && back) {
                 // Through the space between the two rows: out of the side that faces the other row, along that space, and
                 // into the side of the block that faces it, when no block stands in the way.
@@ -228,20 +387,22 @@ export function routesOf(definition, layout, size = () => BLOCK) {
                 const kind = up ? "bottom" : "top", base = up ? to.y + to.h : to.y;
                 const between = {out: up ? "top" : "bottom", in: up ? "bottom" : "top"};
                 if ((!fixed || fixed === between.out) && clear({...between, lane: {kind, y: up ? base + GAP : base - GAP}}))
-                    route = {...between, lane: {kind, y: laneOf(kind, from.x + from.w / 2, to.x + to.w / 2, base)}};
+                    route = {...between, lane: {kind, y: laneOf(kind, base)}};
             }
             if (!route && back) {
                 // Around all blocks: out on the outer side, up beside them, over them, and down into its block.
                 const right = fixed ? fixed !== "left" : from.x + from.w / 2 >= (bounds.left + bounds.right) / 2;
                 const x = right ? bounds.right + GAP + outers * STEP : bounds.left - GAP - outers * STEP;
                 outers++;
-                route = {out: fixed ?? (right ? "right" : "left"), in: "top", lane: {kind: "outer", x, y: laneOf("top", Math.min(x, to.x), Math.max(x, to.x + to.w), bounds.top)}};
+                route = {out: fixed ?? (right ? "right" : "left"), in: "top", lane: {kind: "outer", x, y: laneOf("top", bounds.top)}};
             } else if (!route) {
                 // Under the row of both blocks, in a lane just below the blocks beside the way.
-                const y = laneOf("bottom", from.x + from.w / 2, to.x + to.w / 2, Math.max(...bandOf(from, to).map(r => r.y + r.h)));
+                const y = laneOf("bottom", Math.max(...bandOf(from, to).map(r => r.y + r.h)));
                 route = {out: fixed ?? "bottom", in: to.y > y ? "top" : "bottom", lane: {kind: "bottom", y}};
             }
         }
+        if (sidesOfBlock.includes(c.toSide) && (c.toSide !== route.in || c.waypoints?.length || c.toOffset != null))
+            route = {out: fixed ?? route.out, in: c.toSide};
         (outputs[c.from] ??= {})[c.port] ??= route.out;
         (entering[c.to] ??= []).push({c, route});
         connections[edgeKey(c)] = {back, ...route, target: "in-" + edgeKey(c)};
@@ -264,24 +425,106 @@ export function routesOf(definition, layout, size = () => BLOCK) {
             return {id: "in-" + edgeKey(c), side: route.in, target: true, c, route, order: distance < -5 ? -1e6 - distance : distance > 5 ? 1e6 - distance : 0};
         });
         if (ins.length === 0 && id !== START) ins.push({id: "in-left", side: "left", target: true, order: 0});
-        placed[id] = ["top", "right", "bottom", "left"].flatMap(side => {
+        placed[id] = sidesOfBlock.flatMap(side => {
             const group = [...outs.filter(h => h.side === side), ...ins.filter(h => h.side === side).sort((a, b) => a.order - b.order)];
-            return group.map((h, i) => ({...h, offset: along(side, rect) * (i + 1) / (group.length + 1)}));
+            const span = along(side, rect);
+            const occupied = [];
+            const gap = Math.min(12, span / (group.length + 1));
+            const position = value => Math.max(gap, Math.min(span - gap, value));
+            // Place pinned handles first. Do not let two explicit offsets hide
+            // each other when a card shrinks or a handle snaps to its neighbour.
+            const preferredOffset = h => h.target ? h.c?.toOffset : offsets.get(id + "|" + h.id);
+            const pinned = h => Number.isFinite(preferredOffset(h));
+            const order = [...group].sort((a, b) => Number(pinned(b)) - Number(pinned(a)));
+            for (const h of order) {
+                const preferred = pinned(h) ? position(Math.round(preferredOffset(h) * span * 100) / 100)
+                    : span * (group.indexOf(h) + 1) / (group.length + 1);
+                const choices = [preferred, ...occupied.flatMap(p => [p - gap, p + gap])];
+                h.offset = choices.filter(p => p >= gap && p <= span - gap && occupied.every(q => Math.abs(p - q) >= gap - .01))
+                    .sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred))[0] ?? preferred;
+                occupied.push(h.offset);
+            }
+            return group;
         });
     }
     for (const id of ids) for (const h of placed[id]) {
-        if (!h.c || h.route.lane || placed[id].filter(o => o.side === h.side).length > 1) continue;
+        if (!h.c || h.c.toOffset != null || h.route.lane || placed[id].filter(o => o.side === h.side).length > 1) continue;
         const source = placed[h.c.from]?.find(o => !o.target && o.id === h.c.port);
         if (!source || flat(source.side) !== flat(h.side)) continue;
         const at = (flat(h.side) ? rects[h.c.from].x - rects[id].x : rects[h.c.from].y - rects[id].y) + source.offset;
         if (at > 12 && at < along(h.side, rects[id]) - 12) h.offset = at;
     }
     const handles = id => (placed[id] ?? []).map(({id: handle, side, target, offset}) => ({id: handle, side, target: target === true, offset}));
+    // Reserve the middle segments of both direct steps and detours. Counting overlapping
+    // spans is not enough: two partially overlapping spans may already use different tracks.
+    const tracks = [];
+    const at = (id, name, target) => {
+        const h = placed[id].find(h => h.id === name && !!h.target === target);
+        if (!h) return;
+        const rect = rects[id], point = anchorOf(rect, h.side);
+        if (flat(h.side)) point[0] = rect.x + h.offset;
+        else point[1] = rect.y + h.offset;
+        return point;
+    };
+    const ordered = [...definition.connections].sort((a, b) => Number(!!b.waypoints?.length) - Number(!!a.waypoints?.length));
+    for (const c of ordered) {
+        const route = connections[edgeKey(c)];
+        if (!route) continue;
+        // A preset may not have supplied its ports yet. Reserve its path even before
+        // the source handle is available, just as pointsOf does for unmeasured nodes.
+        const start = at(c.from, c.port, false) ?? anchorOf(rects[c.from], route.out);
+        const end = at(c.to, route.target, true);
+        const manual = repair(c, route, start, end, all);
+        if (manual) {
+            Object.assign(route, {start, end, via: manual});
+            const path = [start, ...manual, end];
+            for (let i = 1; i < path.length; i++) {
+                const a = path[i - 1], b = path[i], axis = a[0] === b[0] ? 0 : 1;
+                tracks.push({axis, low: Math.min(a[1 - axis], b[1 - axis]), high: Math.max(a[1 - axis], b[1 - axis]), pos: a[axis]});
+            }
+            continue;
+        }
+        const points = pointsOf({...route, start, end});
+        const mixed = flat(route.out) !== flat(route.in);
+        if ((mixed && !route.lane) || crosses(points, all)) {
+            const via = detour(start, end, route, all);
+            if (via) {
+                Object.assign(route, {start, end, via});
+                continue;
+            }
+        }
+        const axis = route.lane ? (route.lane.kind === "side" ? 0 : 1) : sideAxis(route.out);
+        const coordinate = axis ? "y" : "x";
+        const a = route.lane?.kind === "outer" ? route.lane.x : start[1 - axis], b = end[1 - axis];
+        if (a === b) continue;
+        const low = Math.min(a, b), high = Math.max(a, b);
+        const busy = tracks.filter(t => t.axis === axis && t.high > low && t.low < high);
+        const middle = route.lane?.[coordinate] ?? (start[axis] + end[axis]) / 2;
+        const dir = route.lane?.kind === "bottom" || (axis === 0 && route.out === "right") ? 1 : -1;
+        let pos = middle;
+        for (let i = 1; busy.some(t => Math.abs(t.pos - pos) < STEP) && i <= 2 * busy.length + 2; i++) {
+            const next = middle + STEP * (route.lane ? dir * i : (i % 2 ? 1 : -1) * Math.ceil(i / 2));
+            if (!route.lane && (next < Math.min(start[axis], end[axis]) + STEP || next > Math.max(start[axis], end[axis]) - STEP)) break;
+            const candidate = route.lane ? {...route, lane: {...route.lane, [coordinate]: next}} : {...route, mid: next};
+            if (crosses(pointsOf({...candidate, start, end}), all)) continue;
+            pos = next;
+        }
+        if (route.lane) route.lane[coordinate] = pos;
+        else if (pos !== middle) route.mid = pos;
+        tracks.push({axis, low, high, pos});
+    }
+    for (const c of definition.connections) {
+        const r = connections[edgeKey(c)];
+        if (!r) continue;
+        const start = at(c.from, c.port, false) ?? anchorOf(rects[c.from], r.out);
+        const end = at(c.to, r.target, true);
+        r.points = simplify(pointsOf({...r, start, end}));
+    }
     return {connections, handles, rects};
 }
 
-export function layoutOf(definition) {
-    const arranged = arrange(definition);
+export function layoutOf(definition, size) {
+    const arranged = arrange(definition, "compact", size);
     const placed = Object.fromEntries(Object.keys(arranged).map(id => [id, definition.layout?.[id] ?? arranged[id]]));
     // In a run, a subflow that was put in stands where its block stood.
     for (const s of definition.subflows ?? []) if (definition.layout?.[s.id]) placed[s.id] = definition.layout[s.id];
@@ -315,18 +558,26 @@ export function addBlock(definition, type, preset = null, place = null, fields =
         : type === "checks" ? {id, type, checks: [{name: "check", command: ""}], ...fields}
         : {id, type, command: ""};
     const layout = layoutOf(definition);
-    const others = Object.entries(layout).filter(([key]) => key !== END).map(([, at]) => at);
-    const at = place ?? [Math.max(...others.map(p => p[0])) + ACROSS, Math.min(...others.map(p => p[1]))];
+    const at = place ?? afterLast(definition, layout);
     if (!place && layout[END][0] <= at[0]) layout[END] = [at[0] + ACROSS, layout[END][1]];
     return {definition: {...definition, blocks: [...definition.blocks, block], layout: {...layout, [id]: at}}, id};
+}
+
+const stepRight = rect => ACROSS + Math.max(0, rect.w - BLOCK.w);
+function afterLast(definition, layout) {
+    const size = dimensionsOf(definition);
+    const others = Object.entries(layout).filter(([key]) => key !== END);
+    return [Math.max(...others.map(([id, [x]]) => x + stepRight(size(id)))), Math.min(...others.map(([, at]) => at[1]))];
 }
 
 // Where a block added after another one goes: right of it, or the first free place below that.
 export function placeAfter(definition, id) {
     const layout = layoutOf(definition);
     if (!layout[id] || id === END) return null;
-    const at = [layout[id][0] + ACROSS, layout[id][1]];
-    const taken = ([x, y]) => Object.values(layout).some(p => Math.abs(p[0] - x) < ACROSS - 60 && Math.abs(p[1] - y) < DOWN - 40);
+    const size = dimensionsOf(definition);
+    const at = [layout[id][0] + stepRight(size(id)), layout[id][1]];
+    const taken = ([x, y]) => Object.entries(layout).some(([key, [a, b]]) =>
+        a < x + BLOCK.w + 10 && a + size(key).w + 10 > x && b < y + BLOCK.h + 2 && b + size(key).h + 2 > y);
     while (taken(at)) at[1] += DOWN;
     return at;
 }
@@ -380,13 +631,13 @@ export function removeBlock(definition, id) {
 }
 
 // What is copied: the blocks, the connections among them, and their places from the top left of the first.
-export function copyOf(definition, ids) {
+export function copyOf(definition, ids, size) {
     const kept = new Set(ids.filter(id => definition.blocks.some(b => b.id === id)));
     if (kept.size === 0) return null;
-    const places = layoutOf(definition);
+    const places = layoutOf(definition, size);
     const left = Math.min(...[...kept].map(id => places[id][0])), top = Math.min(...[...kept].map(id => places[id][1]));
     return {blocks: definition.blocks.filter(b => kept.has(b.id)),
-        connections: definition.connections.filter(c => kept.has(c.from) && kept.has(c.to)),
+        connections: definition.connections.filter(c => kept.has(c.from) && kept.has(c.to)).map(c => translate(c, -left, -top)),
         layout: Object.fromEntries([...kept].map(id => [id, [places[id][0] - left, places[id][1] - top]]))};
 }
 
@@ -401,14 +652,15 @@ export function paste(definition, copied) {
         renamed[block.id] = id;
     }
     const places = layoutOf(definition);
-    const others = Object.entries(places).filter(([id]) => id !== END).map(([, at]) => at);
-    const left = Math.max(...others.map(at => at[0])) + ACROSS, top = Math.min(...others.map(at => at[1]));
+    const [left, top] = afterLast(definition, places);
     const layout = {...places};
     for (const block of copied.blocks) layout[renamed[block.id]] = [left + copied.layout[block.id][0], top + copied.layout[block.id][1]];
-    if (layout[END][0] <= Math.max(...copied.blocks.map(b => layout[renamed[b.id]][0]))) layout[END] = [Math.max(...copied.blocks.map(b => layout[renamed[b.id]][0])) + ACROSS, layout[END][1]];
+    const size = dimensionsOf(copied);
+    const end = Math.max(...copied.blocks.map(b => layout[renamed[b.id]][0] + stepRight(size(b.id))));
+    if (layout[END][0] < end) layout[END] = [end, layout[END][1]];
     return {definition: {...definition, layout,
         blocks: [...definition.blocks, ...copied.blocks.map(b => ({...b, id: renamed[b.id]}))],
-        connections: [...definition.connections, ...copied.connections.map(c => ({from: renamed[c.from], port: c.port, to: renamed[c.to]}))]},
+        connections: [...definition.connections, ...copied.connections.map(c => ({...translate(c, left, top), from: renamed[c.from], to: renamed[c.to]}))]},
         ids: copied.blocks.map(b => renamed[b.id])};
 }
 
@@ -421,7 +673,7 @@ export function viewOf(definition) {
     const into = id => closed.find(s => s.blocks.includes(id))?.id ?? id;
     const connections = [], merged = {};
     for (const c of definition.connections) {
-        const shown = {from: into(c.from), port: c.port, to: into(c.to)};
+        const shown = {...c, from: into(c.from), to: into(c.to)};
         if (shown.from === shown.to && shown.from !== c.from) continue;
         const key = edgeKey(shown);
         if (!merged[key]) { merged[key] = []; connections.push(shown); }
@@ -430,15 +682,19 @@ export function viewOf(definition) {
     // A subflow inside another is part of it.
     const outer = closed.filter(s => !closed.some(o => o !== s && s.id.startsWith(o.id + ".")));
     const hidden = new Set(closed.flatMap(s => s.blocks));
-    const blocks = [...definition.blocks.filter(b => !hidden.has(b.id)), ...outer.map(s => ({id: s.id, type: "flow", flow: s.flow, label: s.label,
+    const blocks = [...definition.blocks.filter(b => !hidden.has(b.id)), ...outer.map(s => ({id: s.id, type: "flow", flow: s.flow, label: s.displayLabel || s.label,
+        description: s.description, appearance: s.appearance,
         members: s.blocks, ports: [...new Set(connections.filter(c => c.from === s.id).map(c => c.port))]}))];
     return {definition: {...definition, blocks, connections}, merged};
 }
 
+const sourceEnd = c => c.fromSide ? {fromSide: c.fromSide, fromOffset: c.fromOffset} : {};
+const targetEnd = c => c.toSide ? {toSide: c.toSide, toOffset: c.toOffset} : {};
+
 // Moves blocks into a new workflow that runs as a subflow in their place. What leads into them must reach one block,
 // where the subflow starts. Every port they lead out by becomes an exit of that name, or one per target, named by
 // port and target, where the port leads to several. The answer is {outer, inner, id} or {error, params}.
-export function extract(definition, ids, name, displayName) {
+export function extract(definition, ids, name, displayName, size) {
     const blockOf = id => definition.blocks.find(b => b.id === id);
     const members = new Set(ids.filter(id => blockOf(id)));
     if (members.size === 0) return {error: "Select the blocks to move."};
@@ -457,17 +713,17 @@ export function extract(definition, ids, name, displayName) {
     for (let number = 2; definition.blocks.some(b => b.id === id && !members.has(b.id)); number++) id = (validId(name) ? name : "subflow") + "-" + number;
 
     // The subflow keeps the places of its blocks, with its start on the left and its exits on the right.
-    const places = layoutOf(definition);
+    const places = layoutOf(definition, size);
     const kept = [...members].map(m => places[m]);
     const left = Math.min(...kept.map(p => p[0])), top = Math.min(...kept.map(p => p[1])), right = Math.max(...kept.map(p => p[0]));
     const layout = {[START]: [0, places[entries[0]][1] - top]};
     for (const m of members) layout[m] = [places[m][0] - left + ACROSS, places[m][1] - top];
     exits.forEach((exit, index) => { layout[exit] = [right - left + 2 * ACROSS, index * DOWN]; });
-    const inner = {version: 2, ...(displayName ? {displayName} : {}),
+    const inner = {version: FORMAT_VERSION, ...(displayName ? {displayName} : {}),
         blocks: [...definition.blocks.filter(b => members.has(b.id)), ...exits.map(exit => ({id: exit, type: "exit"}))],
         connections: [{from: START, port: "next", to: entries[0]},
-            ...definition.connections.filter(c => members.has(c.from) && members.has(c.to)),
-            ...outgoing.map(c => ({from: c.from, port: c.port, to: exitOf(c)}))],
+            ...definition.connections.filter(c => members.has(c.from) && members.has(c.to)).map(c => translate(c, ACROSS - left, -top)),
+            ...outgoing.map(c => ({...sourceEnd(c), from: c.from, port: c.port, to: exitOf(c)}))],
         layout};
 
     const once = list => list.filter((c, index) => list.findIndex(o => edgeKey(o) === edgeKey(c)) === index);
@@ -476,8 +732,8 @@ export function extract(definition, ids, name, displayName) {
     const outer = {...definition,
         blocks: [...definition.blocks.filter(b => !members.has(b.id)), {id, type: "flow", flow: name, ports: exits}],
         connections: once([...definition.connections.filter(c => !members.has(c.from) && !members.has(c.to)),
-            ...incoming.map(c => ({from: c.from, port: c.port, to: id})),
-            ...outgoing.map(c => ({from: id, port: exitOf(c), to: c.to}))]),
+            ...incoming.map(c => ({...sourceEnd(c), from: c.from, port: c.port, to: id})),
+            ...outgoing.map(c => ({...targetEnd(c), from: id, port: exitOf(c), to: c.to}))]),
         layout: outerLayout};
     return {outer, inner, id};
 }
@@ -495,12 +751,53 @@ export function subflowState(subflow, latest) {
     return {status: reached[0].status, block: reached[0].block};
 }
 
+// Only an explicit layout command resets manual routing, never a measurement or drag.
+export function autoArrange(definition, mode, size) {
+    return {...definition, layout: arrange(definition, mode, size), connections: definition.connections.map(withoutPath)};
+}
+
+// Move interior points with a group, but keep the middle of a line stationary
+// when only one card moves. Repair then only changes the affected legs.
+export function reposition(definition, layout, size, previous = layoutOf(definition, size)) {
+    const delta = id => layout[id].map((v, i) => v - previous[id][i]);
+    const connections = definition.connections.map(c => {
+        if (!Array.isArray(c.waypoints) || !c.waypoints.length || ![c.from, c.to].every(id => previous[id] && layout[id])) return c;
+        const [x, y] = delta(c.from), [u, v] = delta(c.to);
+        return x === u && y === v ? translate(c, x, y) : c;
+    });
+    return {...definition, layout, connections};
+}
+
 // A second connection at the same output is added: both targets then start at once.
 export function connect(definition, from, port, to) {
     if (!port || from === END || to === START) return definition;
     const connection = {from, port, to};
+    const shared = definition.connections.find(c => c.from === from && c.port === port && c.fromSide);
+    if (shared) {
+        connection.fromSide = shared.fromSide;
+        if (shared.fromOffset != null) connection.fromOffset = shared.fromOffset;
+    }
     if (definition.connections.some(c => edgeKey(c) === edgeKey(connection))) return definition;
     return {...definition, connections: [...definition.connections, connection]};
+}
+
+// Moving an input affects only that line; all branches share one output.
+export function moveHandle(definition, edge, target, position) {
+    return {...definition, connections: definition.connections.map(c =>
+        c.from === edge.from && c.port === edge.port && (!target || c.to === edge.to)
+            ? {...c, ...position} : c)};
+}
+
+export function reconnect(definition, key, from, port, to) {
+    const old = definition.connections.find(c => edgeKey(c) === key);
+    if (!old || !port || from === END || to === START || (old.from === from && old.port === port && old.to === to)) return definition;
+    const rest = disconnect(definition, key);
+    const next = connect(rest, from, port, to);
+    if (next === rest) return definition;
+    const edge = next.connections.at(-1);
+    if (old.from === from && old.port === port) Object.assign(edge, sourceEnd(old));
+    if (old.to === to) Object.assign(edge, targetEnd(old));
+    return next;
 }
 
 export const disconnect = (definition, key) => ({...definition, connections: definition.connections.filter(c => edgeKey(c) !== key)});
@@ -514,6 +811,7 @@ export function updateBlock(definition, id, patch) {
     });
     const next = {...definition, blocks};
     // A port that is gone takes its connections with it; the error port is none of its ports and stays.
+    if (!patch.ports) return next;
     const ports = portsOf(id, next);
     const block = blocks.find(b => b.id === id);
     return block?.ports ? {...next, connections: next.connections.filter(c => c.from !== id || ports.includes(c.port) || c.port === ERROR && canFail(block))} : next;
@@ -568,7 +866,7 @@ export function renameBlock(definition, id, name) {
     if (layout[id]) { layout[name] = layout[id]; delete layout[id]; }
     return {...definition,
         blocks: definition.blocks.map(b => b.id === id ? {...b, id: name} : b),
-        connections: definition.connections.map(c => ({from: c.from === id ? name : c.from, port: c.port, to: c.to === id ? name : c.to})),
+        connections: definition.connections.map(c => ({...c, from: c.from === id ? name : c.from, to: c.to === id ? name : c.to})),
         layout};
 }
 

@@ -28,7 +28,11 @@ export const stops = {agent:"A run whose agent chooses it would stop here.",scri
     labels:"A run would stop here once the labels are changed.",comment:"A run would stop here once the comment is posted.",git:"A run whose git passes would stop here.",github:"A run whose gh passes would stop here.",merge:"A run whose pull request is merged would stop here.",checks:"A run whose checks pass would stop here."};
 export const states = {queued:"waits in line",running:"running",asking:"asks",waiting:"waiting",failed:"failed",done:"done",blocked:"blocked",finished:"finished",cancelled:"cancelled"};
 export const tones = {start:"mint",end:"mint",agent:"rose",script:"violet",command:"blue",wait:"amber",flow:"indigo",exit:"mint",labels:"tracker",comment:"tracker",git:"git",github:"hub",merge:"hub",checks:"gates"};
+export const colors = {blue: "Blue", mint: "Mint", violet: "Violet", amber: "Amber", rose: "Rose", indigo: "Indigo"};
 export const symbols = {start:"play",end:"flag",agent:"bot",script:"file-code",command:"terminal",wait:"hand",flow:"workflow",exit:"log-out",labels:"tags",comment:"message-square-text",git:"git-compare",github:"github",merge:"git-merge",checks:"shield-check"};
+export const cardIcons = [...Object.values(symbols), "video", "search", "factory", "clock", "star", "package", "rocket", "mail", "database"];
+export const cardIcon = ({type, appearance}) => cardIcons.includes(appearance?.icon) ? appearance.icon : symbols[type];
+export const cardTone = ({type, appearance}) => Object.hasOwn(colors, appearance?.color) ? appearance.color : tones[type];
 export const intents = {queued:"none",running:"primary",asking:"warning",waiting:"warning",failed:"danger",blocked:"danger",done:"success",finished:"success",cancelled:"none"};
 // The state of a run or a block, as a tag of the window; what follows the state goes after it. outcome: how a finished
 // run ended when that is not success, which gives the tag its tone.

@@ -99,13 +99,26 @@ public class SubflowTests
         factory.Workflow("fix", new { layout = new { gates = new[] { 300, 0 } } }, [Command("implement", "echo done"), Flow("gates", "quality-gates", "pass", "fail")],
             ["start.next -> implement", "implement.pass -> gates", "gates.pass -> end", "gates.fail -> implement"]);
 
+        var file = Path.Combine(factory.Project, ".alta", "factory", "workflows", "fix", "workflow.json");
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+        var original = Facts.Fingerprint(factory.Load("fix"));
+        json["blocks"]![1]!["label"] = "Verify";
+        json["blocks"]![1]!["description"] = "Check formatting and build.";
+        json["blocks"]![1]!["appearance"] = System.Text.Json.Nodes.JsonNode.Parse("""{"width":310,"height":120}""");
+        json["connections"]![3]!["waypoints"] = System.Text.Json.Nodes.JsonNode.Parse("[[100,35],[100,80]]");
+        File.WriteAllText(file, json.ToJsonString());
         var definition = factory.Load("fix");
+        Assert.All(definition.Connections.Where(c => c.Port == "fail"), c => Assert.Equal(35, c.Waypoints![0][1]));
 
         Assert.Equal(["implement", "gates.format", "gates.build"], definition.Blocks.Select(b => b.Id));
         Assert.Equal(
             ["start.next -> implement", "implement.pass -> gates.format", "gates.format.pass -> gates.build", "gates.format.fail -> implement", "gates.build.pass -> end", "gates.build.fail -> implement"],
             definition.Connections.Select(c => $"{c.From}.{c.Port} -> {c.To}"));
         var group = Assert.Single(definition.Subflows!);
+        Assert.Equal(original, Facts.Fingerprint(definition));
+        Assert.Equal("Verify", group.DisplayLabel);
+        Assert.Equal("Check formatting and build.", group.Description);
+        Assert.Equal(new BlockAppearance(310, 120), group.Appearance);
         Assert.Equal(("gates", "Quality gates", "quality-gates"), (group.Id, group.Label, group.Flow));
         Assert.Equal(["gates.format", "gates.build"], group.Blocks);
         Assert.Equal(["format", "build", "pass", "fail"], group.Definition!.Blocks.Select(b => b.Id));

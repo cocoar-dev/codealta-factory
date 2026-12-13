@@ -34,7 +34,7 @@ public static class ServiceFile
         finally { File.Delete(written); }
     }
 
-    private static FileStream CreatePrivate(string path)
+    internal static FileStream CreatePrivate(string path)
     {
         if (!OperatingSystem.IsWindows())
             return new FileStream(path, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite });

@@ -1,12 +1,12 @@
 // The inspector beside the board: a block, the ends, the settings of the workflow and its automations, model profiles.
 import {language, said, t} from "./i18n.js";
-import {END, ERROR, INPUT, START, canHaveRepo, placeholderValue, repoPlaceholders, briefingOf, canFail, checksParagraph, commandOf, loopsOf, runValues, connect, detach, disconnect, edgeKey, incoming, openPorts, portsOf, removeBlock, renameBlock, updateBlock, updateWorkflow, validId, automationText, automationWorkflows} from "./graph.js";
+import {presentation, END, ERROR, INPUT, START, canHaveRepo, placeholderValue, repoPlaceholders, briefingOf, canFail, checksParagraph, commandOf, loopsOf, runValues, connect, reconnect, detach, disconnect, edgeKey, incoming, openPorts, portsOf, removeBlock, renameBlock, updateBlock, updateWorkflow, validId, automationText, automationWorkflows} from "./graph.js";
 import {Fragment, useEffect, useRef, useState} from "react";
 import {InputGroup, Switch, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
 import {at, headline, outcomeOf, runState} from "./runs.js";
 import {Action, Field, ModelProfilesEditor, Segmented, Select, Text, describeModel, icon, rich, tiers} from "./controls.js";
-import {names, does, endBlockDoes, outcomes, stops, tones, symbols, StateTag, workflowName, span} from "./catalog.js";
+import {colors, cardIcons, names, does, endBlockDoes, outcomes, stops, tones, symbols, StateTag, workflowName, span} from "./catalog.js";
 import {when} from "./runview.js";
 
 // Where every port of a block leads, with a block to choose for each: connecting without dragging. A port that leads
@@ -25,6 +25,10 @@ export function Connections({definition, id, edit, fixed, note}) {
         if (port && !ports.includes(port)) setPorts([...ports, port]);
         setName("");
     };
+    const chooseTarget = (c, port, to) => edit(d => {
+        if (!c) return to ? connect(d, id, port, to) : d;
+        return to ? reconnect(d, edgeKey(c), id, port, to) : disconnect(d, edgeKey(c));
+    });
     const rows = ports.flatMap(port => {
         const going = definition.connections.filter(c => c.from === id && c.port === port);
         return (going.length ? going : [null]).map((c, index) => ({port, c, first: index === 0}));
@@ -41,7 +45,7 @@ export function Connections({definition, id, edit, fixed, note}) {
             <span className=${"ff-port" + (!c ? (open.includes(port) ? " ff-port-open" : "") : back(c) ? " ff-port-back" : "")} title=${port}>${c && back(c) && icon("undo-2", 11)}${port}</span>
             ${icon("arrow-right", 14)}
             <${Select} value=${c?.to ?? ""} aria-label=${t("Where {port} leads", {port})} className=${!c && open.includes(port) ? "ff-bad" : ""}
-                change=${to => edit(d => { const without = c ? disconnect(d, edgeKey(c)) : d; return to ? connect(without, id, port, to) : without; })} options=${options}/>
+                change=${to => chooseTarget(c, port, to)} options=${options}/>
             ${first ? html`<${Action} variant="minimal" symbol="x" disabled=${fixed} aria-label=${t("Remove {name}", {name: port})}
                     title=${fixed ? t("The ports of this block are fixed") : t("Remove the port")} onClick=${() => setPorts(ports.filter(p => p !== port))}/>`
                 : html`<${Action} variant="minimal" symbol="unlink" aria-label=${t("Remove this connection")} title=${t("Remove this connection")} onClick=${() => edit(d => disconnect(d, edgeKey(c)))}/>`}
@@ -50,7 +54,7 @@ export function Connections({definition, id, edit, fixed, note}) {
             <span className="ff-port ff-port-error" title=${t("On failure")}>${icon("triangle-alert", 11)}${ERROR}</span>
             ${icon("arrow-right", 14)}
             <${Select} value=${c?.to ?? ""} aria-label=${t("Where a failure leads")} options=${stopOptions}
-                change=${to => edit(d => { const without = c ? disconnect(d, edgeKey(c)) : d; return to ? connect(without, id, ERROR, to) : without; })}/>
+                change=${to => chooseTarget(c, ERROR, to)}/>
             ${c ? html`<${Action} variant="minimal" symbol="unlink" aria-label=${t("Remove this connection")} title=${t("Remove this connection")} onClick=${() => edit(d => disconnect(d, edgeKey(c)))}/>`
                 : html`<span></span>`}
         </div>`)}
@@ -489,6 +493,32 @@ export const RunsChecks = ({definition, change, brief}) => html`<div className="
 // What the Factory tells an agent, read only: written from the workflow, not by a person.
 export const Told = ({title, children, note}) => html`<div className="ff-told"><div className="ff-told-head">${icon("factory", 14)}<span>${title}</span>
     <span className="ff-grow"></span>${note && html`<span className="ff-chip">${note}</span>`}</div>${children}</div>`;
+function Appearance({block, change}) {
+    const appearance = block.appearance ?? {};
+    const choices = (key, label, options) => html`<${Field} group label=${label}>
+        <div className="ff-swatches" role="group" aria-label=${label}>
+            ${["", ...options].map(value => html`<button type="button" key=${value}
+                className=${value && key === "color" ? "ff-" + value : ""}
+                title=${!value ? t("Automatic") : key === "color" ? t(colors[value]) : value}
+                aria-pressed=${(appearance[key] ?? "") === value}
+                onClick=${() => change(presentation(block, {[key]: value || null}))}>
+                ${!value ? t("Automatic") : key === "color" ? html`<i/>` : icon(value, 16)}</button>`)}
+        </div><//>`;
+    return html`<details className="ff-more ff-appearance"><summary>${t("Appearance")}</summary>
+        <${Field} label=${t("Block title")}><${Text} value=${block.label} placeholder=${block.id}
+            change=${label => change({label: label || null})}/><//>
+        <${Field} label=${t("Description")}><${TextArea} fill rows=${2} value=${block.description ?? ""}
+            onChange=${e => change({description: e.target.value || null})}/><//>
+        ${choices("color", t("Color"), Object.keys(colors))}
+        ${choices("icon", t("Icon"), cardIcons)}
+        <p className="ff-hint">${t("Drag a corner or edge of the selected block to resize it.")}</p>
+        <div className="ff-actions">
+            <${Action} disabled=${!appearance.width && !appearance.height} onClick=${() => change(presentation(block, {width: null, height: null}))}>${t("Automatic size")}<//>
+            <${Action} disabled=${!block.label && !block.description && !block.appearance}
+                onClick=${() => change({label: null, description: null, appearance: null})}>${t("Reset appearance")}<//>
+        </div></details>`;
+}
+
 export function Inspector({definition, id, edit, select, openScript, canOpen, models, profiles, workflows, current, openFlow, openPreset, problems, latest, gatesOfAgents}) {
     const block = definition.blocks.find(b => b.id === id);
     const [whole, setWhole] = useState(false);
@@ -533,6 +563,7 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
         <${InspectorHead} type=${block.type} eyebrow=${eyebrow} title=${id} rename=${rename}>
             ${preset ? (block.prompt?.trim() ? rich("Runs the {preset} preset, with instructions of this workflow added below.", {preset: html`<b>${preset.displayName ?? block.use}</b>`})
                 : rich("Runs the {preset} preset.", {preset: html`<b>${preset.displayName ?? block.use}</b>`})) : t(block.type === "end" ? endBlockDoes : does[block.type])}<//>
+        <${Appearance} key=${id} block=${block} change=${change}/>
         <${ProblemCallouts} problems=${problems} type=${block.type} removable=${!fixed && block.type !== "exit" && block.type !== "end"} removePort=${port => change({ports: portsOf(id, definition).filter(p => p !== port)})}/>
         ${block.use && preset === null && html`<div className="ff-problem" role="alert"><b>${t("There is no preset {name} in the project or shared.", {name: block.use})}</b></div>`}
         ${preset && html`<div className="ff-preset">

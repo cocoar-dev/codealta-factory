@@ -63,7 +63,8 @@ public sealed class FactoryCore : IAsyncDisposable
         try
         {
             var then = JsonSerializer.Deserialize<WorkflowDefinition>(started.Definition, WorkflowDefinition.Json);
-            return JsonSerializer.Serialize(await LoadWorkflow(started.Workflow, started.ProjectDirectory), WorkflowDefinition.Json) != JsonSerializer.Serialize(then, WorkflowDefinition.Json);
+            var current = await LoadWorkflow(started.Workflow, started.ProjectDirectory);
+            return JsonSerializer.Serialize(current.WithoutDrawing(), WorkflowDefinition.Json) != JsonSerializer.Serialize(then?.WithoutDrawing(), WorkflowDefinition.Json);
         }
         catch (Exception error) when (error is WorkflowException or IOException or JsonException) { return true; }
     }

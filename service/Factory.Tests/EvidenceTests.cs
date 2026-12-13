@@ -383,7 +383,13 @@ public class EvidenceTests
         object[] blocks = [Agent("work", "Do it.")];
         string[] connections = ["start.next -> work", "work.next -> end"];
         factory.Workflow("one", blocks, connections);
-        var plain = Facts.Fingerprint(factory.Load("one"));
+        var original = factory.Load("one");
+        var plain = Facts.Fingerprint(original);
+        Assert.Equal(plain, Facts.Fingerprint(original with
+        {
+            Blocks = original.Blocks.Select(b => b with { Label = "Title", Description = "Text", Appearance = new(310, 120, "blue", "bot") }).ToArray(),
+            Connections = original.Connections.Select(c => c with { FromSide = "right", FromOffset = 0.25, ToSide = "bottom", Waypoints = [[10, 40]] }).ToArray()
+        }));
         factory.Workflow("one", new { displayName = "One", keepRuns = 5, layout = new Dictionary<string, double[]> { ["work"] = [10, 20] } }, blocks, connections);
         Assert.Equal(plain, Facts.Fingerprint(factory.Load("one")));
         factory.Workflow("one", [Agent("work", "Do it well.")], connections);

@@ -25,6 +25,9 @@ jobs:
       pull-requests: read    # dotnet-releaser reads the pull requests of the commits for the notes
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "11.0.x"
@@ -43,6 +46,7 @@ jobs:
         run: |
           dotnet pack service/Factory.Installer --configuration Release --output "$RUNNER_TEMP/packages"
           test -f "$RUNNER_TEMP/packages/Cocoar.CodeAlta.Factory.${{ steps.version.outputs.version }}.nupkg"
+          node scripts/workflow-formats.mjs service/Factory.Installer/obj/payload/service/Factory.Service.dll plugin/factory "$RUNNER_TEMP" "${{ steps.version.outputs.version }}"
       - name: Sign in to nuget.org
         id: nuget
         if: github.repository == 'cocoar-dev/codealta-factory'
@@ -75,5 +79,7 @@ jobs:
           # A version with a suffix, such as 0.2.0-beta.1, is a pre-release on GitHub as on nuget.org.
           kind=()
           if [[ "$version" == *-* ]]; then kind=(--prerelease); fi
-          gh release edit "$GITHUB_REF_NAME" --title "Factory $version" "${kind[@]}"
-          gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/packages/*.nupkg --clobber
+          gh release view "$GITHUB_REF_NAME" --json body --jq .body > "$RUNNER_TEMP/release.md"
+          printf '\n%s\n' "$(cat "$RUNNER_TEMP/workflow-formats.txt")" >> "$RUNNER_TEMP/release.md"
+          gh release edit "$GITHUB_REF_NAME" --title "Factory $version" --notes-file "$RUNNER_TEMP/release.md" "${kind[@]}"
+          gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/packages/*.nupkg "$RUNNER_TEMP/workflow-formats.json" --clobber

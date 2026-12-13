@@ -4,7 +4,7 @@ import {Fragment, useState} from "react";
 import {InputGroup} from "@blueprintjs/core";
 import {html} from "codealta";
 import {icon} from "./controls.js";
-import {names, hints, tones, symbols, span} from "./catalog.js";
+import {cardIcon, cardTone, names, hints, tones, symbols, span} from "./catalog.js";
 import {types} from "./board.js";
 
 // The groups of the palette and the templates under their blocks: a template adds its block with fields filled in.
@@ -94,8 +94,8 @@ export function Palette({presets, add, outline, selected, choose, problems}) {
         <section className="ff-acc-sec">
             <button type="button" className="ff-acc ff-acc-plain" aria-expanded=${outlineOpen} onClick=${() => toggle("outline")}>
                 ${icon("chevron-right", 13)}<span className="ff-acc-name">${t("Outline")}</span><span className="ff-acc-count">${outline.length}</span></button>
-            ${outlineOpen && html`<div className="ff-acc-body">${outline.map(b => html`<button type="button" key=${b.id} className=${"ff-outline-row ff-" + tones[b.type]} aria-pressed=${b.id === selected} onClick=${() => choose(b.id)}>
-                <span className="ff-symbol">${icon(symbols[b.type], 12)}</span><span>${b.label || b.id}</span>
+            ${outlineOpen && html`<div className="ff-acc-body">${outline.map(b => html`<button type="button" key=${b.id} className=${"ff-outline-row ff-" + cardTone(b)} aria-pressed=${b.id === selected} onClick=${() => choose(b.id)}>
+                <span className="ff-symbol">${icon(cardIcon(b), 12)}</span><span>${b.label || b.id}</span>
                 ${count(b.id) > 0 && html`<span className="ff-bad" title=${count(b.id) === 1 ? t("1 problem") : t("{count} problems", {count: count(b.id)})}>${icon("triangle-alert", 13)}${count(b.id)}</span>`}</button>`)}</div>`}
         </section>
     </aside>`;

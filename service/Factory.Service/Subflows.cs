@@ -135,12 +135,20 @@ public static class Subflows
             if (c.To != flow.Id) connections.Add(c);
             else connections.AddRange(entries.SelectMany(Targets).Select(to => c with { To = to }));
         }
-        connections.AddRange(inner.Connections.Where(c => c.From != WorkflowDefinition.Start)
-            .SelectMany(c => Targets(c.To).Select(to => new ConnectionDefinition(prefix + c.From, c.Port, to))));
+        // The collapsed run view draws exit lines in the outer coordinate system.
+        // Keep their reviewed path, never the subflow's local bend coordinates.
+        foreach (var c in inner.Connections.Where(c => c.From != WorkflowDefinition.Start))
+        {
+            if (exits.Contains(c.To))
+                connections.AddRange(outer.Connections.Where(o => o.From == flow.Id && o.Port == c.To)
+                    .Select(o => o with { From = prefix + c.From, Port = c.Port }));
+            else
+                connections.AddRange(Targets(c.To).Select(to => new ConnectionDefinition(prefix + c.From, c.Port, to)));
+        }
         // The error port of the flow block is that of every block of the subflow that can fail and has none of its own.
         foreach (var error in outer.Connections.Where(c => c.From == flow.Id && c.Port == WorkflowDefinition.ErrorPort))
             connections.AddRange(inner.Blocks.Where(b => WorkflowDefinition.CanFail(b) && !inner.Connects(b.Id, WorkflowDefinition.ErrorPort))
-                .Select(b => new ConnectionDefinition(prefix + b.Id, WorkflowDefinition.ErrorPort, error.To)));
+                .Select(b => error with { From = prefix + b.Id }));
 
         var ids = inner.Blocks.Where(b => b.Type != "exit").Select(b => b.Id).ToArray();
         var blocks = inner.Blocks.Where(b => b.Type != "exit").Select(b => b with
@@ -158,13 +166,18 @@ public static class Subflows
         // A subflow that leads straight to an exit leaves no block behind, and nothing to open.
         var subflows = (outer.Subflows ?? [])
             .Concat((inner.Subflows ?? []).Select(s => s with { Id = prefix + s.Id, Blocks = s.Blocks.Select(b => prefix + b).ToArray() }))
-            .Concat(blocks.Length == 0 ? [] : [new SubflowDefinition { Id = flow.Id, Label = inner.DisplayName ?? name, Blocks = blocks.Select(b => b.Id).ToArray(), Flow = name, Definition = shown }])
+            .Concat(blocks.Length == 0 ? [] : [new SubflowDefinition
+            {
+                Id = flow.Id, Label = inner.DisplayName ?? name, DisplayLabel = flow.Label,
+                Description = flow.Description, Appearance = flow.Appearance,
+                Blocks = blocks.Select(b => b.Id).ToArray(), Flow = name, Definition = shown
+            }])
             .ToArray();
 
         return outer with
         {
             Blocks = [.. outer.Blocks.Where(b => b.Id != flow.Id), .. blocks],
-            Connections = connections.Distinct().ToArray(),
+            Connections = connections.DistinctBy(c => (c.From, c.Port, c.To)).ToArray(),
             Subflows = subflows,
         };
     }

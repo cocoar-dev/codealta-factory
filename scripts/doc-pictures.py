@@ -241,6 +241,11 @@ def seed(home, window, project):
 
 def reset(window):
     """The canvas without what a scene opened: no dialog, no step, no form in the side panel."""
+    window.eval("""() => {
+        document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+        document.querySelector('.ff-board')?.dispatchEvent(new PointerEvent('pointermove', {bubbles:true}));
+        return true;
+    }""")
     window.eval("() => { document.querySelector('.ff-stepview-head button[aria-label=\"Close\"]')?.click(); document.querySelector('.ff-dialog-head button[aria-label=\"Close\"]')?.click();"
                 " [...document.querySelectorAll('.ff-auto-form button')].find(b => b.textContent.trim() === 'Cancel')?.click();"
                 " [...document.querySelectorAll('.ff-panel button')].find(b => b.textContent.trim() === 'Back to the workflow')?.click(); return true; }")
@@ -277,6 +282,50 @@ def edit(window, workflow, block=None):
 def editor(window, runs):
     edit(window, "issue-to-merge", "review")
     window.until("() => !!document.querySelector('.ff-preset')", "the inspector of the review block", 20)
+
+
+def editor_sides(window, runs):
+    edit(window, "issue-to-merge", "review")
+    window.eval("""() => {
+        const edge = document.querySelector('.react-flow__edge[data-id="review|pass|publish"]');
+        const r = edge.getBoundingClientRect();
+        edge.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, clientX: r.left, clientY: r.top}));
+        return true;
+    }""")
+    window.until("() => document.querySelectorAll('.ff-sides select').length === 2", "both sides of a connection", 10)
+
+
+def editor_line(window, runs):
+    edit(window, "issue-to-merge", "review")
+    window.eval("""() => {
+        const path = document.querySelector('.react-flow__edge[data-id="approval|rework|implement"] .react-flow__edge-interaction');
+        const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+        path.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, clientX:point.x, clientY:point.y}));
+        return true;
+    }""")
+    window.until("() => !!document.querySelector('.ff-line-tools')", "the grip on a return path", 10)
+
+
+def editor_appearance(window, runs):
+    edit(window, "issue-to-merge", "review")
+    window.eval("""() => {
+        const panel = document.querySelector('.ff-appearance');
+        panel.open = true;
+        for (const [selector, value] of [['input', 'Review the fix'], ['textarea', 'Check the patch against the issue.']]) {
+            const field = panel.querySelector(selector);
+            Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, value);
+            field.dispatchEvent(new Event('input', {bubbles:true}));
+        }
+        return true;
+    }""")
+    for title in ("Mint", "search"):
+        window.eval(f"""() => {{ document.querySelector('.ff-appearance button[title="{title}"]').click(); return true; }}""")
+    window.until("() => !!document.querySelector('.ff-mint .ff-description')", "custom review card", 10)
+
+
+def editor_read_only(window, runs):
+    edit(window, "unsupported")
+    window.until("() => !!document.querySelector('.ff-read-only pre')", "read-only source", 10)
 
 
 def editor_gates(window, runs):
@@ -406,7 +455,7 @@ def start_dialog(window, runs):
 
 
 # The pictures, by the name of their files (factory-<name>-dark.webp and -light.webp), in the order they are taken.
-SCENES = {"editor": editor, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective,
+SCENES = {"editor": editor, "editor-sides": editor_sides, "editor-line": editor_line, "editor-appearance": editor_appearance, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective, "editor-read-only": editor_read_only,
           "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-asking": run_asking,
           "run-waiting": run_waiting, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
           "clean-up": clean_up, "insights": insights, "insights-more": insights_more}
@@ -494,15 +543,22 @@ def dress(window):
     time.sleep(0.5)
 
 
-def take(window, runs, names, out):
+def take(window, project, runs, names, out):
     """Takes the pictures named. The overview is taken with any of its parts, since it shows them; a part that was not
     asked for is taken for the overview alone, and its own picture stays as it is."""
-    dress(window)
     joined = "overview" in names or any(name in OVERVIEW for name in names)
     with tempfile.TemporaryDirectory() as aside:
         for theme in ("dark", "light"):
+            # Mount after the theme switch: a live tab can retain the previous palette.
+            if theme == "light":
+                window.alta("canvas", "close", "plugin:factory/factory", "--project", project)
+                window.until("() => !document.querySelector('.ff-app')", "the previous canvas closes")
             window.alta("settings", "set", "appearance.theme", theme)
             window.until(f"() => document.documentElement.dataset.theme === '{theme}'", f"the {theme} theme", 20)
+            open_canvas(window, project)
+            if theme == "dark":
+                dress(window)
+            window.until(f"() => document.querySelector('.ff-app')?.style.colorScheme === '{theme}'", f"the {theme} canvas", 20)
             parts = {}
             for name in SCENES:
                 if name not in names and not (joined and name in OVERVIEW):
@@ -511,6 +567,8 @@ def take(window, runs, names, out):
                 path = os.path.join(out if name in names else aside, file)
                 SCENES[name](window, runs)
                 webp(window.picture(), path)
+                if name == "editor-appearance":
+                    click(window, ".ff-bar button", "Discard")
                 if name in OVERVIEW:
                     parts[name] = path
                 if name in names:
@@ -537,10 +595,21 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     with Instance(args.alta, prepare) as instance:
         window = instance.window
+        # The plugin can be running before its service accepts the commands in seed.
+        # Open the canvas only after seeding: it reads the model profiles on mount.
+        deadline = time.time() + 45
+        while not any(r.get("type") == "factory.models.list" for r in window.alta("factory", "models", "list")):
+            if time.time() > deadline:
+                raise AssertionError("waited in vain: the Factory service lists model profiles")
+            time.sleep(0.5)
         window.alta("factory", "samples", "install", "--project", instance.project)
         runs = seed(instance.home, window, instance.project)
-        open_canvas(window, instance.project)
-        take(window, runs, names, args.out)
+        if "editor-read-only" in names:
+            folder = os.path.join(instance.project, ".alta", "factory", "workflows", "unsupported")
+            os.makedirs(folder)
+            with open(os.path.join(folder, "workflow.json"), "w") as f:
+                json.dump({"version": 99, "displayName": "Release review", "blocks": [], "connections": []}, f, indent=2)
+        take(window, instance.project, runs, names, args.out)
         if args.hold:
             with open(args.hold, "w") as f:
                 json.dump({"port": instance.mcp_port, "home": instance.home, "project": instance.project, "runs": runs}, f)

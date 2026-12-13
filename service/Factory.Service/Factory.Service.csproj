@@ -16,6 +16,8 @@
   <ItemGroup>
     <!-- The contracts of the bridge have one source: the file the plugin includes. -->
     <Compile Include="../../plugin/factory/Contracts.cs" Link="Contracts.cs" />
+    <Content Remove="workflow-*.schema.json" />
+    <EmbeddedResource Include="workflow-*.schema.json" LogicalName="%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="Factory.Tests" />
   </ItemGroup>
 </Project>

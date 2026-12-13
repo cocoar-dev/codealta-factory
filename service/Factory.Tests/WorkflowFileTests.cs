@@ -10,9 +10,75 @@ public class WorkflowFileTests
     private const string Two = """
         { "version": 2,
           "blocks": [ { "id": "judge", "type": "script", "file": "judge.ts", "ports": ["many", "few"] } ],
-          "connections": [ { "from": "start", "port": "next", "to": "judge" }, { "from": "judge", "port": "many", "to": "end" } ],
+          "connections": [ { "from": "start", "port": "next", "to": "judge", "fromSide": "bottom", "toSide": "left", "fromOffset": 0.3, "toOffset": 0.75, "waypoints": [[50,200],[180,200]] }, { "from": "judge", "port": "many", "to": "end" } ],
           "layout": { "start": [0, 80], "judge": [220, 80], "end": [460, 80] } }
         """;
+
+    [Theory]
+    [InlineData("""{"version":3,"blocks":{"future":true}}""")]
+    [InlineData("""{"version":1,"legacy":true}""")]
+    [InlineData("""{"blocks":[]}""")]
+    [InlineData("""{"version":3,"Version":2}""")]
+    [InlineData("""{"version":""")]
+    public async Task Unknown_formats_are_read_only_even_when_forcing_a_save(string text)
+    {
+        await using var factory = new TestFactory();
+        var folder = WorkflowFiles.FolderOf(factory.Project, "draft");
+        Assert.Throws<WorkflowException>(() => WorkflowFiles.Save(factory.Project, "draft", text, ""));
+        Assert.False(Directory.Exists(folder));
+
+        Directory.CreateDirectory(folder);
+        var file = Path.Combine(folder, "workflow.json");
+        File.WriteAllText(file, text, new System.Text.UTF8Encoding(true));
+        var before = File.ReadAllBytes(file);
+        var read = WorkflowFiles.Read(folder);
+        Assert.Equal(text, read.Text);
+        Assert.NotEmpty(read.Errors);
+        Assert.Throws<WorkflowException>(() => factory.Load("draft"));
+        Assert.Throws<WorkflowException>(() => WorkflowFiles.Save(factory.Project, "draft", Two, read.Version));
+        Assert.Throws<WorkflowException>(() => WorkflowFiles.Save(factory.Project, "draft", Two, null));
+        Assert.Equal(before, File.ReadAllBytes(file));
+        Assert.False(File.Exists(Path.Combine(folder, "judge.ts")));
+        Assert.False(File.Exists(Path.Combine(WorkflowFiles.Root(factory.Project), "modules.d.ts")));
+    }
+
+    [Fact]
+    public async Task A_newer_draft_cannot_replace_a_supported_file()
+    {
+        await using var factory = new TestFactory();
+        var saved = WorkflowFiles.Save(factory.Project, "draft", Two, "");
+        var file = Path.Combine(WorkflowFiles.FolderOf(factory.Project, "draft"), "workflow.json");
+        var before = File.ReadAllBytes(file);
+        var future = Two.Replace("\"version\": 2", "\"version\": 3, \"future\": true");
+        Assert.Throws<WorkflowException>(() => WorkflowFiles.Save(factory.Project, "draft", future, saved.Version));
+        Assert.Equal(before, File.ReadAllBytes(file));
+    }
+
+    [Fact]
+    public async Task Card_presentation_round_trips_without_renaming_a_block()
+    {
+        await using var factory = new TestFactory();
+        var json = System.Text.Json.Nodes.JsonNode.Parse(Two)!;
+        var card = json["blocks"]![0]!;
+        card["label"] = "Review video";
+        card["description"] = "Check titles and sound.";
+        card["appearance"] = System.Text.Json.Nodes.JsonNode.Parse("""{"width":320,"height":160,"color":"violet","icon":"video"}""");
+        WorkflowFiles.Save(factory.Project, "draft", json.ToJsonString(), "");
+        var block = WorkflowFiles.Read(WorkflowFiles.FolderOf(factory.Project, "draft")).Definition.Block("judge");
+        Assert.Equal("Review video", block.Label);
+        Assert.Equal("Check titles and sound.", block.Description);
+        Assert.Equal(new BlockAppearance(320, 160, "violet", "video"), block.Appearance);
+    }
+
+    [Theory]
+    [InlineData("[[1]]")]
+    [InlineData("[null]")]
+    public async Task Invalid_waypoints_are_reported(string points)
+    {
+        await using var factory = new TestFactory();
+        var result = WorkflowFiles.Save(factory.Project, "draft", Two.Replace("[[50,200],[180,200]]", points), "");
+        Assert.Contains(result.Errors, e => e.En.Contains("invalid side, offset or waypoints"));
+    }
 
     [Fact]
     public async Task A_workflow_of_the_first_stage_without_ports_stays_valid()
@@ -34,6 +100,13 @@ public class WorkflowFileTests
 
         var folder = WorkflowFiles.FolderOf(factory.Project, "draft");
         var written = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "workflow.json"))).RootElement;
+        var connection = written.GetProperty("connections")[0];
+        Assert.Equal("bottom", connection.GetProperty("fromSide").GetString());
+        Assert.Equal("left", connection.GetProperty("toSide").GetString());
+        Assert.Equal(0.3, connection.GetProperty("fromOffset").GetDouble());
+        Assert.Equal(0.75, connection.GetProperty("toOffset").GetDouble());
+        Assert.Equal(180, connection.GetProperty("waypoints")[1][0].GetDouble());
+        Assert.False(written.GetProperty("connections")[1].TryGetProperty("waypoints", out _));
         Assert.Equal(220, written.GetProperty("layout").GetProperty("judge")[0].GetDouble());
         Assert.False(written.GetProperty("blocks")[0].TryGetProperty("script", out _));
         // What the service works out of the settings, such as the label of questions, is not written.

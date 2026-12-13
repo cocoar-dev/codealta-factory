@@ -288,12 +288,21 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         }).ToArray();
     });
 
+    public Task<WorkflowFormats> GetWorkflowFormats(string projectDirectory, string? name) =>
+        Answer(() => Task.FromResult(WorkflowFormatsPolicy.Describe(projectDirectory, name, core.SharedWorkflowsRoot)));
+
+    public Task<string> GetWorkflowSchema(int version) => Answer(() => Task.FromResult(WorkflowFormatsPolicy.Schema(version)));
+
+    public Task<MigrationResult[]> MigrateWorkflows(string projectDirectory, string? name, string? confirmation, int? target) =>
+        Answer(async () => WorkflowMigrations.Production.Run(projectDirectory, core.Home, await core.Models.Names(), name, confirmation, target));
+
     public Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name) => Answer(async () =>
     {
         var folder = WorkflowFiles.FolderOf(projectDirectory, name, core.SharedWorkflowsRoot);
         // Checked as a run of this project would start it: a shared workflow takes the project's presets and subflows first.
-        var (_, errors, version, text) = WorkflowFiles.Read(folder, await core.Models.Names(), core.SharedWorkflowsRoot, WorkflowFiles.Root(projectDirectory));
-        return new WorkflowDocument(name, version, text, errors, ModuleTypes.Declarations, Path.GetFullPath(folder));
+        var (definition, errors, version, text) = WorkflowFiles.Read(folder, await core.Models.Names(), core.SharedWorkflowsRoot, WorkflowFiles.Root(projectDirectory));
+        return new WorkflowDocument(name, version, text, errors, ModuleTypes.Declarations, Path.GetFullPath(folder),
+            !WorkflowFormatsPolicy.CanWrite(definition.Version));
     });
 
     public Task<SaveResult> SaveWorkflow(string projectDirectory, string name, string definition, string? expectedVersion) =>

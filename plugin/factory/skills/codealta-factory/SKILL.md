@@ -20,13 +20,15 @@ The Factory runs **workflows** of a project: blocks joined by ports, from `start
 
 1. **Look first.** `alta factory samples list` shows the presets and workflows of the samples and whether they are installed (`--automation` adds the automation); read the workflows and presets the project has before you add one. Reuse a preset instead of writing the same task into a block.
 2. **No samples yet, and the person agrees:** `alta factory samples install` copies the presets, the workflows (shared, for every project; `--project <project>` for one) and an automation that is made off. `--presets`, `--workflows` and `--automation` choose some of them; with none of them, all three. What exists is kept; `samples list` says `outdated` for a copy that differs from the sample of this version (an older install, or the person's own changes), and `--update`, when the person agrees, replaces those after a backup in `~/.alta/factory/backups/`. A preset or workflow that lacks what the samples have, such as `head` of `publish`, is often such an outdated copy.
-3. **Write or change** `workflow.json` (format below). Keep ids short, lowercase, unique.
+3. **Write or change** `workflow.json` (format below). Ask `alta factory schema` for the installed Factory’s `current` format. For an existing file use `alta factory schema --workflow <name>` first; edit only if `workflow.canWrite` is true. This checks the format, not whether the workflow can run. Never change just the version number or replace the file to bypass the check. Keep ids short, lowercase, unique.
 4. **Check** with `alta factory check <workflow>`: `ok: true` or the faults, as the canvas shows them; it ends with an error when there are faults. Fix every fault and check again. A run cannot start with faults.
 5. **Run** only when the person asks: `alta factory start --workflow <name> --issue 12` (or `--pr`, `--work-item`, `--stdin` for a task of text). Follow it with `alta factory show <run-id>`.
 
 Ask the person before you: install samples, create an automation, change or delete a model profile (every project uses it), change a shared workflow or preset (it changes every project), delete a workflow, or start a run that pushes, comments on GitHub or opens a pull request.
 
 ## workflow.json
+
+Use `alta factory schema --json-schema <format>` for the file schema. The example below uses format 2. If a format cannot be edited, tell the person. Only when a migration path exists, preview with `alta factory migrate <name> --dry-run` (use `shared/<name>` explicitly). Show the diff and errors and get explicit approval before applying that exact preview with `--confirm <confirmation> --to <target>` instead of `--dry-run`. If anything changed, preview again and ask again. Report the backup path and run `alta factory check <name>`. `--all --dry-run` only inspects local files; never bulk-apply.
 
 ```json
 {
@@ -61,7 +63,9 @@ Ask the person before you: install samples, create an automation, change or dele
 - End a run with an `end` block when it did not succeed: `{ "id": "stopped", "type": "end", "outcome": "stopped" }` (or `failed`); `end` itself is `success`.
 - Two connections from one port run both targets at once; `"join": "all"` on a block waits for all its incoming branches.
 - A connection back to an earlier block is a loop: the block runs again, at most `maxRounds` times (default 3).
-- Leave `layout` out: the canvas places the blocks.
+- When creating or editing a block, add an optional `description` if its purpose is not clear from the title. Write one short sentence in the workflow’s language for the person reading the canvas, e.g. `"description": "Checks whether the fix is ready to merge."` It replaces the technical detail on the card. Preserve existing descriptions unless the block’s purpose changes. Put instructions for the executing agent in `prompt`, not `description`.
+- Preserve `label` (display title, not the id) and `appearance` (optional `color`, `icon`, and `width` with `height` in canvas pixels). Omit for automatic defaults. These fields and `description` affect only the canvas.
+- Leave `layout` out: the canvas places the blocks in compact rows. The editor can also arrange them horizontally or vertically. Explicitly choosing Compact, Horizontal or Vertical resets all manual routes. Saving keeps the resulting positions, not a layout mode. Preserve connection geometry when editing: `fromSide`/`toSide` (`left`, `right`, `top`, `bottom`), optional `fromOffset`/`toOffset` (fraction along that edge), and `waypoints` (interior `[x,y]` bends). Omit these for automatic routing.
 
 ### Workflow settings
 

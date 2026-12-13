@@ -1,5 +1,17 @@
 using Factory.Service;
 
+// Offline release metadata from the packaged service, without starting it or opening its database.
+if (args is ["--workflow-formats"])
+{
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(WorkflowFormatsPolicy.Describe(), WorkflowDefinition.Json));
+    return;
+}
+if (args is ["--workflow-schema"])
+{
+    Console.Write(WorkflowFormatsPolicy.Schema(WorkflowFormatsPolicy.Current));
+    return;
+}
+
 var home = Environment.GetEnvironmentVariable("FACTORY_HOME") is { Length: > 0 } custom
     ? custom
     : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".alta", "factory");

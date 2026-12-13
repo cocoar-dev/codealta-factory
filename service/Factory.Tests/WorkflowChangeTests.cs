@@ -27,6 +27,18 @@ public class WorkflowChangeTests
         }
         Assert.False(await factory.Core.WorkflowChanged(run.Id));
 
+        var file = Path.Combine(factory.Project, ".alta", "factory", "workflows", "hold", "workflow.json");
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+        json["blocks"]![0]!["label"] = "Build";
+        json["blocks"]![0]!["description"] = "Visible only on the card";
+        json["blocks"]![0]!["appearance"] = System.Text.Json.Nodes.JsonNode.Parse("""{"width":300,"height":150,"color":"blue","icon":"bot"}""");
+        var edge = json["connections"]![0]!;
+        edge["fromSide"] = "bottom";
+        edge["fromOffset"] = 0.3;
+        edge["waypoints"] = System.Text.Json.Nodes.JsonNode.Parse("[[80,120],[200,120]]");
+        File.WriteAllText(file, json.ToJsonString());
+        Assert.False(await factory.Core.WorkflowChanged(run.Id));
+
         // The command of the check changes while the run waits.
         factory.Workflow("hold", [Command("check", "echo second"), Wait("hold", "go")], Connections);
         Assert.True(await factory.Core.WorkflowChanged(run.Id));

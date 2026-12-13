@@ -1,11 +1,13 @@
 // The board: a block and a line of the graph, their details, and the legend.
 import {t} from "./i18n.js";
-import {END, ERROR, START, pathOf, pointsOf, tagOf} from "./graph.js";
+import {MIN_CARD, END, ERROR, START, pathOf, tagOf} from "./graph.js";
 import {useEffect} from "react";
-import {BaseEdge, EdgeLabelRenderer, Handle, useUpdateNodeInternals} from "@xyflow/react";
+import {NodeResizer, BaseEdge, EdgeLabelRenderer, Handle, useUpdateNodeInternals} from "@xyflow/react";
 import {html} from "codealta";
 import {icon} from "./controls.js";
-import {names, outcomes, tones, symbols, StateTag} from "./catalog.js";
+import {cardIcon, cardTone, colors, names, outcomes, StateTag} from "./catalog.js";
+
+const attachmentHint = () => t("Drag a line to reshape it. Right-click to reset.");
 
 // Where a handle sits along its side, as the routes placed it.
 export const offsetOf = handle => handle.side === "top" || handle.side === "bottom" ? {left: handle.offset} : {top: handle.offset};
@@ -30,25 +32,42 @@ export function Block({id, data, selected}) {
     // handles: the inputs and ports with their side and place, as the routes have them; open: the ports that lead nowhere.
     // tip: how to connect, beside the first port that leads nowhere; connectFrom: starts a connection by a click.
     // peek: opens a subflow of a run over the board.
-    const {type, label, detail, join, status, faulty, run, open = [], tip, connectFrom, pending, peek} = data;
+    const {type, label, detail, outputs, tier, join, status, faulty, run, open = [], tip, connectFrom, pending, peek} = data;
+    const {fixed, appearance, description} = data;
+    const compact = fixed && fixed.height < 84;
+    const lines = fixed ? Math.max(1, Math.floor((fixed.height - (run || outputs.length ? 92 : 66)) / 16)) : 1;
+    const terminal = id === START || id === END;
     const updateNode = useUpdateNodeInternals();
     const handles = data.handles.map(handle => ({...handle, open: !handle.target && open.includes(handle.id)}));
+    const handleTitle = handle => {
+        const label = handle.target ? t("Input") : handle.id;
+        return data.menu && !handle.open && handle.id !== "in-left" ? label + "\n" + t("Drag this handle to another side or block.") : label;
+    };
     const geometry = JSON.stringify(handles);
     useEffect(() => { updateNode(id); }, [id, geometry, updateNode]);
-    return html`<div className=${"ff-node ff-" + tones[type] + (type === "flow" ? " ff-stack" : "") + (selected ? " selected" : "") + (faulty ? " faulty" : "") + (status ? " ff-" + status : "") + (run && !run.reached ? " ff-idle" : "")}
-        title=${run && !run.reached ? t("Not reached yet") : undefined}>
+    const classes = ["ff-node", "ff-" + cardTone(data), fixed && "ff-sized", fixed && run && fixed.height < 116 && "ff-short-run",
+        Object.hasOwn(colors, appearance?.color) && "ff-tinted", terminal && "ff-terminal", type === "flow" && "ff-stack",
+        selected && "selected", faulty && "faulty", status && "ff-" + status, run && !run.reached && "ff-idle"];
+    return html`<div className=${classes.filter(Boolean).join(" ")}
+        title=${[run && !run.reached && t("Not reached yet"), description, compact && t(names[type])].filter(Boolean).join("\n") || undefined}>
+        ${!terminal && selected && data.menu && html`<${NodeResizer} minWidth=${MIN_CARD.width} minHeight=${MIN_CARD.height} color="var(--tone)"/>`}
         ${faulty && html`<span className="ff-fault" title=${faulty}>!</span>`}
         ${peek && html`<button type="button" className="ff-peek nodrag nopan" title=${t("Show the subflow")} aria-label=${t("Show the subflow")}
             onClick=${e => { e.stopPropagation(); peek(); }}>${icon("search", 13)}</button>`}
         ${status === "asking" && html`<span className="ff-badge ff-ask" title=${t("The agent asks something in its session")}>?</span>`}
-        <div className="ff-node-row"><span className="ff-symbol">${icon(symbols[type], 17)}</span>
-            <div><strong title=${id}>${id === START || id === END ? t(names[type]) : label || id}</strong><${Detail} detail=${detail}/></div>
+        <div className="ff-node-row"><span className="ff-symbol">${icon(cardIcon(data), 17)}</span>
+            <div><strong title=${id}>${terminal ? t(names[type]) : label?.trim() || id}</strong>
+                ${!terminal && !compact && html`<small>${t(names[type])}${tier && " · " + tier}</small>`}</div>
             ${join && html`<span className="ff-join" title=${t("Waits for all incoming branches")}>${icon("merge", 13)}</span>`}</div>
+        ${!compact && (description?.trim() ? html`<small className="ff-description" style=${{WebkitLineClamp: lines}}>${description}</small>` : html`<${Detail} detail=${detail}/>`)}
+        ${!terminal && !run && (!fixed || fixed.height >= 108) && outputs.length > 0 && html`<div className="ff-outputs">
+            ${outputs.map(([port, kind]) => html`<span key=${port} className=${"ff-output-" + kind} title=${port}>${port}</span>`)}</div>`}
         ${(status || run?.round > 0) && html`<div className="ff-node-state">
             ${status && html`<${StateTag} status=${status}>${run?.port ? " → " + run.port : ""}${run?.block ? " · " + run.block : ""}${run?.since ? " · " + run.since : ""}<//>`}
             ${run?.round > 0 && html`<span className="ff-round">${t("Round {round}", {round: run.round + 1})}</span>`}</div>`}
         ${handles.map(handle => html`<${Handle} key=${handle.id} id=${handle.id} type=${handle.target ? "target" : "source"} position=${handle.side}
-            className=${handle.open ? "ff-open" : undefined} title=${handle.target ? t("Input") : handle.id} style=${offsetOf(handle)}/>`)}
+            onContextMenu=${e => data.menu?.(e, handle)}
+            className=${handle.open ? "ff-open" : undefined} title=${handleTitle(handle)} style=${offsetOf(handle)}/>`)}
         ${handles.filter(handle => handle.open).map((handle, index) => html`<span key=${"stub-" + handle.id} className=${"ff-stub ff-stub-" + handle.side}
             style=${offsetOf(handle)}><i></i>
             <button type="button" className="ff-ptag ff-ptag-open nodrag nopan" aria-pressed=${pending === handle.id}
@@ -58,11 +77,21 @@ export function Block({id, data, selected}) {
     </div>`;
 }
 export const types = {block: Block};
-// A connection on the board, in the lane its route found, with the name of its port next to the handle it leaves.
-export function Line({id, sourceX, sourceY, targetX, targetY, markerEnd, style, data}) {
-    const points = pointsOf({...data.route, start: [sourceX, sourceY], end: [targetX, targetY]});
+// The block names its outputs; the line stays clear even on short connections.
+export function Line({id, markerEnd, style, data}) {
+    const {points} = data.route;
+    const grip = data.grip;
+    if (points.length < 2) return null;
     const [x, y] = data.tag ? tagOf(points) : [0, 0];
     return html`<${BaseEdge} id=${id} path=${pathOf(points)} markerEnd=${markerEnd} style=${style} interactionWidth=${16}/>
+        ${grip && html`<g className="ff-line-tools" pointerEvents="none">
+            ${grip.guides?.map((v, k) => v != null && html`<line key=${k} x1=${k ? -10000 : v} x2=${k ? 10000 : v}
+                y1=${k ? v : -10000} y2=${k ? v : 10000}/>`)}
+            <g transform=${"translate(" + grip.point.join(" ") + ") scale(" + 1 / grip.zoom + ")"}>
+                ${grip.kind === "segment" ? html`<rect x="-9" y="-3" width="18" height="6" rx="3" transform=${grip.axis ? "" : "rotate(90)"}/>`
+                    : html`<circle r="5"/>`}
+            </g>
+        </g>`}
         ${data.tag && html`<${EdgeLabelRenderer}><span className=${"ff-ptag" + (data.tag === ERROR ? " ff-ptag-error" : data.route.back ? " ff-ptag-back" : "")}
             style=${{transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`, opacity: style?.opacity}}>${data.route.back && icon("undo-2", 11)}${data.tag}</span><//>`}`;
 }
@@ -74,7 +103,8 @@ export const Legend = () => html`<div className="ff-legend" aria-label=${t("Lege
     <span><svg viewBox="0 0 26 8" aria-hidden="true"><path d="M1 4h24" className="ff-l-error"/></svg>${t("on failure")}</span>
     <span><svg viewBox="0 0 26 8" aria-hidden="true"><path d="M1 4h24" className="ff-l-open"/></svg>${t("not connected")}</span>
     <span>${icon("merge", 13)}${t("waits for all")}</span>
-    <span>${t("two lines from one port run both at once")}</span></div>`;
+    <span>${t("two lines from one port run both at once")}</span>
+    <span className="ff-attach-hint">${attachmentHint()}</span></div>`;
 // What the second line of a block says. preset: the name of the preset it uses; extra: the workflow adds instructions.
 // ran: the output of a Quality gates block in the run shown, when it has one.
 export function detailOf(id, definition, ran = null) {

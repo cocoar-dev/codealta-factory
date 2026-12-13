@@ -12,6 +12,17 @@ public class BridgeTests
         new(id, "project-1", null, "Factory " + id, $"Factory {id}\nprompt", null, null, null, null, "", null, false, after);
 
     [Fact]
+    public async Task Schema_commands_and_release_metadata_use_the_same_data()
+    {
+        await using var factory = new TestFactory();
+        IFactoryService api = new FactoryMethods(factory.Core, new ConnectionRegistry());
+        var manifest = WorkflowFormatsPolicy.Describe();
+        Assert.Equal(JsonSerializer.Serialize(manifest), JsonSerializer.Serialize(await api.GetWorkflowFormats("", null)));
+        Assert.Equal(FactoryVersion.Value, manifest.FactoryVersion);
+        Assert.Equal(WorkflowFormatsPolicy.Schema(manifest.Current), await api.GetWorkflowSchema(manifest.Current));
+    }
+
+    [Fact]
     public void The_service_file_is_the_users_alone_and_written_in_one_piece()
     {
         var home = TestFolders.New("home");

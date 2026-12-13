@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodeAlta Factory workflow (format 2)",
+  "description": "Workflow file before preset and subflow resolution. Use alta factory check for graph, project and reference checks.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "blocks", "connections"],
+  "properties": {
+    "version": { "type": "integer", "const": 2 },
+    "displayName": { "type": "string" },
+    "context": { "type": "string" },
+    "defaultModelProfile": { "type": "string" },
+    "concurrencyKey": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "worktree": { "type": "boolean" },
+    "maxRounds": { "type": "integer", "minimum": 0 },
+    "keepRuns": { "type": "integer", "minimum": 0 },
+    "keepWorktree": { "type": "boolean" },
+    "keepSessions": { "type": "boolean" },
+    "questionTag": { "type": "string", "minLength": 1, "maxLength": 50, "pattern": "^[^,]+$" },
+    "questionsOnSource": { "type": "boolean" },
+    "sources": { "type": "array", "minItems": 1, "items": { "enum": ["text", "issue", "pr", "workItem"] } },
+    "runsChecks": { "type": "boolean" },
+    "inputs": { "type": "array", "items": { "$ref": "#/$defs/input" } },
+    "repos": { "type": "array", "items": { "$ref": "#/$defs/repo" } },
+    "blocks": { "type": "array", "items": { "$ref": "#/$defs/block" } },
+    "connections": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/connection" } },
+    "layout": { "type": "object", "additionalProperties": { "$ref": "#/$defs/point" } }
+  },
+  "$defs": {
+    "identifier": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$" },
+    "text": { "type": "string", "pattern": "\\S" },
+    "choices": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/text" } },
+    "point": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
+    "side": { "enum": ["left", "right", "top", "bottom"] },
+    "offset": { "type": "number", "minimum": 0, "maximum": 1 },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "$ref": "#/$defs/identifier" },
+        "label": { "type": "string" },
+        "description": { "type": "string" },
+        "required": { "type": "boolean" },
+        "pattern": { "type": "string" },
+        "choices": { "$ref": "#/$defs/choices" },
+        "default": { "type": "string" }
+      }
+    },
+    "repo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "$ref": "#/$defs/identifier" },
+        "label": { "type": "string" },
+        "description": { "type": "string" },
+        "branch": { "type": "string" }
+      }
+    },
+    "appearance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "color": { "type": "string" },
+        "icon": { "type": "string" }
+      }
+    },
+    "connection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "port", "to"],
+      "dependentRequired": { "fromOffset": ["fromSide"], "toOffset": ["toSide"] },
+      "properties": {
+        "from": { "$ref": "#/$defs/identifier" },
+        "port": { "$ref": "#/$defs/text" },
+        "to": { "$ref": "#/$defs/identifier" },
+        "fromSide": { "$ref": "#/$defs/side" },
+        "toSide": { "$ref": "#/$defs/side" },
+        "fromOffset": { "$ref": "#/$defs/offset" },
+        "toOffset": { "$ref": "#/$defs/offset" },
+        "waypoints": { "type": "array", "items": { "$ref": "#/$defs/point" } }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "command"],
+      "properties": {
+        "name": { "$ref": "#/$defs/identifier" },
+        "command": { "$ref": "#/$defs/text" }
+      }
+    },
+    "block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "label": { "type": "string" },
+        "description": { "type": "string" },
+        "appearance": { "$ref": "#/$defs/appearance" },
+        "type": { "enum": ["agent", "command", "checks", "script", "wait", "flow", "labels", "comment", "git", "github", "merge", "end", "exit"] },
+        "file": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.(ts|js)$" },
+        "command": { "$ref": "#/$defs/text" },
+        "ports": { "$ref": "#/$defs/choices" },
+        "join": { "const": "all" },
+        "prompt": { "type": "string" },
+        "profile": { "type": "string" },
+        "modelProfile": { "type": "string" },
+        "model": { "type": "string" },
+        "tier": { "enum": ["quick", "standard", "complex"] },
+        "reasoning": { "enum": ["minimal", "none", "low", "medium", "high", "xhigh", "max"] },
+        "report": { "type": "boolean" },
+        "subSessions": { "type": "boolean" },
+        "flow": { "$ref": "#/$defs/text" },
+        "summarize": { "type": "boolean" },
+        "agentDecides": { "type": "boolean" },
+        "use": { "$ref": "#/$defs/text", "description": "Agent preset. The agent type can be omitted." },
+        "source": { "enum": ["full", "summary"] },
+        "reads": { "type": "array", "items": { "type": "string" } },
+        "add": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+        "remove": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+        "body": { "$ref": "#/$defs/text" },
+        "marker": { "$ref": "#/$defs/identifier" },
+        "args": { "$ref": "#/$defs/text" },
+        "pullRequest": { "$ref": "#/$defs/text" },
+        "head": { "type": "string" },
+        "method": { "enum": ["merge", "squash", "rebase"] },
+        "deleteBranch": { "type": "boolean" },
+        "lock": { "type": "string" },
+        "outcome": { "enum": ["success", "stopped", "failed"] },
+        "checks": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/check" } },
+        "runAll": { "type": "boolean" },
+        "env": { "type": "object", "additionalProperties": { "type": "string" } },
+        "timeout": { "$ref": "#/$defs/text", "description": "Seconds or hh:mm:ss." },
+        "repo": { "$ref": "#/$defs/identifier" }
+      },
+      "if": { "required": ["use"] },
+      "then": { "properties": { "type": { "const": "agent" } } },
+      "else": {
+        "required": ["type"],
+        "oneOf": [
+          { "properties": { "type": { "const": "agent" }, "prompt": { "$ref": "#/$defs/text" } }, "required": ["prompt"] },
+          { "properties": { "type": { "const": "command" } }, "required": ["command"] },
+          { "properties": { "type": { "const": "checks" } }, "required": ["checks"] },
+          { "properties": { "type": { "const": "script" } }, "required": ["file"] },
+          { "properties": { "type": { "const": "wait" } }, "required": ["ports"] },
+          { "properties": { "type": { "const": "flow" } }, "required": ["flow", "ports"] },
+          {
+            "properties": { "type": { "const": "labels" } },
+            "anyOf": [
+              { "required": ["add"], "properties": { "add": { "minItems": 1 } } },
+              { "required": ["remove"], "properties": { "remove": { "minItems": 1 } } }
+            ]
+          },
+          { "properties": { "type": { "const": "comment" } }, "required": ["body"] },
+          { "properties": { "type": { "enum": ["git", "github"] } }, "required": ["args"] },
+          { "properties": { "type": { "const": "merge" } }, "required": ["pullRequest"] },
+          { "properties": { "type": { "enum": ["end", "exit"] } } }
+        ]
+      }
+    }
+  }
+}

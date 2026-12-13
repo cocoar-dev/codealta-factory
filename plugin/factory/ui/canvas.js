@@ -1,5 +1,7 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
-import {END, ERROR, START, addBlock, connect, copyOf, disconnect, withPresets, edgeKey, emptyWorkflow, extract, latestBlocks, layoutOf, openPorts, paste, placeAfter, portsOf, problemsOf, removeBlock, routesOf, subflowState, viewOf, arrange} from "./graph.js";
+import {onPath, useLineGesture} from "./line-gesture.js";
+import {setPath} from "./line-edit.js";
+import {cardSize, presentation, updateBlock, BLOCK, END, ERROR, START, addBlock, connect, copyOf, disconnect, withPresets, edgeKey, emptyWorkflow, extract, latestBlocks, layoutOf, openPorts, paste, placeAfter, problemsOf, removeBlock, routesOf, subflowState, viewOf, autoArrange, setSide, reposition, reconnect} from "./graph.js";
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {Callout, NonIdealState, Spinner, Tag} from "@blueprintjs/core";
 import {Background, ControlButton, Controls, MarkerType, ReactFlow} from "@xyflow/react";
@@ -88,7 +90,7 @@ export default function FactoryFlow() {
     // runs do not: a filter from long ago would hide runs without anybody noticing.
     const [saved] = useState(() => { try { return JSON.parse(globalThis.localStorage?.getItem(viewKey(alta)) ?? "null") ?? {}; } catch { return {}; } });
     const [name, setName] = useState(saved.name ?? null);
-    const [draft, setDraft] = useState(null);       // {name, version, definition, errors, dirty, fresh}
+    const [draft, setDraft] = useState(null);       // {name, version, definition, errors, dirty, fresh}; raw source instead of definition for read-only files
     // A new workflow has no file to read until it is saved.
     const unsaved = draft?.fresh === true;
     const readInput = useMemo(() => ({name: unsaved ? null : name}), [name, unsaved]);
@@ -106,7 +108,7 @@ export default function FactoryFlow() {
     const [selected, select] = useState(null);
     // A connection started by a click on a port: {from, port}; a click on a block ends it there.
     const [pending, setPending] = useState(null);
-    // The list or menu open under the bar: "problems", "menu", "rename" or "delete".
+    // A menu under the bar or the attachment chooser on the board.
     const [popup, setPopup] = useState(null);
     useEffect(() => {
         if (!popup) return;
@@ -122,7 +124,8 @@ export default function FactoryFlow() {
     const [trail, setTrail] = useState([]);
     // The clipboard of the canvas outlives a change of workflow, so blocks move between workflows and subflows.
     const [clipboard, setClipboard] = useState(null);
-    const [sizes, setSizes] = useState({});
+    const [hover, setHover] = useState(null);
+    const [measurements, setMeasurements] = useState({});
     const [conflict, setConflict] = useState(false);
     const [failure, setFailure] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -166,7 +169,7 @@ export default function FactoryFlow() {
         if (!read || read.name !== name) return;
         setDraft(current => current && current.name === name && current.dirty ? current
             : current && current.name === name && current.version === read.version ? {...current, errors: read.errors}
-            : {name, version: read.version, definition: parse(read.definition), errors: read.errors, dirty: false, fresh: false});
+            : {name, version: read.version, definition: read.readOnly ? null : parse(read.definition), source: read.readOnly ? read.definition : null, errors: read.errors, dirty: false, fresh: false});
     }, [read, name, draft == null]);
 
     // The service announces a change; a run that is in progress is read again at intervals too.
@@ -230,14 +233,15 @@ export default function FactoryFlow() {
     };
 
     const edit = change => setDraft(current => {
-        if (!current) return current;
+        if (!current?.definition) return current;
         const definition = change(current.definition);
         return definition === current.definition ? current : {...current, definition, dirty: true};
     });
 
     const save = async force => {
+        if (gesture.active.current || !draft?.definition) return;
         const sent = draft.definition;
-        const result = await invoke("workflow.save", {name: draft.name, definition: JSON.stringify({...sent, layout: layoutOf(sent)}),
+        const result = await invoke("workflow.save", {name: draft.name, definition: JSON.stringify({...sent, layout: layoutOf(sent, sizeFor(""))}),
             expectedVersion: draft.version, force}, false);
         if (!result) return;
         if (result.conflict) { setConflict(true); return; }
@@ -284,8 +288,10 @@ export default function FactoryFlow() {
 
     const shown = view === "runs" && runId && run.data?.id === runId ? run.data : null;
     const ran = useMemo(() => shown ? parse(shown.definition) : null, [shown?.definition]);
+    const readOnly = view === "editor" && draft?.name === name && draft?.source != null;
     // In the editor, blocks that use a preset show its ports and carry it for the inspector; edits go to the draft itself.
-    const definition = ran ?? (view === "editor" && draft?.name === name ? withPresets(draft.definition, presets.data ?? []) : null);
+    const definition = useMemo(() => ran ?? (view === "editor" && draft?.name === name && draft?.definition ? withPresets(draft.definition, presets.data ?? []) : null),
+        [ran, view, draft, name, presets.data]);
     const editing = !shown && definition != null;
     const errors = editing ? draft.errors ?? [] : [];
     const problems = useMemo(() => editing ? problemsOf(definition, errors) : [], [editing, definition, errors]);
@@ -319,7 +325,7 @@ export default function FactoryFlow() {
             const sub = ranSubflows.find(s => s.id === below.prefix + id);
             if (!sub) break;
             const view = viewOf(sub.definition);
-            list.push({base: sub.definition, drawn: view.definition, merged: view.merged, prefix: sub.id + ".", latestHere: latestUnder(sub.id + "."), label: sub.label ?? sub.flow});
+            list.push({base: sub.definition, drawn: view.definition, merged: view.merged, prefix: sub.id + ".", latestHere: latestUnder(sub.id + "."), label: sub.displayLabel || sub.label || sub.flow});
         }
         return list;
     }, [definition, layers, shown]);
@@ -329,6 +335,13 @@ export default function FactoryFlow() {
 
     // The whole workflow stays in view when another one is shown, and when blocks are added or arranged.
     const board = useRef(null);
+    const scope = JSON.stringify([name, shown?.id]);
+    const measured = prefix => measurements[scope + prefix] ?? {};
+    const sizeFor = prefix => id => {
+        const dim = measured(prefix)[id];
+        return dim && {w: dim.width, h: dim.height};
+    };
+    const gesture = useLineGesture(board, visible && editing && !overlay ? scope : null, edit, setPending);
     const fit = () => setTimeout(() => board.current?.fitView({...fitOptions, duration: 200}), 60);
     useEffect(() => { if (definition) fit(); }, [name, shown?.id, definition == null]);
 
@@ -344,13 +357,30 @@ export default function FactoryFlow() {
         return () => clearTimeout(timer);
     }, [shown?.id, standing]);
 
+    const chooseSides = (event, edge, field) => {
+        if (!editing || !edge) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setPending(null);
+        const r = boardElement.current.getBoundingClientRect();
+        setPopup({edge, field, x: Math.max(0, Math.min(event.clientX - r.left, r.width - 270)),
+            y: Math.max(0, Math.min(event.clientY - r.top, r.height - 255))});
+    };
+    const changeSide = (edge, field, side) => {
+        setPopup(null);
+        setHover(null);
+        edit(d => setSide(d, edge, field, side));
+    };
     // The blocks and connections of one board. editable: the blocks move, connect and go away there.
     const drawBoard = (ctx, editable) => {
-        const {base, drawn, merged, prefix, latestHere} = ctx;
+        const {base, merged, prefix, latestHere} = ctx;
+        const preview = editable && gesture.preview;
+        const drawn = preview ? preview.apply(ctx.drawn) : ctx.drawn;
+        const sizes = measured(prefix);
         const full = id => id === START || id === END ? id : prefix + id;
         const subflowOf = id => ranSubflows.find(s => s.id === full(id));
-        const layout = layoutOf(drawn);
-        const routes = routesOf(drawn, layout, id => sizes[id] && {w: sizes[id].width, h: sizes[id].height});
+        const layout = layoutOf(ctx.drawn, sizeFor(prefix));
+        const routes = routesOf(drawn, layout, sizeFor(prefix));
         // How to connect is said beside the first port that leads nowhere.
         const firstOpen = editable ? [START, ...drawn.blocks.map(b => b.id)].find(id => openPorts(drawn, id).length > 0) : null;
         // A subflow ends at its exits: its end is shown only when something leads there.
@@ -373,9 +403,18 @@ export default function FactoryFlow() {
             if (block?.type === "exit") return {status: base.connections.some(c => c.to === id && latestHere[c.from]?.status === "done" && latestHere[c.from]?.port === c.port) ? "done" : undefined};
             return {status: latestHere[id]?.status};
         };
+        const focus = hover?.prefix === prefix && hover.name === name ? hover : null;
+        const outputs = {};
+        for (const c of drawn.connections) {
+            const route = routes.connections[edgeKey(c)];
+            if (!route) continue;
+            const ports = outputs[c.from] ??= new Map();
+            ports.set(c.port, c.port === ERROR ? "error" : route.back ? "back" : "next");
+        }
         const nodes = ids.map(id => {
             const block = drawn.blocks.find(b => b.id === id);
             const {status, inner, named} = stateOf(id, block);
+            const edgeAt = h => drawn.connections.find(c => h.target ? "in-" + edgeKey(c) === h.id : c.from === id && c.port === h.id);
             const stands = !shown ? undefined : block?.type === "flow" ? {reached: inner != null, round: 0, block: named, since: null}
                 : {reached: status != null, port: block?.type === "end" ? undefined : latestHere[id]?.port, round: latestHere[id]?.round ?? 0, since: latestHere[id]?.status === "running" ? span(at(latestHere[id].startedAt), now) : null};
             const open = editable ? openPorts(drawn, id) : [];
@@ -384,9 +423,12 @@ export default function FactoryFlow() {
             const rect = routes.rects[id];
             const handles = routes.handles(id).map(h => ({id: h.id, type: h.target ? "target" : "source", position: h.side, width: 9, height: 9,
                 x: h.side === "left" ? -4.5 : h.side === "right" ? rect.w - 4.5 : h.offset - 4.5, y: h.side === "top" ? -4.5 : h.side === "bottom" ? rect.h - 4.5 : h.offset - 4.5}));
-            return {id, type: "block", position: {x: layout[id][0], y: layout[id][1]}, measured: sizes[id], handles, selected: id === selected || marked.includes(id),
+            const fixed = cardSize(block?.appearance);
+            return {id, type: "block", ...fixed, position: {x: layout[id][0], y: layout[id][1]}, measured: fixed ?? sizes[id], handles, selected: id === selected || marked.includes(id),
                 draggable: editable, deletable: editable && id !== START && id !== END, connectable: editable, zIndex: open.length > 0 ? 1 : 0,
-                data: {type: block?.type ?? id, label: block?.label, handles: routes.handles(id),
+                data: {type: block?.type ?? id, label: block?.label, description: block?.description, appearance: block?.appearance, fixed, handles: routes.handles(id),
+                    menu: editable ? (e, h) => chooseSides(e, edgeAt(h), h.target ? "toSide" : "fromSide") : null,
+                    outputs: [...(outputs[id] ?? [])], tier: block?.tier ?? (block?.model || block?.modelProfile ? null : block?.preset?.tier),
                     detail: detailOf(id, drawn, shown && block?.type === "checks" && latestHere[id] ? gateOutputs[shown.id + "/" + full(id) + "#" + latestHere[id].round] : null), join: block?.join === "all", status, run: stands,
                     open, tip: id === firstOpen, pending: pending?.from === id ? pending.port : undefined,
                     connectFrom: editable ? port => setPending({from: id, port}) : undefined,
@@ -400,8 +442,6 @@ export default function FactoryFlow() {
             : typeOf(id) === "flow" ? subflowOf(id) != null && subflowState(subflowOf(id), latest) != null : latestHere[id] != null;
         const takenOf = c => shown != null && (c.from === START || shown.blocks.some(b => b.block === full(c.from) && b.status === "done" && b.port === c.port)) && reached(c.to);
         const currentOf = c => takenOf(c) && live.includes(latestHere[c.to]?.status) && (c.from === START || latestHere[c.from]?.status === "done" && latestHere[c.from]?.port === c.port);
-        // A port is named next to its handle when its block has a choice, on its first connection; the error port always.
-        const named = new Set();
         const edges = drawn.connections.map(c => {
             const key = edgeKey(c);
             const route = routes.connections[key];
@@ -410,17 +450,27 @@ export default function FactoryFlow() {
             const parts = (merged[key] ?? [key]).map(k => originals[k]).filter(Boolean);
             const taken = parts.some(takenOf), current = parts.some(currentOf);
             const error = c.port === ERROR;
-            const tag = (error || portsOf(c.from, drawn).length > 1) && !named.has(c.from + "|" + c.port) ? c.port : null;
-            named.add(c.from + "|" + c.port);
+            const highlight = focus && (focus.edge === key || focus.node === c.from || focus.node === c.to);
             // A connection back to a block nearer the start is dashed and orange; the way of a failure dashed and red.
             const color = taken ? "var(--accent)" : error ? "var(--red)" : route.back ? "var(--orange)" : "var(--sub)";
-            return {id: key, source: c.from, sourceHandle: c.port, target: c.to, targetHandle: route.target, type: "line", data: {route, tag},
+            let grip = editable && gesture.grip?.key === key ? gesture.grip : null;
+            if (grip?.index != null && route.points.length > 1)
+                grip = {...grip, ...onPath(route.points, Math.min(grip.index, 2 * route.points.length - 4))};
+            const cursor = !grip ? undefined : grip.kind !== "segment" ? "move" : grip.axis ? "ns-resize" : "ew-resize";
+            return {id: key, source: c.from, sourceHandle: c.port, target: c.to, targetHandle: route.target, type: "line", className: cursor ? "ff-drag-" + cursor : "",
+                data: {route, grip, tag: focus?.edge === key && !preview ? c.port : null},
                 deletable: editable, reconnectable: editable, markerEnd: {type: MarkerType.ArrowClosed, color, width: 15, height: 15},
-                style: {stroke: color, strokeWidth: taken ? 2.4 : 1.6, strokeDasharray: error ? "8 3 2 3" : route.back ? "5 4" : undefined, opacity: shown && !taken ? .45 : undefined},
+                style: {stroke: color, strokeWidth: highlight ? 3 : taken ? 2.4 : 1.9, strokeDasharray: error ? "8 3 2 3" : route.back ? "5 4" : undefined, opacity: shown && !taken ? .45 : undefined},
                 animated: current};
         }).filter(Boolean);
-        return {nodes, edges};
+        return {nodes, edges, routes, drawn};
     };
+    const hoverEvents = prefix => ({
+        onNodeMouseEnter: (_, node) => setHover({name, prefix, node: node.id}),
+        onNodeMouseLeave: () => setHover(null),
+        onEdgeMouseEnter: (_, edge) => setHover({name, prefix, edge: edge.id}),
+        onEdgeMouseLeave: () => setHover(null)
+    });
     const below = contexts[0] ? drawBoard(contexts[0], editing) : null;
     const above = overlay ? drawBoard(overlay, false) : null;
     // In a run a subflow opens over the board; in the editor a click selects.
@@ -481,7 +531,7 @@ export default function FactoryFlow() {
     };
     const markedBlocks = definition ? marked.filter(id => definition.blocks.some(b => b.id === id)) : [];
     const copy = () => {
-        const copied = editing ? copyOf(draft.definition, markedBlocks) : null;
+        const copied = editing ? copyOf(draft.definition, markedBlocks, sizeFor("")) : null;
         if (copied) setClipboard({...copied, from: name});
         return copied != null;
     };
@@ -510,6 +560,11 @@ export default function FactoryFlow() {
     const app = useRef(null);
     const keys = useRef(null);
     keys.current = e => {
+        if (gesture.active.current) {
+            if (e.key === "Escape") gesture.cancel();
+            return;
+        }
+        if (e.key === "Escape" && popup?.edge) { setPopup(null); return; }
         if (e.key === "Escape" && pending) { setPending(null); return; }
         if (!editing || !(e.metaKey || e.ctrlKey) || e.altKey || e.target.closest?.("input, textarea, select, [contenteditable=true]")) return;
         if (!app.current || !(app.current.contains(e.target) || e.target.contains?.(app.current))) return;
@@ -530,7 +585,7 @@ export default function FactoryFlow() {
     // Moves the marked blocks into a new workflow, which is saved at once; the workflow shown gets the Subflow block
     // in their place and is saved by the person.
     const moveOut = async (flow, label) => {
-        const result = extract(draft.definition, markedBlocks, flow, label || null);
+        const result = extract(draft.definition, markedBlocks, flow, label || null, sizeFor(""));
         if (result.error) { setFailure(t(result.error, result.params)); return; }
         const saved = await invoke("workflow.save", {name: flow, definition: JSON.stringify(result.inner), expectedVersion: "", force: false}, false);
         if (!saved) return;
@@ -541,10 +596,13 @@ export default function FactoryFlow() {
         state.reload();
     };
 
-    const moved = changes => {
+    const moved = prefix => changes => {
         // React Flow measures a node once and expects its size back with the node, or it hides the node.
         const measured = changes.filter(c => c.type === "dimensions" && c.dimensions);
-        if (measured.length > 0) setSizes(current => ({...current, ...Object.fromEntries(measured.map(c => [c.id, c.dimensions]))}));
+        if (measured.length > 0) setMeasurements(current => {
+            const key = scope + prefix;
+            return {...current, [key]: {...current[key], ...Object.fromEntries(measured.map(c => [c.id, c.dimensions]))}};
+        });
         // Shift with a frame, or Cmd with a click, marks several blocks.
         const picks = changes.filter(c => c.type === "select");
         if (picks.length > 0) setMarked(current => {
@@ -554,8 +612,16 @@ export default function FactoryFlow() {
         });
         if (!editing) return;
         const positions = changes.filter(c => c.type === "position" && c.position);
-        if (positions.length === 0) return;
-        edit(d => ({...d, layout: {...layoutOf(d), ...Object.fromEntries(positions.map(c => [c.id, [Math.round(c.position.x), Math.round(c.position.y)]]))}}));
+        const resize = measured.find(c => c.resizing === true);
+        if (!positions.length && !resize) return;
+        edit(d => {
+            const size = sizeFor(prefix), previous = layoutOf(d, size);
+            const layout = {...previous, ...Object.fromEntries(positions.map(c => [c.id, [Math.round(c.position.x), Math.round(c.position.y)]]))};
+            const moved = reposition(d, layout, size, previous);
+            if (!resize) return moved;
+            const block = d.blocks.find(b => b.id === resize.id);
+            return updateBlock(moved, resize.id, presentation(block, cardSize(resize.dimensions)));
+        });
     };
 
     const flowRuns = (runs.data ?? []).filter(r => name && flowOf(r, workflows) === name).sort((a, b) => at(b.createdAt) - at(a.createdAt));
@@ -583,7 +649,7 @@ export default function FactoryFlow() {
         }).catch(() => {});
         return () => { gone = true; };
     }, [missing]);
-    const files = read && read.name === name ? parse(read.definition).blocks.map(b => b.file) : [];
+    const files = read && !read.readOnly && read.name === name ? parse(read.definition).blocks.map(b => b.file) : [];
     const connected = state.data?.connected === true;
     // What was read while the service was away is read again once it is there.
     useEffect(() => { if (connected) { presets.reload(); models.reload(); } }, [connected]);
@@ -614,13 +680,13 @@ export default function FactoryFlow() {
             options=${[...(workflows.length === 0 && !draft?.fresh ? [{value: "", label: t("No workflow yet")}] : []),
                 ...(draft?.fresh ? [{value: draft.name, label: draft.name}] : []),
                 ...workflows.map(w => ({value: w.name, label: w.displayName ? w.displayName + " · " + w.name : w.name}))]}/>
-        ${name && !draft?.fresh && html`<${WorkflowMenu} name=${name} popup=${["menu", "rename", "delete"].includes(popup) ? popup : null} setPopup=${setPopup}
+        ${name && !readOnly && !draft?.fresh && html`<${WorkflowMenu} name=${name} popup=${["menu", "rename", "delete"].includes(popup) ? popup : null} setPopup=${setPopup}
             settings=${openSettings} create=${() => setCreating("")}
             ready=${connected && !draft?.dirty} busy=${busy}
             rename=${async newName => { if (!await invoke("workflow.rename", {name, newName}, false)) return; setPopup(null); setName(newName); setDraft(null); state.reload(); }}
             duplicate=${async () => { const copy = await invoke("workflow.duplicate", {name}, false); if (!copy) return; select(null); setName(copy); setDraft(null); state.reload(); }}
             remove=${async () => { if (!await invoke("workflow.delete", {name}, false)) return; setPopup(null); select(null); setName(null); setDraft(null); state.reload(); }}/>`}
-        ${creating == null ? (!name || draft?.fresh) && html`<${Action} symbol="plus" variant="minimal" disabled=${!connected || draft?.dirty} onClick=${() => setCreating("")} text=${t("New workflow")}/>`
+        ${creating == null ? (!name || draft?.fresh || readOnly) && html`<${Action} symbol="plus" variant="minimal" disabled=${!connected || draft?.dirty} onClick=${() => setCreating("")} text=${t("New workflow")}/>`
             : html`<${Text} size="small" autoFocus value=${creating} change=${setCreating} placeholder=${t("Letters, digits, - and _")} aria-label=${t("Name of the new workflow")}
                 onKeyDown=${e => { if (e.key === "Enter") create(); if (e.key === "Escape") setCreating(null); }}/>
                 <${Action} intent="primary" disabled=${!workflowName.test(creating.trim()) || workflows.some(w => w.name === creating.trim())} onClick=${create} text=${t("Create")}/>
@@ -646,11 +712,11 @@ export default function FactoryFlow() {
             <${Action} symbol="save" intent=${draft.dirty ? "primary" : "none"} disabled=${!draft.dirty || busy || !connected} onClick=${() => save(false)} text=${t("Save")}/>`}`;
 
     // The clipboard and the arrangement act on the board: their buttons are with its zoom, not in the header.
+    const layouts = [["compact", t("Compact")], ["horizontal", t("Horizontal")], ["vertical", t("Vertical")]];
     const boardTools = html`<${ControlButton} title=${t("Copy (Cmd+C)")} aria-label=${t("Copy (Cmd+C)")} disabled=${markedBlocks.length === 0} onClick=${copy}>${icon("copy", 12)}<//>
         <${ControlButton} title=${t("Cut (Cmd+X)")} aria-label=${t("Cut (Cmd+X)")} disabled=${markedBlocks.length === 0} onClick=${cutOut}>${icon("scissors", 12)}<//>
         <${ControlButton} title=${clipboard ? t("Paste {count} blocks (Cmd+V)", {count: clipboard.blocks.length}) : t("Paste (Cmd+V)")} aria-label=${t("Paste (Cmd+V)")}
-            disabled=${!clipboard} onClick=${pasteIn}>${icon("clipboard-paste", 12)}<//>
-        <${ControlButton} title=${t("Arrange blocks")} aria-label=${t("Arrange blocks")} onClick=${() => { edit(d => ({...d, layout: arrange(d)})); fit(); }}>${icon("layout-grid", 12)}<//>`;
+            disabled=${!clipboard} onClick=${pasteIn}>${icon("clipboard-paste", 12)}<//>`;
 
     const runBar = html`${runId ? html`<span className="ff-hint">${t("Runs")} ›</span><span className="ff-mono">${runId}</span>`
             : html`<span className="ff-hint">${t("All runs of the project")}</span>`}
@@ -692,6 +758,9 @@ export default function FactoryFlow() {
                 : html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`
             : html`<${RunsOverview} runs=${runs.data} workflows=${workflows} plans=${plans} listing=${listing} change=${setListing}
             open=${openRun} invoke=${invoke} busy=${busy} now=${now} answer=${readStep} decide=${readStep} cancel=${cancelRun}/>`}</main>`
+        : readOnly ? html`<main className="ff-work ff-read-only">
+            <${Callout} intent="warning" role="alert" title=${t("Read-only workflow")}>${draft.errors.map(error => said(error)).join("\n")}<//>
+            <pre>${draft.source}</pre></main>`
         : html`${shown && html`<${RunHead} run=${shown} definition=${definition} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
             back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now} cancel=${cancelRun}
             restart=${async () => { const next = await invoke("runs.restart", {runId: shown.id, language: language()}); if (next) openRun(next.id); }}/>`}
@@ -699,7 +768,7 @@ export default function FactoryFlow() {
             ${editing && sides.palette && html`<${Palette} presets=${presets.data ?? []} add=${addAfterSelected} selected=${selected} problems=${problems}
                 outline=${[{id: START, type: START}, ...definition.blocks, {id: END, type: END}]}
                 choose=${id => { select(id); setManaging(false); board.current?.fitView({nodes: [{id}], maxZoom: 1, padding: .4, duration: 200}); }}/>`}
-            <main className="ff-board" ref=${boardElement}
+            <main className="ff-board" ref=${boardElement} ...${gesture.events(below)}
                 onDragOver=${e => { if (editing && e.dataTransfer.types.includes("application/x-factory-block")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
                 onDrop=${e => {
                     const raw = e.dataTransfer.getData("application/x-factory-block");
@@ -708,21 +777,40 @@ export default function FactoryFlow() {
                     const {type, preset, fields} = JSON.parse(raw);
                     const found = preset ? (presets.data ?? []).find(p => p.origin === preset.origin && p.name === preset.name) : null;
                     const at = board.current.screenToFlowPosition({x: e.clientX, y: e.clientY});
-                    addTo(type, found, [Math.round(at.x - 100), Math.round(at.y - 30)], null, fields);
+                    addTo(type, found, [Math.round(at.x - BLOCK.w / 2), Math.round(at.y - BLOCK.h / 2)], null, fields);
                 }}>
                 ${below ? html`<${ReactFlow} nodes=${below.nodes} edges=${below.edges} nodeTypes=${types} edgeTypes=${lines} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
-                    nodesDraggable=${editing && !overlay} nodesConnectable=${editing && !overlay} edgesReconnectable=${editing && !overlay} elementsSelectable=${true}
-                    onNodesChange=${moved} onPaneClick=${() => { select(null); setPending(null); }}
+                    nodesDraggable=${editing && !overlay} nodesConnectable=${editing && !overlay} edgesReconnectable=${editing && !overlay} reconnectRadius=${5} elementsSelectable=${true}
+                    ...${hoverEvents("")}
+                    onEdgeContextMenu=${(e, edge) => chooseSides(e, definition.connections.find(c => edgeKey(c) === edge.id))}
+                    onNodesChange=${moved("")} onPaneClick=${() => { select(null); setPending(null); }}
                     onNodeClick=${(_, node) => clicked(contexts[0], node)}
                     onClickConnectStart=${(_, handle) => { if (handle.handleType === "source") setPending({from: handle.nodeId, port: handle.handleId}); }}
                     onConnectEnd=${dropped}
                     onConnect=${c => { setPending(null); edit(d => connect(d, c.source, c.sourceHandle, c.target)); }}
-                    onReconnect=${(old, c) => edit(d => connect(disconnect(d, old.id), c.source, c.sourceHandle, c.target))}
+                    onReconnect=${(old, c) => edit(d => reconnect(d, old.id, c.source, c.sourceHandle, c.target))}
                     onEdgesDelete=${gone => { if (editing) edit(d => gone.reduce((next, edge) => disconnect(next, edge.id), d)); }}
                     onNodesDelete=${gone => { if (editing) { edit(d => gone.reduce((next, node) => removeBlock(next, node.id), d)); select(null); } }}>
                     <${Background}/><${Controls} showInteractive=${false}>${editing && !overlay && boardTools}<//><//>`
                     : html`<div className="ff-empty">${empty}</div>`}
-                ${editing && !overlay && html`<${Legend}/>`}
+                ${editing && !overlay && html`<div className="ff-layouts ff-seg" role="group" aria-label=${t("Arrange blocks")}>
+                    ${layouts.map(([mode, label]) => html`<button type="button" key=${mode} title=${t("Arrange blocks and reset all routes") + ": " + label}
+                        onClick=${() => { edit(d => autoArrange(d, mode, sizeFor(""))); fit(); }}>${label}</button>`)}</div><${Legend}/>`}
+                ${editing && popup?.edge && html`<section className="ff-popover ff-sides" role="dialog" aria-label=${t("Connection sides")}
+                    style=${{left: popup.x, top: popup.y}}>
+                    ${["fromSide", "toSide"].filter(field => !popup.field || popup.field === field).map(field => html`<${Field} key=${field}
+                        label=${field === "fromSide" ? t("Output of {block}", {block: popup.edge.from + "." + popup.edge.port}) : t("Input of {block}", {block: popup.edge.to})}>
+                        <${Select} autoFocus=${field === (popup.field ?? "fromSide")} value=${popup.edge[field] ?? ""}
+                            options=${[{value: "", label: t("Automatic")}, {value: "left", label: t("Left")}, {value: "right", label: t("Right")},
+                                {value: "top", label: t("Top")}, {value: "bottom", label: t("Bottom")}]}
+                            change=${side => changeSide(popup.edge, field, side)}/><//>`)}
+                    ${definition.connections.filter(c => c.from === popup.edge.from && c.port === popup.edge.port).length > 1 &&
+                        html`<small>${t("Shared output")}</small>`}
+                    <div className="ff-actions"><${Action} text=${t("Reset route")} onClick=${() => {
+                        edit(d => setPath(d, popup.edge, null)); setPopup(null);
+                    }}/></div>
+                    <small>${t("Arrow keys move a segment. Use [ and ] to switch segments and bends. R resets the route.")}</small>
+                </section>`}
                 ${editing && pending && html`<div className="ff-pending" role="status">${rich("Click the block that {port} of {block} leads to. Esc cancels.",
                     {port: html`<code>${pending.port}</code>`, block: html`<b>${pending.from}</b>`})}</div>`}
                 ${above && html`<div className="ff-backdrop"></div>
@@ -733,9 +821,9 @@ export default function FactoryFlow() {
                             <span className="ff-grow"></span>
                             <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${() => setLayers([])}/></header>
                         <div className="ff-overlay-board">
-                            <${ReactFlow} key=${layers.join("/")} nodes=${above.nodes} edges=${above.edges} nodeTypes=${types} edgeTypes=${lines} fitView fitViewOptions=${fitOptions}
+                            <${ReactFlow} key=${layers.join("/")} nodes=${above.nodes} edges=${above.edges} ...${hoverEvents(overlay.prefix)} nodeTypes=${types} edgeTypes=${lines} fitView fitViewOptions=${fitOptions}
                                 nodesDraggable=${false} nodesConnectable=${false} elementsSelectable=${true}
-                                onNodesChange=${moved} onPaneClick=${() => select(null)} onNodeClick=${(_, node) => clicked(overlay, node)}>
+                                onNodesChange=${moved(overlay.prefix)} onPaneClick=${() => select(null)} onNodeClick=${(_, node) => clicked(overlay, node)}>
                                 <${Background}/><${Controls} showInteractive=${false}/><//></div>
                     </section>`}
             </main>

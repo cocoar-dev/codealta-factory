@@ -7,6 +7,10 @@ A workflow is a folder with a `workflow.json` and one file per script block:
 
 A bare name is the project's workflow when it has one, else the shared one of that name. Files are UTF-8; a byte order mark at the start is ignored.
 
+The integer `version` describes the file format, not the Factory release or the content hash used to detect conflicting edits. Check support with [`alta factory schema`](operations.md#workflow-compatibility-and-migration). For completion and structural checks, save the output of `alta factory schema --json-schema 2` locally and associate that file with `**/workflows/*/workflow.json` in your editor. The [format 2 schema](../service/Factory.Service/workflow-2.schema.json) describes files, not expanded runs.
+
+When changing the format, document the compatibility decision in the pull request. Optional additions can keep the number only if omission preserves behavior and older readers may safely ignore them. Older editors may still discard fields they do not recognize. Incompatible structures or execution semantics need a new format and a tested migration path.
+
 The canvas writes it, an agent with the skill `codealta-factory` writes it, and it can be written by hand. `alta factory check <workflow>` names its faults, none when a run can start.
 
 A run keeps the workflow as it was when the run started: its blocks and connections, its subflows, the presets its agents use, its scripts and the commands of its checks. A change to them holds for the runs that start afterwards; a run on its way, and a **Retry** in it, go on with what it started with. The run view of the canvas and `alta factory show` (`workflowChanged`) say when the workflow of a run on its way has changed; **Start again with the new version…**, or `alta factory restart <run-id>`, cancels the run and starts the workflow as it is now, from the same source with the same task, inputs and folders of repositories. Only the [model profiles](#model-profiles) are read when a block runs.
@@ -37,7 +41,7 @@ A run keeps the workflow as it was when the run started: its blocks and connecti
 
 | Property | Meaning |
 | --- | --- |
-| `version` | `2`. |
+| `version` | Required format version: `2`. The Factory checks both the draft and the existing file before saving. A missing, ambiguous or unsupported version prevents saving and starting a run. Changing the number alone is not a migration. |
 | `displayName` | The title in the canvas and the completion report. |
 | `context` | What every agent of the workflow is told before its task, such as the rules of the repository. |
 | `defaultModelProfile` | The [model profile](#model-profiles) of the agent blocks that choose no model of their own. |
@@ -58,6 +62,13 @@ A run keeps the workflow as it was when the run started: its blocks and connecti
 What `keepRuns`, `keepWorktree` and `keepSessions` do is described in [The life of a run](operations.md#the-life-of-a-run).
 
 ## Blocks
+
+Any entry in `blocks` can have a display title (`label`), a short `description` and an `appearance`, for example
+`"appearance": {"width": 320, "height": 160, "color": "mint", "icon": "search"}`.
+All are optional and affect only the canvas. Connections and placeholders still use `id`.
+Give both dimensions in canvas pixels (minimum 144 by 60) or omit both for automatic sizing.
+Colors are `blue`, `mint`, `violet`, `amber`, `rose` and `indigo`. Choose icons in **Appearance**.
+Unknown colors and icons fall back to the block type.
 
 | Type | Fields | Ports |
 | --- | --- | --- |
@@ -87,6 +98,7 @@ A `command`, `checks`, `git`, `github` or `script` block may set `env`, the envi
 
 - Every port of a block must lead somewhere, except `fail` of a `checks`, `command`, `git` or `github` block: one that fails with no `fail` connection stops the run with the reason, and keeps what it found.
 - **The error port:** every block but `wait`, `end` and `exit` may connect the port `error`. A block that fails, or chooses a port without a connection, then goes on there instead of stopping the run; its output is `{ summary }` with the reason (and `port` and `output` for a port without a connection), and the agent it leads to is told that it handles that failure. A service that ended while a call was under way still stops the run, for a person to look at. The `error` of a `flow` block is that of every block of its subflow without one of its own.
+- Optional `fromSide` and `toSide` on a connection fix the output and input on the canvas (`left`, `right`, `top` or `bottom`). Omit a side to let the editor choose it. With a side set, `fromOffset` or `toOffset` gives the fraction along the side (0–1, from the left or top). All branches of one output share its side and offset. Optional `waypoints` holds just the internal bends as `[[x, y], …]` in the same coordinates as `layout`. For example: `{"from":"review","port":"changes","to":"edit","fromSide":"left","fromOffset":0.4,"waypoints":[[230,130],[230,40]],"toSide":"right"}`. Omit drawing fields for automatic routing. They do not change what runs.
 - Two connections from one port run both blocks at the same time. `"join": "all"` makes a block wait for all its incoming branches.
 - `start` and `end` are reserved ids, `input` in a workflow with inputs, and `repos` in a workflow with repositories.
 - A connection back to an earlier block makes a loop, such as `review.rework → implement`. Each time a block runs again is a round; `maxRounds` limits them.
