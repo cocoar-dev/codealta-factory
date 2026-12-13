@@ -94,9 +94,10 @@ public sealed class FlowRunner : IAsyncDisposable
             Connections = definition.Connections
                 .Select(c => new Connection(new Endpoint(activities[c.From], c.Port), new Endpoint(activities[c.To], null))).ToList()
         };
-        // The identity follows the definition, so a saved state is never continued on another graph.
+        // Preserve the v0.2.0 identity: only execution fields belong here, never canvas geometry.
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
-            new { blocks = definition.Blocks.Select(b => new { b.Id, b.Join }), definition.Connections }))));
+            new { blocks = definition.Blocks.Select(b => new { b.Id, b.Join }),
+                Connections = definition.Connections.Select(c => new { c.From, c.Port, c.To }) }))));
         var id = "factory-" + hash[..32];
         return new Workflow(flowchart) { Id = "workflow", Identity = new WorkflowIdentity(id, 1, id) };
     }

@@ -14,6 +14,22 @@ public class FlowTests
     };
 
     [Fact]
+    public async Task A_saved_run_keeps_its_v020_identity_across_drawing_changes_but_not_graph_changes()
+    {
+        await using var flow = new FlowRunner();
+        var original = Definition(["gate"], "start.next -> gate", "gate.pass -> end");
+        Assert.Equal("factory-34EAB89417A4B45E2B14D5FFF5403525", FlowRunner.Build(original).Identity.DefinitionId);
+        var saved = await flow.Start("run", original);
+        var drawn = original with { Connections = [original.Connections[0] with
+        {
+            FromSide = "right", FromOffset = 0.3, ToSide = "left", ToOffset = 0.7, Waypoints = [[20, 40]]
+        }, original.Connections[1]] };
+        Assert.True((await flow.Resume("run", drawn, saved.State, "gate", "pass")).Finished);
+        var changed = Definition(["gate"], "start.next -> gate", "gate.fail -> end");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => flow.Resume("run", changed, saved.State, "gate", "fail"));
+    }
+
+    [Fact]
     public async Task A_failing_test_goes_back_until_it_passes()
     {
         await using var flow = new FlowRunner();
