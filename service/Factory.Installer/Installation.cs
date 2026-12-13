@@ -35,6 +35,10 @@ public static class Installation
 
         if (!pluginOnly && await StopService(places.Home, wait ?? TimeSpan.FromSeconds(15)) is { } stopped) say($"Stopped the running Factory service ({stopped}).");
         Mirror(plugin, places.Plugin);
+        // File.Copy preserves package timestamps. When they predate the last local build, CodeAlta's
+        // incremental build can reuse the old plugin even after reload. Mark the installed sources as new.
+        foreach (var source in Directory.EnumerateFiles(places.Plugin, "*.cs"))
+            File.SetLastWriteTimeUtc(source, DateTime.UtcNow);
         say($"Installed the plugin to {places.Plugin}.");
         if (pluginOnly) return;
         Mirror(service, places.Bin);

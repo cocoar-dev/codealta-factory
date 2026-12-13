@@ -299,6 +299,7 @@ public interface IFactoryService
     Task<ServiceStatus> Status();
     Task<WorkflowSummary[]> ListWorkflows(string projectDirectory);
     Task<PresetSummary[]> ListAgentPresets(string projectDirectory);
+    Task<WorkflowFormat[]> ListWorkflowFormats(string? projectDirectory);
     Task<WorkflowFormats> GetWorkflowFormats(string projectDirectory, string? name);
     Task<string> GetWorkflowSchema(int version);
     Task<MigrationResult[]> MigrateWorkflows(string projectDirectory, string? name, string? confirmation, int? target);

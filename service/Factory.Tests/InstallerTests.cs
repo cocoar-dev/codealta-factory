@@ -56,9 +56,15 @@ public sealed class InstallerTests : IDisposable
         Write("home/factory.db", "runs");
         Write("home/workflows/release/workflow.json", "{}");
         Write("payload/plugin/ui/canvas.js", "// canvas 2");
+        Write("payload/plugin/Contracts.cs", "// new version");
+        var previousBuild = DateTime.UtcNow.AddDays(-1);
+        foreach (var source in Directory.EnumerateFiles(Path.Combine(Payload, "plugin"), "*.cs"))
+            File.SetLastWriteTimeUtc(source, previousBuild.AddDays(-1));
 
         await Installation.Install(Payload, Places, pluginOnly: false, said.Add);
 
+        Assert.True(File.GetLastWriteTimeUtc(Path.Combine(Places.Plugin, "plugin.cs")) > previousBuild);
+        Assert.True(File.GetLastWriteTimeUtc(Path.Combine(Places.Plugin, "Contracts.cs")) > previousBuild);
         Assert.Equal("// canvas 2", Read("plugins/factory/ui/canvas.js"));
         Assert.False(Has("plugins/factory/old.cs"));
         Assert.False(Directory.Exists(Path.Combine(root, "plugins/factory/retired")));

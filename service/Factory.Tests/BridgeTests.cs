@@ -23,6 +23,34 @@ public class BridgeTests
     }
 
     [Fact]
+    public async Task Update_inventory_reads_only_format_envelopes_and_keeps_shared_and_local_files_separate()
+    {
+        await using var factory = new TestFactory();
+        IFactoryService api = new FactoryMethods(factory.Core, new ConnectionRegistry());
+        Assert.Empty(await api.ListWorkflowFormats(factory.Project));
+        var local = WorkflowFiles.Root(factory.Project);
+        var shared = factory.Core.SharedWorkflowsRoot;
+        static string Write(string root, string name, string json)
+        {
+            var path = Path.Combine(Directory.CreateDirectory(Path.Combine(root, name)).FullName, "workflow.json");
+            File.WriteAllText(path, json);
+            return path;
+        }
+        var original = Write(local, "child", """{"version":1,"oldBlocks":{}}""");
+        Write(local, "broken", "{");
+        Write(local, "ambiguous", """{"version":2,"version":3}""");
+        Write(shared, "child", """{"version":2}""");
+        var files = await api.ListWorkflowFormats(factory.Project);
+        Assert.Equal(3, files.Length);
+        Assert.Equal(1, files.Single(f => f.Name == "child").Version);
+        Assert.All(files.Where(f => f.Name != "child"), f => Assert.Null(f.Version));
+        var common = Assert.Single(await api.ListWorkflowFormats(null));
+        Assert.Equal("shared/child", common.Name);
+        Assert.Equal(2, common.Version);
+        Assert.Equal("""{"version":1,"oldBlocks":{}}""", File.ReadAllText(original));
+    }
+
+    [Fact]
     public void The_service_file_is_the_users_alone_and_written_in_one_piece()
     {
         var home = TestFolders.New("home");

@@ -6,7 +6,8 @@ Installing is in [INSTALL.md](../INSTALL.md). This page covers what comes after:
 
 **Settings › Extensions › Factory** in CodeAlta, or **Factory settings…** in the **⋯** menu beside the workflow in the Editor of the canvas, is the page for the whole plugin, every project included:
 
-- **Service:** whether it runs, its version against the plugin's, since when, what it is doing and where its data is; **Restart**, **Stop** and **Start**, **Open log** and **Open folder**. A version that differs from the plugin's is a service from before an update: **Restart** starts the one installed with the plugin. **Stop** holds until **Start**: the plugin does not start the service again by itself meanwhile.
+- **Service:** whether it runs, its version against the plugin's, since when, what it is doing and where its data is; **Restart**, **Stop** and **Start**, **Open log** and **Open folder**. If the service is older than the plugin, **Restart** starts the installed service. If the plugin still shows the old version after an update, restart CodeAlta. **Stop** holds until **Start**: the plugin does not start the service again by itself meanwhile.
+- **Updates:** opening the canvas or Factory settings checks NuGet for a stable Factory release at most once per 24 hours per profile. No project data is sent. A small download arrow with a dot beside **Factory** opens these settings when a newer version is available. Nothing installs automatically. **Check for updates** bypasses the daily cache; offline, the last known result stays available. Development builds skip automatic checks and cannot update themselves. See [Updating](../INSTALL.md#updating).
 - **Samples:** install presets, workflows and the automation, shared or into a project (see [Samples](samples.md#installing)).
 - **Runs of every project:** how many each project has, how many need you, the oldest; **Open canvas** per project; **Clean up…** for all of them.
 - **Model profiles:** the [model profiles](workflow-reference.md#model-profiles) of this computer.
@@ -162,6 +163,10 @@ alta factory models delete fast
 
 ### Workflow compatibility and migration
 
+**Before an update:** **Update now** fetches the exact release’s `workflow-formats.json` from GitHub. The check runs locally on saved workflows in the projects known to this CodeAlta profile and on shared workflows, including subflows as individual files. It checks format support, not block behavior, unsaved edits or historical run snapshots. It sends no project names or workflow contents to GitHub. The check runs again after the package download, before stopping the service.
+
+If the manifest is unavailable, invalid or for another release, or the inventory cannot be read, the settings update stops. A workflow must remain readable, writable and executable. Otherwise the page lists affected files and distinguishes an advertised migration path from a manual review or unknown format. Choose **Postpone update** and consult the release notes. A migration path is not a guarantee that a particular file can be converted. The updater never rewrites workflows. Preview and approve migrations separately with a Factory version that supports the path.
+
 `schema` without a workflow needs no project. Its result lists `factoryVersion`, `current`, `readable`, `writable`, `executable` and `migratable` (source formats with a complete path to current). With `--workflow`, the additional `workflow` object describes only the format: version, allowed actions, reason and possible target. An unsupported version is a successful inspection, not a successful check. Use `check` to validate the workflow itself.
 
 `migrate` takes the project of the session or `--project`. Unlike `check`, a bare name **never falls back to a shared workflow**. A preview returns an array with the name, source, target, status, SHA-256 hash of the original bytes, steps, a diff of changed top-level fields and errors for each file. A file already in format 2 reports `current` without a rewrite. **This release has no migration paths**: an older or newer file reports `unsupported`. Errors, including a failed item in a batch, give exit code 1.
@@ -217,6 +222,7 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 | Picture | Shows |
 | --- | --- |
 | `factory-editor` | The Editor with issue-to-merge and the inspector of its review block |
+| `factory-settings` | The Factory service, versions, update controls and samples |
 | `factory-editor-line` | Grip on a return path in the editor |
 | `factory-editor-sides` | Choosing the sides of a connection in the editor |
 | `factory-editor-appearance` | Title, description, color and icon of a selected block |
@@ -244,7 +250,6 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 
 - **Retake a picture in the pull request that changes what it shows**, with `--only`, and commit only the pictures that changed: every take differs a little in the times its runs show. Taking one of the three pictures of the overview takes the overview too, and `--only overview` takes it without writing the three. A new view gets a scene: a function in the script, a line in this table, and the picture where the docs describe the view.
 - The script writes rows of the service's database as the service reads them. After a change of the database, run it: a picture that fails or shows nothing says which rows to write differently.
-- `factory-settings`, the Factory page of the settings of CodeAlta, is taken by hand: a build from a checkout says `0.0.0-dev` as its version there.
 
 ## Release
 

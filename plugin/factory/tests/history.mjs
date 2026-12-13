@@ -1,0 +1,27 @@
+import assert from "node:assert/strict";
+import {changeDraft, travel} from "../ui/history.js";
+
+const start = {definition: {n: 0}, fresh: false, dirty: false};
+const next = d => ({n: d.n + 1});
+assert.equal(changeDraft(start, d => d), start);
+assert.equal(travel(start, false), start);
+const drag = {};
+let draft = changeDraft(changeDraft(start, next, drag), next, drag);
+assert.equal(draft.past.length, 1);
+draft = travel(draft, false);
+assert.equal(draft.definition, start.definition);
+assert.equal(draft.dirty, false);
+draft = travel(draft, true);
+assert.equal(draft.definition.n, 2);
+assert.equal(draft.dirty, true);
+draft = {...draft, saved: draft.definition, dirty: false, group: null};
+draft = travel(draft, false);
+assert.equal(draft.dirty, true);
+assert.equal(travel(draft, true).dirty, false);
+draft = changeDraft(draft, next);
+assert.equal(draft.future.length, 0);
+assert.equal(travel(draft, true), draft);
+for (let i = 0; i < 125; i++) draft = changeDraft(draft, next);
+assert.equal(draft.past.length, 100);
+assert.equal(travel(changeDraft({...start, fresh: true}, next), false).dirty, true);
+console.log("PASS workflow edit history");

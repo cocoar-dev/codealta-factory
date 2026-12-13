@@ -154,9 +154,11 @@ public static class Subflows
         var blocks = inner.Blocks.Where(b => b.Type != "exit").Select(b => b with
         {
             Id = prefix + b.Id,
-            // A comment names the outputs of the subflow's blocks by their ids in the subflow.
+            // References to local outputs follow the block ids into the enclosing workflow.
             Body = b.Body == null ? null : Placeholders.Rebase(b.Body, prefix, ids),
             Args = b.Args == null ? null : Placeholders.Rebase(b.Args, prefix, ids),
+            PullRequest = b.PullRequest == null ? null : Placeholders.Rebase(b.PullRequest, prefix, ids),
+            Head = b.Head == null ? null : Placeholders.Rebase(b.Head, prefix, ids),
             // What the subflow tells its agents, and the model it gives them, stay with its agents.
             Prompt = b.Type == "agent" && !string.IsNullOrWhiteSpace(inner.Context) ? inner.Context + "\n\n" + b.Prompt : b.Prompt,
             ModelProfile = b.Type == "agent" && b.ModelProfile == null && b.Model == null && b.Tier == null ? inner.DefaultModelProfile : b.ModelProfile,

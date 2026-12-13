@@ -4,6 +4,7 @@
 #:include "Issues.cs"
 #:include "Samples.cs"
 #:include "Settings.cs"
+#:include "Updates.cs"
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;

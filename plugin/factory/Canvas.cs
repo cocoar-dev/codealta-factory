@@ -231,6 +231,7 @@ public sealed partial class FactoryPlugin
                     try { return new FlowState(true, state, await factory.ListWorkflows(await ProjectDirectory(project, token))); }
                     catch (Exception error) when (error is not OperationCanceledException) { return new FlowState(false, error.Message, []); }
                 });
+                Local("updates.status", (_, token) => CheckUpdates(false, token));
                 Local("catalog", (_, token) => ReadCatalog(project, token));
                 // The window opens no archived session: one that a run archived when it finished comes back to the lists
                 // to be read. A session that is not archived stays as it is.

@@ -39,7 +39,9 @@ export const intents = {queued:"none",running:"primary",asking:"warning",waiting
 export const StateTag = ({status, outcome, children}) => html`<${Tag} minimal round intent=${outcome ? outcomeIntents[outcome] : intents[status] ?? "none"}
     icon=${status === "running" ? html`<${Spinner} size=${10}/>` : undefined}>${t(states[status])}${outcome ? " · " + t(outcomes[outcome]) : ""}${children}<//>`;
 export const workflowName = /^(?:shared\/)?[A-Za-z0-9][A-Za-z0-9_-]*$/;
-export const fitOptions = {maxZoom: 1, padding: .15};
+// The board is the space left between the palette and inspector. At React Flow's
+// default 50% minimum even a four-card row can be wider than that space.
+export const fitOptions = {minZoom: .02, maxZoom: 1, padding: {left: "48px", right: "20px", top: "52px", bottom: "92px"}};
 export const attempts = 4;
 // The statuses in which a block is where its run stands now.
 export const live = ["running", "asking", "waiting"];

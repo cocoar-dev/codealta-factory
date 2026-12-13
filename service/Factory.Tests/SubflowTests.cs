@@ -92,6 +92,23 @@ public class SubflowTests
     }
 
     [Fact]
+    public async Task A_nested_merge_uses_the_pull_request_and_head_published_in_its_own_subflow()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("inner", [Agent("publish", "Publish"), new { id = "land", type = "merge",
+            pullRequest = "{publish.pullRequest}", head = "{publish.head}" }, Exit("done")],
+            ["start.next -> publish", "publish.next -> land", "land.merged -> done"]);
+        factory.Workflow("middle", [Flow("child", "inner", "done"), Exit("done")],
+            ["start.next -> child", "child.done -> done"]);
+        factory.Workflow("outer", [Agent("publish", "Publish"), Flow("ship", "middle", "done")],
+            ["start.next -> publish", "publish.next -> ship", "ship.done -> end"]);
+
+        var merge = factory.Load("outer").Block("ship.child.land");
+        Assert.Equal("{ship.child.publish.pullRequest}", merge.PullRequest);
+        Assert.Equal("{ship.child.publish.head}", merge.Head);
+    }
+
+    [Fact]
     public async Task A_subflow_is_put_in_where_its_block_stands()
     {
         await using var factory = new TestFactory();

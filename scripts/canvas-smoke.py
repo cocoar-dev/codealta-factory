@@ -188,6 +188,45 @@ def run_steps(window, project, agent):
         open_canvas(window, project)
         window.until("() => document.querySelector('.ff-app').innerText.includes('Release check · release')", "the editor lists the workflow")
 
+    def theme_and_history():
+        window.until("() => !!document.querySelector('.ff-node')", "editor cards")
+        window.eval("""() => {
+            window.openFactory = document.querySelector('.ff-app');
+            window.historyButton = action => openFactory.querySelector('.react-flow__controls button[aria-label="'+action+'"]');
+            return true;
+        }""")
+        colors = []
+        for mode in ("light", "dark", "light"):
+            window.alta("settings", "set", "appearance.theme", mode)
+            window.until(f"""() => document.documentElement.dataset.theme === '{mode}' &&
+                openFactory === document.querySelector('.ff-app') && getComputedStyle(openFactory).colorScheme === '{mode}'""", "live " + mode)
+            colors.append(window.eval("""() => {
+                const s = getComputedStyle(openFactory.querySelector('.ff-node'));
+                return [s.backgroundColor, s.color];
+            }"""))
+        assert colors[0] == colors[2] and all(a != b for a,b in zip(colors[0], colors[1])), colors
+        assert window.eval("() => historyButton('Undo').disabled && historyButton('Redo').disabled")
+        # Manual zoom survives a change in the space available to the board.
+        window.eval("() => { document.querySelector('.react-flow__controls-zoomin').click(); return true; }")
+        time.sleep(.35)
+        viewport = "() => document.querySelector('.react-flow__viewport').style.transform"
+        manual = window.eval(viewport)
+        for hidden in ("true", "false"):
+            window.eval("""() => { document.querySelector('.ff-bar button[aria-label="Inspector"]').click(); return true; }""")
+            window.until(f"() => !document.querySelector('.ff-panel') === {hidden}", "toggle inspector")
+            assert window.eval(viewport) == manual, "resizing the board reset a manual viewport"
+        click(window, ".ff-layouts button", "Vertical")
+        window.until("() => !historyButton('Undo').disabled", "undo enabled")
+        window.eval("() => { historyButton('Undo').click(); return true; }")
+        window.until("() => !document.querySelector('.ff-unsaved') && !historyButton('Redo').disabled", "undo restores clean state")
+        window.eval("() => { historyButton('Redo').click(); return true; }")
+        window.until("() => !!document.querySelector('.ff-unsaved')", "redo layout")
+        for redo in ("false", "true"):
+            window.eval(f"""() => {{ openFactory.dispatchEvent(new KeyboardEvent('keydown', {{key:'z',ctrlKey:true,shiftKey:{redo},bubbles:true}})); return true; }}""")
+            window.until(f"() => !!document.querySelector('.ff-unsaved') === {redo}", "keyboard history")
+        click(window, ".ff-app button", "Discard")
+        window.until("() => historyButton('Undo')?.disabled && historyButton('Redo')?.disabled", "discard clears history")
+
     def protects_formats():
         choose = SELECT.replace(".ff-dialog select", ".ff-bar select")
         window.until(f"() => ({choose})('unsupported')", "select unsupported workflow")
@@ -236,6 +275,8 @@ def run_steps(window, project, agent):
             return true;
         }""")
         window.eval(f"() => ({TYPE})('.ff-appearance textarea', 'Check the latest commit.')")
+        assert window.eval("""() => document.querySelector('.ff-appearance textarea').dispatchEvent(
+            new KeyboardEvent('keydown', {key:'z', metaKey:true, bubbles:true, cancelable:true}))"""), "text fields keep native undo"
         for title in ("Violet", "video"):
             window.eval(f"""() => {{ document.querySelector('.ff-appearance button[title="{title}"]').click(); return true; }}""")
         window.eval("""() => {
@@ -246,6 +287,7 @@ def run_steps(window, project, agent):
             const drag = (target, type, delta) => target.dispatchEvent(new MouseEvent(type, {view:window, bubbles:true,
                 cancelable:true, clientX:r.left+4+delta, clientY:r.top+4+delta, buttons:type==='mouseup'?0:1}));
             drag(grip, 'mousedown', 0);
+            drag(window, 'mousemove', -20);
             drag(window, 'mousemove', -45);
             drag(window, 'mouseup', -45);
             return true;
@@ -253,6 +295,10 @@ def run_steps(window, project, agent):
         window.until("""() => card().offsetWidth > 240 && card().offsetHeight > 120 &&
             Math.abs(card().getBoundingClientRect().right-rightBefore)<2 &&
             card().querySelector('.ff-violet .ff-description')?.innerText === 'Check the latest commit.'""", "resize from top left", 5)
+        window.eval("() => { historyButton('Undo').click(); return true; }")
+        window.until("() => card().offsetWidth === 230 && card().querySelector('strong').innerText === 'Review release'", "one undo per resize")
+        window.eval("() => { historyButton('Redo').click(); return true; }")
+        window.until("() => card().offsetWidth > 240", "redo resize")
         click(window, ".ff-bar button", "Save")
         window.until("() => !document.querySelector('.ff-unsaved')", "saved appearance")
         with open(os.path.join(project, ".alta", "factory", "workflows", "release", "workflow.json")) as stream:
@@ -299,6 +345,9 @@ def run_steps(window, project, agent):
             const target = document.querySelector('.react-flow__node[data-id=approval] .target');
             const a = source.getBoundingClientRect(), b = target.getBoundingClientRect();
             const x = (a.left+a.width/2)*.75 + (b.left+b.width/2)*.25, y = a.top+a.height/2;
+            // Below 50% the anchor can reach the 12-unit corner margin before the pointer moves 10 px.
+            const zoom = a.height / source.offsetHeight;
+            window.portTravel = Math.min(10, (parseFloat(source.style.top) - 12) * zoom);
             window.portMotion = () => [source.getBoundingClientRect().top-a.top, target.getBoundingClientRect().top-b.top];
             board.setPointerCapture = () => {};
             document.elementFromPoint(x,y).dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, cancelable:true,
@@ -308,7 +357,7 @@ def run_steps(window, project, agent):
                 clientX:x, clientY:y-10, buttons:1}));
             return true;
         }""")
-        window.until("() => Math.abs(portMotion()[0]+10)<1 && Math.abs(portMotion()[1])<1", "only the source follows its short leg", 5)
+        window.until("() => portTravel > 0 && Math.abs(portMotion()[0]+portTravel)<1 && Math.abs(portMotion()[1])<1", "only the source follows its short leg", 5)
         window.eval("() => { document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true})); return true; }")
         window.until("() => Math.abs(portMotion()[0])<1", "Escape restores the port", 5)
         for zoom in ("zoomin", "zoomout"):
@@ -342,6 +391,11 @@ def run_steps(window, project, agent):
             const h = document.querySelector('.react-flow__node[data-id=start] .react-flow__handle-right.source');
             return h && Math.abs(parseFloat(h.style.top) - h.closest('.ff-node').offsetHeight / 2) < 1;
         }""", "Compact resets manual attachment positions", 5)
+        window.eval("() => { historyButton('Undo').click(); return true; }")
+        window.until("""() => {
+            const h = document.querySelector('.react-flow__node[data-id=start] .react-flow__handle-right.source');
+            return !document.querySelector('.ff-unsaved') && Math.abs(parseFloat(h.style.top) - h.closest('.ff-node').offsetHeight / 2) > 1;
+        }""", "undo brings back the saved manual route")
         # Discard another layout to force a reload from the saved workflow.
         click(window, ".ff-layouts button", "Vertical")
         click(window, ".ff-bar button", "Discard")
@@ -376,24 +430,38 @@ def run_steps(window, project, agent):
                 delete board.setPointerCapture;
                 const x=box.x+box.width*u, y=box.y+box.height*v;
                 send(board,'pointermove',x,y);
-                window.dropDot = () => send(board,'pointerup',x,y);
+                window.dropDot = () => {
+                    const current = card(id).getBoundingClientRect();
+                    send(board,'pointerup',x,y);
+                    return Math.abs(current.x - box.x) < 1 && Math.abs(current.y - box.y) < 1;
+                };
                 return true;
             };
             return true;
         }""")
         handle = ".react-flow__node[data-id=approval] .target"
+        board_top = "() => document.querySelector('.ff-board').getBoundingClientRect().top"
+        clean_top = window.eval(board_top)
         for side, u, v in (("bottom", .6, 1), ("left", 0, .35)):
             window.eval(f"() => dragDot('{handle}', 'approval', {u}, {v})")
             window.until(f"() => !!document.querySelector('{handle}.react-flow__handle-{side}')", "input preview on " + side, 5)
-            window.eval("() => dropDot()")
+            assert window.eval("() => dropDot()"), "viewport moved during a handle drag"
+            assert window.eval(board_top) == clean_top, "unsaved controls shifted the board"
         click(window, ".ff-bar button", "Save")
         window.until("() => !document.querySelector('.ff-unsaved')", "the new input position is saved")
         with open(os.path.join(project, ".alta", "factory", "workflows", "release", "workflow.json")) as stream:
             edges = json.load(stream)["connections"]
         c = next(c for c in edges if c["from"] == "changes")
         assert len(edges) == 4 and c["port"] == "pass" and c["to"] == "approval" and c["toSide"] == "left" and abs(c["toOffset"]-.35)<.03, c
-        # At minimum zoom the inspector can cover End on a narrow board.
-        window.eval("""() => { document.querySelector('.ff-bar button[aria-label="Inspector"][aria-pressed=true]')?.click(); return true; }""")
+        # Fit must make every card visible without hiding the inspector on narrow boards.
+        window.eval("() => { document.querySelector('.react-flow__controls-fitview').click(); return true; }")
+        window.until("""() => {
+            const box = document.querySelector('.ff-board').getBoundingClientRect();
+            return !!document.querySelector('.ff-panel') && [...document.querySelectorAll('.react-flow__node')].every(node => {
+                const r = node.getBoundingClientRect();
+                return r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom;
+            });
+        }""", "all cards fit with inspector open", 5)
         window.until("""() => { const end = document.querySelector('.react-flow__node[data-id=end]');
             const r = end.getBoundingClientRect();
             return end.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2)); }""", "End is visible for the drop", 5)
@@ -402,7 +470,6 @@ def run_steps(window, project, agent):
         window.eval("() => dropDot()")
         window.until("() => !!document.querySelector('.ff-unsaved')", "drop redirects the line", 5)
         click(window, ".ff-app button", "Discard")
-        window.eval("""() => { document.querySelector('.ff-bar button[aria-label="Inspector"][aria-pressed=false]')?.click(); return true; }""")
 
     def starts_a_run(task=TASK):
         click(window, ".ff-seg button", "Runs")
@@ -594,6 +661,7 @@ def run_steps(window, project, agent):
         return LOST_NOTE.format(times=lost) if lost else None
 
     check("The canvas opens, connects and shows the workflow", opens)
+    check("Theme, undo and redo work in the open editor", theme_and_history)
     check("An unsupported workflow opens as read-only source", protects_formats)
     check("The editor arranges blocks and highlights a connection", arranges_blocks)
     check("A line previews, cancels, saves and resets without a modifier", edits_lines)
@@ -628,7 +696,10 @@ def run_steps(window, project, agent):
         window.until("() => [...document.querySelectorAll('nav[aria-label=\"Settings pages\"] button')].some(b => b.textContent.trim() === 'Factory')", "Factory in the Settings")
         window.eval("() => { [...document.querySelectorAll('nav[aria-label=\"Settings pages\"] button')].find(b => b.textContent.trim() === 'Factory').click(); return true; }")
         window.until("() => /Running/.test(document.querySelector('.ff-settings .ff-card-head')?.innerText ?? '')", "the service runs", 30)
-        window.until("() => /available/.test(document.querySelector('.ff-settings')?.innerText ?? '')", "the skill of the plugin")
+        window.until("() => document.querySelector('.ff-skill')?.closest('.ff-card').innerText.includes('available')", "the skill of the plugin")
+        window.until("""() => document.querySelector('.ff-updates')?.innerText.includes('Automatic checks are off')
+            && !document.querySelector('.ff-update') && document.querySelector('.ff-updates').innerText.includes('Check for updates')
+            && !document.querySelector('.ff-updates').innerText.includes('Update now')""", "development builds do not offer automatic updates")
         window.until("() => [...document.querySelectorAll('.ff-settings button')].some(b => /^Install \\d+ samples$/.test(b.textContent.trim()))", "samples to install")
         window.eval("() => { [...document.querySelectorAll('.ff-settings button')].find(b => /^Install \\d+ samples$/.test(b.textContent.trim())).click(); return true; }")
         window.until("() => /Installed \\d+ samples/.test(document.querySelector('.ff-settings .ff-result')?.innerText ?? '')", "the samples are installed", 30)

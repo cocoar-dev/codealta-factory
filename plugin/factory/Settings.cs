@@ -75,6 +75,10 @@ public sealed partial class FactoryPlugin
                 new Message("Der Factory-Service ist nicht verbunden.", "The Factory service is not connected.").ToWire(), true);
 
             Local("state", (_, token) => ReadSettings(token));
+            Local("updates.status", (_, token) => CheckUpdates(false, token));
+            Local("updates.check", (_, token) => CheckUpdates(true, token));
+            Local("updates.preview", (request, token) => PreviewUpdate(request.Name, token));
+            Local("updates.install", (request, token) => InstallUpdate(request.Name, request.Update, token));
             Local("service.stop", async (_, token) => { await StopService(token); Announce("state.changed", null, new { }); return true; });
             Local("service.start", async (_, token) => { await StartService(token); Announce("state.changed", null, new { }); return true; });
             Local("service.restart", async (_, token) => { await RestartService(token); Announce("state.changed", null, new { }); return true; });

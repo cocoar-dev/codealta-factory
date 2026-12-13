@@ -10,6 +10,10 @@ The **Factory** canvas of a project builds its workflows and follows their runs.
 
 If the Factory cannot read the workflow format, the Editor shows the [original JSON, read-only](img/factory-editor-read-only-dark.webp). Use a Factory that supports that format. **Overwrite** cannot bypass this check if the file changed while you were editing.
 
+A download arrow with a dot beside **Factory** means a newer stable release is available. Click it to open [Factory settings](operations.md#the-settings-page). Opening the page does not install anything.
+
+The canvas follows changes to the window's light or dark theme without reopening the tab.
+
 ### Building
 
 - **New workflow** in the menu **···** of the workflow makes one (in the bar while the project has none); the bar chooses among the workflows of the project and the shared ones (`shared/<name>`).
@@ -21,6 +25,8 @@ If the Factory cannot read the workflow format, the Editor shows the [original J
 - **Outline:** lists `start`, the blocks in the order of `workflow.json`, and `end`, with the problems of each; a click selects one and brings it into view.
 - **[Customize a block](img/factory-editor-appearance-dark.webp):** select it and open **Appearance** in the inspector. Give it a title without changing its id, choose a color and icon, or leave them to the block type. A description replaces the technical detail on the card. Drag a corner or edge to resize it. Small cards keep the title, icon and connection handles; taller cards show more text and the output names. **Automatic size** keeps your other choices. **Reset appearance** clears all five choices without moving the block or changing its connections.
 - **Arrange blocks:** above the board, **Compact** folds the workflow into balanced rows of up to four columns. **Horizontal** runs left to right, **Vertical** top to bottom. Each button resets all manual attachment sides, offsets and bends, then fits the new layout. Dragging individual blocks preserves manual routes. Save to keep the new layout or discard to restore the saved one. Workflows without positions open in **Compact**.
+- **Fit view:** the button by the zoom controls fits the workflow between the palette and inspector. The fitted view follows changes in the available space. Pan or zoom manually to keep your own view until you choose Fit view or arrange the blocks again.
+- **Undo and redo:** use the two curved arrows by the zoom controls, or Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z (also Ctrl+Y). In text fields the shortcuts edit the text. One drag or resize is one step. Undoing an arrangement brings back the manual routes. The editor keeps up to 100 changes across saves in the same draft; save again to write an undo to disk. Discarding or switching workflows clears the history. Undo affects the workflow definition, not separate files such as a script or a newly extracted subflow.
 - **Copy, cut and paste:** select blocks and use Cmd/Ctrl+C, X and V, or the buttons beside the zoom of the board. Connections between the selected blocks and their layout stay; an id that exists gets a suffix (`lint-2`). The clipboard stays when you switch workflows, so blocks move between a workflow and a subflow (save after cutting). A script block pastes only into its own workflow, since its file lies in its folder.
 - **Move into a subflow:** select several blocks (Shift-drag or Cmd-click), name the subflow and click **Move into a subflow**: they become a workflow of their own and a `flow` block in their place. The connections into them must reach one entry block; the ones out of them become `exit` blocks. Script blocks cannot move into a subflow yet.
 - **Subflows:** **Open subflow** on a `flow` block opens it, **Back to …** returns.

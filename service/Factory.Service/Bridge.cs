@@ -288,6 +288,10 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         }).ToArray();
     });
 
+    // Inspect shared files once, separately from the projects. Subflows are workflows in the same roots.
+    public Task<WorkflowFormat[]> ListWorkflowFormats(string? projectDirectory) => Answer(() =>
+        Task.FromResult(WorkflowFormatsPolicy.Inventory(projectDirectory, core.SharedWorkflowsRoot)));
+
     public Task<WorkflowFormats> GetWorkflowFormats(string projectDirectory, string? name) =>
         Answer(() => Task.FromResult(WorkflowFormatsPolicy.Describe(projectDirectory, name, core.SharedWorkflowsRoot)));
 

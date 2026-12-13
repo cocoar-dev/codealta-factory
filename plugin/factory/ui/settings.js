@@ -3,8 +3,8 @@
 import {said, t, watchLanguage, language} from "./i18n.js";
 import {useEffect, useRef, useState, useSyncExternalStore} from "react";
 import {Callout, InputGroup, SegmentedControl, Tag} from "@blueprintjs/core";
-import {html, useAlta, useRpc, useTheme} from "codealta";
-import {styles, themeVars} from "./styles.js";
+import {html, useAlta, useRpc} from "codealta";
+import {styles} from "./styles.js";
 import {Action, Field, ModelProfilesEditor, Select, icon, rich} from "./controls.js";
 import {cleanupText} from "./runs.js";
 
@@ -23,6 +23,68 @@ const Card = ({symbol, title, end, children}) => html`<section className="ff-car
 
 const Fact = ({label, children}) => html`<div className="ff-sfact"><span>${label}</span><b>${children}</b></div>`;
 
+function Updates({info, invoke, busy}) {
+    const alta = useAlta();
+    const updates = useRpc("updates.status", {});
+    const [preview, setPreview] = useState(null);
+    const [checkedManually, setCheckedManually] = useState(false);
+    const [installing, setInstalling] = useState(false);
+    const [installed, setInstalled] = useState(false);
+    const data = updates.data;
+    // An open settings canvas can still be bound to the old plugin after CodeAlta reports a successful reload.
+    const needsRestart = data?.available && info.service?.version === data.latest;
+    const active = info.service?.agentRequests > 0 || info.service?.projects.some(p => p.running + p.needsYou > 0);
+    const check = async () => {
+        setPreview(null);
+        if (await invoke("updates.check", {}, false)) {
+            setCheckedManually(true);
+            updates.reload();
+        }
+    };
+    const confirm = preview && preview.version === data?.latest && !needsRestart;
+    const blocked = confirm && preview.issues.length > 0;
+    const inspect = async () => setPreview(await invoke("updates.preview", {name: data.latest}, false));
+    const install = async () => {
+        setInstalling(true);
+        const result = await invoke("updates.install", {name: data.latest, update: !!active});
+        setInstalling(false);
+        setPreview(null);
+        if (result != null) setInstalled(true);
+    };
+    return html`<div className="ff-updates">
+        <div className="ff-sfacts">
+            <${Fact} label=${t("Installed plugin")}>${info.pluginVersion}<//>
+            <${Fact} label=${t("Latest stable version")}>${data?.latest ?? "—"}<//>
+            <${Fact} label=${t("Last checked")}>${data?.checked ? new Date(data.checked).toLocaleString(language(), {dateStyle:"short", timeStyle:"short"}) : "—"}<//>
+        </div>
+        <div className="ff-actions">
+            ${data?.available && !installed && !needsRestart && (confirm ? html`
+                ${!blocked && html`<${Action} intent="primary" disabled=${busy || !info.service || info.service.connections > 1} onClick=${install}
+                    text=${installing ? t("Updating…") : t("Install and reload")}/>`}
+                <${Action} variant="minimal" disabled=${busy} onClick=${() => setPreview(null)} text=${blocked ? t("Postpone update") : t("Cancel")}/>`
+                : html`<${Action} symbol="download" intent="primary" disabled=${busy} onClick=${inspect} text=${t("Update now")}/>`)}
+            ${data?.latest && html`<${Action} symbol="external-link" variant="minimal" onClick=${() => alta.host.openLink("https://github.com/cocoar-dev/codealta-factory/releases/tag/v" + data.latest)}
+                text=${t("Release notes")}/>`}
+            <${Action} symbol="refresh-cw" variant="minimal" disabled=${busy || updates.loading} onClick=${check} text=${t("Check for updates")}/>
+            ${data?.development && html`<span className="ff-hint">${t("Development build · Automatic checks are off.")}</span>`}
+            ${checkedManually && data?.offline && html`<span className="ff-hint">${t("NuGet could not be reached. Showing the last known version.")}</span>`}
+        </div>
+        ${blocked && html`<div className="ff-banner" role="alert"><div>
+            <b>${t("Update paused: {n} of {total} workflows need review.", {n: preview.issues.length, total: preview.count})}</b>
+            <ul>${preview.issues.map(issue => html`<li><strong>${issue.name}</strong> · ${issue.reason === "unknown" ? t("Unknown or unreadable format")
+                : t("Format {version}", {version: issue.version}) + " · " + (issue.reason === "migration"
+                    ? t("Migration to format {target} available in the new release", {target: preview.target})
+                    : t("Not fully supported; manual review required"))}</li>`)}</ul>
+            ${t("Review the release notes before upgrading. No workflows were changed. Migration requires separate approval.")}
+        </div></div>`}
+        ${confirm && !blocked && html`<div className="ff-banner" role="status">${icon("info", 14)}
+            <span>${!info.service ? t("Start the service first.") : info.service.connections > 1 ? t("Close other CodeAlta instances first.")
+                : t("Save your drafts first. This replaces the plugin and restarts the Factory service.")}
+                ${active && t("Workflows are active. Interrupted commands may need a retry.")}</span></div>`}
+        ${(needsRestart || installed) && html`<div className="ff-hint" role="status">${t("If the plugin still shows the old version, restart CodeAlta to finish the update.")}</div>`}
+    </div>`;
+}
+
 function Service({info, invoke, busy, now}) {
     const status = info.service;
     const off = !info.connected;
@@ -40,6 +102,7 @@ function Service({info, invoke, busy, now}) {
             <${Fact} label=${t("Connected")}>${status ? t("{n} CodeAlta", {n: status.connections}) : "—"}<//>
             <${Fact} label=${t("Log")}><span className="ff-mono">service.log</span><//>
         </div>
+        <${Updates} info=${info} invoke=${invoke} busy=${busy}/>
         ${off && info.stoppedByHand && html`<div className="ff-banner">${icon("info", 14)}<span>${t("Stopped by hand. Runs wait until it runs again: Start here.")}</span></div>`}
         <div className="ff-actions">
             ${off ? html`<${Action} intent="primary" symbol="play" disabled=${busy} onClick=${() => invoke("service.start")} text=${t("Start")}/>`
@@ -166,7 +229,6 @@ function Skill({info}) {
 
 export default function FactorySettings() {
     const alta = useAlta();
-    const theme = useTheme();
     useSyncExternalStore(watchLanguage, language);
     const info = useRpc("state", {});
     const [busy, setBusy] = useState(false);
@@ -191,17 +253,19 @@ export default function FactorySettings() {
                     if (refresh) reload.current();
                     return result;
                 } catch (error) {
-                    if (error.code !== "connection_closed" || attempt === attempts) throw error;
+                    // Reloading the plugin can close this call. Never repeat an installation.
+                    if (method === "updates.install" || error.code !== "connection_closed" || attempt === attempts) throw error;
                     await new Promise(resolve => setTimeout(resolve, 150 * attempt));
                 }
             }
         } catch (error) {
-            setFailure(error.code === "connection_closed" ? t("The connection was interrupted. Repeat the action if it did not happen.") : said(error.message));
+            setFailure(method === "updates.install" && error.code === "connection_closed" ? t("The plugin disconnected. Check the installed version before retrying.")
+                : error.code === "connection_closed" ? t("The connection was interrupted. Repeat the action if it did not happen.") : said(error.message));
             return null;
         } finally { setBusy(false); }
     };
     const data = info.data;
-    return html`<div className="ff-app ff-settings" style=${themeVars(theme)}><style>${styles}</style>
+    return html`<div className="ff-app ff-settings"><style>${styles}</style>
         <div className="ff-settings-page">
             ${failure && html`<${Callout} compact intent="danger" role="alert" style=${{marginBottom: 12}}>${failure}<//>`}
             ${!data ? html`<p className="ff-hint">${t("Loading…")}</p>` : html`

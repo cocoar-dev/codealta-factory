@@ -280,6 +280,14 @@ def edit(window, workflow, block=None):
     time.sleep(0.8)
 
 
+def factory_settings(window, runs):
+    view(window, "Editor")
+    window.eval("""() => { document.querySelector('.ff-bar button[aria-label="Workflow actions"]').click(); return true; }""")
+    click(window, ".ff-menu button", "Factory settings")
+    window.until("() => !!document.querySelector('.ff-settings .ff-updates') && !!document.querySelector('.ff-sgroup')", "Factory updates and samples")
+    time.sleep(0.5)
+
+
 def editor(window, runs):
     edit(window, "issue-to-merge", "review")
     window.until("() => !!document.querySelector('.ff-preset')", "the inspector of the review block", 20)
@@ -459,7 +467,7 @@ def start_dialog(window, runs):
 SCENES = {"editor": editor, "editor-sides": editor_sides, "editor-line": editor_line, "editor-appearance": editor_appearance, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective, "editor-read-only": editor_read_only,
           "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-asking": run_asking,
           "run-waiting": run_waiting, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
-          "clean-up": clean_up, "insights": insights, "insights-more": insights_more}
+          "clean-up": clean_up, "insights": insights, "insights-more": insights_more, "settings": factory_settings}
 
 
 # The overview shows three views of the canvas in one picture, for the README: the pictures of its parts, joined in the
@@ -550,16 +558,12 @@ def take(window, project, runs, names, out):
     joined = "overview" in names or any(name in OVERVIEW for name in names)
     with tempfile.TemporaryDirectory() as aside:
         for theme in ("dark", "light"):
-            # Mount after the theme switch: a live tab can retain the previous palette.
-            if theme == "light":
-                window.alta("canvas", "close", "plugin:factory/factory", "--project", project)
-                window.until("() => !document.querySelector('.ff-app')", "the previous canvas closes")
             window.alta("settings", "set", "appearance.theme", theme)
             window.until(f"() => document.documentElement.dataset.theme === '{theme}'", f"the {theme} theme", 20)
-            open_canvas(window, project)
             if theme == "dark":
+                open_canvas(window, project)
                 dress(window)
-            window.until(f"() => document.querySelector('.ff-app')?.style.colorScheme === '{theme}'", f"the {theme} canvas", 20)
+            window.until(f"() => getComputedStyle(document.querySelector('.ff-app')).colorScheme === '{theme}'", f"the {theme} canvas", 20)
             parts = {}
             for name in SCENES:
                 if name not in names and not (joined and name in OVERVIEW):
@@ -568,6 +572,9 @@ def take(window, project, runs, names, out):
                 path = os.path.join(out if name in names else aside, file)
                 SCENES[name](window, runs)
                 webp(window.picture(), path)
+                if name == "settings":
+                    window.eval("""() => { document.querySelector('button[aria-label="Close settings"], button[title="Close settings"]')?.click(); return true; }""")
+                    window.until("() => !document.querySelector('.ff-settings')", "settings closed")
                 if name == "editor-appearance":
                     click(window, ".ff-bar button", "Discard")
                 if name in OVERVIEW:

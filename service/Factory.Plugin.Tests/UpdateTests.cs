@@ -1,0 +1,78 @@
+using Factory.Contracts;
+
+namespace Factory.Plugin.Tests;
+
+public class UpdateTests
+{
+    private const string Feed = """
+        {"data":[{"id":"other","version":"9.0.0"},{"id":"Cocoar.CodeAlta.Factory","version":"1.0.0-beta.1"},
+        {"id":"cocoar.codealta.factory","version":"0.10.0"},{"id":"Cocoar.CodeAlta.Factory","version":"0.9.9"}]}
+        """;
+
+    [Fact]
+    public void Only_stable_newer_versions_of_this_package_are_offered()
+    {
+        Assert.Equal("0.10.0", FactoryPlugin.LatestStable(Feed));
+        var now = DateTimeOffset.UtcNow;
+        var check = new FactoryPlugin.ReleaseCheck(now, now, "0.10.0");
+        Assert.True(FactoryPlugin.UpdateFor("0.9.9", check).Available);
+        Assert.True(FactoryPlugin.UpdateFor("0.10.0-beta.1", check).Available);
+        Assert.False(FactoryPlugin.UpdateFor("0.10.0", check).Available);
+        Assert.False(FactoryPlugin.UpdateFor("0.11.0", check).Available);
+        Assert.False(FactoryPlugin.UpdateFor("0.0.0-dev", check).Available);
+        Assert.Null(FactoryPlugin.UpdateFor("0.1.0", check with { Latest = "1.0.0 --other" }).Latest);
+    }
+
+    [Fact]
+    public async Task The_check_survives_reload_and_offline_attempts_do_not_erase_a_release()
+    {
+        await using var bridge = await Bridge.Start();
+        var count = 0;
+        Task<string> Fetch(CancellationToken _) { count++; return Task.FromResult(Feed); }
+        var dev = await bridge.Plugin.CheckUpdates(false, default, "0.0.0-dev", Fetch);
+        Assert.True(dev.Development);
+        Assert.Equal(0, count);
+        var results = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => bridge.Plugin.CheckUpdates(false, default, "0.9.0", Fetch)));
+        Assert.All(results, info => Assert.True(info.Available));
+        Assert.Equal(1, count);
+        await bridge.Reload();
+        Assert.True((await bridge.Plugin.CheckUpdates(false, default, "0.9.0", Fetch)).Available);
+        Assert.Equal(1, count);
+        var offline = await bridge.Plugin.CheckUpdates(true, default, "0.9.0", _ => throw new HttpRequestException());
+        Assert.True(offline.Offline);
+        Assert.True(offline.Available);
+        Assert.Equal(results[0].Checked, offline.Checked);
+        Assert.True((await bridge.Plugin.CheckUpdates(false, default, "0.9.0", Fetch)).Offline);
+        Assert.Equal(1, count);
+        Assert.False((await bridge.Plugin.CheckUpdates(true, default, "0.9.0", Fetch)).Offline);
+        Assert.Equal(2, count);
+    }
+
+    [Fact]
+    public void A_future_release_must_support_read_write_and_run_or_the_update_stops()
+    {
+        const string manifest = """
+            {"factoryVersion":"1.0.0","current":3,"readable":[2,3],"writable":[3],"executable":[2,3],"migratable":[2]}
+            """;
+        var target = FactoryPlugin.TargetFormats("1.0.0", manifest);
+        Assert.Null(FactoryPlugin.FormatRisk(target, 3));
+        Assert.Equal("migration", FactoryPlugin.FormatRisk(target, 2));
+        Assert.Equal("manual", FactoryPlugin.FormatRisk(target, 1));
+        Assert.Equal("unknown", FactoryPlugin.FormatRisk(target, null));
+        Assert.Equal("manual", FactoryPlugin.FormatRisk(target with { Executable = [3], Writable = [2,3], Migratable = [] }, 2));
+        Assert.Null(FactoryPlugin.FormatRisk(target with { Writable = [2,3] }, 2));
+        Assert.Throws<System.Text.Json.JsonException>(() => FactoryPlugin.TargetFormats("1.0.1", manifest));
+        Assert.Throws<System.Text.Json.JsonException>(() => FactoryPlugin.TargetFormats("1.0.0", "{}"));
+        Assert.Throws<System.Text.Json.JsonException>(() => FactoryPlugin.TargetFormats("1.0.0", manifest.Replace("[3]", "[]")));
+    }
+
+    [Fact]
+    public void Active_includes_waiting_runs_and_agents_in_any_project()
+    {
+        var idle = new ServiceStatus("0.2.0", "", 1, 0, "", 0, [new("one", "", 0, 0, 5, 1, null)]);
+        Assert.False(FactoryPlugin.ActiveRuns(idle));
+        Assert.True(FactoryPlugin.ActiveRuns(idle with { AgentRequests = 1 }));
+        Assert.True(FactoryPlugin.ActiveRuns(idle with { Projects = [.. idle.Projects, new("two", "", 1, 0, 0, 0, null)] }));
+        Assert.True(FactoryPlugin.ActiveRuns(idle with { Projects = [new("two", "", 0, 1, 0, 0, null)] }));
+    }
+}

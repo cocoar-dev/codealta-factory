@@ -1,24 +1,17 @@
-// The colors of the canvas are the window's: useTheme() gives its surface, text, lines and the series colors of
-// Blueprint, in the light and the dark theme and in every color scheme. The stylesheet below only lays out.
-export function themeVars(theme) {
-    const s = theme.series;
-    return {
-        "--sheet": theme.surface, "--ink": theme.text, "--sub": theme.muted, "--line": theme.grid,
-        "--accent": s[0], "--blue": s[0], "--green": s[1], "--amber": s[2], "--red": s[3], "--violet": s[4], "--mint": s[5], "--rose": s[6],
-        "--panel2": `color-mix(in srgb, ${theme.text} 3%, ${theme.surface})`, "--panel3": `color-mix(in srgb, ${theme.text} 8%, ${theme.surface})`,
-        "--line-strong": `color-mix(in srgb, ${theme.text} 24%, ${theme.surface})`,
-        // Loops back and subflows need hues the series do not keep apart from wait and script: Blueprint's orange and indigo.
-        "--orange": theme.dark ? "#ec9a3c" : "#c87619", "--indigo": theme.dark ? "#9881f3" : "#634dbf",
-        // The blocks of git and GitHub: green for what changes the issue, brown for git, dark gray for the GitHub CLI.
-        "--tracker": s[1], "--git": theme.dark ? "#d0a06c" : "#946638", "--hub": theme.dark ? "#c5cbd3" : "#404854",
-        // Quality gates: a lime apart from the other blocks.
-        "--gates": theme.dark ? "#b6d94c" : "#6c8e00",
-        "--font": theme.fontFamily, colorScheme: theme.dark ? "dark" : "light",
-    };
-}
-
+// Use the window's live chart tokens. A snapshot from useTheme can lag behind a
+// theme switch in an already mounted tab, leaving Blueprint and the cards out of sync.
 export const styles = `
-.ff-app {position:absolute;inset:0;display:flex;flex-direction:column;color:var(--ink);font-family:var(--font);font-size:13px;line-height:1.45}
+.ff-app {
+    position:absolute;inset:0;container:factory / inline-size;display:flex;flex-direction:column;color:var(--ink);font-family:inherit;font-size:13px;line-height:1.45;
+    --sheet:var(--chart-surface);--ink:var(--chart-text);--sub:var(--chart-muted);--line:var(--chart-grid);
+    --accent:var(--chart-1);--blue:var(--chart-1);--green:var(--chart-2);--amber:var(--chart-3);
+    --red:var(--chart-4);--violet:var(--chart-5);--mint:var(--chart-6);--rose:var(--chart-7);--tracker:var(--chart-2);
+    --panel2:color-mix(in srgb,var(--ink) 3%,var(--sheet));--panel3:color-mix(in srgb,var(--ink) 8%,var(--sheet));
+    --line-strong:color-mix(in srgb,var(--ink) 24%,var(--sheet));
+    color-scheme:dark;--orange:#ec9a3c;--indigo:#9881f3;--git:#d0a06c;--hub:#c5cbd3;--gates:#b6d94c;
+}
+[data-theme="light"] .ff-app {color-scheme:light;--orange:#c87619;--indigo:#634dbf;--git:#946638;--hub:#404854;--gates:#6c8e00}
+
 .ff-app * {box-sizing:border-box}
 .ff-app :focus-visible {outline:2px solid var(--accent);outline-offset:1px}
 .ff-app h2 {font-size:13px;font-weight:600;margin:0}
@@ -33,13 +26,19 @@ export const styles = `
 .ff-bar {position:relative;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:none;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--sheet)}
 .ff-bar .bp6-button {flex:none;white-space:nowrap}
 .ff-emblem {display:grid;place-items:center;width:24px;height:24px;color:var(--sub)}
+.ff-app button.ff-update {position:relative;background:transparent;border:0;border-radius:5px;padding:0;cursor:pointer}
+.ff-app button.ff-update:hover {background:var(--panel3);color:var(--ink)}
+.ff-update::after {content:"";position:absolute;right:1px;top:1px;width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 1px var(--sheet)}
+.ff-updates {border-block:1px solid var(--line);margin-top:12px;padding-bottom:10px}
 .ff-title {font-size:13px;font-weight:600;margin-right:6px}
 .ff-app .ff-bar .bp6-html-select {min-width:200px;max-width:340px}
 /* The window styles every select of a plugin; Blueprint's arrow needs its room back. */
 .ff-app .bp6-html-select select {padding-right:26px;text-overflow:ellipsis}
 .ff-app .ff-bar .bp6-input-group {width:200px}
 .ff-divider {width:1px;align-self:stretch;margin:2px 4px;background:var(--line)}
-.ff-unsaved {display:inline-flex;align-items:center;gap:5px;color:var(--orange);font-size:12px}
+/* Reserve the dirty controls even when clean: wrapping the bar changes the board under the pointer. */
+.ff-draft,.ff-draft>span {display:inline-flex;align-items:center;gap:5px;color:var(--orange);font-size:12px}
+@container factory (max-width: 1100px) {.ff-draft-label {display:none}}
 .ff-dot {width:7px;height:7px;border-radius:50%;background:currentColor}
 .ff-app .ff-warn.bp6-button {border:1px solid color-mix(in srgb,var(--red) 45%,transparent);background:color-mix(in srgb,var(--red) 11%,transparent);color:var(--red);font-weight:600;box-shadow:none}
 .ff-app .ff-warn.bp6-button .bp6-icon,.ff-app .ff-warn.bp6-button svg {color:var(--red)}

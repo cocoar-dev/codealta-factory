@@ -1,12 +1,13 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
 import {onPath, useLineGesture} from "./line-gesture.js";
+import {changeDraft, travel} from "./history.js";
 import {setPath} from "./line-edit.js";
 import {cardSize, presentation, updateBlock, BLOCK, END, ERROR, START, addBlock, connect, copyOf, disconnect, withPresets, edgeKey, emptyWorkflow, extract, latestBlocks, layoutOf, openPorts, paste, placeAfter, problemsOf, removeBlock, routesOf, subflowState, viewOf, autoArrange, setSide, reposition, reconnect} from "./graph.js";
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {Callout, NonIdealState, Spinner, Tag} from "@blueprintjs/core";
 import {Background, ControlButton, Controls, MarkerType, ReactFlow} from "@xyflow/react";
-import {html, useAlta, useRpc, useTheme, useVisible} from "codealta";
-import {styles, themeVars} from "./styles.js";
+import {html, useAlta, useRpc, useVisible} from "codealta";
+import {styles} from "./styles.js";
 import {at, cleanupText, countsOf, flowOf, groupRuns} from "./runs.js";
 import {Action, Field, Segmented, Select, Text, icon, rich} from "./controls.js";
 import {stops, workflowName, fitOptions, attempts, live, span} from "./catalog.js";
@@ -80,11 +81,12 @@ function parse(text) {
 }
 export default function FactoryFlow() {
     const alta = useAlta();
-    const theme = useTheme();
     const visible = useVisible();
     useSyncExternalStore(watchLanguage, language);
 
     const state = useRpc("state", {});
+    const updates = useRpc("updates.status", {});
+    const updateTitle = updates.data?.available ? t("Factory {version} available · Open settings", {version: updates.data.latest}) : null;
     // Where the canvas of this project was: the view, the workflow, the run and how the runs are grouped. It comes back
     // when the canvas opens again, in a window of its own as well: the windows share their storage. The filters of the
     // runs do not: a filter from long ago would hide runs without anybody noticing.
@@ -184,6 +186,7 @@ export default function FactoryFlow() {
             clearTimeout(retry);
             try {
                 const offs = [await alta.rpc.subscribe("run.changed", () => reload.current()),
+                    await alta.rpc.subscribe("updates.changed", () => updates.reload()),
                     await alta.rpc.subscribe("state.changed", () => { restate.current(); reload.current(); })];
                 if (gone || mine !== turn) { offs.forEach(off => off()); return; }
                 stop.forEach(off => off());
@@ -232,11 +235,18 @@ export default function FactoryFlow() {
         } finally { setBusy(false); }
     };
 
-    const edit = change => setDraft(current => {
-        if (!current?.definition) return current;
-        const definition = change(current.definition);
-        return definition === current.definition ? current : {...current, definition, dirty: true};
-    });
+    const app = useRef(null);
+    const typing = useRef(null);
+    const edit = (change, group = null) => {
+        const field = globalThis.document.activeElement;
+        if (!group && field?.matches("textarea, input:not([type=checkbox]):not([type=radio])") && app.current?.contains(field)) {
+            const now = Date.now();
+            if (typing.current?.field !== field || now - typing.current.time > 750) typing.current = {field, group: {}};
+            typing.current.time = now;
+            group = typing.current.group;
+        }
+        setDraft(current => changeDraft(current, change, group));
+    };
 
     const save = async force => {
         if (gesture.active.current || !draft?.definition) return;
@@ -247,7 +257,7 @@ export default function FactoryFlow() {
         if (result.conflict) { setConflict(true); return; }
         setConflict(false);
         // What was changed while the save was on its way is still unsaved.
-        setDraft(current => current?.name === draft.name ? {...current, version: result.version, errors: result.errors, dirty: current.definition !== sent, fresh: false} : current);
+        setDraft(current => current?.name === draft.name ? {...current, version: result.version, errors: result.errors, saved: sent, group: null, dirty: current.definition !== sent, fresh: false} : current);
         state.reload();
         document.reload();
     };
@@ -335,6 +345,7 @@ export default function FactoryFlow() {
 
     // The whole workflow stays in view when another one is shown, and when blocks are added or arranged.
     const board = useRef(null);
+    const boardElement = useRef(null);
     const scope = JSON.stringify([name, shown?.id]);
     const measured = prefix => measurements[scope + prefix] ?? {};
     const sizeFor = prefix => id => {
@@ -342,8 +353,25 @@ export default function FactoryFlow() {
         return dim && {w: dim.width, h: dim.height};
     };
     const gesture = useLineGesture(board, visible && editing && !overlay ? scope : null, edit, setPending);
-    const fit = () => setTimeout(() => board.current?.fitView({...fitOptions, duration: 200}), 60);
-    useEffect(() => { if (definition) fit(); }, [name, shown?.id, definition == null]);
+    const motion = useRef(null);
+    const autoFit = useRef(true);
+    const fit = () => {
+        autoFit.current = true;
+        // React Flow queues this until nodes are measured. A delayed animation can
+        // otherwise outlive Discard and move the board underneath the next drag.
+        board.current?.fitView(fitOptions);
+    };
+    useEffect(() => {
+        if (definition) fit();
+    }, [name, shown?.id, definition == null]);
+    useEffect(() => {
+        if (!editing || !boardElement.current) return;
+        const observer = new ResizeObserver(() => {
+            if (autoFit.current && !gesture.active.current && !motion.current) board.current?.fitView(fitOptions);
+        });
+        observer.observe(boardElement.current);
+        return () => observer.disconnect();
+    }, [editing]);
 
     // A long workflow is small when all of it is in view: a run is shown where it stands, with the blocks
     // two columns to either side. The button of the board brings the whole back.
@@ -488,7 +516,6 @@ export default function FactoryFlow() {
     };
     // A block is added where it was dropped, or after the selected block, joined to its first port that leads nowhere.
     // The board does not zoom out for it: it moves only when the new block is out of view.
-    const boardElement = useRef(null);
     const addTo = (type, preset, place, after, fields = null) => {
         let id;
         edit(d => {
@@ -555,9 +582,16 @@ export default function FactoryFlow() {
         select(null);
         fit();
     };
-    // Cmd or Ctrl with C, X and V while the canvas has the focus, also when the window gave it to the panel around
-    // the canvas; in a field they keep their own meaning.
-    const app = useRef(null);
+    const restore = redo => {
+        if (!editing || gesture.active.current || motion.current) return;
+        const target = (redo ? draft.future : draft.past)?.at(-1);
+        if (!target) return;
+        setDraft(current => travel(current, redo));
+        if (selected !== START && selected !== END && !target.blocks.some(b => b.id === selected)) select(null);
+        setMarked([]); setPending(null); setPopup(null); setManaging(false);
+        if (autoFit.current) fit();
+    };
+    // Leave clipboard and history shortcuts to the browser in editable fields.
     const keys = useRef(null);
     keys.current = e => {
         if (gesture.active.current) {
@@ -571,7 +605,11 @@ export default function FactoryFlow() {
         // A dialog over the canvas keeps the keys of the graph to itself.
         if (app.current.hasAttribute("data-dialog")) return;
         const key = e.key.toLowerCase();
-        if (key === "c" && copy()) e.preventDefault();
+        if (key === "z" || (key === "y" && e.ctrlKey)) {
+            e.preventDefault();
+            restore(key === "y" || e.shiftKey);
+        }
+        else if (key === "c" && copy()) e.preventDefault();
         else if (key === "x" && markedBlocks.length > 0) { e.preventDefault(); cutOut(); }
         else if (key === "v" && clipboard) { e.preventDefault(); pasteIn(); }
     };
@@ -596,6 +634,7 @@ export default function FactoryFlow() {
         state.reload();
     };
 
+    // React Flow emits many position/dimension changes for one drag or resize.
     const moved = prefix => changes => {
         // React Flow measures a node once and expects its size back with the node, or it hides the node.
         const measured = changes.filter(c => c.type === "dimensions" && c.dimensions);
@@ -613,6 +652,9 @@ export default function FactoryFlow() {
         if (!editing) return;
         const positions = changes.filter(c => c.type === "position" && c.position);
         const resize = measured.find(c => c.resizing === true);
+        if (resize || positions.some(c => c.dragging)) motion.current ??= {};
+        const group = motion.current;
+        if (measured.some(c => c.resizing === false) || positions.some(c => c.dragging === false)) motion.current = null;
         if (!positions.length && !resize) return;
         edit(d => {
             const size = sizeFor(prefix), previous = layoutOf(d, size);
@@ -621,7 +663,7 @@ export default function FactoryFlow() {
             if (!resize) return moved;
             const block = d.blocks.find(b => b.id === resize.id);
             return updateBlock(moved, resize.id, presentation(block, cardSize(resize.dimensions)));
-        });
+        }, group);
     };
 
     const flowRuns = (runs.data ?? []).filter(r => name && flowOf(r, workflows) === name).sort((a, b) => at(b.createdAt) - at(a.createdAt));
@@ -698,8 +740,11 @@ export default function FactoryFlow() {
         ${editing && problems.length > 0 && html`<span className="ff-pop-anchor"><${Action} className="ff-warn ff-pop-button" symbol="triangle-alert" aria-expanded=${popup === "problems"}
                 onClick=${() => setPopup(popup === "problems" ? null : "problems")} text=${problems.length === 1 ? t("1 problem") : t("{count} problems", {count: problems.length})}/>
             ${popup === "problems" && html`<${ProblemList} problems=${problems} definition=${definition} show=${showBlock}/>`}</span>`}
-        ${editing && html`${draft.dirty && html`<span className="ff-unsaved"><span className="ff-dot"></span>${t("Unsaved changes")}</span>`}
-            ${draft.dirty && html`<${Action} symbol="undo-2" variant="minimal" disabled=${busy} onClick=${discard} text=${t("Discard")}/>`}
+        ${editing && html`<span className="ff-draft" style=${{visibility: draft.dirty ? "visible" : "hidden"}}>
+                <span className=${draft.dirty ? "ff-unsaved" : undefined} title=${t("Unsaved changes")}>
+                    <span className="ff-dot"></span><span className="ff-draft-label">${t("Unsaved changes")}</span></span>
+                <${Action} symbol="undo-2" variant="minimal" disabled=${busy || !draft.dirty} onClick=${discard} text=${t("Discard")}/>
+            </span>
             <span className="ff-divider"></span>
             <${Action} symbol="panel-left" variant="minimal" active=${sides.palette} aria-pressed=${sides.palette} title=${sides.palette ? t("Hide the palette") : t("Show the palette")}
                 aria-label=${t("Palette")} onClick=${() => setSides({...sides, palette: !sides.palette})}/>
@@ -713,7 +758,12 @@ export default function FactoryFlow() {
 
     // The clipboard and the arrangement act on the board: their buttons are with its zoom, not in the header.
     const layouts = [["compact", t("Compact")], ["horizontal", t("Horizontal")], ["vertical", t("Vertical")]];
-    const boardTools = html`<${ControlButton} title=${t("Copy (Cmd+C)")} aria-label=${t("Copy (Cmd+C)")} disabled=${markedBlocks.length === 0} onClick=${copy}>${icon("copy", 12)}<//>
+    const modifier = /Mac/.test(globalThis.navigator?.platform) ? "Cmd" : "Ctrl";
+    const boardTools = html`<${ControlButton} title=${t("Undo") + " (" + modifier + "+Z)"} aria-label=${t("Undo")}
+            disabled=${!draft?.past?.length} onClick=${() => restore(false)}>${icon("undo-2", 13)}<//>
+        <${ControlButton} title=${t("Redo") + " (" + modifier + "+Shift+Z)"} aria-label=${t("Redo")}
+            disabled=${!draft?.future?.length} onClick=${() => restore(true)}>${icon("redo-2", 13)}<//>
+        <${ControlButton} title=${t("Copy (Cmd+C)")} aria-label=${t("Copy (Cmd+C)")} disabled=${markedBlocks.length === 0} onClick=${copy}>${icon("copy", 12)}<//>
         <${ControlButton} title=${t("Cut (Cmd+X)")} aria-label=${t("Cut (Cmd+X)")} disabled=${markedBlocks.length === 0} onClick=${cutOut}>${icon("scissors", 12)}<//>
         <${ControlButton} title=${clipboard ? t("Paste {count} blocks (Cmd+V)", {count: clipboard.blocks.length}) : t("Paste (Cmd+V)")} aria-label=${t("Paste (Cmd+V)")}
             disabled=${!clipboard} onClick=${pasteIn}>${icon("clipboard-paste", 12)}<//>`;
@@ -739,8 +789,11 @@ export default function FactoryFlow() {
             action=${connected && creating == null ? html`<div className="ff-actions" style=${{justifyContent: "center"}}><${Action} symbol="plus" intent="primary" onClick=${() => setCreating("")} text=${t("New workflow")}/>
                 <${Action} variant="minimal" symbol="package" onClick=${openSettings} text=${t("Install samples…")}/></div>` : undefined}/>`;
 
-    return html`<div ref=${app} className="ff-app" style=${themeVars(theme)}><style>${styles}</style>
-        <header className="ff-bar"><span className="ff-emblem">${icon("workflow", 16)}</span><strong className="ff-title">${t("Factory")}</strong>
+    return html`<div ref=${app} className="ff-app"><style>${styles}</style>
+        <header className="ff-bar">
+            ${updateTitle ? html`<button type="button" className="ff-emblem ff-update" title=${updateTitle} aria-label=${updateTitle}
+                onClick=${openSettings}>${icon("download", 15)}</button>` : html`<span className="ff-emblem">${icon("workflow", 16)}</span>`}
+            <strong className="ff-title">${t("Factory")}</strong>
             <${Segmented} label=${t("View")} value=${view} change=${next => next === "editor" ? toEditor(null) : next === "insights" ? showInsights() : showRuns()}
                 options=${[{value: "editor", label: t("Editor")}, {value: "runs", label: t("Runs"),
                     end: needing > 0 ? html`<span className="ff-count" title=${t("{count} runs need you", {count: needing})}>${needing}</span>` : null},
@@ -779,7 +832,8 @@ export default function FactoryFlow() {
                     const at = board.current.screenToFlowPosition({x: e.clientX, y: e.clientY});
                     addTo(type, found, [Math.round(at.x - BLOCK.w / 2), Math.round(at.y - BLOCK.h / 2)], null, fields);
                 }}>
-                ${below ? html`<${ReactFlow} nodes=${below.nodes} edges=${below.edges} nodeTypes=${types} edgeTypes=${lines} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
+                ${below ? html`<${ReactFlow} nodes=${below.nodes} edges=${below.edges} nodeTypes=${types} edgeTypes=${lines} minZoom=${fitOptions.minZoom} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
+                    onMoveStart=${event => { if (event) autoFit.current = false; }}
                     nodesDraggable=${editing && !overlay} nodesConnectable=${editing && !overlay} edgesReconnectable=${editing && !overlay} reconnectRadius=${5} elementsSelectable=${true}
                     ...${hoverEvents("")}
                     onEdgeContextMenu=${(e, edge) => chooseSides(e, definition.connections.find(c => edgeKey(c) === edge.id))}
@@ -789,9 +843,15 @@ export default function FactoryFlow() {
                     onConnectEnd=${dropped}
                     onConnect=${c => { setPending(null); edit(d => connect(d, c.source, c.sourceHandle, c.target)); }}
                     onReconnect=${(old, c) => edit(d => reconnect(d, old.id, c.source, c.sourceHandle, c.target))}
-                    onEdgesDelete=${gone => { if (editing) edit(d => gone.reduce((next, edge) => disconnect(next, edge.id), d)); }}
-                    onNodesDelete=${gone => { if (editing) { edit(d => gone.reduce((next, node) => removeBlock(next, node.id), d)); select(null); } }}>
-                    <${Background}/><${Controls} showInteractive=${false}>${editing && !overlay && boardTools}<//><//>`
+                    onDelete=${({nodes, edges}) => {
+                        if (!editing) return;
+                        edit(d => nodes.reduce((next, node) => removeBlock(next, node.id),
+                            edges.reduce((next, edge) => disconnect(next, edge.id), d)));
+                        if (nodes.length) select(null);
+                    }}>
+                    <${Background}/><${Controls} showInteractive=${false} fitViewOptions=${fitOptions}
+                        onZoomIn=${() => { autoFit.current = false; }} onZoomOut=${() => { autoFit.current = false; }}
+                        onFitView=${() => { autoFit.current = true; }}>${editing && !overlay && boardTools}<//><//>`
                     : html`<div className="ff-empty">${empty}</div>`}
                 ${editing && !overlay && html`<div className="ff-layouts ff-seg" role="group" aria-label=${t("Arrange blocks")}>
                     ${layouts.map(([mode, label]) => html`<button type="button" key=${mode} title=${t("Arrange blocks and reset all routes") + ": " + label}
@@ -821,10 +881,10 @@ export default function FactoryFlow() {
                             <span className="ff-grow"></span>
                             <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${() => setLayers([])}/></header>
                         <div className="ff-overlay-board">
-                            <${ReactFlow} key=${layers.join("/")} nodes=${above.nodes} edges=${above.edges} ...${hoverEvents(overlay.prefix)} nodeTypes=${types} edgeTypes=${lines} fitView fitViewOptions=${fitOptions}
+                            <${ReactFlow} key=${layers.join("/")} nodes=${above.nodes} edges=${above.edges} ...${hoverEvents(overlay.prefix)} nodeTypes=${types} edgeTypes=${lines} minZoom=${fitOptions.minZoom} fitView fitViewOptions=${fitOptions}
                                 nodesDraggable=${false} nodesConnectable=${false} elementsSelectable=${true}
                                 onNodesChange=${moved(overlay.prefix)} onPaneClick=${() => select(null)} onNodeClick=${(_, node) => clicked(overlay, node)}>
-                                <${Background}/><${Controls} showInteractive=${false}/><//></div>
+                                <${Background}/><${Controls} showInteractive=${false} fitViewOptions=${fitOptions}/><//></div>
                     </section>`}
             </main>
             ${shown ? html`<${RunPanel} run=${shown} definition=${definition} workflows=${workflows} highlight=${selected} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} view=${block => setViewing({id: shown.id, block: block.block, round: block.round})}
