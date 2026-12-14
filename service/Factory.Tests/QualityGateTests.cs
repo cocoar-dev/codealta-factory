@@ -31,7 +31,7 @@ public class QualityGateTests
     }
 
     [Fact]
-    public async Task With_run_all_every_check_runs_and_passing_ones_keep_no_output()
+    public async Task With_run_all_every_check_runs_and_a_passing_one_keeps_what_it_printed()
     {
         await using var factory = new TestFactory();
         factory.Workflow("all", [Gates("gates", true, ("lint", "exit 1"), ("tests", "echo all good"))], ["start.next -> gates", "gates.pass -> end", "gates.fail -> end"]);
@@ -39,8 +39,34 @@ public class QualityGateTests
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
         var output = run.Blocks.Single(b => b.Block == "gates").Output!;
         Assert.Contains("1 of 2 checks passed; lint failed.", output);
-        Assert.Contains("{\"name\":\"tests\",\"status\":\"pass\"", output);
-        Assert.DoesNotContain("all good", output);
+        var tests = JsonDocument.Parse(output).RootElement.GetProperty("checks").EnumerateArray().Single(c => c.GetProperty("name").GetString() == "tests");
+        Assert.Equal(("pass", "all good"), (tests.GetProperty("status").GetString(), tests.GetProperty("output").GetString()));
+    }
+
+    [Fact]
+    public async Task A_passing_check_hands_the_end_of_what_it_printed_on_to_the_block_that_reads_the_gate()
+    {
+        await using var factory = new TestFactory();
+        // A check that prints much, and at the end where its evidence is; one that prints nothing.
+        var prints = TestShell.Of("for i in $(seq 1 200); do echo \"line $i of a long build log\"; done; echo \"evidence: Evidence/round-7\"",
+            "powershell -NoProfile -Command \"1..200 | ForEach-Object { 'line ' + $_ + ' of a long build log' }; 'evidence: Evidence/round-7'\"");
+        factory.Workflow("evidence", [Gates("unity", null, ("build", prints), ("quiet", "exit 0")), Agent("review", "Review by the evidence.")],
+            ["start.next -> unity", "unity.pass -> review", "review.next -> end"]);
+        factory.Alta.Answer = _ => Result("next");
+        var run = await factory.Start("evidence");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+
+        var checks = JsonDocument.Parse(run.Blocks.Single(b => b.Block == "unity").Output!).RootElement.GetProperty("checks").EnumerateArray().ToArray();
+        var kept = checks[0].GetProperty("output").GetString()!;
+        // Its end, from the start of a line, and no more than a prompt can carry for every check.
+        Assert.EndsWith("evidence: Evidence/round-7", kept);
+        Assert.StartsWith("…line ", kept);
+        Assert.InRange(kept.Length, 500, 1001);
+        Assert.DoesNotContain("line 1 of", kept);
+        // A check that printed nothing keeps nothing.
+        Assert.False(checks[1].TryGetProperty("output", out _));
+        // The reviewer after the gate is told where the evidence of this round is.
+        Assert.Contains("evidence: Evidence/round-7", factory.Alta.Sent.Single().Request.Prompt);
     }
 
     [Fact]

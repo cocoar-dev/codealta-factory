@@ -546,6 +546,19 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         return "stderr:\n" + Tail(stderr, Math.Min(errRoom, stderr.Length)) + "\n\nstdout:\n" + Tail(stdout, Math.Min(outRoom, stdout.Length));
     }
 
+    // What a check that passed keeps of its output, for the blocks that read the gate: its end, where a tool says what it
+    // made, such as the folder of its evidence, from the start of a line. Little, since every prompt that reads the block has it.
+    private const int PassedOutput = 1000;
+
+    internal static string? PassedOutputOf(string output)
+    {
+        var text = output.TrimEnd();
+        if (text.Length <= PassedOutput) return text.Length == 0 ? null : text;
+        var end = text[^PassedOutput..];
+        var line = end.IndexOf('\n');
+        return "…" + (line >= 0 && line < end.Length - 1 ? end[(line + 1)..] : end);
+    }
+
     // Runs the checks of a Quality gates block in order, in the worktree of the run or of the repository the block names.
     // Unless it runs all, the first that fails stops the others. Each check is recorded: after a restart a check that has
     // a result does not run again.
@@ -591,7 +604,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             if (run.ExitCode == 0 && snapshotError == null)
             {
                 passed++;
-                checks.Add(new { name = check.Name, status = "pass", seconds = run.Seconds });
+                checks.Add(new { name = check.Name, status = "pass", seconds = run.Seconds, output = PassedOutputOf(run.Output) });
             }
             else
             {

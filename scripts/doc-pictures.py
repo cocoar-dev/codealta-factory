@@ -85,7 +85,7 @@ def usage(model, input_tokens, output_tokens, cost, seconds, turns=1, tools=12):
 
 CHECKS = lambda failed=None: {"revision": {"head": "6550c0a1462edd48aee52b0b3dee2500113ffb53", "tree": "63c801be4ed3acb35b72158ce4afa82492ebd724", "changed": False},
     "summary": "3 of 3 checks passed." if not failed else f"{failed} failed.", **({"failed": failed} if failed else {}), "checks": [
-    {"name": "build", "status": "pass", "seconds": 6.1},
+    {"name": "build", "status": "pass", "seconds": 6.1, "output": "Built 14 modules in 5.9 s."},
     {"name": "format", "status": "fail" if failed == "format" else "pass", "seconds": 1.4, **({"output": "src/library.js: line 41 is not formatted."} if failed == "format" else {})},
     {"name": "tests", "status": "skip" if failed == "format" else "fail" if failed == "tests" else "pass", "seconds": 0 if failed == "format" else 9.8,
      **({"output": "1 failing: Library.return leaves the book lent when the friend is unknown."} if failed == "tests" else {})}]}

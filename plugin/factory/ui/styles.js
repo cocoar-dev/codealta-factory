@@ -162,6 +162,7 @@ export const styles = `
 .ff-crun-pass .ff-crun-ico {color:var(--green)}.ff-crun-fail .ff-crun-ico {color:var(--red)}.ff-crun-skip {color:var(--sub)}
 .ff-crun-ico {display:grid;place-items:center}
 .ff-crun-out {grid-column:1/4;min-width:0}
+details.ff-crun-out>summary {cursor:pointer}
 .ff-outline-row .ff-bad {margin-left:auto;display:inline-flex;align-items:center;gap:3px;color:var(--red);font-size:11px;flex:none}
 .ff-panel {width:352px;flex:none;padding:12px 14px;border-left:1px solid var(--line);background:var(--sheet);overflow:auto}
 .ff-panel-head {display:flex;align-items:center;gap:8px;margin:10px 0 4px}

@@ -297,7 +297,7 @@ export function Decision({run, block, definition, invoke, busy, decided}) {
 // field or the decision at its foot. The arrows go to the step before or after it. Not aria-modal: CodeAlta holds every
 // tab of the window while a modal dialog is open.
 // What the checks of a Quality gates block found in a run: each with ✓, ✗ or not run and how long it took, the end of
-// the output of one that failed, and where the run goes on with it.
+// the output of one that failed, the last lines of one that passed on request, and where the run goes on with it.
 export function ChecksResult({text, run, block, definition}) {
     let result;
     try { result = JSON.parse(text); } catch { return html`<${Output} text=${text}/>`; }
@@ -318,7 +318,9 @@ export function ChecksResult({text, run, block, definition}) {
         ${checks.map(check => html`<div key=${check.name} className=${"ff-crun ff-crun-" + check.status}>
             <span className="ff-crun-ico">${icon(check.status === "pass" ? "circle-check" : check.status === "fail" ? "circle-x" : "circle-minus", 16)}</span>
             <b className="ff-mono">${check.name}</b><span className="ff-hint">${check.status === "skip" ? t("not run") : check.seconds + " s"}</span>
-            ${check.status === "fail" && check.output && html`<div className="ff-crun-out"><${Code} code=${check.output} language="text"/></div>`}</div>`)}
+            ${check.status === "fail" && check.output && html`<div className="ff-crun-out"><${Code} code=${check.output} language="text"/></div>`}
+            ${check.status === "pass" && check.output && html`<details className="ff-crun-out"><summary className="ff-hint">${t("What it printed last")}</summary>
+                <${Code} code=${check.output} language="text"/></details>`}</div>`)}
         ${result.failed && next && html`<div className="ff-info">${icon("undo-2", 14)}<span>${limitsReturns(definition)
             ? rich("{block} runs again, round {round}, with the output of {check}.", {block: html`<b>${next}</b>`, round: String(round), check: html`<b>${result.failed}</b>`})
             : rich("{block} runs again, round {round}, with the output of {check}. The run stops when a block reaches the round limit ({limit}).",

@@ -843,6 +843,7 @@ export const german = {
     "They have no commit in common: what the project changed since cannot be told.": "Sie haben keinen gemeinsamen Commit: Was sich im Projekt seither geändert hat, lässt sich nicht sagen.",
     "Git could not read one of them. What lies between them is not shown.": "Git konnte eines von beiden nicht lesen. Was zwischen ihnen liegt, wird nicht gezeigt.",
     "Show fewer": "Weniger zeigen",
+    "What it printed last": "Was er zuletzt ausgegeben hat",
     "given now": "jetzt angegeben",
     "from this run": "aus diesem Lauf",
     "default of the workflow": "Vorgabe des Workflows",
