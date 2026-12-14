@@ -486,11 +486,9 @@ public sealed partial class FactoryPlugin : PluginBase
         try
         {
             // Only a session of the Factory, by the title it gives: a request never reaches a session of the person.
+            // The block of the request fails with that, instead of waiting for a session that never comes.
             if (!FactoryTitle().IsMatch(request.Title))
-            {
-                Logger.Warn("An agent request with a title the Factory does not give was refused: " + request.Title);
-                return;
-            }
+                throw new InvalidOperationException("the request has a title the Factory does not give its sessions: " + request.Title);
             var known = (await Alta(request.Project, "alta.session.item", ["session", "list", "--project", request.Project, "--state", "all", "--limit", "1000"], null, stop.Token))
                 .FirstOrDefault(r => Field(r, "title") == request.Title);
             // A session that is gone while its agent waits for an answer is created again by the answer, with a

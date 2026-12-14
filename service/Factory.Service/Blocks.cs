@@ -45,6 +45,8 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     public string Project => run.Project;
     public string Directory => run.ProjectDirectory;
     public string Connection => run.Connection;
+    // What the gateway is given to tell that the block has to wait for the CodeAlta of its run, or that this one came or went.
+    public void WaitsForCodeAlta() => _ = results.CodeAlta(execution);
     public string? Space => run.Space;
     public string Language => run.Language;
     public string QuestionTag => string.IsNullOrWhiteSpace(run.QuestionTag) ? WorkflowDefinition.DefaultQuestionTag : run.QuestionTag;
@@ -228,7 +230,7 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
             foreach (var (name, value) in own) values[name] = value;
             return (values, []);
         }
-        var answer = await agents.ResolveEnvironment(run.Connection, run.Project, run.Space, own, $"Factory run {execution.RunId} · {execution.BlockId}", cancellation);
+        var answer = await agents.ResolveEnvironment(run.Connection, run.Project, run.Space, own, $"Factory run {execution.RunId} · {execution.BlockId}", cancellation, WaitsForCodeAlta);
         if (answer?.Values == null)
             throw new FactoryException(new($"Die Umgebung von '{execution.BlockId}' ließ sich nicht auflösen: {answer?.Problem ?? "CodeAlta hat nicht geantwortet."}",
                 $"The environment of '{execution.BlockId}' could not be resolved: {answer?.Problem ?? "CodeAlta did not answer."}"));
@@ -622,7 +624,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         var remove = (block.Remove ?? []).Select(l => l.Trim()).ToArray();
         // A change that failed keeps no result: a retry tries it again.
         await context.Recorded("source.tags", JsonSerializer.Serialize(new { add, remove }),
-            async _ => await context.Agents.UpdateSourceTags(context.Connection, source, add, remove, context.Cancellation) ? true
+            async _ => await context.Agents.UpdateSourceTags(context.Connection, source, add, remove, context.Cancellation, context.WaitsForCodeAlta) ? true
                 : throw new FactoryException(new($"Die Labels von {source.Url} ließen sich nicht ändern.", $"The labels of {source.Url} could not be changed.")));
         var summary = string.Join(" ", add.Select(l => "+" + l).Concat(remove.Select(l => "−" + l)));
         return new { summary, added = add, removed = remove };
@@ -637,7 +639,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         var body = Placeholders.Fill(block.Body!, name => name == Placeholders.Report ? report : values(name));
         var marker = string.IsNullOrWhiteSpace(block.Marker) ? null : $"{block.Marker.Trim()} run={context.Execution.RunId}";
         var url = await context.Recorded("source.comment", JsonSerializer.Serialize(new { marker, body }),
-            async _ => await context.Agents.PostSourceComment(context.Connection, source, marker, body, context.Cancellation)
+            async _ => await context.Agents.PostSourceComment(context.Connection, source, marker, body, context.Cancellation, context.WaitsForCodeAlta)
                 ?? throw new FactoryException(new($"Der Kommentar auf {source.Url} ließ sich nicht schreiben.", $"The comment on {source.Url} could not be posted.")));
         return new { summary = url, url };
     }

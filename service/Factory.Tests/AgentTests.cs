@@ -32,6 +32,78 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task A_block_says_that_it_waits_while_the_CodeAlta_of_its_run_is_not_connected()
+    {
+        await using var factory = new TestFactory();
+        void Connect(bool there)
+        {
+            lock (factory.Alta.Connected)
+            {
+                if (there) factory.Alta.Connected.Add("alta-1");
+                else factory.Alta.Connected.Remove("alta-1");
+            }
+            factory.Core.Agents.Changed("alta-1");
+        }
+        static string? Remark(RunInfo run) => run.Blocks.Single().Reason?.En;
+        Connect(false);
+        factory.Workflow("triage", [Agent("triage", "Ordne ein.")], ["start.next -> triage", "triage.next -> end"]);
+        var run = await factory.Start("triage");
+        run = await factory.Until(run.Id, r => Remark(r) != null, "the block says that it waits");
+        Assert.StartsWith("Waits for the CodeAlta that started the run: it is not connected", Remark(run));
+        Assert.Equal(BlockStatus.Running, run.Blocks.Single().Status);
+        Assert.Null(run.Blocks.Single().Session);
+        Assert.Empty(factory.Alta.Sent);
+
+        // It connects: the agent is asked for, and the block no longer says that it waits.
+        Connect(true);
+        await factory.Until(run.Id, r => r.Blocks.Single().Session != null && Remark(r) == null, "the agent works");
+        // It goes while the agent works, and comes back.
+        Connect(false);
+        await factory.Until(run.Id, r => Remark(r) != null, "the block waits again");
+        Connect(true);
+        await factory.Until(run.Id, r => Remark(r) == null, "the block waits no longer");
+        factory.Alta.Say(factory.Alta.Ids.Single(), Result("next"));
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+    }
+
+    [Fact]
+    public async Task That_a_block_waits_for_its_CodeAlta_does_not_outlast_a_restart_of_the_service_and_is_not_said_of_a_wait_block()
+    {
+        await using var factory = new TestFactory();
+        lock (factory.Alta.Connected) factory.Alta.Connected.Clear();
+        factory.Workflow("triage", [Agent("triage", "Ordne ein."), new { id = "approval", type = "wait", ports = new[] { "ok" }, summarize = true }],
+            ["start.next -> triage", "start.next -> approval", "triage.next -> end", "approval.ok -> end"]);
+        var run = await factory.Start("triage");
+        await factory.Until(run.Id, r => r.Blocks.Single(b => b.Block == "triage").Reason != null, "the agent block says that it waits");
+        // The summary of the wait block waits for that CodeAlta too; the block waits for the person, and says no more.
+        await factory.Until(() => factory.Core.Agents.Count == 2, "the summary is asked for");
+        await Task.Delay(200);
+        Assert.Null((await factory.Core.Engine.Get(run.Id, true)).Blocks.Single(b => b.Block == "approval").Reason);
+
+        // The CodeAlta is there before the service that starts again asks for the agent: nothing tells that it came.
+        lock (factory.Alta.Connected) factory.Alta.Connected.Add("alta-1");
+        await factory.Restart();
+        await factory.Until(run.Id, r => r.Blocks.Single(b => b.Block == "triage") is { Session: not null, Reason: null }, "the agent works and the block waits no longer");
+    }
+
+    [Fact]
+    public async Task A_block_that_first_reads_the_issue_of_its_run_says_that_it_waits_for_its_CodeAlta_too()
+    {
+        await using var factory = new TestFactory();
+        lock (factory.Alta.Connected) factory.Alta.Connected.Clear();
+        factory.Workflow("issue", [Agent("fix", "Behebe es.")], ["start.next -> fix", "fix.next -> end"]);
+        var source = factory.Alta.Issue = new RunSource("issue", "12", "Tooltip bleibt offen", "https://github.com/acme/ui/issues/12", "Nach dem Klick.", [], []);
+        var run = await factory.Core.Engine.Start(factory.Load("issue"), factory.Request("issue") with { Source = source }, "alta-1");
+        run = await factory.Until(run.Id, r => r.Blocks.Single().Reason != null, "the block says that it waits");
+        Assert.StartsWith("Waits for the CodeAlta that started the run", run.Blocks.Single().Reason!.En);
+        Assert.Empty(factory.Alta.SourceReads);
+
+        lock (factory.Alta.Connected) factory.Alta.Connected.Add("alta-1");
+        await factory.Until(run.Id, r => r.Blocks.Single().Session != null && r.Blocks.Single().Reason == null, "the issue is read and the agent works");
+        Assert.Single(factory.Alta.SourceReads);
+    }
+
+    [Fact]
     public async Task An_answer_without_a_result_is_a_question_and_a_later_turn_of_the_session_ends_the_block()
     {
         await using var factory = new TestFactory();

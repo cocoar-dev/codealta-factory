@@ -164,7 +164,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
     {
         try
         {
-            var turn = await block.Agents.Turn(request, block.Connection, session => _ = block.Results.Session(block.Execution, session)).WaitAsync(block.Cancellation);
+            var turn = await block.Agents.Turn(request, block.Connection, session => _ = block.Results.Session(block.Execution, session), block.WaitsForCodeAlta).WaitAsync(block.Cancellation);
             // The session and its worktree are kept before the turn counts: a message that the session started, which
             // could be lost, is not all that tells the run where its worktree is.
             if (turn.Session != null) await block.Results.Session(block.Execution, new AgentSession(request.Id, turn.Session, turn.Worktree));
@@ -279,7 +279,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         if (state.Question == null) return state;
         if (toSource && block.Definition.QuestionsOnSource != false && block.Source is { Kind: "issue" or "pr" } source)
         {
-            var posted = await block.Agents.PostQuestion(block.Connection, source, block.Execution.RunId, block.Execution.BlockId, state.Question, block.Language, block.QuestionTag, block.Cancellation);
+            var posted = await block.Agents.PostQuestion(block.Connection, source, block.Execution.RunId, block.Execution.BlockId, state.Question, block.Language, block.QuestionTag, block.Cancellation, block.WaitsForCodeAlta);
             state = state with { Posted = posted };
             if (posted == null)
                 hint ??= source.Kind == "pr"
@@ -314,7 +314,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
     private static async Task ReadSource(BlockContext block)
     {
         if (block.Source is not { Kind: "issue" or "pr" } source) return;
-        if (await block.Agents.ReadSource(block.Connection, source, block.Cancellation) is { } now) await block.SetSource(now);
+        if (await block.Agents.ReadSource(block.Connection, source, block.Cancellation, block.WaitsForCodeAlta) is { } now) await block.SetSource(now);
         else await block.Results.Note(block.Execution, source.Kind == "pr"
             ? M("Der Pull Request ließ sich nicht lesen. Der Agent arbeitet mit dem gespeicherten Stand.",
                 "The pull request could not be read. The agent works with what was saved of it.")
@@ -625,7 +625,7 @@ public sealed class SourceModule(BlockContext block) : IJsModule
         {
             if (block.Source is not { Kind: not "text" } source) return null;
             var fullMarker = string.IsNullOrWhiteSpace(marker) ? null : $"{marker.Trim()} run={block.Execution.RunId}";
-            return await block.Agents.PostSourceComment(block.Connection, source, fullMarker, body, block.Cancellation);
+            return await block.Agents.PostSourceComment(block.Connection, source, fullMarker, body, block.Cancellation, block.WaitsForCodeAlta);
         }, resumable: false);
     }
 
@@ -637,7 +637,7 @@ public sealed class SourceModule(BlockContext block) : IJsModule
         return block.Recorded("source.tags", JsonSerializer.Serialize(new { add, remove }), async _ =>
         {
             if (block.Source is not { Kind: not "text" } source) return false;
-            return await block.Agents.UpdateSourceTags(block.Connection, source, add, remove, block.Cancellation);
+            return await block.Agents.UpdateSourceTags(block.Connection, source, add, remove, block.Cancellation, block.WaitsForCodeAlta);
         }, resumable: false);
     }
 }

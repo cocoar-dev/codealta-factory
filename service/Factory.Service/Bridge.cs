@@ -33,20 +33,22 @@ public interface IClientTransport
 // The agent sessions the service waits for. A request goes to the CodeAlta that started its run, and to no
 // other. It stays open until the next turn of its session arrives: a CodeAlta that connects again is sent
 // what is still open for it, and reports from the turn the request names.
+// waits, where a block gives it: told when the block has to wait for its CodeAlta, and again when that CodeAlta
+// came or went, so that the block says so while it waits (IBlockResults.CodeAlta).
 public sealed class AgentGateway(IClientTransport transport)
 {
-    private sealed record Open(AgentRequest Request, string Connection, Action<AgentSession>? Started, TaskCompletionSource<AgentTurn> Turn);
+    private sealed record Open(AgentRequest Request, string Connection, Action<AgentSession>? Started, Action? Waits, TaskCompletionSource<AgentTurn> Turn);
     private readonly ConcurrentDictionary<string, Open> open = new();
 
     public int Count => open.Count;
 
     // Sends the request and waits for the turn of its session that ends next, after request.After.
     // started is told the session as soon as it is there, and again whenever the request is sent again.
-    public Task<AgentTurn> Turn(AgentRequest request, string connection, Action<AgentSession>? started = null)
+    public Task<AgentTurn> Turn(AgentRequest request, string connection, Action<AgentSession>? started = null, Action? waits = null)
     {
-        var entry = new Open(request, connection, started, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        var entry = new Open(request, connection, started, waits, new(TaskCreationOptions.RunContinuationsAsynchronously));
         open[request.Id] = entry;
-        transport.TrySend(connection, request);
+        if (!transport.TrySend(connection, request)) waits?.Invoke();
         return entry.Turn.Task;
     }
 
@@ -58,9 +60,15 @@ public sealed class AgentGateway(IClientTransport transport)
         transport.TrySend(entry.Connection, request);
     }
 
-    public void Connected(string connection)
+    // The connection of a CodeAlta changed: it connected, another one stands for its name now, or it is gone. What
+    // is open for it is sent to the connection that is there.
+    public void Changed(string connection)
     {
-        foreach (var entry in open.Values.Where(e => e.Connection == connection)) transport.TrySend(connection, entry.Request);
+        foreach (var entry in open.Values.Where(e => e.Connection == connection))
+        {
+            transport.TrySend(connection, entry.Request);
+            entry.Waits?.Invoke();
+        }
     }
 
     public void Started(AgentSession session)
@@ -87,40 +95,45 @@ public sealed class AgentGateway(IClientTransport transport)
     public void Notify(string connection, AgentNotice notice) => transport.Notify(connection, notice);
 
     // The source is read and a question put there once the CodeAlta of the run is connected, as after a restart of the service.
-    public async Task<RunSource?> ReadSource(string connection, RunSource source, CancellationToken cancellation)
+    public async Task<RunSource?> ReadSource(string connection, RunSource source, CancellationToken cancellation, Action? waits = null)
     {
-        await Reachable(connection, cancellation);
+        await Reachable(connection, cancellation, waits);
         return await transport.ReadSource(connection, source);
     }
 
-    public async Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language, string? questionTag, CancellationToken cancellation)
+    public async Task<SourceQuestion?> PostQuestion(string connection, RunSource source, string runId, string block, string question, string language, string? questionTag,
+        CancellationToken cancellation, Action? waits = null)
     {
-        await Reachable(connection, cancellation);
+        await Reachable(connection, cancellation, waits);
         return await transport.PostQuestion(connection, source, runId, block, question, language, questionTag);
     }
 
-    public async Task<string?> PostSourceComment(string connection, RunSource source, string? marker, string body, CancellationToken cancellation)
+    public async Task<string?> PostSourceComment(string connection, RunSource source, string? marker, string body, CancellationToken cancellation, Action? waits = null)
     {
-        await Reachable(connection, cancellation);
+        await Reachable(connection, cancellation, waits);
         return await transport.PostSourceComment(connection, source, marker, body);
     }
 
-    public async Task<bool> UpdateSourceTags(string connection, RunSource source, string[] add, string[] remove, CancellationToken cancellation)
+    public async Task<bool> UpdateSourceTags(string connection, RunSource source, string[] add, string[] remove, CancellationToken cancellation, Action? waits = null)
     {
-        await Reachable(connection, cancellation);
+        await Reachable(connection, cancellation, waits);
         return await transport.UpdateSourceTags(connection, source, add, remove);
     }
 
     // Null when that CodeAlta did not answer.
-    public async Task<EnvironmentValues?> ResolveEnvironment(string connection, string project, string? space, Dictionary<string, string> environment, string use, CancellationToken cancellation)
+    public async Task<EnvironmentValues?> ResolveEnvironment(string connection, string project, string? space, Dictionary<string, string> environment, string use,
+        CancellationToken cancellation, Action? waits = null)
     {
-        await Reachable(connection, cancellation);
+        await Reachable(connection, cancellation, waits);
         return await transport.ResolveEnvironment(connection, project, space, environment, use);
     }
 
-    private async Task Reachable(string connection, CancellationToken cancellation)
+    private async Task Reachable(string connection, CancellationToken cancellation, Action? waits)
     {
+        if (transport.IsConnected(connection)) return;
+        waits?.Invoke();
         while (!transport.IsConnected(connection)) await Task.Delay(250, cancellation);
+        waits?.Invoke();
     }
 
     // Null also while the CodeAlta of the run is not connected: the next check asks again.
@@ -155,7 +168,7 @@ public sealed class ConnectionRegistry
         }
     }
 
-    // The name another connection stands for now, since this one stood for it; null when none took its place.
+    // The name this connection stood for: another one stands for it now, or none does. Null when it stood for none.
     public string? Remove(string connectionId)
     {
         lock (gate) return Forget(connectionId);
@@ -168,7 +181,7 @@ public sealed class ConnectionRegistry
         var stood = connections[^1] == connectionId;
         connections.Remove(connectionId);
         if (connections.Count == 0) byInstance.Remove(instance);
-        return stood && connections.Count > 0 ? instance : null;
+        return stood ? instance : null;
     }
 
     public string? ConnectionOf(string instance)
@@ -261,8 +274,9 @@ public sealed class FactoryHub(IServiceProvider services, ConnectionRegistry reg
 {
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
-        // What was sent to the connection that is gone may be lost with it: the one that stands for its CodeAlta now gets it.
-        if (registry.Remove(Context.ConnectionId) is { } instance) core.Agents.Connected(instance);
+        // What was sent to the connection that is gone may be lost with it: the one that stands for its CodeAlta now
+        // gets it, and with none left the blocks that wait for that CodeAlta say so.
+        if (registry.Remove(Context.ConnectionId) is { } instance) core.Agents.Changed(instance);
         await base.OnDisconnectedAsync(exception);
     }
 }
@@ -276,7 +290,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     {
         if (string.IsNullOrWhiteSpace(instance)) throw new InvalidOperationException("Name the instance.");
         registry.Add(instance, ClientContext.Id);
-        core.Agents.Connected(instance);
+        core.Agents.Changed(instance);
         _ = core.Retention.Reconnected(instance);
         return Task.CompletedTask;
     }

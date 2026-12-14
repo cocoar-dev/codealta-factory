@@ -48,6 +48,10 @@ public interface IBlockResults
     // A remark about the work of the block while it runs, such as that it works with the source as it was saved, or
     // that it waits for a lock; null takes it away.
     Task Note(BlockExecution execution, Message? note);
+    // The block needs the CodeAlta that started its run, which may have come or gone: while that CodeAlta is not
+    // connected, the block says that it waits for it, unless it has another remark. A wait block does not: it waits
+    // for a person, with or without its summary.
+    Task CodeAlta(BlockExecution execution);
     // The source of the run as it was read again.
     Task Source(string runId, RunSource source);
     // Where an agent of the run works: "" for the folder of the project, the path of the worktree of the run
@@ -69,7 +73,8 @@ public interface IBlockResults
 // Keeps the runs: asks Elsa for the next blocks, saves where a run stands together with the output that
 // moved it on, and hands the blocks that now wait to the block runner.
 // changed is told the connection, the id and the project of a run whenever what is saved of it changes.
-public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string, string, string>? changed = null) : IBlockResults
+// connected says whether the CodeAlta of a connection is there now.
+public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string, string, string>? changed = null, Func<string, bool>? connected = null) : IBlockResults
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> gates = new();
     public IBlockRunner Runner { get; set; } = null!;
@@ -668,6 +673,16 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
 
     public Task Note(BlockExecution execution, Message? note) => Change(execution, (_, row) => row.Reason = note?.ToWire());
 
+    private static readonly string WaitsForCodeAlta = M("Wartet auf das CodeAlta, das den Lauf gestartet hat: Es ist nicht mit dem Factory-Service verbunden. Der Baustein geht weiter, sobald es das ist.",
+        "Waits for the CodeAlta that started the run: it is not connected to the Factory service. The block goes on when it is.").ToWire();
+
+    // Whether that CodeAlta is there is read as the remark is written: two calls that pass each other leave what is true.
+    public Task CodeAlta(BlockExecution execution) => Change(execution, (run, row) =>
+    {
+        if (connected?.Invoke(run.Connection) == false && row.Status != BlockStatus.Waiting) row.Reason ??= WaitsForCodeAlta;
+        else if (row.Reason == WaitsForCodeAlta) row.Reason = null;
+    });
+
     public async Task Source(string runId, RunSource source)
     {
         var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
@@ -1088,10 +1103,15 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
     {
         List<BlockExecution> running;
         await using (var db = store.Open())
+        {
+            // That a block waits for its CodeAlta was true for the service that ended: a block that still waits says so anew.
+            foreach (var row in await db.Blocks.Where(b => b.Reason == WaitsForCodeAlta).ToListAsync()) row.Reason = null;
+            await db.SaveChangesAsync();
             // A wait block that has no summary yet, and no note that its summary failed, writes it again.
             running = (await db.Blocks.Where(b => b.Status == BlockStatus.Running || b.Status == BlockStatus.Asking
                     || b.Status == BlockStatus.Waiting && b.Brief == null && b.Reason == null).ToListAsync())
                 .Select(b => new BlockExecution(b.RunId, b.BlockId, b.Round)).ToList();
+        }
         foreach (var execution in running) Runner.Start(execution);
         // A run that waited in line while the service was away starts now when its project has none on its way.
         List<string> lines;

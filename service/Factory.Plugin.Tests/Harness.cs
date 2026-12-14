@@ -181,6 +181,10 @@ internal sealed class Bridge : IAsyncDisposable
         return plugin;
     }
 
+    // The turn the service gets for a request it sends to the plugin.
+    public async Task<AgentTurn> Ask(AgentRequest request) =>
+        await app.Services.GetRequiredService<FactoryCore>().Agents.Turn(request, (await state.ReadJsonAsync<string>(PluginStateScope.User, "instance"))!).WaitAsync(TimeSpan.FromSeconds(20));
+
     // A second CodeAlta beside this one on the same profile: it shares what the plugin keeps, and has sessions of its
     // own. developer: the developer instance (alta --dev). It is connected when this returns; Close ends it, and
     // returns when the service knows.

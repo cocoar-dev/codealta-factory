@@ -91,6 +91,20 @@ public class AgentSessionTests
     }
 
     [Fact]
+    public async Task A_request_with_a_title_the_Factory_does_not_give_fails_and_reaches_no_session_of_the_person()
+    {
+        var bridge = await Start();
+        await using var _ = bridge;
+        var own = bridge.Alta.Add(bridge.Here.Id, "Meine Session");
+
+        var turn = await bridge.Ask(new Factory.Contracts.AgentRequest("r-1", bridge.Here.Id, null, own.Title, "Factory r-1\nprompt", null, null, null, null, "", null, false, null));
+        Assert.False(turn.Ok);
+        Assert.Contains("a title the Factory does not give its sessions: Meine Session", turn.Error);
+        Assert.Empty(own.Turns);
+        Assert.Empty(bridge.Alta.Sent(own.Id));
+    }
+
+    [Fact]
     public async Task Insights_asks_an_agent_in_a_session_of_the_project_with_the_counts_to_read()
     {
         var bridge = await Start();

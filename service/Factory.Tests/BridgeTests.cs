@@ -94,11 +94,11 @@ public class BridgeTests
         Assert.Equal("alta", registry.Remove("terminal"));
         Assert.Equal(("window", "alta", null), (registry.ConnectionOf("alta"), registry.InstanceOf("window"), registry.InstanceOf("terminal")));
 
-        // One that did not stand for the name goes without a change, and so does the last one of a name.
+        // One that did not stand for the name goes without a change. With the last one the name has no connection.
         registry.Add("alta", "terminal-2");
         Assert.Null(registry.Remove("window"));
         Assert.Equal("terminal-2", registry.ConnectionOf("alta"));
-        Assert.Null(registry.Remove("terminal-2"));
+        Assert.Equal("alta", registry.Remove("terminal-2"));
         Assert.Null(registry.Remove("terminal-2"));
         Assert.Equal((null, 1), (registry.ConnectionOf("alta"), registry.Count));
     }
@@ -114,10 +114,10 @@ public class BridgeTests
         Assert.Equal(1, gateway.Count);
 
         lock (alta.Connected) alta.Connected.Add("alta-1");
-        gateway.Connected("alta-2");
+        gateway.Changed("alta-2");
         Assert.Empty(alta.Sent);
-        gateway.Connected("alta-1");
-        gateway.Connected("alta-1");
+        gateway.Changed("alta-1");
+        gateway.Changed("alta-1");
         Assert.Equal(2, alta.Sent.Count);
 
         Assert.True(gateway.Deliver(new AgentTurn("a", "s", "t1", true, "done", null)));

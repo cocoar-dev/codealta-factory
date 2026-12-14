@@ -40,7 +40,7 @@ public sealed class FactoryCore : IAsyncDisposable
         Store = new FactoryStore(databasePath);
         Agents = new AgentGateway(transport);
         Models = new ModelProfiles(Store);
-        Engine = new RunEngine(Store, Flow, transport.RunChanged);
+        Engine = new RunEngine(Store, Flow, transport.RunChanged, transport.IsConnected);
         Runner = new BlockRunner(Store, Scripts, Agents, Models, Engine, Options);
         Engine.Runner = Runner;
         Retention = new Retention(Store, Engine, transport, SharedWorkflowsRoot, clock ?? TimeProvider.System, Options.KeepFacts);

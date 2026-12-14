@@ -21,7 +21,7 @@ Installing is in [INSTALL.md](../INSTALL.md). This page covers what comes after:
 
 The Factory runs one service per computer, on `127.0.0.1:5187`. When the plugin loads and finds none running (`service.json` is missing, or the process it names is gone), it starts it as a process of its own, detached, so that it goes on through plugin reloads and when CodeAlta closes. While CodeAlta is closed, commands, checks and scripts go on; agents, questions, and the steps that read or write issues and pull requests wait until CodeAlta connects again.
 
-A run belongs to the CodeAlta that started it: its agents work in sessions there. The developer instance (`alta --dev`) shares the profile of the normal one and keeps sessions of its own, so it is a CodeAlta of its own for the service: each of the two gets the agents of its own runs, whichever is open beside it. When two CodeAlta are the same one for the service, the one that connected last gets the agents, and the other takes them on when it closes.
+A run belongs to the CodeAlta that started it: its agents work in sessions there. The developer instance (`alta --dev`) shares the profile of the normal one and keeps sessions of its own, so it is a CodeAlta of its own for the service: each of the two gets the agents of its own runs, whichever is open beside it. When two CodeAlta are the same one for the service, the one that connected last gets the agents, and the other takes them on when it closes. A block that needs the CodeAlta of its run while that one is not connected says that it waits for it, in the canvas and in `alta factory show`.
 
 It starts the first of:
 
@@ -289,6 +289,7 @@ The workflow signs in to nuget.org by trusted publishing: a policy of the owner 
 | Symptom | Cause and fix |
 | --- | --- |
 | `/factory-status` says not connected | Read `~/.alta/factory/service.log` (**Open log** on the settings page; on Windows, start the service in a terminal as under [The service](#the-service)). Check that `dotnet` is on the `PATH` and that `codealta-factory install` ran without `--plugin-only`. With `FACTORY_AUTOSTART=0`, start the service yourself; after **Stop**, click **Start**. |
+| A block says that it waits for the CodeAlta that started the run | That CodeAlta is closed, or its plugin is not connected to the service (`/factory-status` there). Open it: the block goes on by itself. The developer instance (`alta --dev`) and the normal one each have their own runs. |
 | `service.json` names a process that is gone | The plugin removes it before it starts the service. Without the start of the plugin, delete `~/.alta/factory/service.json`. |
 | The canvas says **The canvas cannot reach the plugin** | CodeAlta shows the canvas and has it not open on the plugin's side, now and then after its tab moved between windows. **Retry** reads again; when that does not help, close the tab and open the Factory again. |
 | Port `5187` is taken | Another service runs, or another program has the port: choose one with `FACTORY_PORT`, or stop the process `service.json` names. |
