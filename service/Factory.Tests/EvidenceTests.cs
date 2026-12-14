@@ -17,6 +17,43 @@ public class EvidenceTests
         stats["workflows"]!.AsArray().Single(w => w!["workflow"]!.GetValue<string>().EndsWith("/" + workflow))!;
 
     [Fact]
+    public async Task The_counts_take_the_runs_that_began_between_two_moments_or_one_run_alone()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("hold", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        // Three runs: five days ago, the day before yesterday at noon, and now.
+        var noon = DateTime.Today.AddDays(-2).AddHours(12);
+        var began = new[] { DateTime.Now.AddDays(-5), noon, DateTime.Now };
+        var ids = new string[began.Length];
+        for (var i = 0; i < began.Length; i++)
+        {
+            var id = ids[i] = (await factory.Core.Engine.Start(factory.Load("hold"), factory.Request("hold", "Task " + i), "alta-1")).Id;
+            await using var db = factory.Core.Store.Open();
+            db.Runs.Single(r => r.Id == id).CreatedAt = began[i].ToUniversalTime();
+            await db.SaveChangesAsync();
+        }
+        async Task<JsonNode> Counted(string? from = null, string? to = null, string? run = null) =>
+            Of(JsonNode.Parse(await factory.Core.Engine.Stats("project-1", null, 0, null, from, to, run))!, "hold");
+        string[] Runs(JsonNode counted, string field = "runIds") => counted[field]!.AsArray().Select(id => id!.GetValue<string>()).ToArray();
+
+        // From a moment on, with the time of this computer or with a zone; up to a moment; a day alone is the whole day.
+        Assert.Equal(ids[1..], Runs(await Counted(from: DateTime.Now.AddDays(-3).ToString("yyyy-MM-ddTHH:mm"))));
+        Assert.Equal(ids[1..], Runs(await Counted(from: DateTime.UtcNow.AddDays(-3).ToString("yyyy-MM-ddTHH:mm:ss.fffZ"))));
+        Assert.Equal(ids[..2], Runs(await Counted(to: DateTime.Now.AddHours(-1).ToString("yyyy-MM-ddTHH:mm"))));
+        Assert.Equal(ids[1..2], Runs(await Counted(from: noon.ToString("yyyy-MM-dd"), to: noon.ToString("yyyy-MM-dd"))));
+
+        // One run alone is counted as the runs are, and the runs of the period stay there to choose another from.
+        var one = await Counted(run: ids[0]);
+        Assert.Equal(1, one["counts"]!["runs"]!.GetValue<int>());
+        Assert.Equal(ids[..1], Runs(one));
+        Assert.Equal(ids, Runs(one, "periodRuns"));
+        Assert.Empty(JsonNode.Parse(await factory.Core.Engine.Stats("project-1", null, 0, null, noon.ToString("yyyy-MM-dd"), null, ids[0]))!["workflows"]!.AsArray());
+
+        Assert.Contains("is no date or time", (await Assert.ThrowsAsync<FactoryException>(() => Counted(from: "yesterday"))).Text.En);
+        Assert.Equal("The period ends before it begins.", (await Assert.ThrowsAsync<FactoryException>(() => Counted(from: "2026-12-14", to: "2026-12-13"))).Text.En);
+    }
+
+    [Fact]
     public async Task A_block_that_fails_has_an_end_time_and_a_retry_keeps_why_it_failed()
     {
         await using var factory = new TestFactory();

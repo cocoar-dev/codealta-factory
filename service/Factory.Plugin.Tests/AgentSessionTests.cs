@@ -127,6 +127,15 @@ public class AgentSessionTests
         Assert.Single(bridge.Alta.Sessions);
         Assert.Contains("Schau dir", (await bridge.Plugin.AskAboutRuns(bridge.Here.Id, null, "shared/pr-review", 0, null, "de", CancellationToken.None)) is { } german
             ? bridge.Alta.Sessions.Single(s => s.Id == german).Turns.Single().Prompt : "");
+
+        // The period and the run the view counted go into the command; a text that is neither a moment nor an id does not.
+        foreach (var (from, run) in new (string?, string?)[] { ("2026-12-11; rm -rf ~", null), ("2026-12-11\n", null), (null, "0123456789ab; id"), (null, "abc") })
+            await Assert.ThrowsAsync<InvalidOperationException>(() => bridge.Plugin.AskAboutRuns(bridge.Here.Id, null, "issue-to-merge", 0, null, "en", CancellationToken.None, from: from, run: run));
+        Assert.Equal(2, bridge.Alta.Sessions.Count);
+        var between = await bridge.Plugin.AskAboutRuns(bridge.Here.Id, null, "issue-to-merge", 0, "label:bug", "en", CancellationToken.None,
+            from: "2026-12-11T07:30:00.000Z", to: "2026-12-14", run: "0123456789ab");
+        Assert.Contains("`alta factory stats --workflow issue-to-merge --from 2026-12-11T07:30:00.000Z --to 2026-12-14 --run 0123456789ab --group \"label:bug\"`",
+            bridge.Alta.Sessions.Single(s => s.Id == between).Turns.Single().Prompt);
     }
 
     [Fact]

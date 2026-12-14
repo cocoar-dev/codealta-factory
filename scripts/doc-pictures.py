@@ -461,6 +461,19 @@ def insights(window, runs):
     time.sleep(1)
 
 
+def insights_run(window, runs):
+    """Insights for one run, of those that started between two moments."""
+    insights(window, runs)
+    choose = "(select, value) => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, value); select.dispatchEvent(new Event('change', {bubbles: true})); }"
+    window.eval(f"() => {{ ({choose})(document.querySelectorAll('.ff-ins-tools select')[1], 'custom'); return true; }}")
+    window.until("() => document.querySelectorAll('.ff-ins-tools .ff-moment').length === 2", "the two moments of the period", 10)
+    window.until(f"() => {{ const select = document.querySelectorAll('.ff-ins-tools select')[2]; const run = [...select.options].find(o => o.value === 'run:{runs['rework']}');"
+                 f" if (!run) return false; ({choose})(select, run.value); return true; }}", "the run whose work was sent back, to choose", 20)
+    window.until("() => { const tile = [...document.querySelectorAll('.ff-ins .ff-tile')].find(t => t.innerText.includes('Runs')); return Number(tile?.querySelector('b')?.textContent) === 1; }",
+                 "Insights counts one run", 20)
+    time.sleep(1)
+
+
 def start_dialog(window, runs):
     view(window, "Runs")
     window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")
@@ -473,7 +486,7 @@ def start_dialog(window, runs):
 SCENES = {"editor": editor, "editor-sides": editor_sides, "editor-line": editor_line, "editor-limit": editor_limit, "editor-appearance": editor_appearance, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective, "editor-read-only": editor_read_only,
           "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-asking": run_asking,
           "run-waiting": run_waiting, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
-          "clean-up": clean_up, "insights": insights, "insights-more": insights_more, "settings": factory_settings}
+          "clean-up": clean_up, "insights": insights, "insights-more": insights_more, "insights-run": insights_run, "settings": factory_settings}
 
 
 # The overview shows three views of the canvas in one picture, for the README: the pictures of its parts, joined in the

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {duration, endings, enough, groupName, money, nameOf, parts, percent, pick, shareOf, spent, tokens, unplannedOf, usedTokens} from "../ui/stats.js";
+import {CUSTOM, duration, endings, enough, groupName, localInput, momentOf, money, nameOf, parts, percent, periodOf, pick, rangeOf, scopeOf, shareOf, spent, tokens, unplannedOf, usedTokens} from "../ui/stats.js";
 
 globalThis.document = {documentElement: {lang: "en"}};
 
@@ -62,4 +62,24 @@ document.documentElement.lang = "de";
 assert.equal(money(18.4, "USD"), "$18,40");
 assert.equal(duration(174), "2,9 min");
 assert.equal(groupName("source:pr"), "Aus einem Pull Request");
+
+// The period: the last days, or the runs that began between two moments, as the inputs of the view hold them.
+assert.deepEqual(periodOf(30, null), {days: 30, from: null, to: null, ends: true});
+assert.deepEqual(periodOf(0, {from: "2026-12-11T08:30", to: ""}), {days: 0, from: null, to: null, ends: true});
+const morning = new Date(2026, 11, 11, 8, 30), evening = new Date(2026, 11, 14, 18, 0);
+assert.equal(localInput(morning), "2026-12-11T08:30");
+assert.equal(momentOf("2026-12-11T08:30"), morning.toISOString());
+assert.equal(momentOf(""), null);
+assert.equal(momentOf("2026-12-"), null);
+assert.deepEqual(periodOf(CUSTOM, {from: "2026-12-11T08:30", to: ""}), {days: 0, from: morning.toISOString(), to: null, ends: true});
+assert.deepEqual(periodOf(CUSTOM, {from: "2026-12-11T08:30", to: "2026-12-14T18:00"}), {days: 0, from: morning.toISOString(), to: evening.toISOString(), ends: true});
+// A period that ends before it begins is counted without its end, and says so.
+assert.deepEqual(periodOf(CUSTOM, {from: "2026-12-14T18:00", to: "2026-12-11T08:30"}), {days: 0, from: evening.toISOString(), to: null, ends: false});
+// It begins with the days that were shown, up to now; with all runs shown, thirty days.
+assert.deepEqual(rangeOf(7, evening), {from: "2026-12-07T18:00", to: ""});
+assert.deepEqual(rangeOf(0, evening), {from: localInput(new Date(evening.getTime() - 30 * 86400000)), to: ""});
+// Which runs of the period: all, one group, one run.
+assert.deepEqual([scopeOf(""), scopeOf("group:label:bug"), scopeOf("run:0123456789ab")],
+    [{group: null, runId: null}, {group: "label:bug", runId: null}, {group: null, runId: "0123456789ab"}]);
+
 console.log("PASS the numbers of the Insights view");

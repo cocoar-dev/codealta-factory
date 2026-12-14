@@ -67,7 +67,8 @@ public interface IBlockResults
     // turn: the id of the turn; one that was counted last is not counted again.
     Task Usage(BlockExecution execution, TurnUsage? usage, long promptChars, string? turn = null);
     // The counts of the runs of a project, as JSON (Stats.cs).
-    Task<string> Stats(string project, string? workflow = null, int days = 0, string? group = null);
+    // from, to: only the runs that began between them (Stats.Between). run: only this one.
+    Task<string> Stats(string project, string? workflow = null, int days = 0, string? group = null, string? from = null, string? to = null, string? run = null);
 }
 
 // Keeps the runs: asks Elsa for the next blocks, saves where a run stands together with the output that
@@ -1068,8 +1069,9 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
 
     // The counts of the runs of a project (Stats.cs), from the runs that are kept and from the facts of those a
     // clean-up removed.
-    public async Task<string> Stats(string project, string? workflow = null, int days = 0, string? group = null)
+    public async Task<string> Stats(string project, string? workflow = null, int days = 0, string? group = null, string? from = null, string? to = null, string? run = null)
     {
+        var between = Service.Stats.Between(from, to);
         await using var db = store.Open();
         // One snapshot of the database: a clean-up that removes a run meanwhile moves it from the runs to the facts, and
         // it must be counted once, in one of them.
@@ -1084,7 +1086,8 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             .Where(p => p.Text != null).ToDictionary(p => p.Key, p => p.Text!);
         foreach (var kept in await db.Facts.AsNoTracking().Where(f => f.Project == project).ToListAsync())
             if (!ids.Contains(kept.RunId) && JsonSerializer.Deserialize<RunFact>(kept.Facts, Facts.Json) is { } fact) facts.Add(fact);
-        return Service.Stats.Of(facts, string.IsNullOrWhiteSpace(workflow) ? null : workflow.Trim(), days, DateTime.UtcNow, said, string.IsNullOrWhiteSpace(group) ? null : group.Trim());
+        return Service.Stats.Of(facts, string.IsNullOrWhiteSpace(workflow) ? null : workflow.Trim(), days, DateTime.UtcNow, said, string.IsNullOrWhiteSpace(group) ? null : group.Trim(),
+            between.From, between.To, string.IsNullOrWhiteSpace(run) ? null : run.Trim());
     }
 
     // Removes a finished or cancelled run and its recorded rows from the database. keepFacts: its facts stay (Facts.cs),

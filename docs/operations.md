@@ -103,7 +103,7 @@ When a clean-up removes a run that is past its days, its **facts** stay for a ye
 
 ### Counting the runs
 
-`alta factory stats` counts the runs of a project per workflow, without a model, from the runs that are kept and from the facts of those that are gone:
+`alta factory stats` counts the runs of a project per workflow, without a model, from the runs that are kept and from the facts of those that are gone. `--days` takes the runs that started in the last days; `--from` and `--to` those that started between two moments (`2026-12-11`, or `2026-12-11T08:30` in the time of this computer, or with a zone; a day alone as `--to` includes that day); `--run` one run alone; `--group` one group of them:
 
 | Count | Says |
 | --- | --- |
@@ -139,6 +139,7 @@ alta factory restart <run-id>                                               Canc
 alta factory cleanup <run-id>                                               Remove the worktrees of a finished run
 alta factory report <run-id>                                                The completion report as Markdown
 alta factory stats [--workflow issue-to-merge] [--days 30] [--group label:bug]   The counts of the runs, per workflow
+alta factory stats --from 2026-12-11 --to 2026-12-14 | --run <run-id>            Of the runs that started between two days, or of one run
 alta factory verdict <run-id> --as good|acceptable|bad [--note "…"]         How the result of a run turned out
 alta factory schema                                                        The installed version and supported workflow formats
 alta factory schema --workflow issue-to-merge                              Format capabilities for this file
@@ -247,6 +248,7 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 | `factory-clean-up` | The Clean up dialog |
 | `factory-insights` | The Insights view over the runs of two weeks, on two versions of the workflow |
 | `factory-insights-more` | Its lower half: checks, decisions and versions |
+| `factory-insights-run` | Insights for one run, of those that started between two moments |
 | `factory-start-dialog` | The Start a run dialog |
 | `factory-start-inputs` | The Start a run dialog of a workflow with inputs |
 | `factory-overview` | The three views in one picture, for the README: Runs in front, the Editor and Insights behind it, each with its name. It is joined from `factory-editor`, `factory-runs-waiting` and `factory-insights` |

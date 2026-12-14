@@ -1,14 +1,14 @@
 // Insights: the counts of the runs of a workflow, as alta factory stats gives them, without a model. Where work goes
 // back and what the agents said was wrong, how each block and check does, what people decide, and the same counts per
 // version of the workflow.
-import {t} from "./i18n.js";
+import {language, t} from "./i18n.js";
 import {useMemo, useState} from "react";
-import {NonIdealState, Spinner} from "@blueprintjs/core";
+import {InputGroup, NonIdealState, Spinner} from "@blueprintjs/core";
 import {html, useRpc} from "codealta";
 import {Action, Select, icon, rich} from "./controls.js";
 import {names} from "./catalog.js";
-import {displayOf} from "./runs.js";
-import {duration, endings, enough, faultName, groupName, money, nameOf, parts, percent, periods, pick, shareOf, spent, tokens, unplannedOf, usedTokens} from "./stats.js";
+import {at, displayOf, headline} from "./runs.js";
+import {CUSTOM, duration, endings, enough, faultName, groupName, money, nameOf, parts, percent, periodOf, periods, pick, rangeOf, scopeOf, shareOf, spent, tokens, unplannedOf, usedTokens} from "./stats.js";
 
 const Meter = ({share, cost}) => html`<span className=${"ff-meter" + (cost ? " ff-cost" : "")} aria-hidden="true"><i style=${{width: Math.round((share ?? 0) * 100) + "%"}}></i></span>`;
 
@@ -25,27 +25,52 @@ function Said({problems, open}) {
             <small> · ${said.saidBy} · ${t("run {id}", {id: said.run.slice(0, 6)})} · ${t("round {round}", {round: said.round})}</small></button>`)}</details>`;
 }
 
+// The single runs a person can choose among, the newest first; more than these are found by a shorter period.
+const CHOICES = 100;
+
 // ask: opens a session in which an agent looks at the counts shown and at the runs behind them.
-export function Insights({workflows, preferred, open, ask, busy}) {
+// runs: the runs of the project as the canvas lists them, for what a run to choose is about.
+export function Insights({workflows, runs, preferred, open, ask, busy}) {
+    // The last days, or CUSTOM with the two moments of range, as their inputs hold them.
     const [days, setDays] = useState(30);
-    const [group, setGroup] = useState("");
+    const [range, setRange] = useState(null);
+    // All runs of the period (""), those of a group ("group:label:bug") or one run ("run:<id>").
+    const [choice, setChoice] = useState("");
     const [wanted, setWanted] = useState(preferred ?? null);
-    const input = useMemo(() => ({days, group: group || null}), [days, group]);
+    const period = periodOf(days, range);
+    const {group, runId} = scopeOf(choice);
+    const input = useMemo(() => ({days: period.days, from: period.from, to: period.to, group, runId}), [period.days, period.from, period.to, group, runId]);
     const stats = useRpc("stats", input);
     const counted = stats.data?.workflows ?? [];
     const shown = pick(counted, wanted);
     const label = address => displayOf(nameOf(address), workflows);
+    const known = useMemo(() => new Map((runs ?? []).map(run => [run.id, run])), [runs]);
+    const runLabel = id => {
+        const run = known.get(id);
+        return (run ? new Date(at(run.createdAt)).toLocaleString(language(), {dateStyle: "short", timeStyle: "short"}) + " · " + headline(run).slice(0, 60) + " · " : "") + id.slice(0, 6);
+    };
+    const choices = [{value: "", label: t("All")},
+        ...[...new Set([...(shown?.groups ?? []).map(g => g.group), ...(group ? [group] : [])])].map(key => ({value: "group:" + key, label: groupName(key)})),
+        ...(shown?.periodRuns?.length || runId ? [{value: "-", label: t("A single run"), disabled: true}] : []),
+        ...[...new Set([...(shown?.periodRuns ?? []).slice(-CHOICES).reverse(), ...(runId ? [runId] : [])])].map(id => ({value: "run:" + id, label: runLabel(id)}))];
 
     const tools = html`<div className="ff-ins-tools">
         <label className="ff-tool">${t("Workflow")}<${Select} fill=${false} value=${shown?.workflow ?? ""} disabled=${counted.length === 0} change=${value => setWanted(nameOf(value))}
             options=${counted.length === 0 ? [{value: "", label: t("No runs")}] : counted.map(w => ({value: w.workflow, label: label(w.workflow) + " · " + w.counts.runs}))}/></label>
-        <label className="ff-tool">${t("Period")}<${Select} fill=${false} value=${String(days)} change=${value => setDays(Number(value))}
-            options=${periods.map(period => ({value: String(period), label: period === 0 ? t("All runs kept") : t("Last {count} days", {count: period})}))}/></label>
-        <label className="ff-tool">${t("Runs")}<${Select} fill=${false} value=${group} change=${setGroup}
-            options=${[{value: "", label: t("All")}, ...[...new Set([...(shown?.groups ?? []).map(g => g.group), ...(group ? [group] : [])])].map(key => ({value: key, label: groupName(key)}))]}/></label>
+        <label className="ff-tool">${t("Period")}<${Select} fill=${false} value=${String(days)}
+            change=${value => { if (value === CUSTOM) { setRange(range ?? rangeOf(days)); setDays(CUSTOM); } else setDays(Number(value)); }}
+            options=${[...periods.map(period => ({value: String(period), label: period === 0 ? t("All runs kept") : t("Last {count} days", {count: period})})),
+                {value: CUSTOM, label: t("From – to…")}]}/></label>
+        ${days === CUSTOM && html`<label className="ff-tool">${t("From")}<${InputGroup} type="datetime-local" className="ff-moment" value=${range.from} max=${range.to || undefined}
+                onChange=${e => setRange({...range, from: e.target.value})}/></label>
+            <label className="ff-tool">${t("To")}<${InputGroup} type="datetime-local" className="ff-moment" value=${range.to} min=${range.from || undefined}
+                intent=${period.ends ? "none" : "danger"} title=${period.ends ? t("Empty: up to now.") : t("The period ends before it begins.")}
+                onChange=${e => setRange({...range, to: e.target.value})}/></label>`}
+        <label className="ff-tool">${t("Runs")}<${Select} fill=${false} value=${choice} change=${setChoice} options=${choices}/></label>
+        ${runId && html`<${Action} variant="minimal" symbol="external-link" onClick=${() => open(runId)} text=${t("Open the run")}/>`}
         <span className="ff-grow"></span>
         <${Action} variant="minimal" symbol="rotate-cw" onClick=${() => stats.reload()} text=${t("Count again")}/>
-        <${Action} symbol="bot" disabled=${!shown || busy} onClick=${() => ask({name: nameOf(shown.workflow), days, group: group || null})} text=${t("Ask an agent…")}
+        <${Action} symbol="bot" disabled=${!shown || busy} onClick=${() => ask({name: nameOf(shown.workflow), days: period.days, from: period.from, to: period.to, group, runId})} text=${t("Ask an agent…")}
             title=${t("Opens a session in which an agent reads these counts and the runs behind them, and says what it would change. Only then does it cost tokens.")}/></div>`;
 
     if (stats.data === undefined)
@@ -54,8 +79,8 @@ export function Insights({workflows, preferred, open, ask, busy}) {
             : html`<${NonIdealState} icon=${html`<${Spinner} size=${28}/>`} description=${t("Loading…")}/>`}</div></div>`;
     if (!shown)
         return html`<div className="ff-ins">${tools}<div className="ff-runs-empty"><${NonIdealState} icon=${icon("chart-column", 40)}
-            description=${group ? t("No run of this group in this period.") : t("No run in this period.")}
-            action=${group ? html`<${Action} onClick=${() => setGroup("")} text=${t("Show all runs")}/>` : undefined}/></div></div>`;
+            description=${runId ? t("This run did not start in this period.") : group ? t("No run of this group in this period.") : t("No run in this period.")}
+            action=${choice ? html`<${Action} onClick=${() => setChoice("")} text=${t("Show all runs")}/>` : undefined}/></div></div>`;
 
     const counts = shown.counts;
     const waiting = Object.fromEntries((shown.decisions ?? []).map(d => [d.block, d]));

@@ -431,6 +431,12 @@ public class CommandTests
             counts["unplanned"]!["cancels"]!.GetValue<int>()));
         Assert.Equal(1, counts["verdicts"]!["good"]!.GetValue<int>());
         Assert.Equal("alta", hold["decisions"]!.AsArray().Single()!["by"]!.AsObject().Single().Key);
+        // One run alone, the runs that began from a day on, and a text that is no day.
+        var alone = await bridge.Flow(bridge.Here.Id, "stats", "--run", second);
+        Assert.Equal((1, 1), (alone.Result["workflows"]!.AsArray().Single()!["counts"]!["runs"]!.GetValue<int>(), alone.Result["workflows"]![0]!["counts"]!["verdicts"]!["good"]!.GetValue<int>()));
+        Assert.Equal(2, (await bridge.Flow(bridge.Here.Id, "stats", "--from", DateTime.Now.ToString("yyyy-MM-dd"), "--to", DateTime.Now.ToString("yyyy-MM-dd"))).Result["runs"]!.GetValue<int>());
+        Assert.Empty((await bridge.Flow(bridge.Here.Id, "stats", "--from", DateTime.Now.AddDays(1).ToString("yyyy-MM-dd"))).Result["workflows"]!.AsArray());
+        Assert.Equal(1, (await bridge.Flow(bridge.Here.Id, "stats", "--from", "soon")).ExitCode);
         // The runs of another project are not counted here.
         Assert.Empty((await bridge.Flow(bridge.Other.Id, "stats")).Result["workflows"]!.AsArray());
     }

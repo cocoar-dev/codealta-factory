@@ -251,13 +251,30 @@ public static class Stats
     // said: what the blocks of the runs that are still kept said the problem was, by run, block and round.
     // group: only the runs of this group, as GroupsOf names it. The groups of a workflow are named over all its runs, so
     // that the others can still be chosen.
+    // The times a person names for the runs to count, as the moments they began between: a text with a zone is that
+    // moment, one without is of this computer, and a day alone is the whole day, so that "to" a day includes it.
+    public static (DateTime? From, DateTime? To) Between(string? from, string? to)
+    {
+        static DateTime? Moment(string? text, bool end)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            if (!DateTimeOffset.TryParse(text.Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var moment))
+                throw new FactoryException(new($"'{text}' ist kein Zeitpunkt. Zum Beispiel 2026-12-14 oder 2026-12-14T08:30.", $"'{text}' is no date or time. For example 2026-12-14 or 2026-12-14T08:30."));
+            return (end && DateOnly.TryParseExact(text.Trim(), "yyyy-MM-dd", out _) ? moment.AddDays(1) : moment).UtcDateTime;
+        }
+        var between = (From: Moment(from, false), To: Moment(to, true));
+        return between.From >= between.To ? throw new FactoryException(new("Der Zeitraum endet, bevor er beginnt.", "The period ends before it begins.")) : between;
+    }
+
+    // from, to: only the runs that began from the one moment up to the other, besides those of the last days.
+    // run: only this run, of those in the period.
     public static string Of(IEnumerable<RunFact> all, string? workflow, int days, DateTime now, IReadOnlyDictionary<(string Run, string Block, int Round), string>? said = null,
-        string? group = null)
+        string? group = null, DateTime? from = null, DateTime? to = null, string? run = null)
     {
         var inTime = all.Where(r => (workflow == null || r.Workflow == workflow || r.Workflow.EndsWith("/" + workflow, StringComparison.Ordinal))
-            && (days <= 0 || r.CreatedAt >= now.AddDays(-days))).ToList();
+            && (days <= 0 || r.CreatedAt >= now.AddDays(-days)) && (from == null || r.CreatedAt >= from) && (to == null || r.CreatedAt < to)).ToList();
         var groupsOf = inTime.GroupBy(r => r.Workflow).ToDictionary(g => g.Key, g => g.ToList());
-        var chosen = group == null ? inTime : inTime.Where(r => GroupsOf(r).Contains(group)).ToList();
+        var chosen = inTime.Where(r => (group == null || GroupsOf(r).Contains(group)) && (run == null || r.Id == run)).ToList();
         var workflows = chosen.GroupBy(r => r.Workflow).OrderBy(g => g.Key, StringComparer.Ordinal).Select(group =>
         {
             var runs = group.OrderBy(r => r.CreatedAt).ToList();
@@ -328,9 +345,11 @@ public static class Stats
                 workflow = group.Key, counts = Summary(runs),
                 // The same source started more than once, as when a run is started again after a failure.
                 repeatedSources = runs.Where(r => r.SourceKey != null).GroupBy(r => r.SourceKey).Count(g => g.Count() > 1),
-                blocks, rework, checks, decisions, versions, groups, runIds = runs.Select(r => r.Id).ToArray()
+                blocks, rework, checks, decisions, versions, groups, runIds = runs.Select(r => r.Id).ToArray(),
+                // The runs of the workflow in the period, the oldest first, whatever group or run is counted: those to choose one from.
+                periodRuns = every.OrderBy(r => r.CreatedAt).Select(r => r.Id).ToArray()
             };
         }).ToList();
-        return JsonSerializer.Serialize(new { days, group, runs = chosen.Count, workflows }, Facts.Json);
+        return JsonSerializer.Serialize(new { days, from, to, group, run, runs = chosen.Count, workflows }, Facts.Json);
     }
 }

@@ -33,7 +33,7 @@ public sealed partial class FactoryPlugin
         string? SourceKind = null, string? SourceId = null, string? TargetBranch = null, string? Language = null,
         ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null, int Days = 0, string? Session = null,
         string? When = null, string? Label = null, string? Cron = null, bool Shared = false, bool FromStart = false, Dictionary<string, string>? Inputs = null,
-        bool OneRunAtATime = false, Dictionary<string, string>? Repos = null, string? Group = null, string? Verdict = null);
+        bool OneRunAtATime = false, Dictionary<string, string>? Repos = null, string? Group = null, string? Verdict = null, string? From = null, string? To = null);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
@@ -44,17 +44,35 @@ public sealed partial class FactoryPlugin
     [System.Text.RegularExpressions.GeneratedRegex(@"\A[\w .:/=-]{1,80}\z")]
     private static partial System.Text.RegularExpressions.Regex CountedGroup();
 
+    // A day, or a moment with its time and zone, as a person writes it and as the canvas sends it.
+    [System.Text.RegularExpressions.GeneratedRegex(@"\A[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,3})?)?(Z|[+-][0-9]{2}:[0-9]{2})?)?\z")]
+    private static partial System.Text.RegularExpressions.Regex CountedMoment();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\A[0-9a-f]{12}\z")]
+    private static partial System.Text.RegularExpressions.Regex CountedRun();
+
+    private static string? Said(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
     // Insights asks an agent: a session of the project that gets the task to look at the counts of a workflow and at the
     // runs behind what repeats, and to say what it would change. It changes nothing; the person reads its answer in the
     // session and goes on from there. Returns the id of the session, for the canvas to open.
-    internal async Task<string> AskAboutRuns(string project, string? space, string workflow, int days, string? group, string language, CancellationToken token)
+    // from, to, run: the same limits the view counted with. Each becomes part of a command an agent runs, so each is
+    // taken only in the one form it has: a moment as the canvas writes it, and the id of a run.
+    internal async Task<string> AskAboutRuns(string project, string? space, string workflow, int days, string? group, string language, CancellationToken token,
+        string? from = null, string? to = null, string? run = null)
     {
         if (!CountedWorkflow().IsMatch(workflow))
             throw new InvalidOperationException(new Message($"'{workflow}' ist kein Name eines Workflows.", $"'{workflow}' is no name of a workflow.").ToWire());
         if (group != null && !CountedGroup().IsMatch(group))
             throw new InvalidOperationException(new Message($"'{group}' ist keine Gruppe von Läufen.", $"'{group}' is no group of runs.").ToWire());
+        foreach (var moment in new[] { from, to })
+            if (moment != null && !CountedMoment().IsMatch(moment))
+                throw new InvalidOperationException(new Message($"'{moment}' ist kein Zeitpunkt.", $"'{moment}' is no date or time.").ToWire());
+        if (run != null && !CountedRun().IsMatch(run))
+            throw new InvalidOperationException(new Message($"'{run}' ist keine Id eines Laufs.", $"'{run}' is no id of a run.").ToWire());
         var german = language == "de";
-        var command = $"alta factory stats --workflow {workflow}" + (days > 0 ? $" --days {days}" : "") + (group == null ? "" : $" --group \"{group}\"");
+        var command = $"alta factory stats --workflow {workflow}" + (days > 0 ? $" --days {days}" : "") + (from == null ? "" : $" --from {from}") + (to == null ? "" : $" --to {to}")
+            + (run == null ? "" : $" --run {run}") + (group == null ? "" : $" --group \"{group}\"");
         var prompt = german
             ? $"Schau dir mit dem Skill `codealta-factory` an, wie der Workflow `{workflow}` dieses Projekts läuft.\n\n" +
               $"1. Zähle: `{command}`.\n" +
@@ -276,10 +294,11 @@ public sealed partial class FactoryPlugin
                 // Asked once however often the call arrives: a second session would be a second bill.
                 Local("insights.ask", (request, token) => Once($"factory/{project}/insights.ask", request.RequestId,
                     once => AskAboutRuns(project, canvas.SpaceId, request.Name ?? "", request.Days, string.IsNullOrWhiteSpace(request.Group) ? null : request.Group.Trim(),
-                        request.Language == "de" ? "de" : "en", once), token));
+                        request.Language == "de" ? "de" : "en", once, Said(request.From), Said(request.To), Said(request.RunId)), token));
                 Handle("runs.list", (factory, _, _, _) => factory.ListRuns(project));
                 // The counts of the runs of the project, for the Insights view: every workflow, over the last days, for one group.
-                Handle("stats", async (factory, _, request, _) => JsonSerializer.Deserialize<JsonElement>(await factory.GetStats(project, null, request.Days, request.Group)));
+                Handle("stats", async (factory, _, request, _) => JsonSerializer.Deserialize<JsonElement>(
+                    await factory.GetStats(project, null, request.Days, request.Group, Said(request.From), Said(request.To), Said(request.RunId))));
                 Handle("runs.get", async (factory, _, request, _) => request.RunId == null ? null : await factory.GetRun(request.RunId, false));
                 Handle("runs.output", async (factory, _, request, _) =>
                 {

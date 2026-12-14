@@ -804,7 +804,7 @@ export default function FactoryFlow() {
         </header>
         ${notices.length > 0 && html`<div className="ff-notices">${notices}</div>`}
         ${lost ? html`<main className="ff-work ff-runs-main">${lost}</main>`
-        : view === "insights" ? html`<main className="ff-work ff-runs-main"><${Insights} workflows=${workflows} preferred=${name} open=${openRun} busy=${busy}
+        : view === "insights" ? html`<main className="ff-work ff-runs-main"><${Insights} workflows=${workflows} runs=${runs.data} preferred=${name} open=${openRun} busy=${busy}
             ask=${async input => { const session = await invoke("insights.ask", {...input, language: language()}, false); if (session) alta.host.openSession(session); }}/></main>`
         : view === "runs" && !runId ? html`<main className="ff-work ff-runs-main">${runs.data === undefined
             ? runs.error ? html`<${NonIdealState} icon=${icon("circle-x", 40)} description=${t("The runs could not be read.")} action=${html`<${Action} symbol="rotate-cw" onClick=${() => runs.reload()} text=${t("Retry")}/>`}/>`

@@ -4,8 +4,28 @@ import {language, t} from "./i18n.js";
 
 // The runs of a version below which a comparison says nothing yet.
 export const enough = 10;
-// The periods the view offers, in days; 0 is every run that is kept.
+// The periods the view offers, in days; 0 is every run that is kept. CUSTOM is a period between two moments instead.
 export const periods = [7, 14, 30, 90, 0];
+export const CUSTOM = "custom";
+
+const two = number => String(number).padStart(2, "0");
+// A moment as an input of the type datetime-local holds it: the time of this computer, to the minute.
+export const localInput = date => date.getFullYear() + "-" + two(date.getMonth() + 1) + "-" + two(date.getDate()) + "T" + two(date.getHours()) + ":" + two(date.getMinutes());
+// The moment such an input holds, as the service reads it; null for an input that is empty or not complete.
+export const momentOf = local => { const date = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(local ?? "") ? new Date(local) : null; return date && !Number.isNaN(date.getTime()) ? date.toISOString() : null; };
+// The period that begins with a choice of "From – to…": the last days that were shown, up to now (no end).
+export const rangeOf = (days, now = new Date()) => ({from: localInput(new Date(now.getTime() - (days > 0 ? days : 30) * 86400000)), to: ""});
+// What the counts are asked for: the last days, or the runs that began between two moments. ends: false for a period
+// that ends before it begins, which is counted without its end until the person corrects it.
+export function periodOf(days, range) {
+    if (days !== CUSTOM) return {days, from: null, to: null, ends: true};
+    const from = momentOf(range?.from), to = momentOf(range?.to);
+    const ends = !(from && to && from >= to);
+    return {days: 0, from, to: ends ? to : null, ends};
+}
+
+// Which runs of the period are counted: all, those of one group, or one run. The choice is one text, as a select holds it.
+export const scopeOf = choice => choice.startsWith("run:") ? {group: null, runId: choice.slice(4)} : {group: choice.startsWith("group:") ? choice.slice(6) : null, runId: null};
 
 const number = (value, digits) => value.toLocaleString(language(), {minimumFractionDigits: digits, maximumFractionDigits: digits});
 

@@ -157,7 +157,7 @@ An **automation of CodeAlta** starts a workflow by itself, with the script `fact
 
 ## Looking at how a workflow does
 
-`alta factory stats --workflow <name> [--days 30] [--group label:bug]` counts its runs without a model (the **Insights** view of the canvas shows the same to the person): how they ended, `rework` (which block and port sent work back to which, where the agents saw the fault: `work`, `check` or `environment`, and in `problems` what they said the problem was), `checks` that fail, `decisions` at each wait block and by whom, `unplanned` touches of a person (questions, retries, cancels, restarts, round limits), time, tokens and cost, and the same per version of the workflow and per group of runs. Every number is counted over the runs named beside it; with few runs, or runs on different kinds of task, conclude little. `alta factory show <run-id>` gives the record of one run, with its `events`.
+`alta factory stats --workflow <name> [--days 30] [--from 2026-12-11 --to 2026-12-14] [--run <run-id>] [--group label:bug]` counts its runs without a model (the **Insights** view of the canvas shows the same to the person): how they ended, `rework` (which block and port sent work back to which, where the agents saw the fault: `work`, `check` or `environment`, and in `problems` what they said the problem was), `checks` that fail, `decisions` at each wait block and by whom, `unplanned` touches of a person (questions, retries, cancels, restarts, round limits), time, tokens and cost, and the same per version of the workflow and per group of runs. Every number is counted over the runs named beside it; with few runs, or runs on different kinds of task, conclude little. `alta factory show <run-id>` gives the record of one run, with its `events`.
 
 When the person asks what to improve, or you change a workflow because of what its runs show:
 
@@ -183,7 +183,7 @@ A run keeps the workflow it started with: blocks, subflows, presets, scripts and
 | `alta factory restart <run-id>` | cancels a run and starts its workflow as it is now, same source, task, inputs and repositories |
 | `alta factory cancel <run-id> [--note "…"]` / `cleanup <run-id>` | ends a run, with why in the note / removes the worktrees of a finished one, those of its repositories too, and each branch once landed; one git keeps is named, the others go |
 | `alta factory report <run-id>` | the completion report as Markdown |
-| `alta factory stats [--workflow <name>] [--days N]` / `verdict <run-id> --as good\|acceptable\|bad [--note "…"]` | the counts of the runs per workflow / how the result of a run turned out |
+| `alta factory stats [--workflow <name>] [--days N \| --from <day> --to <day> \| --run <run-id>]` / `verdict <run-id> --as good\|acceptable\|bad [--note "…"]` | the counts of the runs per workflow / how the result of a run turned out |
 | `alta factory models list` / `set <name> --model <provider:model> \| --tier <tier> [--reasoning <effort>] [--rename-from <old>]` / `delete <name>` | the model profiles of this computer; ask the person before `set` and `delete`: every project uses them |
 
 Answer, retry and cancel only as the person says: they are the person's decisions, and the run keeps that your session made them.

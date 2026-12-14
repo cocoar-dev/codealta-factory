@@ -1149,14 +1149,17 @@ public sealed partial class FactoryPlugin : PluginBase
         });
         root.Add(migrate);
 
-        string? counted = null, countedProject = null, countedGroup = null; var countedDays = 0;
+        string? counted = null, countedProject = null, countedGroup = null, countedFrom = null, countedTo = null, countedRun = null; var countedDays = 0;
         var stats = new AltaCommand("stats", "Count the runs of the project, per workflow: how they ended, which block sent work back to which and how often, which checks fail, what was decided at each wait block and by whom, time and waiting, tokens and cost, by version of the workflow and by label or input. No model is used. Runs that a clean-up removed still count, by the facts kept of them.") { new CommandUsage(), new HelpOption() };
         stats.Add("workflow=", "Only this workflow: its name, or shared/<name>.", value => counted = value);
         stats.Add("days=", "Only the runs that started in the last days; all that are kept by default.", value => countedDays = int.TryParse(value, out var days) && days > 0 ? days : 0);
+        stats.Add("from=", "Only the runs that started from this day or moment on: 2026-12-11, or 2026-12-11T08:30 (the time of this computer without a zone).", value => countedFrom = value);
+        stats.Add("to=", "Only the runs that started up to this moment; a day alone includes that day.", value => countedTo = value);
+        stats.Add("run=", "Only this run: its id.", value => countedRun = value);
         stats.Add("group=", "Only the runs of one group, as `groups` of the answer names them: label:bug, source:issue, input:environment=staging.", value => countedGroup = value);
         stats.Add("project=", "The project whose runs to count: its id, slug or path. Defaults to the project of the calling session.", value => countedProject = value);
         stats.Add((_, _) => Run(context, "stats", async (factory, project, _) =>
-            JsonSerializer.Deserialize<JsonElement>(await factory.GetStats(project, counted, countedDays, countedGroup)), countedProject));
+            JsonSerializer.Deserialize<JsonElement>(await factory.GetStats(project, counted, countedDays, countedGroup, countedFrom, countedTo, countedRun)), countedProject));
         root.Add(stats);
 
         string? judged = null, verdict = null, verdictNote = null;

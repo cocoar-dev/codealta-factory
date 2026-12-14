@@ -290,6 +290,8 @@ export const styles = `
 .ff-app .ff-runs-tools .ff-search {width:240px}
 .ff-tool {display:inline-flex;align-items:center;gap:6px;color:var(--sub);font-size:12px}
 .ff-app .ff-tool .bp6-html-select {min-width:170px}
+.ff-app .ff-tool .bp6-html-select select {max-width:300px;text-overflow:ellipsis}
+.ff-app .ff-tool .ff-moment {width:210px}
 .ff-group {margin-top:12px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);overflow:hidden}
 .ff-group-head {display:flex;align-items:center;gap:8px;width:100%;padding:7px 12px;border:0;border-bottom:1px solid var(--line);background:var(--panel2);color:inherit;font:inherit;text-align:left;cursor:pointer}
 .ff-group-head[aria-expanded=false] {border-bottom:0}
