@@ -130,27 +130,56 @@ public sealed class AgentGateway(IClientTransport transport)
         transport.SettleQuestion(connection, source, question, answeredInSession, questionTag, keepTag);
 }
 
-// Which CodeAlta is behind which connection. A CodeAlta keeps its name over reloads and restarts.
+// Which CodeAlta is behind which connection. A CodeAlta keeps its name over reloads and restarts. Several
+// connections can bear one name, as when a second CodeAlta runs on the same profile: the one that registered last
+// stands for the name, and when it goes, the one before it does again.
 public sealed class ConnectionRegistry
 {
-    private readonly ConcurrentDictionary<string, string> byInstance = new();
-    private readonly ConcurrentDictionary<string, string> byConnection = new();
+    private readonly Lock gate = new();
+    private readonly Dictionary<string, List<string>> byInstance = [];
+    private readonly Dictionary<string, string> byConnection = [];
 
-    public int Count => byInstance.Count;
+    public int Count
+    {
+        get { lock (gate) return byConnection.Count; }
+    }
 
     public void Add(string instance, string connectionId)
     {
-        byInstance[instance] = connectionId;
-        byConnection[connectionId] = instance;
+        lock (gate)
+        {
+            Forget(connectionId);
+            if (!byInstance.TryGetValue(instance, out var connections)) byInstance[instance] = connections = [];
+            connections.Add(connectionId);
+            byConnection[connectionId] = instance;
+        }
     }
 
-    public void Remove(string connectionId)
+    // The name another connection stands for now, since this one stood for it; null when none took its place.
+    public string? Remove(string connectionId)
     {
-        if (byConnection.TryRemove(connectionId, out var instance)) byInstance.TryRemove(new KeyValuePair<string, string>(instance, connectionId));
+        lock (gate) return Forget(connectionId);
     }
 
-    public string? ConnectionOf(string instance) => byInstance.GetValueOrDefault(instance);
-    public string? InstanceOf(string connectionId) => byConnection.GetValueOrDefault(connectionId);
+    private string? Forget(string connectionId)
+    {
+        if (!byConnection.Remove(connectionId, out var instance)) return null;
+        var connections = byInstance[instance];
+        var stood = connections[^1] == connectionId;
+        connections.Remove(connectionId);
+        if (connections.Count == 0) byInstance.Remove(instance);
+        return stood && connections.Count > 0 ? instance : null;
+    }
+
+    public string? ConnectionOf(string instance)
+    {
+        lock (gate) return byInstance.TryGetValue(instance, out var connections) ? connections[^1] : null;
+    }
+
+    public string? InstanceOf(string connectionId)
+    {
+        lock (gate) return byConnection.GetValueOrDefault(connectionId);
+    }
 }
 
 public sealed class SignalRClientTransport(ClientManager clients, ConnectionRegistry registry, ILogger<SignalRClientTransport> logger) : IClientTransport
@@ -228,11 +257,12 @@ public sealed class SignalRClientTransport(ClientManager clients, ConnectionRegi
     }
 }
 
-public sealed class FactoryHub(IServiceProvider services, ConnectionRegistry registry) : HARRR(services)
+public sealed class FactoryHub(IServiceProvider services, ConnectionRegistry registry, FactoryCore core) : HARRR(services)
 {
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
-        registry.Remove(Context.ConnectionId);
+        // What was sent to the connection that is gone may be lost with it: the one that stands for its CodeAlta now gets it.
+        if (registry.Remove(Context.ConnectionId) is { } instance) core.Agents.Connected(instance);
         await base.OnDisconnectedAsync(exception);
     }
 }

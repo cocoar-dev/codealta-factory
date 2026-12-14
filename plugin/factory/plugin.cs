@@ -87,12 +87,15 @@ public sealed partial class FactoryPlugin : PluginBase
     private async ValueTask Connect(CancellationToken token)
     {
         // The name of this CodeAlta for the service. It stays the same over reloads and restarts,
-        // so the runs it started find it again.
-        var instance = await Services.State.ReadJsonAsync<string>(PluginStateScope.User, "instance", token);
+        // so the runs it started find it again. The developer instance (alta --dev) runs beside the normal one on
+        // the same profile, with sessions of its own: under one name, the agents of the runs of one would be asked
+        // for in the other.
+        var kept = Context.Host.IsDeveloper ? "instance-dev" : "instance";
+        var instance = await Services.State.ReadJsonAsync<string>(PluginStateScope.User, kept, token);
         if (string.IsNullOrEmpty(instance))
         {
             instance = Guid.NewGuid().ToString("N");
-            await Services.State.WriteJsonAsync(PluginStateScope.User, "instance", instance, token);
+            await Services.State.WriteJsonAsync(PluginStateScope.User, kept, instance, token);
         }
         var lastLaunch = DateTime.MinValue;
         while (!token.IsCancellationRequested)

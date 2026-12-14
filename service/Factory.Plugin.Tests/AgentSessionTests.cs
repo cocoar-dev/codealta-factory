@@ -53,6 +53,44 @@ public class AgentSessionTests
     }
 
     [Fact]
+    public async Task The_agent_of_a_run_works_in_the_CodeAlta_of_the_run_while_the_developer_instance_runs_beside_it()
+    {
+        var bridge = await Start();
+        await using var _ = bridge;
+        // The developer instance connects later, with what the plugin keeps for the profile: it is another CodeAlta.
+        var (developer, close) = await bridge.Beside(developer: true);
+        bridge.Alta.Answer = _ => Result("next");
+        bridge.Workflow(bridge.Here, "triage", [Agent("triage", "Ordne ein.", "next")], ["start.next -> triage", "triage.next -> end"]);
+
+        var first = (await bridge.Session(bridge.Here.Id, "Tooltip", null, "start", "--workflow", "triage", "--stdin")).Result["id"]!.GetValue<string>();
+        await Until(bridge, first, "finished");
+        // And it stays reachable when the developer instance has closed.
+        await close();
+        var second = (await bridge.Session(bridge.Here.Id, "Tooltip", null, "start", "--workflow", "triage", "--stdin")).Result["id"]!.GetValue<string>();
+        await Until(bridge, second, "finished");
+
+        Assert.Equal(2, bridge.Alta.Sessions.Count);
+        Assert.Empty(developer.Sessions);
+    }
+
+    [Fact]
+    public async Task A_request_that_went_to_a_second_CodeAlta_of_the_same_name_comes_to_the_first_when_the_second_goes()
+    {
+        var bridge = await Start();
+        await using var _ = bridge;
+        // A second CodeAlta on the same profile bears the name of the first; the one that connected last is asked.
+        var (second, close) = await bridge.Beside(developer: false);
+        bridge.Alta.Answer = _ => Result("next");
+        bridge.Workflow(bridge.Here, "triage", [Agent("triage", "Ordne ein.", "next")], ["start.next -> triage", "triage.next -> end"]);
+        var run = (await bridge.Session(bridge.Here.Id, "Tooltip", null, "start", "--workflow", "triage", "--stdin")).Result["id"]!.GetValue<string>();
+        await Bridge.Until(() => second.Sessions.Count == 1, "the second CodeAlta is asked for the agent");
+
+        await close();
+        await Until(bridge, run, "finished");
+        Assert.Single(bridge.Alta.Sessions);
+    }
+
+    [Fact]
     public async Task Insights_asks_an_agent_in_a_session_of_the_project_with_the_counts_to_read()
     {
         var bridge = await Start();

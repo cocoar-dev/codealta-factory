@@ -5,6 +5,7 @@ using CodeAlta.Plugins.Abstractions;
 using Factory.Contracts;
 using Factory.Service;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
 using Factory.Tests;
 
 // The plugin finds the service through FACTORY_HOME, which is one for the whole process.
@@ -117,6 +118,7 @@ internal sealed class Bridge : IAsyncDisposable
     private TestServices services;
     public readonly FakeCodeAlta Alta = new();
     private readonly TestState state = new();
+    private readonly List<TestServices> beside = [];
     public FactoryPlugin Plugin { get; private set; }
     public TestUi Ui => services.UiService;
 
@@ -165,15 +167,38 @@ internal sealed class Bridge : IAsyncDisposable
     // A plugin with its host services, not activated: it does not connect to a service.
     public static FactoryPlugin Unconnected() => Attached(new TestServices(new FakeCodeAlta()), TestFolders.New("unconnected"));
 
-    private static FactoryPlugin Attached(TestServices services, string home)
+    private static FactoryPlugin Attached(TestServices services, string home, bool developer = false)
     {
         var plugin = new FactoryPlugin();
         plugin.AttachRuntimeContext(new PluginRuntimeContext
         {
             Services = services, Logger = services.Logger, Plugin = plugin.Describe()!, PackageDirectory = home,
-            Host = new PluginHostInfo { ApplicationName = "CodeAlta", Version = "test", HostApiVersion = "test", UserDataDirectory = home, CurrentWorkingDirectory = home }
+            Host = new PluginHostInfo
+            {
+                ApplicationName = "CodeAlta", Version = "test", HostApiVersion = "test", UserDataDirectory = home, CurrentWorkingDirectory = home, IsDeveloper = developer
+            }
         });
         return plugin;
+    }
+
+    // A second CodeAlta beside this one on the same profile: it shares what the plugin keeps, and has sessions of its
+    // own. developer: the developer instance (alta --dev). It is connected when this returns; Close ends it, and
+    // returns when the service knows.
+    public async Task<(FakeCodeAlta Alta, Func<Task> Close)> Beside(bool developer)
+    {
+        var alta = new FakeCodeAlta();
+        alta.Projects.AddRange(Alta.Projects);
+        var loaded = new TestServices(alta, state);
+        beside.Add(loaded);
+        var connections = app.Services.GetRequiredService<ConnectionRegistry>();
+        var before = connections.Count;
+        await Attached(loaded, home, developer).OnActivatedAsync();
+        await Until(() => connections.Count == before + 1, "the second CodeAlta connects to the service");
+        return (alta, async () =>
+        {
+            await loaded.TaskService.Unload();
+            await Until(() => connections.Count == before, "the service knows that the second CodeAlta is gone");
+        });
     }
 
     public async Task Reload()
@@ -248,6 +273,7 @@ internal sealed class Bridge : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        foreach (var second in beside) await second.TaskService.Unload();
         await services.TaskService.Unload();
         await app.StopAsync();
         await app.DisposeAsync();

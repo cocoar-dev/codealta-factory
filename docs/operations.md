@@ -21,6 +21,8 @@ Installing is in [INSTALL.md](../INSTALL.md). This page covers what comes after:
 
 The Factory runs one service per computer, on `127.0.0.1:5187`. When the plugin loads and finds none running (`service.json` is missing, or the process it names is gone), it starts it as a process of its own, detached, so that it goes on through plugin reloads and when CodeAlta closes. While CodeAlta is closed, commands, checks and scripts go on; agents, questions, and the steps that read or write issues and pull requests wait until CodeAlta connects again.
 
+A run belongs to the CodeAlta that started it: its agents work in sessions there. The developer instance (`alta --dev`) shares the profile of the normal one and keeps sessions of its own, so it is a CodeAlta of its own for the service: each of the two gets the agents of its own runs, whichever is open beside it. When two CodeAlta are the same one for the service, the one that connected last gets the agents, and the other takes them on when it closes.
+
 It starts the first of:
 
 1. `FACTORY_SERVICE_COMMAND`, when set (run with `/bin/sh -c`, or `cmd.exe /c`);

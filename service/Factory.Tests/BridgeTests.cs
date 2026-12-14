@@ -82,6 +82,28 @@ public class BridgeTests
     }
 
     [Fact]
+    public void A_name_with_several_connections_is_the_one_that_registered_last_and_falls_back_when_that_one_goes()
+    {
+        var registry = new ConnectionRegistry();
+        registry.Add("alta", "window");
+        registry.Add("alta", "terminal");
+        registry.Add("other", "elsewhere");
+        Assert.Equal(("terminal", 3), (registry.ConnectionOf("alta"), registry.Count));
+
+        // The one that stood for the name goes: the one before it does again, and is to be sent what is open.
+        Assert.Equal("alta", registry.Remove("terminal"));
+        Assert.Equal(("window", "alta", null), (registry.ConnectionOf("alta"), registry.InstanceOf("window"), registry.InstanceOf("terminal")));
+
+        // One that did not stand for the name goes without a change, and so does the last one of a name.
+        registry.Add("alta", "terminal-2");
+        Assert.Null(registry.Remove("window"));
+        Assert.Equal("terminal-2", registry.ConnectionOf("alta"));
+        Assert.Null(registry.Remove("terminal-2"));
+        Assert.Null(registry.Remove("terminal-2"));
+        Assert.Equal((null, 1), (registry.ConnectionOf("alta"), registry.Count));
+    }
+
+    [Fact]
     public async Task A_request_stays_open_until_its_connection_is_there_and_is_sent_again_after_a_reconnect()
     {
         var alta = new FakeCodeAlta();
