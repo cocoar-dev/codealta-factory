@@ -859,10 +859,65 @@ public class AgentTests
     }
 
     [Fact]
-    public async Task A_loop_stops_at_the_round_limit_and_a_retry_allows_one_more_round()
+    public async Task A_way_back_stops_at_its_limit_and_a_retry_allows_one_more()
     {
         await using var factory = new TestFactory();
         factory.Workflow("loop", [Command("work", "echo round >> rounds.txt"), Command("check", "exit 1")],
+            ["start.next -> work", "work.pass -> check", "check.fail -> work", "check.pass -> end"]);
+        var run = await factory.Start("loop");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the loop stops");
+        // The checks sent the work back twice; the third time it does not start.
+        Assert.Equal(3, File.ReadAllLines(factory.File("rounds.txt")).Length);
+        var stopped = run.Blocks.Last();
+        Assert.Equal(("work", 3, BlockStatus.Failed), (stopped.Block, stopped.Round, stopped.Status));
+        Assert.Equal("Limit of the way back reached: 'check' sent the work back to 'work' through 'fail' 2 times in this run. A retry allows one more.", stopped.Reason!.En);
+        Assert.StartsWith("Limit des Rückwegs erreicht: 'check' hat die Arbeit in diesem Lauf 2-mal über 'fail' an 'work' zurückgeschickt.", stopped.Reason.De);
+
+        // One more, and the run stops at the same connection again: the checks that follow the work are not limited.
+        await factory.Core.Engine.Retry(run.Id, "work");
+        run = await factory.Until(run.Id, r => r.Blocks.Last() is { Block: "work", Round: 4 } && r.Status == RunStatus.Blocked, "it was sent back once more");
+        Assert.Equal(4, File.ReadAllLines(factory.File("rounds.txt")).Length);
+        Assert.Equal(4, run.Blocks.Count(b => b.Block == "check" && b.Status == BlockStatus.Done));
+    }
+
+    [Fact]
+    public async Task Each_way_back_counts_for_itself_and_a_connection_can_have_its_own_limit()
+    {
+        await using var factory = new TestFactory();
+        // Two reviews send the work back: the first at most once, the second as often as it likes.
+        factory.Workflow("review", new { maxReturns = 1 }, [Command("work", "echo round >> rounds.txt"), Wait("first", "ok", "back"), Wait("second", "ok", "back")],
+            ["start.next -> work", "work.pass -> first", "first.back -> work", "first.ok -> second", "second.back -> work max=0", "second.ok -> end"]);
+        var run = await factory.Start("review");
+        async Task<RunInfo> Decide(string block, string port)
+        {
+            await factory.Until(run.Id, r => r.Blocks.Any(b => b.Block == block && b.Status == BlockStatus.Waiting), block + " waits");
+            return await factory.Core.Engine.Decide(run.Id, block, port, null);
+        }
+        await Decide("first", "back");
+        for (var i = 0; i < 3; i++)
+        {
+            await Decide("first", "ok");
+            await Decide("second", "back");
+        }
+        // The work and the first review ran five times each by now: neither is what is limited.
+        await Decide("first", "ok");
+        run = await Decide("second", "ok");
+        Assert.Equal(RunStatus.Finished, run.Status);
+        Assert.Equal(5, File.ReadAllLines(factory.File("rounds.txt")).Length);
+
+        // The first review sends the work back a second time: that is its limit.
+        run = await factory.Start("review");
+        await Decide("first", "back");
+        run = await Decide("first", "back");
+        Assert.Equal(RunStatus.Blocked, run.Status);
+        Assert.Contains("'first' sent the work back to 'work' through 'back' once", run.Blocks.Last().Reason!.En);
+    }
+
+    [Fact]
+    public async Task A_workflow_of_format_2_still_limits_how_often_a_block_runs()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("loop", new { version = 2 }, [Command("work", "echo round >> rounds.txt"), Command("check", "exit 1")],
             ["start.next -> work", "work.pass -> check", "check.fail -> work", "check.pass -> end"]);
         var run = await factory.Start("loop");
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the loop stops");
@@ -882,8 +937,10 @@ public class AgentTests
     public async Task A_person_who_decides_past_the_round_limit_gets_the_decision_back_after_a_retry()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("ask", new { maxRounds = 1 }, [Wait("approval", "approve", "revise")], ["start.next -> approval", "approval.revise -> approval", "approval.approve -> end"]);
+        factory.Workflow("ask", new { maxReturns = 1 }, [Wait("approval", "approve", "revise")], ["start.next -> approval", "approval.revise -> approval", "approval.approve -> end"]);
         var run = await factory.Start("ask");
+        run = await factory.Core.Engine.Decide(run.Id, "approval", "revise", null);
+        Assert.Equal(BlockStatus.Waiting, run.Blocks.Last().Status);
         run = await factory.Core.Engine.Decide(run.Id, "approval", "revise", null);
         Assert.Equal(RunStatus.Blocked, run.Status);
         run = await factory.Core.Engine.Retry(run.Id, "approval");

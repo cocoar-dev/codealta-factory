@@ -315,6 +315,12 @@ def editor_line(window, runs):
     window.until("() => !!document.querySelector('.ff-line-tools')", "the grip on a return path", 10)
 
 
+def editor_limit(window, runs):
+    edit(window, "issue-to-merge", "review")
+    window.until("() => { const row = document.querySelector('.ff-conn-limit'); if (!row) return false; row.scrollIntoView({block: 'center'}); return true; }",
+                 "the limit of a way back in the inspector", 10)
+
+
 def editor_appearance(window, runs):
     edit(window, "issue-to-merge", "review")
     window.eval("""() => {
@@ -464,7 +470,7 @@ def start_dialog(window, runs):
 
 
 # The pictures, by the name of their files (factory-<name>-dark.webp and -light.webp), in the order they are taken.
-SCENES = {"editor": editor, "editor-sides": editor_sides, "editor-line": editor_line, "editor-appearance": editor_appearance, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective, "editor-read-only": editor_read_only,
+SCENES = {"editor": editor, "editor-sides": editor_sides, "editor-line": editor_line, "editor-limit": editor_limit, "editor-appearance": editor_appearance, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective, "editor-read-only": editor_read_only,
           "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-asking": run_asking,
           "run-waiting": run_waiting, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
           "clean-up": clean_up, "insights": insights, "insights-more": insights_more, "settings": factory_settings}

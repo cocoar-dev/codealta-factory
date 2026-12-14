@@ -22,17 +22,20 @@ public class CommandTests
         await using var bridge = await WithWorkflow();
         var formats = await bridge.Flow(null, "schema");
         Assert.Equal(0, formats.ExitCode);
-        Assert.Equal(2, formats.Result["current"]!.GetValue<int>());
-        Assert.Empty(formats.Result["migratable"]!.AsArray());
-        var schema = await bridge.Flow(null, "schema", "--json-schema", "2");
-        Assert.Equal(0, schema.ExitCode);
-        Assert.Equal(2, JsonNode.Parse(schema.Stdout)!["properties"]!["version"]!["const"]!.GetValue<int>());
+        Assert.Equal(3, formats.Result["current"]!.GetValue<int>());
+        Assert.Equal([2], formats.Result["migratable"]!.AsArray().Select(v => v!.GetValue<int>()));
+        foreach (var format in new[] { 2, 3 })
+        {
+            var schema = await bridge.Flow(null, "schema", "--json-schema", format.ToString());
+            Assert.Equal(0, schema.ExitCode);
+            Assert.Equal(format, JsonNode.Parse(schema.Stdout)!["properties"]!["version"]!["const"]!.GetValue<int>());
+        }
         Assert.Equal(1, (await bridge.Flow(null, "schema", "--json-schema", "99")).ExitCode);
         var project = bridge.Here.Id;
         var current = await bridge.Flow(project, "migrate", "hold", "--dry-run");
         Assert.Equal("current", current.Result[0]!["status"]!.GetValue<string>());
         Assert.Equal(1, (await bridge.Flow(project, "migrate", "hold")).ExitCode);
-        Assert.Equal(1, (await bridge.Flow(project, "migrate", "--all", "--confirm", "x", "--to", "2")).ExitCode);
+        Assert.Equal(1, (await bridge.Flow(project, "migrate", "--all", "--confirm", "x", "--to", "3")).ExitCode);
         var file = Path.Combine(bridge.Here.Path, ".alta", "factory", "workflows", "hold", "workflow.json");
         const string future = """{"version":99,"blocks":{"future":true}}""";
         File.WriteAllText(file, future);

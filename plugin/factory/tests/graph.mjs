@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {cardSize, presentation, setSide, automationText, checksParagraph, automationWorkflows, ERROR, canFail, commandOf, repoPlaceholders, repoProblems, handlesOf, outputOf, placeholderValue, addBlock, arrange, briefingOf, checksOf, loopsOf, openPorts, pathOf, placeAfter, problemsOf, tagOf, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, pointsOf, crosses, portsOf, removeBlock, renameBlock, routesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
+import {limitsReturns, limitReturns, returnLimit, cardSize, presentation, setSide, automationText, checksParagraph, automationWorkflows, ERROR, canFail, commandOf, repoPlaceholders, repoProblems, handlesOf, outputOf, placeholderValue, addBlock, arrange, briefingOf, checksOf, loopsOf, openPorts, pathOf, placeAfter, problemsOf, tagOf, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, pointsOf, crosses, portsOf, removeBlock, renameBlock, routesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
 
 // An agent block has one port until it is given others; what the workflow says for all agents is left out when it is empty.
 const withAgent = addBlock(emptyWorkflow(), "agent");
@@ -18,6 +18,18 @@ assert.deepEqual(settings, emptyWorkflow());
 settings = updateWorkflow(settings, {questionsOnSource: false});
 assert.equal(settings.questionsOnSource, false);
 assert.deepEqual(updateWorkflow(settings, {questionsOnSource: null}), emptyWorkflow());
+
+// From format 3 a connection can limit how often it sends work back; without a number of its own it has that of the workflow.
+{
+    const loop = {version: 3, maxReturns: 4, blocks: [], connections: [{from: "review", port: "rework", to: "work", toSide: "top"}, {from: "work", port: "next", to: "review"}]};
+    assert.equal(limitsReturns(loop), true);
+    assert.equal(limitsReturns({version: 2}), false);
+    assert.equal(emptyWorkflow().version, 3);
+    const limited = limitReturns(loop, "review|rework|work", 0);
+    assert.deepEqual(limited.connections[0], {from: "review", port: "rework", to: "work", toSide: "top", maxReturns: 0});
+    assert.deepEqual([returnLimit(limited, limited.connections[0]), returnLimit(limited, limited.connections[1]), returnLimit({version: 3}, null)], [0, 4, 2]);
+    assert.deepEqual(limitReturns(limited, "review|rework|work", null), loop);
+}
 
 let {definition, id: review} = addBlock(emptyWorkflow(), "script");
 assert.equal(review, "script-1");

@@ -141,9 +141,9 @@ public static class Subflows
         {
             if (exits.Contains(c.To))
                 connections.AddRange(outer.Connections.Where(o => o.From == flow.Id && o.Port == c.To)
-                    .Select(o => o with { From = prefix + c.From, Port = c.Port }));
+                    .Select(o => o with { From = prefix + c.From, Port = c.Port, MaxReturns = o.MaxReturns ?? c.MaxReturns }));
             else
-                connections.AddRange(Targets(c.To).Select(to => new ConnectionDefinition(prefix + c.From, c.Port, to)));
+                connections.AddRange(Targets(c.To).Select(to => new ConnectionDefinition(prefix + c.From, c.Port, to) { MaxReturns = c.MaxReturns }));
         }
         // The error port of the flow block is that of every block of the subflow that can fail and has none of its own.
         foreach (var error in outer.Connections.Where(c => c.From == flow.Id && c.Port == WorkflowDefinition.ErrorPort))

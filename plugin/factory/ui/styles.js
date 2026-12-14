@@ -230,6 +230,8 @@ export const styles = `
 .ff-meta-row code {color:var(--ink);margin-left:3px}
 .ff-conn {display:grid;grid-template-columns:92px 14px minmax(0,1fr) 26px;gap:6px;align-items:center;margin-top:8px}
 .ff-conn>svg {color:var(--sub)}
+.ff-conn-limit {grid-column:1/-1;display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-right:32px;color:var(--sub);font-size:11.5px;white-space:nowrap}
+.ff-app .ff-conn-limit .ff-narrow {width:64px}
 .ff-port {display:inline-flex;align-items:center;gap:4px;min-width:0;justify-self:start;max-width:100%;padding:2px 7px;border:1px solid var(--line-strong);border-radius:999px;font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ff-port-back {border-color:color-mix(in srgb,var(--orange) 60%,transparent);color:var(--orange)}
 .ff-port-open {border-color:var(--red);color:var(--red)}

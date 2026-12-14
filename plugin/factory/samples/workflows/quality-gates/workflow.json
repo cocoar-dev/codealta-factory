@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "displayName": "Quality Gates",
   "context": "The checks of this project, in one place: every workflow that runs this subflow checks the same way.",
   "blocks": [

@@ -1,6 +1,6 @@
 // The inspector beside the board: a block, the ends, the settings of the workflow and its automations, model profiles.
 import {language, said, t} from "./i18n.js";
-import {presentation, END, ERROR, INPUT, START, canHaveRepo, placeholderValue, repoPlaceholders, briefingOf, canFail, checksParagraph, commandOf, loopsOf, runValues, connect, reconnect, detach, disconnect, edgeKey, incoming, openPorts, portsOf, removeBlock, renameBlock, updateBlock, updateWorkflow, validId, automationText, automationWorkflows} from "./graph.js";
+import {presentation, END, ERROR, INPUT, START, canHaveRepo, placeholderValue, repoPlaceholders, briefingOf, canFail, checksParagraph, commandOf, loopsOf, limitsReturns, limitReturns, returnLimit, DEFAULT_MAX_RETURNS, runValues, connect, reconnect, detach, disconnect, edgeKey, incoming, openPorts, portsOf, removeBlock, renameBlock, updateBlock, updateWorkflow, validId, automationText, automationWorkflows} from "./graph.js";
 import {Fragment, useEffect, useRef, useState} from "react";
 import {InputGroup, Switch, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
@@ -49,6 +49,12 @@ export function Connections({definition, id, edit, fixed, note}) {
             ${first ? html`<${Action} variant="minimal" symbol="x" disabled=${fixed} aria-label=${t("Remove {name}", {name: port})}
                     title=${fixed ? t("The ports of this block are fixed") : t("Remove the port")} onClick=${() => setPorts(ports.filter(p => p !== port))}/>`
                 : html`<${Action} variant="minimal" symbol="unlink" aria-label=${t("Remove this connection")} title=${t("Remove this connection")} onClick=${() => edit(d => disconnect(d, edgeKey(c)))}/>`}
+            ${c && back(c) && limitsReturns(definition) && html`<label className="ff-conn-limit" title=${t("How often this connection may send the work back in a run before the run pauses. Empty: the limit of the workflow. 0: no limit.")}>
+                <span>${t("Sends back at most")}</span>
+                <${InputGroup} type="number" min="0" className="ff-narrow" value=${c.maxReturns ?? ""} placeholder=${String(returnLimit(definition, null))}
+                    aria-label=${t("How often {port} may send the work back to {block}", {port, block: c.to})}
+                    onChange=${e => edit(d => limitReturns(d, edgeKey(c), e.target.value === "" ? null : Math.max(0, Math.floor(Number(e.target.value)) || 0)))}/>
+                <span>${t("times")}</span></label>`}
         </div>`)}
         ${failing && (failures.length > 0 ? failures : [null]).map(c => html`<div key=${"error|" + (c?.to ?? "")} className="ff-conn">
             <span className="ff-port ff-port-error" title=${t("On failure")}>${icon("triangle-alert", 11)}${ERROR}</span>
@@ -197,9 +203,13 @@ export function WorkflowSettings({name, definition, edit, models, manageModels, 
             <div className="ff-switch"><${Switch} checked=${definition.keepSessions === true} label=${t("Keep the sessions in the list when a run finishes")}
                 onChange=${e => change({keepSessions: e.target.checked})}/>
                 <small>${t("Off: the sessions of its agents are archived, with their history; Open session in the run brings one back to read it. A run that failed or was cancelled keeps them in the list.")}</small></div>
-            <${Field} label=${t("Round limit of a block")}><${InputGroup} type="number" min="0" className="ff-narrow" value=${definition.maxRounds ?? ""} placeholder="3"
+            ${limitsReturns(definition) ? html`<${Field} label=${t("Limit of a way back")}><${InputGroup} type="number" min="0" className="ff-narrow" value=${definition.maxReturns ?? ""} placeholder=${String(DEFAULT_MAX_RETURNS)}
+                onChange=${e => change({maxReturns: e.target.value === "" ? null : Math.max(0, Math.floor(Number(e.target.value)) || 0)})}/>
+                <span className="ff-hint">${t("How often one connection may send the work back before the run pauses. A connection that leads back can have its own number, under Ports & connections of its block. 0: no limit.")}</span><//>`
+            : html`<${Field} label=${t("Round limit of a block")}><${InputGroup} type="number" min="0" className="ff-narrow" value=${definition.maxRounds ?? ""} placeholder="3"
                 onChange=${e => change({maxRounds: e.target.value === "" ? null : Math.max(0, Math.floor(Number(e.target.value)) || 0)})}/>
-                <span className="ff-hint">${t("How often one block may run before the run pauses. 0: no limit.")}</span><//>
+                <span className="ff-hint">${rich("How often one block may run before the run pauses. 0: no limit. Format 3 limits each way back for itself: {command} converts the workflow.",
+                    {command: html`<code>alta factory migrate</code>`})}</span><//>`}
             <${Field} label=${t("Keep finished runs (days)")}><${InputGroup} type="number" min="0" className="ff-narrow" value=${definition.keepRuns ?? ""} placeholder="30"
                 onChange=${e => change({keepRuns: e.target.value === "" ? null : Math.max(0, Math.floor(Number(e.target.value)) || 0)})}/>
                 <span className="ff-hint">${t("Then a finished or cancelled run goes, with its worktree; one whose worktree has changes not committed stays. 0: for good.")}</span><//>

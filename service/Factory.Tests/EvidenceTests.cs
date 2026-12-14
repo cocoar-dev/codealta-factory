@@ -47,7 +47,7 @@ public class EvidenceTests
     public async Task A_round_says_what_led_to_it_and_a_round_limit_is_not_a_round()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("loop", new { maxRounds = 2 }, [Command("work", "exit 1"), Command("fix", "exit 0")],
+        factory.Workflow("loop", new { maxReturns = 1 }, [Command("work", "exit 1"), Command("fix", "exit 0")],
             ["start.next -> work", "work.fail -> fix", "fix.pass -> work", "work.pass -> end"]);
         var run = await factory.Start("loop");
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the loop stops at its round limit");
@@ -270,17 +270,16 @@ public class EvidenceTests
     public async Task A_round_limit_still_counts_after_a_retry_let_the_block_run()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("loop", new { maxRounds = 2 }, [Command("work", "exit 1"), Command("fix", "exit 0")],
+        factory.Workflow("loop", new { maxReturns = 1 }, [Command("work", "exit 1"), Command("fix", "exit 0")],
             ["start.next -> work", "work.fail -> fix", "fix.pass -> work", "work.pass -> end"]);
         var run = await factory.Start("loop");
         await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the loop stops at its round limit");
         await factory.Core.Engine.Retry(run.Id, "work");
         run = await factory.Until(run.Id, r => r.Events!.Count(e => e.Kind == "round-limit") == 2, "the loop stops at its limit again");
 
-        // The row of the first limit ran after the retry, and the loop stopped at the next block; that a limit was
-        // reached twice is in the events, though only one row still shows it.
-        Assert.DoesNotContain(run.Blocks, b => b.Block == "work" && b.Status == BlockStatus.Failed);
-        Assert.Single(run.Blocks, b => b.Status == BlockStatus.Failed);
+        // The row of the first limit ran after the retry, and the loop stopped at the same connection once more; that
+        // a limit was reached twice is in the events, though only one row still shows it.
+        Assert.Equal(("work", 3), (Assert.Single(run.Blocks, b => b.Status == BlockStatus.Failed).Block, run.Blocks.Last().Round));
         Assert.Equal(2, Of(await Stats(factory), "loop")["counts"]!["unplanned"]!["roundLimits"]!.GetValue<int>());
     }
 

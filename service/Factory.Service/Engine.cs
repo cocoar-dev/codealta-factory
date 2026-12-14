@@ -403,14 +403,14 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
             {
                 var round = rows.Count(r => r.BlockId == waiting.Key);
                 // A loop that does not end by itself stops here; a retry of the block lets it go round once more.
-                var over = definition.RoundLimit > 0 && round >= definition.RoundLimit;
+                var limit = Limit(definition, rows, waiting.Key, round, cause);
+                var over = limit != null;
                 var row = new BlockRow
                 {
                     RunId = run.Id, BlockId = waiting.Key, Round = round, StartedAt = DateTime.UtcNow,
                     Status = over ? BlockStatus.Failed : Idle(definition, waiting.Key),
                     Cause = cause == null ? null : JsonSerializer.Serialize(cause, WorkflowDefinition.Json), NotRun = over,
-                    Reason = !over ? null : M($"Rundenlimit erreicht: Der Baustein ist in diesem Lauf {round}-mal gelaufen. Ein neuer Versuch erlaubt eine weitere Runde.",
-                        $"Round limit reached: the block ran {round} times in this run. A retry allows one more round.").ToWire()
+                    Reason = limit?.ToWire()
                 };
                 db.Blocks.Add(row);
                 rows.Add(row);
@@ -421,6 +421,31 @@ public sealed class RunEngine(FactoryStore store, FlowRunner flow, Action<string
         SetStatus(run, rows, position.Finished, position.Incident);
         if (position.Finished) run.Outcome = OutcomeOf(definition, rows);
         return started;
+    }
+
+    // Why a block that is to start does not: the limit of its workflow is reached. Null when it may run.
+    // Format 2 counts how often the block ran, whatever led to it. From format 3 the connection that leads to it
+    // counts for itself, and only when it sends work back: to a block that ran before the block it comes from, or to
+    // that block itself. The blocks that follow in the loop, such as the checks after the reworked work, are not limited.
+    // rows: the rounds of the run so far; those without an id yet begin now.
+    private static Message? Limit(WorkflowDefinition definition, List<BlockRow> rows, string block, int round, BlockCause? cause)
+    {
+        if (!definition.LimitsReturns)
+            return definition.RoundLimit > 0 && round >= definition.RoundLimit
+                ? M($"Rundenlimit erreicht: Der Baustein ist in diesem Lauf {round}-mal gelaufen. Ein neuer Versuch erlaubt eine weitere Runde.",
+                    $"Round limit reached: the block ran {round} times in this run. A retry allows one more round.")
+                : null;
+        if (cause == null || round == 0) return null;
+        // The order the blocks first ran in is that of the ids of their rows; a retry gives a row a new start time.
+        long First(string id) => rows.Where(r => r.BlockId == id).Select(r => r.Id == 0 ? long.MaxValue : r.Id).DefaultIfEmpty(long.MaxValue).Min();
+        if (cause.Block != block && First(cause.Block) <= First(block)) return null;
+        var most = definition.ReturnLimit(cause.Block, cause.Port, block);
+        var returns = rows.Count(r => r.BlockId == block && !r.NotRun && r.Cause != null
+            && JsonSerializer.Deserialize<BlockCause>(r.Cause, WorkflowDefinition.Json) is { } led && led.Block == cause.Block && led.Port == cause.Port);
+        return most > 0 && returns >= most
+            ? M($"Limit des Rückwegs erreicht: '{cause.Block}' hat die Arbeit in diesem Lauf {returns}-mal über '{cause.Port}' an '{block}' zurückgeschickt. Ein neuer Versuch erlaubt ein weiteres Mal.",
+                $"Limit of the way back reached: '{cause.Block}' sent the work back to '{block}' through '{cause.Port}' {(returns == 1 ? "once" : returns + " times")} in this run. A retry allows one more.")
+            : null;
     }
 
     // How a finished run ended: as its end blocks say, the worst of them when parallel branches reached several; success

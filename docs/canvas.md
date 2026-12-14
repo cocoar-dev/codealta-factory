@@ -42,6 +42,7 @@ The panel on the right edits the selected block: its id (click to rename), what 
 ![The inspector of a Quality gates block: its three checks in order, each with its name and command, Add check, and whether the first failure stops the others](img/factory-editor-gates-dark.webp)
 
 - **What it reads** of an agent, and of a human decision (`wait` block) with a summary, chooses the source in its prompt, whole or as a summary, and the blocks whose results it reads (see [What an agent reads](workflow-reference.md#what-an-agent-reads)).
+- **[Sends back at most](img/factory-editor-limit-dark.webp)** under a connection that leads back, in **Ports & connections**, gives that connection a limit of its own; empty, it has the limit of the workflow (see [Loops and their limit](workflow-reference.md#loops-and-their-limit)).
 - **error** in **Ports & connections** of a block that can fail chooses where the run goes when it fails; empty, the run stops there (see [Ports and connections](workflow-reference.md#ports-and-connections)).
 - An **end** block chooses its **Outcome**: success, stopped or failed (see [How a run ends](workflow-reference.md#how-a-run-ends)).
 - **Environment** of a command, Quality gates, git, gh or script block lists the variables of its commands. Reference a secret as `${secret:NAME}`, never write its value: CodeAlta keeps the secrets under **Settings > Secrets and environment** (see [Environment and secrets](workflow-reference.md#environment-and-secrets)).
@@ -52,7 +53,7 @@ With nothing selected, it shows the settings of the workflow:
 | --- | --- |
 | General | Display name; the context every agent gets first. |
 | Agents | Default model profile, **Model profiles…**; **The workflow runs the checks** (`runsChecks`); the label for questions. |
-| Runs | A git worktree for each run; keep the worktree, keep the sessions when a run finishes; round limit; days to keep finished runs; concurrency key. |
+| Runs | A git worktree for each run; keep the worktree, keep the sessions when a run finishes; the limit of a way back; days to keep finished runs; concurrency key. |
 | Inputs | The values a run starts with: name, label, required, choices, pattern, default and description of each (see [Inputs](workflow-reference.md#inputs)). |
 | Repositories | The further repositories a run works in: name, label, description and target branch of each (see [Repositories](workflow-reference.md#repositories)). A command, Quality gates, git, GitHub or merge block then has a **Repository** choice in its inspector, and the placeholders of the repositories to click. |
 | Automations | The CodeAlta automations that start this workflow, with **New automation…** (see [Automations](automations.md)). |

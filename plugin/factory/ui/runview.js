@@ -1,6 +1,6 @@
 // The runs: the list of all runs, the head and panel of one run, and a step read over the board.
 import {language, said, t} from "./i18n.js";
-import {END, START, depthsOf, latestBlocks, portsOf, subflowState, viewOf} from "./graph.js";
+import {END, START, depthsOf, latestBlocks, limitsReturns, portsOf, returnLimit, subflowState, viewOf} from "./graph.js";
 import {useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, NonIdealState, Spinner, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
@@ -297,7 +297,8 @@ export function ChecksResult({text, run, block, definition}) {
     try { result = JSON.parse(text); } catch { return html`<${Output} text=${text}/>`; }
     const checks = result.checks ?? [];
     // Where fail leads to a block, that block runs again with the output; to the end, the run simply ends.
-    const to = definition?.connections.find(c => c.from === block.block && c.port === "fail")?.to;
+    const back = definition?.connections.find(c => c.from === block.block && c.port === "fail");
+    const to = back?.to;
     const next = to && to !== END ? to : null;
     // The round these checks started, when it ran already; else the one that comes.
     const started = next && run.blocks.find(b => b.block === next && b.cause?.block === block.block && b.cause?.round === block.round);
@@ -312,8 +313,11 @@ export function ChecksResult({text, run, block, definition}) {
             <span className="ff-crun-ico">${icon(check.status === "pass" ? "circle-check" : check.status === "fail" ? "circle-x" : "circle-minus", 16)}</span>
             <b className="ff-mono">${check.name}</b><span className="ff-hint">${check.status === "skip" ? t("not run") : check.seconds + " s"}</span>
             ${check.status === "fail" && check.output && html`<div className="ff-crun-out"><${Code} code=${check.output} language="text"/></div>`}</div>`)}
-        ${result.failed && next && html`<div className="ff-info">${icon("undo-2", 14)}<span>${rich("{block} runs again, round {round}, with the output of {check}. The run stops when a block reaches the round limit ({limit}).",
-            {block: html`<b>${next}</b>`, round: String(round), check: html`<b>${result.failed}</b>`, limit: String(definition?.maxRounds || 3)})}</span></div>`}
+        ${result.failed && next && html`<div className="ff-info">${icon("undo-2", 14)}<span>${limitsReturns(definition)
+            ? rich("{block} runs again, round {round}, with the output of {check}.", {block: html`<b>${next}</b>`, round: String(round), check: html`<b>${result.failed}</b>`})
+            : rich("{block} runs again, round {round}, with the output of {check}. The run stops when a block reaches the round limit ({limit}).",
+                {block: html`<b>${next}</b>`, round: String(round), check: html`<b>${result.failed}</b>`, limit: String(definition?.maxRounds || 3)})}
+            ${limitsReturns(definition) && returnLimit(definition, back) > 0 && " " + t("The run pauses when these checks have sent the work back {limit} times.", {limit: returnLimit(definition, back)})}</span></div>`}
     </div>`;
 }
 export function StepView({run, block, definition, invoke, busy, failure, close, go, openSession, openLink}) {
@@ -393,7 +397,7 @@ function eventLine(event, run) {
         case "start": return html`${t("Started")}${originOf(run) && " · " + originOf(run).text}`;
         case "restart": return rich("In the place of run {id}", {id: html`<span className="ff-mono">${event.detail}</span>`});
         case "failed": return html`${rich("{block} failed", {block})}${round}${event.detail && ": " + said(event.detail)}`;
-        case "round-limit": return html`${rich("{block} reached the round limit", {block})}${round}`;
+        case "round-limit": return html`${rich("{block} reached the limit of its workflow and did not run", {block})}${round}`;
         case "retry": return html`${rich(event.detail.fromStart ? "Retry of {block} from the start" : "Retry of {block}", {block})}${by}`;
         case "decide": return html`${rich("Decided {port} at {block}", {port: html`<b>${event.detail}</b>`, block})}${by}`;
         case "cancel": return html`${t("Cancelled")}${by}${event.detail === "restart" ? ", " + t("to start again with the workflow as it is now") : event.detail && ": “" + event.detail + "”"}`;

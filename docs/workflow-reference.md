@@ -7,7 +7,9 @@ A workflow is a folder with a `workflow.json` and one file per script block:
 
 A bare name is the project's workflow when it has one, else the shared one of that name. Files are UTF-8; a byte order mark at the start is ignored.
 
-The integer `version` describes the file format, not the Factory release or the content hash used to detect conflicting edits. Check support with [`alta factory schema`](operations.md#workflow-compatibility-and-migration). For completion and structural checks, save the output of `alta factory schema --json-schema 2` locally and associate that file with `**/workflows/*/workflow.json` in your editor. The [format 2 schema](../service/Factory.Service/workflow-2.schema.json) describes files, not expanded runs.
+The integer `version` describes the file format, not the Factory release or the content hash used to detect conflicting edits. Check support with [`alta factory schema`](operations.md#workflow-compatibility-and-migration). For completion and structural checks, save the output of `alta factory schema --json-schema 3` locally and associate that file with `**/workflows/*/workflow.json` in your editor. The [format 3 schema](../service/Factory.Service/workflow-3.schema.json) describes files, not expanded runs.
+
+This page describes format 3. A file of [format 2](#format-2) is still read, run and saved as it is.
 
 When changing the format, document the compatibility decision in the pull request. Optional additions can keep the number only if omission preserves behavior and older readers may safely ignore them. Older editors may still discard fields they do not recognize. Incompatible structures or execution semantics need a new format and a tested migration path.
 
@@ -17,7 +19,7 @@ A run keeps the workflow as it was when the run started: its blocks and connecti
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "displayName": "Fix and review",
   "worktree": true,
   "runsChecks": true,
@@ -29,7 +31,7 @@ A run keeps the workflow as it was when the run started: its blocks and connecti
   "connections": [
     { "from": "start", "port": "next", "to": "implement" },
     { "from": "implement", "port": "next", "to": "gates" },
-    { "from": "gates", "port": "fail", "to": "implement" },
+    { "from": "gates", "port": "fail", "to": "implement", "maxReturns": 4 },
     { "from": "gates", "port": "pass", "to": "review" },
     { "from": "review", "port": "rework", "to": "implement" },
     { "from": "review", "port": "pass", "to": "end" }
@@ -41,12 +43,12 @@ A run keeps the workflow as it was when the run started: its blocks and connecti
 
 | Property | Meaning |
 | --- | --- |
-| `version` | Required format version: `2`. The Factory checks both the draft and the existing file before saving. A missing, ambiguous or unsupported version prevents saving and starting a run. Changing the number alone is not a migration. |
+| `version` | Required format version: `3`. The Factory checks both the draft and the existing file before saving. A missing, ambiguous or unsupported version prevents saving and starting a run. Changing the number alone is not a migration. |
 | `displayName` | The title in the canvas and the completion report. |
 | `context` | What every agent of the workflow is told before its task, such as the rules of the repository. |
 | `defaultModelProfile` | The [model profile](#model-profiles) of the agent blocks that choose no model of their own. |
 | `worktree` | `true`: each run works in a git worktree of its own, at the commit of its target branch. Its agents, scripts and commands share it. |
-| `maxRounds` | How often one block may run in a run before the run pauses there (default `3`, `0` for no limit). **Retry** grants one more round. |
+| `maxReturns` | How often one connection may send work back in a run before the run pauses there (default `2`, `0` for no limit); a connection may say its own number. **Retry** grants one more. See [Loops and their limit](#loops-and-their-limit). |
 | `sources` | What a run may start from: `text`, `issue`, `pr`, `workItem`; any of them when it says nothing (**Starts from** in the canvas). A start of another source is refused, in the canvas, the CLI and automations. |
 | `concurrencyKey` | Runs of one source with the same key never run at the same time (see [Concurrency keys](automations.md#concurrency-keys)). |
 | `questionTag` | The label a question of an agent puts on the issue or pull request of the run until it is answered (default `needs-info`). |
@@ -109,7 +111,22 @@ A `command`, `checks`, `git`, `github` or `script` block may set `env`, the envi
 - Optional `fromSide` and `toSide` on a connection fix the output and input on the canvas (`left`, `right`, `top` or `bottom`). Omit a side to let the editor choose it. With a side set, `fromOffset` or `toOffset` gives the fraction along the side (0–1, from the left or top). All branches of one output share its side and offset. Optional `waypoints` holds just the internal bends as `[[x, y], …]` in the same coordinates as `layout`. For example: `{"from":"review","port":"changes","to":"edit","fromSide":"left","fromOffset":0.4,"waypoints":[[230,130],[230,40]],"toSide":"right"}`. Omit drawing fields for automatic routing. They do not change what runs.
 - Two connections from one port run both blocks at the same time. `"join": "all"` makes a block wait for all its incoming branches.
 - `start` and `end` are reserved ids, `input` in a workflow with inputs, and `repos` in a workflow with repositories.
-- A connection back to an earlier block makes a loop, such as `review.rework → implement`. Each time a block runs again is a round; `maxRounds` limits them.
+- A connection back to an earlier block makes a loop, such as `review.rework → implement`. Each time a block runs again is a round; how often a connection sends work back is [limited](#loops-and-their-limit).
+
+### Loops and their limit
+
+A loop that does not end by itself stops at a limit: `maxReturns` says how often **one connection** may send work back in a run (default `2`, `0` for no limit).
+
+- **What counts:** a connection sends work back when it leads to a block that ran before the block it comes from, or to that block itself: `review.rework → implement`, or `gates.fail → implement`. The same rule counts the work that was sent back in [Insights](operations.md#counting-the-runs). The blocks that follow in the loop, such as the checks after the reworked work, run again without counting, and so does a block that several connections lead to.
+- **Each connection counts for itself.** With `gates.fail → implement` and `review.rework → implement`, the checks and the review may each send the work back twice by default.
+- **A number of its own:** `"maxReturns"` on a connection replaces that of the workflow for it, such as `4` for checks that often need several attempts, or `0` where a person decides to send the work back. In the canvas: **Ports & connections** of the block the connection comes from.
+- **At the limit** the block the connection leads to does not start, the run pauses there and says which connection reached its limit and how often it sent the work back. **Retry** grants one more.
+
+### Format 2
+
+A file with `"version": 2` has `maxRounds` instead: how often one **block** may run in a run (default `3`, `0` for no limit), whatever led to it. All the ways back to a block share that number, and a block that runs again as part of a loop counts too. Such a file is read, run and saved as it is, and the canvas shows its limit as **Round limit of a block**; `maxReturns` is a fault in it, as `maxRounds` is in format 3.
+
+`alta factory migrate <name> --dry-run` previews the change to format 3 (see [Workflow compatibility and migration](operations.md#workflow-compatibility-and-migration)): `maxRounds: n` becomes `maxReturns: n - 1`, since the first run of a block is no return (`0` stays no limit; `1`, which let nothing come back, becomes `1`). Nothing else changes. The limit then holds for each way back, where it held for all of them together: a workflow with several ways back to one block may run that block more often than before.
 
 ### Placeholders
 
@@ -192,7 +209,7 @@ A workflow with `exit` blocks runs as a subflow of others, such as the sample `q
 - The ids of the blocks inside get the id of the `flow` block in front: `build` inside `gates` becomes `gates.build`, in the state of the run, the report, `run.Outputs` and `alta factory retry <run-id> --block gates.build`.
 - Use the local block id in placeholders inside a subflow. For example, a merge after `publish` uses `{publish.pullRequest}` and `{publish.head}`. Both refer to that subflow's own publish step, even when the parent has a block of the same name.
 - The connections into the `flow` block lead to the entry block of the subflow; one that reaches an `exit` block goes on from the port of the same name of the `flow` block.
-- `worktree`, `maxRounds`, `runsChecks` and `repos` are the outer workflow's: a subflow whose blocks name a repository works in that repository of the workflow that runs it, and naming one that workflow does not have is a fault of it. The subflow declares its `repos` for its own check and to run on its own. With `runsChecks` there, the agents inside the subflow are told too, with the checks of its Quality gates blocks; the subflow's own `runsChecks` counts only where it runs as a workflow of its own. Its `context` and `defaultModelProfile` apply to its own agent blocks.
+- `worktree`, the format with its limit of loops (`maxReturns`; a connection inside the subflow keeps a number of its own), `runsChecks` and `repos` are the outer workflow's: a subflow whose blocks name a repository works in that repository of the workflow that runs it, and naming one that workflow does not have is a fault of it. The subflow declares its `repos` for its own check and to run on its own. With `runsChecks` there, the agents inside the subflow are told too, with the checks of its Quality gates blocks; the subflow's own `runsChecks` counts only where it runs as a workflow of its own. Its `context` and `defaultModelProfile` apply to its own agent blocks.
 - Subflows nest up to 5 levels; a cycle is a fault.
 - A run keeps the definition it started with: changing a subflow later reaches only new runs.
 - A subflow started on its own ends at its `exit` block as at `end`, and the report names the exit.

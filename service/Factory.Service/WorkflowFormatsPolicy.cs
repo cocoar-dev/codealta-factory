@@ -6,8 +6,10 @@ namespace Factory.Service;
 // Format capabilities, not the content hash used by Save or the version of the installed tool.
 internal static class WorkflowFormatsPolicy
 {
-    public const int Current = 2;
-    private static readonly int[] Readable = [Current], Executable = [Current], Writable = [Current];
+    // Format 2 limits how often a block runs (maxRounds), format 3 how often a connection sends work back (maxReturns).
+    // A file of format 2 is read, run and saved as it is: only a migration changes its format.
+    public const int Current = 3;
+    internal static readonly int[] Readable = [2, Current], Executable = [2, Current], Writable = [2, Current];
     public static bool CanRead(int? version) => version is int v && Readable.Contains(v);
     public static bool CanExecute(int? version) => version is int v && Executable.Contains(v);
     public static bool CanWrite(int? version) => version is int v && Writable.Contains(v);

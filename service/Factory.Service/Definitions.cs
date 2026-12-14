@@ -108,6 +108,9 @@ public sealed record ConnectionDefinition(string From, string Port, string To)
     public double? FromOffset { get; init; }
     public double? ToOffset { get; init; }
     public double[][]? Waypoints { get; init; }
+    // From format 3: how often this connection sends work back in one run, instead of what the workflow says for
+    // every connection (WorkflowDefinition.MaxReturns). 0 is no limit.
+    public int? MaxReturns { get; init; }
 
     internal bool ValidGeometry()
     {
@@ -166,8 +169,12 @@ public sealed partial record WorkflowDefinition
     public string? ConcurrencyKey { get; init; }
     // A run works in a git worktree of its own instead of the folder of the project.
     public bool? Worktree { get; init; }
-    // How often a block starts in one run before the run stops there. 0 is no limit.
+    // Format 2: how often a block starts in one run before the run stops there. 0 is no limit.
     public int? MaxRounds { get; init; }
+    // From format 3: how often one connection sends work back in one run before the run stops there; a connection may
+    // say its own number. A connection sends work back when it leads to a block that ran before the block it comes
+    // from, or to that block itself. 0 is no limit.
+    public int? MaxReturns { get; init; }
     // How many days a finished or cancelled run is kept before it is removed with its worktree. 0 keeps it.
     public int? KeepRuns { get; init; }
     // A run that finished keeps its worktree, and its sessions stay in the lists, instead of going at once.
@@ -206,7 +213,7 @@ public sealed partial record WorkflowDefinition
     {
         Layout = null,
         Blocks = Blocks.Select(b => b with { Label = null, Description = null, Appearance = null }).ToArray(),
-        Connections = Connections.Select(c => new ConnectionDefinition(c.From, c.Port, c.To)).ToArray(),
+        Connections = Connections.Select(c => new ConnectionDefinition(c.From, c.Port, c.To) { MaxReturns = c.MaxReturns }).ToArray(),
         Subflows = Subflows?.Select(s => s with { DisplayLabel = null, Description = null, Appearance = null, Definition = s.Definition?.WithoutDrawing() }).ToArray()
     };
 
@@ -214,6 +221,8 @@ public sealed partial record WorkflowDefinition
     public bool Connects(string block, string port) => Connections.Any(c => c.From == block && c.Port == port);
 
     public const int DefaultMaxRounds = 3;
+    // The same as three rounds of a block: its first run, and twice more.
+    public const int DefaultMaxReturns = 2;
     public const int DefaultKeepRuns = 30;
     public const string DefaultQuestionTag = "needs-info";
     [JsonIgnore]
@@ -223,6 +232,13 @@ public sealed partial record WorkflowDefinition
 
     [JsonIgnore]
     public int RoundLimit => MaxRounds ?? DefaultMaxRounds;
+    // Whether the run counts what a connection sends back (format 3) or how often a block ran (format 2).
+    [JsonIgnore]
+    public bool LimitsReturns => Version >= 3;
+    // How often the connection of a port to a block may send work back; a connection that is not in the workflow, as
+    // one a subflow was put in for, takes what the workflow says.
+    public int ReturnLimit(string from, string port, string to) =>
+        Connections.FirstOrDefault(c => c.From == from && c.Port == port && c.To == to)?.MaxReturns ?? MaxReturns ?? DefaultMaxReturns;
 
     // What a block names in braces that it cannot have: a name that is no placeholder, or a field that the output of a
     // block does not have, as far as its type or its preset says which fields it has.
@@ -373,6 +389,15 @@ public sealed partial record WorkflowDefinition
         if (!WorkflowFormatsPolicy.CanExecute(Version)) errors.Add(M($"Formatversion {FormatVersion} verwenden.", $"Use format version {FormatVersion}."));
         if (ConcurrencyKeyError(ConcurrencyKey) is { } keyError) errors.Add(keyError);
         if (MaxRounds < 0) errors.Add(M("Das Rundenlimit ist 0 (kein Limit) oder größer.", "The round limit is 0 (no limit) or more."));
+        if (MaxReturns < 0 || Connections.Any(c => c.MaxReturns < 0))
+            errors.Add(M("Das Limit eines Rückwegs ist 0 (kein Limit) oder größer.", "The limit of a way back is 0 (no limit) or more."));
+        // Each format has its own limit: one that is read and not applied would leave a loop with another limit than its file says.
+        if (LimitsReturns && MaxRounds != null)
+            errors.Add(M("maxRounds gibt es nur in Format 2. Ab Format 3 begrenzt maxReturns, wie oft eine Verbindung Arbeit zurückschickt.",
+                "maxRounds is of format 2. From format 3, maxReturns limits how often a connection sends work back."));
+        if (!LimitsReturns && (MaxReturns != null || Connections.Any(c => c.MaxReturns != null)))
+            errors.Add(M("maxReturns gibt es ab Format 3. alta factory migrate stellt den Workflow um.",
+                "maxReturns is of format 3. alta factory migrate converts the workflow."));
         if (QuestionTag != null && (QuestionTag.Trim().Length is 0 or > 50 || QuestionTag.Contains(',')))
             errors.Add(M("Das Label für Fragen ist 1 bis 50 Zeichen lang, ohne Komma.", "The label for questions is 1 to 50 characters, without a comma."));
         foreach (var input in Inputs ?? [])
@@ -738,9 +763,10 @@ public static partial class WorkflowFiles
                 return root.Deserialize<WorkflowDefinition>(WorkflowDefinition.Json)!;
         }
         catch (JsonException error) { throw new WorkflowException([Message.Same("workflow.json: " + error.Message)]); }
+        var known = string.Join(", ", writing ? WorkflowFormatsPolicy.Writable : WorkflowFormatsPolicy.Readable);
         throw new WorkflowException([M(
-            $"workflow.json: Unbekanntes Format. Diese Factory unterstützt nur Formatversion {WorkflowDefinition.FormatVersion}.",
-            $"workflow.json: Unknown format. This Factory supports only format version {WorkflowDefinition.FormatVersion}.")]);
+            $"workflow.json: Unbekanntes Format. Diese Factory unterstützt die Formatversionen {known}.",
+            $"workflow.json: Unknown format. This Factory supports the format versions {known}.")]);
     }
 
     internal static (WorkflowDefinition Definition, Message[] Errors, string Version, string Text) ReadFolder(string folder, IReadOnlySet<string>? modelProfiles = null,

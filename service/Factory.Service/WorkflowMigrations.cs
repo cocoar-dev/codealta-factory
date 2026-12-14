@@ -12,7 +12,25 @@ internal sealed record MigrationStep(int From, string Description, Action<JsonOb
 
 internal sealed class WorkflowMigrations(params MigrationStep[] steps)
 {
-    public static readonly WorkflowMigrations Production = new();
+    public static readonly WorkflowMigrations Production = new(new MigrationStep(2,
+        "maxRounds (how often a block may run) becomes maxReturns (how often one connection may send work back): one less, as the first run of a block is no return. "
+        + "The limit now holds for each connection that leads back, not for all of them together.", ReturnsForRounds));
+
+    // A block that might run n times was sent back n - 1 times at most. No return at all has no number in format 3,
+    // where 0 is no limit as before: a block that might run once may be sent back once.
+    private static void ReturnsForRounds(JsonObject workflow)
+    {
+        var rounds = WorkflowDefinition.DefaultMaxRounds;
+        var at = workflow.Count;
+        if (workflow.FirstOrDefault(p => p.Key.Equals("maxRounds", StringComparison.OrdinalIgnoreCase)).Key is { } key)
+        {
+            if (workflow[key] is JsonValue value && value.TryGetValue<int>(out var said)) rounds = said;
+            at = workflow.IndexOf(key);
+            workflow.RemoveAt(at);
+        }
+        var returns = rounds == 0 ? 0 : Math.Max(1, rounds - 1);
+        if (returns != WorkflowDefinition.DefaultMaxReturns) workflow.Insert(at, "maxReturns", returns);
+    }
     private const int Target = WorkflowFormatsPolicy.Current;
     private readonly Dictionary<int, MigrationStep> bySource = steps.ToDictionary(s => s.From);
     public int[] Sources => bySource.Keys.Where(v => PathFrom(v) != null).Order().ToArray();

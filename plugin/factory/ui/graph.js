@@ -4,8 +4,21 @@ import {sideAxis, simplify, translate, validPoint, withoutPath} from "./line-edi
 
 export const START = "start", END = "end";
 
-export const FORMAT_VERSION = 2;
+export const FORMAT_VERSION = 3;
 export const emptyWorkflow = () => ({version: FORMAT_VERSION, blocks: [], connections: []});
+
+// From format 3 a run counts how often each connection sends work back (maxReturns); format 2 counts how often a
+// block ran (maxRounds). A file keeps its format until it is migrated.
+export const limitsReturns = definition => (definition?.version ?? 0) >= 3;
+export const DEFAULT_MAX_RETURNS = 2;
+// How often a connection may send work back in a run: its own number, else that of the workflow. 0 is no limit.
+export const returnLimit = (definition, connection) => connection?.maxReturns ?? definition?.maxReturns ?? DEFAULT_MAX_RETURNS;
+// Gives a connection its own limit, or (null) that of the workflow again.
+export const limitReturns = (definition, key, most) => ({...definition, connections: definition.connections.map(c => {
+    if (edgeKey(c) !== key) return c;
+    const {maxReturns: _, ...rest} = c;
+    return most == null ? rest : {...rest, maxReturns: most};
+})});
 
 export const edgeKey = c => c.from + "|" + c.port + "|" + c.to;
 

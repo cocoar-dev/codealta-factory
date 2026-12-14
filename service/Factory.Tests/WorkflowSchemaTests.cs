@@ -8,29 +8,26 @@ namespace Factory.Tests;
 
 public class WorkflowSchemaTests
 {
-    private static string ReadSchema()
-    {
-        using var stream = typeof(WorkflowDefinition).Assembly.GetManifestResourceStream("workflow-2.schema.json");
-        Assert.NotNull(stream);
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
-    }
+    private static string ReadSchema(int format = WorkflowFormatsPolicy.Current) => WorkflowFormatsPolicy.Schema(format);
 
-    [Fact]
-    public void Schema_has_exactly_the_writable_file_fields_before_resolution()
+    // Each format has its own limit of loops: maxRounds for a block in format 2, maxReturns for a connection from format 3.
+    [Theory]
+    [InlineData(2, "maxReturns")]
+    [InlineData(3, "maxRounds")]
+    public void Schema_has_exactly_the_writable_file_fields_before_resolution(int format, string ofAnotherFormat)
     {
-        using var document = JsonDocument.Parse(ReadSchema());
+        using var document = JsonDocument.Parse(ReadSchema(format));
         var root = document.RootElement;
         var definitions = root.GetProperty("$defs");
-        Assert.Equal(2, root.GetProperty("properties").GetProperty("version").GetProperty("const").GetInt32());
+        Assert.Equal(format, root.GetProperty("properties").GetProperty("version").GetProperty("const").GetInt32());
 
         var options = new JsonSerializerOptions(WorkflowDefinition.FileJson);
         options.MakeReadOnly(populateMissingResolver: true);
-        Fields<WorkflowDefinition>(root, "subflows");
+        Fields<WorkflowDefinition>(root, "subflows", ofAnotherFormat);
         Fields<BlockDefinition>(definitions.GetProperty("block"), "script", "useVersion", "outputs");
         Fields<BlockAppearance>(definitions.GetProperty("appearance"));
         Fields<CheckDefinition>(definitions.GetProperty("check"));
-        Fields<ConnectionDefinition>(definitions.GetProperty("connection"));
+        Fields<ConnectionDefinition>(definitions.GetProperty("connection"), ofAnotherFormat);
         Fields<WorkflowInput>(definitions.GetProperty("input"));
         Fields<WorkflowRepo>(definitions.GetProperty("repo"));
 
@@ -52,6 +49,7 @@ public class WorkflowSchemaTests
         var schema = JsonSchema.FromText(ReadSchema());
         Check("plugin/factory/samples/workflows", "workflow.json");
         // Unmodified plugin/factory/samples/workflows/<name>/workflow.json from the tag in each filename.
+        schema = JsonSchema.FromText(ReadSchema(2));
         Check("service/Factory.Tests/Fixtures/workflow-2", "*.json");
 
         void Check(string folder, string pattern)
@@ -72,7 +70,7 @@ public class WorkflowSchemaTests
         var schema = JsonSchema.FromText(ReadSchema());
         var workflow = JsonNode.Parse("""
             {
-              "version": 2,
+              "version": 3,
               "inputs": [{"name":"target", "choices":["test","prod"]}],
               "repos": [{"name":"docs", "branch":"main"}],
               "blocks": [{"id":"plan", "use":"planner", "appearance":{"width":300,"icon":"search"}}],
@@ -93,13 +91,17 @@ public class WorkflowSchemaTests
             node.AsObject().Remove(key);
             if (previous != null) node[key] = previous;
         }
-        Reject(workflow, "version", "3");
+        Reject(workflow, "version", "2");
+        Reject(workflow, "maxRounds", "3");
         Reject(workflow, "subflows", "[]");
         Reject(workflow["layout"]!, "plan", "[1]");
         var connection = workflow["connections"]![0]!;
         Reject(connection, "fromOffset", "0.2");
         Reject(connection, "toOffset", "1.1");
         Reject(connection, "waypoints", "[[0]]");
+        Reject(connection, "maxReturns", "-1");
+        connection["maxReturns"] = 0;
+        Assert.True(Valid());
         var block = workflow["blocks"]![0]!;
         Reject(block, "script", "\"code\"");
         Reject(block, "useVersion", "\"hash\"");

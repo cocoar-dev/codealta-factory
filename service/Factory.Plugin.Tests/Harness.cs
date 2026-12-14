@@ -229,7 +229,7 @@ internal sealed class Bridge : IAsyncDisposable
         Directory.CreateDirectory(folder);
         var definition = new
         {
-            version = 2, worktree, blocks,
+            version = 3, worktree, blocks,
             connections = connections.Select(c => c.Split(' ', StringSplitOptions.RemoveEmptyEntries))
                 .Select(p => new { from = p[0].Split('.')[0], port = p[0].Split('.')[1], to = p[2] })
         };

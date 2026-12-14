@@ -71,7 +71,7 @@ Under `~/.alta/factory/` (`FACTORY_HOME`):
 ```mermaid
 stateDiagram-v2
   [*] --> running
-  running --> blocked: a block failed or reached its round limit
+  running --> blocked: a block failed or a loop reached its limit
   blocked --> running: Retry
   running --> finished
   running --> cancelled: Cancel
@@ -95,7 +95,7 @@ Renaming or deleting a workflow does not touch its runs: each keeps the definiti
 
 ### What a run leaves behind
 
-Besides the results of its blocks, a run keeps what happened to it, in the order it happened: a block that failed and why, a retry and who retried, a round limit that was reached, a decision with the port and who decided, a cancel with its note, the run it restarts, and a verdict on its result. A retry clears the failure of its block; the event keeps it. `alta factory show` gives them as `events`, and for each round of a block what led to it (`cause`: the block and port whose result started it) and what its agents cost (`usage`: the turns, the models that answered, tokens, the cost when the provider reports one, tool calls, and the size of what the Factory sent).
+Besides the results of its blocks, a run keeps what happened to it, in the order it happened: a block that failed and why, a retry and who retried, a limit of a loop that was reached, a decision with the port and who decided, a cancel with its note, the run it restarts, and a verdict on its result. A retry clears the failure of its block; the event keeps it. `alta factory show` gives them as `events`, and for each round of a block what led to it (`cause`: the block and port whose result started it) and what its agents cost (`usage`: the turns, the models that answered, tokens, the cost when the provider reports one, tool calls, and the size of what the Factory sent).
 
 For a run in Git, `alta factory show` includes the checked tree in the output of each Quality gates round (`revision`) and the comparison with the PR head in the merge output (`verification`). See [which code passed](workflow-reference.md#blocks). The completion report summarizes the latest rounds.
 
@@ -142,7 +142,7 @@ alta factory stats [--workflow issue-to-merge] [--days 30] [--group label:bug]  
 alta factory verdict <run-id> --as good|acceptable|bad [--note "…"]         How the result of a run turned out
 alta factory schema                                                        The installed version and supported workflow formats
 alta factory schema --workflow issue-to-merge                              Format capabilities for this file
-alta factory schema --json-schema 2                                        The offline JSON Schema, without a result wrapper
+alta factory schema --json-schema 3                                        The offline JSON Schema, without a result wrapper
 alta factory migrate issue-to-merge --dry-run                              Preview one local file (shared/<name> for a shared file)
 alta factory migrate --all --dry-run                                       Preview each local file, never shared files
 alta factory check issue-to-merge                                           The faults of a workflow: ok and faults
@@ -171,7 +171,7 @@ If the manifest is unavailable, invalid or for another release, or the inventory
 
 `schema` without a workflow needs no project. Its result lists `factoryVersion`, `current`, `readable`, `writable`, `executable` and `migratable` (source formats with a complete path to current). With `--workflow`, the additional `workflow` object describes only the format: version, allowed actions, reason and possible target. An unsupported version is a successful inspection, not a successful check. Use `check` to validate the workflow itself.
 
-`migrate` takes the project of the session or `--project`. Unlike `check`, a bare name **never falls back to a shared workflow**. A preview returns an array with the name, source, target, status, SHA-256 hash of the original bytes, steps, a diff of changed top-level fields and errors for each file. A file already in format 2 reports `current` without a rewrite. **This release has no migration paths**: an older or newer file reports `unsupported`. Errors, including a failed item in a batch, give exit code 1.
+`migrate` takes the project of the session or `--project`. Unlike `check`, a bare name **never falls back to a shared workflow**. A preview returns an array with the name, source, target, status, SHA-256 hash of the original bytes, steps, a diff of changed top-level fields and errors for each file. A file already in format 3 reports `current` without a rewrite. **The one migration path is from format 2 to format 3**, which changes the limit of loops (see [Format 2](workflow-reference.md#format-2)); a file of format 2 needs no migration to be read, run or saved. A file of another format reports `unsupported`. Errors, including a failed item in a batch, give exit code 1.
 
 When a path exists, review the diff before using `alta factory migrate <name> --confirm <confirmation> --to <target>`. Only a valid single-file transformation can be confirmed. The token binds the path, original bytes and resulting file, including its target format. A change requires a fresh preview. No bulk write, downgrade or automatic migration on open, save or start. Validate subflows separately first; the operation changes only the named JSON file, not scripts, subflows or snapshots of runs.
 
@@ -227,6 +227,7 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 | `factory-settings` | The Factory service, versions, update controls and samples |
 | `factory-editor-line` | Grip on a return path in the editor |
 | `factory-editor-sides` | Choosing the sides of a connection in the editor |
+| `factory-editor-limit` | The limit of a way back, under Ports & connections of a block |
 | `factory-editor-appearance` | Title, description, color and icon of a selected block |
 | `factory-editor-read-only` | Original workflow source when its format is unsupported |
 | `factory-editor-gates` | The inspector of a Quality gates block, with its checks |

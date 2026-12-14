@@ -257,17 +257,22 @@ internal sealed class TestFactory : IAsyncDisposable
 
     public string File(string name) => Path.Combine(Project, name);
 
-    // settings: what the workflow says besides its blocks, such as new { worktree = true }.
+    // settings: what the workflow says besides its blocks, such as new { worktree = true }; version = 2 for the format before.
+    // connections: "from.port -> to", and "from.port -> to max=1" for a connection with a limit of its own (maxReturns).
     public void Workflow(string name, object? settings, object[] blocks, string[] connections, params (string File, string Code)[] scripts)
     {
         var target = Path.Combine(Project, ".alta", "factory", "workflows", name);
         Directory.CreateDirectory(target);
         var definition = new JsonObject
         {
-            ["version"] = 2,
+            ["version"] = WorkflowFormatsPolicy.Current,
             ["blocks"] = JsonSerializer.SerializeToNode(blocks),
-            ["connections"] = JsonSerializer.SerializeToNode(connections.Select(c => c.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                .Select(p => new { from = p[0].Split('.')[0], port = p[0].Split('.')[1], to = p[2] }))
+            ["connections"] = new JsonArray(connections.Select(c => c.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Select(p =>
+            {
+                var connection = new JsonObject { ["from"] = p[0].Split('.')[0], ["port"] = p[0].Split('.')[1], ["to"] = p[2] };
+                if (p.Length > 3) connection["maxReturns"] = int.Parse(p[3]["max=".Length..]);
+                return (JsonNode)connection;
+            }).ToArray())
         };
         foreach (var (key, value) in JsonSerializer.SerializeToNode(settings)?.AsObject().ToArray() ?? []) definition[key] = value?.DeepClone();
         System.IO.File.WriteAllText(Path.Combine(target, "workflow.json"), definition.ToJsonString());
