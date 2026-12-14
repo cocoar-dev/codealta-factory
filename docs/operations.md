@@ -74,6 +74,8 @@ stateDiagram-v2
   running --> blocked: a block failed or a loop reached its limit
   blocked --> running: Retry
   running --> finished
+  running --> finished: Continue (ends as continued)
+  blocked --> finished: Continue (ends as continued)
   running --> cancelled: Cancel
   blocked --> cancelled: Cancel
   finished --> [*]: after keepRuns days, or Clean up
@@ -92,6 +94,50 @@ stateDiagram-v2
   ![The Clean up dialog: the number of days after which finished and cancelled runs are removed, and how many runs that is](img/factory-clean-up-dark.webp)
 
 Renaming or deleting a workflow does not touch its runs: each keeps the definition it started with.
+
+### Continuing a run with the workflow as it is now
+
+A run keeps the workflow it started with. When a run shows that the workflow itself has to change, **Continue…** in the run (`alta factory continue`) goes on with the work: a new run starts with the workflow as it is now, **in the worktree of the run**, and the run ends with the outcome `continued`. Nothing is approved by that, and nothing has to be committed first.
+
+- **When:** while no block of the run works: it stands at its wait blocks, stopped at a failed block, finished or was cancelled, and its worktree is still there. A run in the folder of the project has nothing to hand over; start that one again.
+- **Who:** a person, as at a wait block. The session of an agent is refused where the run waits for a person, also when the run stopped at a failed block of another branch meanwhile.
+- **First a preview** (`--dry-run`, and the dialog in the canvas), which changes nothing:
+  - the **checkpoint** that would be kept, with what it leaves out;
+  - **where the workflow comes from**: the folder of the project, as it is on the disk now, committed or not. That holds for `workflow.json`, its subflows, presets and scripts;
+  - **the inputs** the new run starts with, each with where its value comes from: given with this continue (`--input name=value`), from the run, or the default of the workflow. An input the workflow no longer has is left out, and named;
+  - **what lies between the project and the worktree**: what the project committed since the commit both have, what is changed there and not committed, and the paths changed on both sides. Agents and commands read the files of the worktree, such as prompts, skills, tools and reference files; the Factory copies nothing there. Bring over what the new run needs first, and read the preview again (**Refresh the preview** in the dialog, which keeps what you wrote). When the two have no commit in common, or git cannot read one of them, the preview says that they cannot be compared;
+  - **what acts outward**: what the run did already (a push, a pull request, a merge, a comment, labels), and the blocks of the workflow that can do such things. Only blocks made for it are recognised. Agents, commands, checks and scripts can act outward too: the preview names those of the workflow (`unclear`) and those that began in the run, also one that failed or was stopped on its way (`unclearRan`), and nothing named is no all-clear.
+- **Then the run itself**, with the confirmation the preview gave and what the new run is to do. The confirmation holds for what the preview showed, and continuing is refused when any of it is another by then, so that the preview is read again:
+  - the workflow, and the values of its inputs;
+  - the files that are kept, of every repository of the run, and what is left out. They are compared once more after the checkpoint is written, since nothing keeps an editor from the worktree meanwhile;
+  - where the run stands: its state, and every round of its blocks with its result;
+  - the commits of the project and of the worktree, the paths between them, and the content of the files the project has not committed;
+  - what acts outward.
+
+  What git ignores in the worktree, such as evidence beside the product, is in no checkpoint and not part of that. When the run acted outward already and the workflow can do so again, that asks for a word of its own (`--allow-effects`).
+- **The new run** begins at the start of the workflow: every check and review runs anew, in sessions of their own. Its agents are told what the run before left: its task, the files changed, the checkpoint, what went outward. The results of the earlier blocks reach a block only as far as its [`reads`](workflow-reference.md#what-an-agent-reads) names blocks of those names: a reviewer that reads only the checks does not learn how the reviewer before it judged.
+- **The run before** keeps its history: its results, its base commit, the worktree and branch it worked in, the checkpoint it handed over, and the run that continues it. One that had finished or was cancelled keeps how it ended; only a run on its way ends as `continued`. It no longer owns the worktree: **Remove worktree** and the clean-up after `keepRuns` days leave it alone.
+
+Nothing changes in git but the reference of the checkpoint; the worktree and its branch stay where they are. Which run owns the worktree changes in one step of the database, together with the end of the one run and the beginning of the other. A service that ends before that step leaves the run as it stood, with a checkpoint more; one that ends after it leaves the new run, which goes on as any run does.
+
+### Checkpoints
+
+A checkpoint keeps the files of a run as they are at one moment: what git would commit of its worktree, edits and new files included, as a commit under `refs/factory/<run-id>/<number>` of its repository, and of each further repository of the run. It is in no branch and in no push, and nothing a person or an agent sees of the worktree changes: not `HEAD`, not the index, not a file.
+
+- **When:** when a wait block begins to wait and the files differ from the checkpoint before; before a run is continued; and by hand, with **Keep a checkpoint** in the **Details** of a run or `alta factory checkpoint <run-id>`.
+- **Complete, incomplete or failed:** `complete` means all the files git would commit, never what git ignores: a checkpoint is no copy of the evidence, caches or builds beside the product. It says what it leaves out of the rest, and is `incomplete` then:
+
+  | Left out | Why |
+  | --- | --- |
+  | A new file over 50 MB | It would stay in the repository until the checkpoint goes. |
+  | A new file whose name says it may hold a secret (`.env`, `*.pem`, `*.key`, `id_rsa`, `.npmrc`, `credentials*`, `secrets*` and the like) | Confidentiality comes before completeness. A file git tracks already stays in. |
+  | A repository inside the worktree | Git does not look into it. |
+  | The changes inside a submodule | Only its commit is kept. |
+  | The content of a file under Git LFS | Its pointer is kept; the content stays in the local LFS store. |
+
+  What git ignores is never in a checkpoint; the checkpoint names the first ignored paths, so that nobody takes them to be in it. A checkpoint that could not be written for one of the repositories is `failed` and keeps nothing.
+- **Reading one:** `git diff refs/factory/<run-id>/2` in the worktree shows what changed since; `git show refs/factory/<run-id>/2:<path>` reads a file as it was.
+- **How long:** as long as its run, or the run that continues it, is kept.
 
 ### What a run leaves behind
 
@@ -136,6 +182,10 @@ alta factory start --workflow release --repo service=/src/service --stdin   With
 alta factory retry <run-id> --block gates.checks [--from-start]             Run a failed block again, from the failure or the start
 alta factory cancel <run-id> [--note "…"]                                   End it; the note says why, for whoever reads its record later
 alta factory restart <run-id>                                               Cancel it and start the workflow as it is now, same source, task, inputs and repositories
+alta factory continue <run-id> --dry-run [--workflow <name>]                What continuing would do, and the confirmation
+alta factory continue <run-id> --confirm <confirmation> --stdin             Go on in its worktree with the workflow as it is now, as a new run
+alta factory continue <run-id> --dry-run --input target=game                With another value of an input; --confirm takes the same --input
+alta factory checkpoint <run-id> [--label "first playable"]                 Keep the files of the run as they are now
 alta factory cleanup <run-id>                                               Remove the worktrees of a finished run
 alta factory report <run-id>                                                The completion report as Markdown
 alta factory stats [--workflow issue-to-merge] [--days 30] [--group label:bug]   The counts of the runs, per workflow
@@ -185,6 +235,8 @@ The service saves the original bytes under `$FACTORY_HOME/backups/migrations/`, 
 | The plugin reloads, or CodeAlta restarts | The service goes on with the runs. When the plugin connects again, it finds the agent sessions at work by their title, and sends nothing twice. |
 | The service restarts | The runs go on where they were. A call that finished returns what it returned, and an agent that works or asks is followed on. An interrupted command, comment or label change pauses its block until **Retry**. For [Quality Gates](workflow-reference.md#blocks), Retry reuses a successful check only if its recorded Git tree and HEAD still match. Outside Git, all checks run again. |
 | A script fails | **Retry** starts it over. |
+| The service ends while a checkpoint is written | The checkpoint says that it failed, and what it left in the repository goes. The run stands where it stood. |
+| The service ends while a run is continued | Before the one step that hands the worktree over: the run stands as it stood and can be continued again. After it: the new run goes on. Exactly one run owns the worktree at any time. |
 
 Open questions on GitHub are not posted again, and the service goes on looking for their answers.
 
@@ -211,6 +263,14 @@ Before a release, run the smoke test of the canvas in a real CodeAlta Desktop:
 ```
 
 It installs this checkout into a throwaway CodeAlta profile with a service of its own (nothing of `~/.alta` is used), starts CodeAlta Desktop beside the one you use (the `alta` on the `PATH`; give `--alta` the one you use when that is another build, since an older CodeAlta checks automations differently), and drives the canvas through the MCP server of its window: it opens and connects, starts a run, decides at a wait block, reads the report and an output, adds blocks from presets, Git and GitHub, duplicates and deletes a workflow, creates an automation, starts a run with a further repository from the start dialog and reads it in the run, moves the canvas to a window of its own and back, cleans up runs, and opens the settings page. With `--agent`, a real agent (Claude Code, through the signed-in `claude` CLI) asks a question that is answered in the **Steps** tab, and its archived session is opened again; that costs a few cents. It prints a line per step and exits with 1 when a step fails.
+
+After a change to [continuing a run](#continuing-a-run-with-the-workflow-as-it-is-now) or to checkpoints, run its smoke test, which starts the same way and always works with real agents (a few minutes, some cents):
+
+```sh
+./scripts/continue-smoke.py          # --alta <path>, --keep, --model <provider:model> as above
+```
+
+A lead agent builds a small product in the worktree of its run and commits nothing, a gate (a command) checks it and leaves evidence git ignores under an id of its own, a reviewer and a recorder follow, and the run waits for its owner. Then the project gets a stricter reviewer and one more, in the workflow format after, a changed tool, and a file at a path the worktree has too. The script checks that the preview names all of that and writes nothing, and that neither a confirmation of another state nor this one with another value of an input continues anything. The new run gets a small task, one label to change. It must go on in the same worktree and leave every other file as it was, with the gate and every review anew, up to its own owner. Its reviewers must have been told of no earlier result but the gate's, and judge by the evidence of this run, not by that of the run before.
 
 ## The pictures of the docs
 
@@ -243,6 +303,7 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 | `factory-run-finished` | A finished run with its verdict and its cost, at the step that ran because the review sent the work back |
 | `factory-run-step` | A step of that run opened to read: the review that sent the work back |
 | `factory-run-checks` | The result of a Quality gates block that failed |
+| `factory-run-continue` | The dialog that continues a run with the workflow as it is now, with its preview |
 | `factory-run-events` | The Events tab of that run |
 | `factory-cancel-dialog` | The dialog that cancels a run, with a field for why |
 | `factory-clean-up` | The Clean up dialog |

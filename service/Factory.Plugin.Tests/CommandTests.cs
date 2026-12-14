@@ -388,6 +388,52 @@ public class CommandTests
     private static string Status(JsonNode run) => run["status"]!.GetValue<string>();
 
     [Fact]
+    public async Task A_run_is_kept_as_a_checkpoint_and_continued_by_a_person_after_a_preview()
+    {
+        await using var bridge = await Start();
+        var here = bridge.Here.Path;
+        Git(here, "init", "--quiet", "-b", "main");
+        bridge.Workflow(bridge.Here, "build", true, [new { id = "work", type = "command", command = "exit 0" }, Wait("owner", "approve")],
+            ["start.next -> work", "work.pass -> owner", "owner.approve -> end"]);
+        Git(here, "add", "--all");
+        Git(here, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-m", "base");
+        var run = (await bridge.Session(bridge.Here.Id, "Build it.", null, "start", "--workflow", "build", "--stdin")).Result["id"]!.GetValue<string>();
+        await Until(async () => (await bridge.Show(run))["waiting"]!.AsArray().Any(w => w!.GetValue<string>() == "owner"), "the run waits for its owner");
+        var worktree = (await bridge.Show(run))["worktree"]!.GetValue<string>();
+        File.WriteAllText(Path.Combine(worktree, "product.txt"), "the product");
+
+        var kept = await bridge.Flow(bridge.Here.Id, "checkpoint", run, "--label", "first playable");
+        Assert.Equal(0, kept.ExitCode);
+        Assert.Equal(("complete", "first playable", "manual"), (kept.Result["state"]!.GetValue<string>(), kept.Result["label"]!.GetValue<string>(), kept.Result["kind"]!.GetValue<string>()));
+        Assert.Equal(1, kept.Result["repos"]![0]!["files"]!.GetValue<int>());
+
+        // The preview changes nothing and gives the confirmation; without it, or with one of the past, nothing continues.
+        Assert.Equal(1, (await bridge.Flow(null, "continue", run)).ExitCode);
+        var preview = await bridge.Flow(null, "continue", run, "--dry-run");
+        Assert.Equal(0, preview.ExitCode);
+        Assert.Null(preview.Result["refused"]);
+        Assert.Equal((worktree, "complete"), (preview.Result["worktree"]!.GetValue<string>(), preview.Result["checkpointState"]!.GetValue<string>()));
+        Assert.EndsWith(Path.Combine(".alta", "factory", "workflows", "build"), preview.Result["workflowFolder"]!.GetValue<string>());
+        Assert.Contains("continues the run " + run, preview.Result["handover"]!.GetValue<string>());
+        Assert.Equal("running", Status(await bridge.Show(run)));
+        var stale = await bridge.Session(null, "Go on.", null, "continue", run, "--confirm", "0000", "--stdin");
+        Assert.Equal(1, stale.ExitCode);
+        Assert.StartsWith("Something changed since the preview", stale.Error);
+
+        // The session of an agent does not continue a run past the person it waits for.
+        var byAgent = await bridge.Session(bridge.Here.Id, null, "session-1", "continue", run, "--dry-run");
+        Assert.StartsWith("A person decides at 'owner'", byAgent.Result["refused"]!.GetValue<string>());
+
+        var next = await bridge.Session(null, "Go on with the product.", null, "continue", run, "--confirm", preview.Result["confirmation"]!.GetValue<string>(), "--stdin");
+        Assert.Equal(0, next.ExitCode);
+        Assert.Equal((run, worktree, "Go on with the product."), (next.Result["continues"]!.GetValue<string>(), next.Result["worktree"]!.GetValue<string>(), next.Result["task"]!.GetValue<string>()));
+        var ended = await bridge.Show(run);
+        Assert.Equal(("finished", "continued", next.Result["id"]!.GetValue<string>()), (Status(ended), ended["outcome"]!.GetValue<string>(), ended["continuedBy"]!.GetValue<string>()));
+        Assert.Equal(["wait", "manual", "continue"], ended["checkpoints"]!.AsArray().Select(c => c!["kind"]!.GetValue<string>()));
+        Assert.Equal("the product", File.ReadAllText(Path.Combine(worktree, "product.txt")));
+    }
+
+    [Fact]
     public async Task A_person_decides_at_a_wait_block_and_the_session_of_an_agent_is_refused()
     {
         await using var bridge = await WithWorkflow();

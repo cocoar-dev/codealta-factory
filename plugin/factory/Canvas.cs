@@ -33,7 +33,8 @@ public sealed partial class FactoryPlugin
         string? SourceKind = null, string? SourceId = null, string? TargetBranch = null, string? Language = null,
         ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null, int Days = 0, string? Session = null,
         string? When = null, string? Label = null, string? Cron = null, bool Shared = false, bool FromStart = false, Dictionary<string, string>? Inputs = null,
-        bool OneRunAtATime = false, Dictionary<string, string>? Repos = null, string? Group = null, string? Verdict = null, string? From = null, string? To = null);
+        bool OneRunAtATime = false, Dictionary<string, string>? Repos = null, string? Group = null, string? Verdict = null, string? From = null, string? To = null,
+        string? Confirmation = null, bool AllowEffects = false);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
@@ -90,6 +91,10 @@ public sealed partial class FactoryPlugin
         await Alta(project, "alta.session.submitted", ["session", "send", session, "--stdin", "--no-wait"], prompt, token);
         return session;
     }
+
+    // The workflow a run is continued with: the one the canvas names, else the one of the run, as it is now.
+    private async Task<string> ContinuedWith(IFactoryService factory, string project, FlowRequest request, CancellationToken token) =>
+        string.IsNullOrWhiteSpace(request.Name) ? (await factory.GetRun(request.RunId ?? "", false)).Workflow : await WorkflowAddress(project, request.Name.Trim(), token);
 
     private sealed record GateCheck(string Name, string Command);
 
@@ -319,6 +324,14 @@ public sealed partial class FactoryPlugin
                 Handle("runs.restart", (factory, _, request, token) => Restart(factory, project, canvas.SpaceId, request.Language == "de" ? "de" : "en",
                     request.RunId ?? "", new RunOrigin("canvas"), token));
                 Handle("runs.cleanup", (factory, _, request, _) => factory.CleanupWorktree(request.RunId ?? ""));
+                // The files of a run kept as a checkpoint, and a run continued with a workflow of the project as it is now:
+                // first what that would do (which changes nothing), then, with the confirmation it gave, the run itself.
+                Handle("runs.checkpoint", (factory, _, request, _) => factory.CreateCheckpoint(request.RunId ?? "", request.Label, new RunOrigin("canvas")));
+                Handle("runs.continue.preview", async (factory, _, request, token) =>
+                    await factory.PreviewContinue(request.RunId ?? "", await ContinuedWith(factory, project, request, token), null, new RunOrigin("canvas")));
+                Handle("runs.continue", async (factory, _, request, token) =>
+                    await factory.ContinueRun(new ContinueRunRequest(request.RunId ?? "", await ContinuedWith(factory, project, request, token), request.Task ?? "",
+                        request.Confirmation ?? "", request.AllowEffects, null, new RunOrigin("canvas"), request.Language == "de" ? "de" : "en")));
                 Handle("runs.delete", async (factory, _, request, _) => { await factory.DeleteRun(request.RunId ?? ""); return true; });
                 Handle("runs.clean", (factory, _, request, _) => factory.CleanupRuns(project, request.Days));
 

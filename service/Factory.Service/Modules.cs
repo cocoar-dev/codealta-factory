@@ -540,8 +540,12 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             text.Append(german
                 ? "Fragen der Factory in den Kommentaren (am Marker `factory:question`) und die Antworten darauf gelten. Frag nur, was danach noch offen ist. Ein vorhandener Plan in den Kommentaren (am Marker `factory:plan`, der neueste gilt) ist die Grundlage; bei einer erneuten Planung überarbeite ihn anhand neuer Kommentare.\n"
                 : "Questions of the Factory in the comments (marked `factory:question`) and their answers hold. Ask only what is still open after them. An existing plan in the comments (marked `factory:plan`, the latest holds) is the baseline; when planning again, revise it using the newer comments.\n");
+        // A run that continues one without a target branch has the commit its worktree stands on, and no branch.
         if (block.TargetCommit != null)
-            text.Append(german ? $"Basis: {block.TargetBranch} bei {block.TargetCommit}\n" : $"Base: {block.TargetBranch} at {block.TargetCommit}\n");
+            text.Append(block.TargetBranch == null ? (german ? "Basis: " : "Base: ") + block.TargetCommit + "\n"
+                : german ? $"Basis: {block.TargetBranch} bei {block.TargetCommit}\n" : $"Base: {block.TargetBranch} at {block.TargetCommit}\n");
+        // What the run before this one left, as far as this block reads the blocks of those names.
+        if (block.Handover is { } handover) text.Append('\n').Append(RunEngine.Said(handover, Spec(block)?.Reads, german));
         if (block.Repos.Count == 0) return;
         // An agent works in the repository of the run; the others it reaches by their worktrees, which a sandbox may keep it
         // from writing to. What goes into those repositories is the workflow's to commit and publish.

@@ -1,9 +1,9 @@
 // The dialogs over the canvas: start a run, cancel one, clean up runs.
-import {language, t} from "./i18n.js";
+import {language, said, t} from "./i18n.js";
 import {useEffect, useRef, useState} from "react";
-import {Callout, InputGroup, TextArea} from "@blueprintjs/core";
+import {Callout, InputGroup, Tag, TextArea} from "@blueprintjs/core";
 import {html} from "codealta";
-import {at, displayOf, headline, inputError, inputsOf, lastRepos, repoError, reposOf} from "./runs.js";
+import {at, checkpointStates, displayOf, flowOf, headline, inputError, inputsOf, lastRepos, repoError, reposOf} from "./runs.js";
 import {Action, Field, Segmented, Select, Text, useDialog} from "./controls.js";
 
 // The form that starts a run, over the canvas: of the workflow in the editor, or of one to choose.
@@ -120,6 +120,107 @@ export function CancelDialog({run, invoke, busy, failure, close}) {
             <footer className="ff-dialog-foot">
                 <${Action} variant="minimal" onClick=${close} text=${t("Let it run")}/>
                 <${Action} intent="danger" symbol="square" iconSize=${12} disabled=${busy} onClick=${cancel} text=${t("Cancel the run")}/></footer>
+        </section>`;
+}
+// A list of paths that is short enough to read: the rest opens on request.
+function Paths({paths, most = 12}) {
+    const [all, setAll] = useState(false);
+    return html`<div className="ff-mono ff-paths">${(all ? paths : paths.slice(0, most)).map(path => html`<div key=${path}>${path}</div>`)}
+        ${paths.length > most && html`<button type="button" className="ff-link" aria-expanded=${all} onClick=${() => setAll(!all)}>
+            ${all ? t("Show fewer") : t("and {count} more", {count: paths.length - most})}</button>`}</div>`;
+}
+
+const inputFrom = {given: "given now", run: "from this run", default: "default of the workflow"};
+const gapName = {large: "too large", confidential: "may hold a secret", nested: "a repository of its own", submodule: "submodule with changes", lfs: "Git LFS: only the pointer"};
+
+// What continuing a run would do, as the service says it: the files that would be kept, where the workflow comes from,
+// what lies between the project and the worktree, and what acts outward.
+function ContinuePreview({preview}) {
+    const drift = preview.drift;
+    return html`<div className="ff-continue-preview">
+        ${preview.refused && html`<${Callout} compact intent="danger" role="alert">${said(preview.refused)}<//>`}
+        ${preview.faults.length > 0 && html`<${Callout} compact intent="danger" role="alert" title=${t("The workflow cannot start")}>${preview.faults.map((fault, index) => html`<div key=${index}>${said(fault)}</div>`)}<//>`}
+        <div className="ff-fact"><span>${t("Worktree")}</span><div className="ff-mono">${preview.worktree}${preview.branch && html` <span className="ff-hint">· ${preview.branch}${preview.base ? " · " + preview.base.slice(0, 10) : ""}</span>`}
+            <div className="ff-hint">${t("The new run works here, and so do its commands. Nothing is moved or copied.")}</div></div></div>
+        <div className="ff-fact"><span>${t("Workflow from")}</span><div className="ff-mono">${preview.workflowFolder}
+            <div className="ff-hint">${t("As it is on the disk now, committed or not.")}</div></div></div>
+        ${preview.checkpoint.map(repo => html`<div key=${repo.name} className="ff-fact"><span>${repo.name ? t("Checkpoint of {name}", {name: repo.name}) : t("Checkpoint")}</span><div>
+            <${Tag} minimal round intent=${repo.gaps.length > 0 ? "warning" : "success"}>${t(checkpointStates[repo.gaps.length > 0 ? "incomplete" : "complete"])}<//>
+            ${" "}${t("{count} files changed or new", {count: repo.files})}
+            ${(repo.changed ?? []).length > 0 && html`<${Paths} paths=${repo.changed}/>`}
+            ${repo.gaps.length > 0 && html`<div className="ff-continue-gaps"><b>${t("Not kept:")}</b>${repo.gaps.map(gap => html`<div key=${gap.kind + gap.path} className="ff-mono">${gap.path} <span className="ff-hint">· ${t(gapName[gap.kind] ?? gap.kind)}</span></div>`)}</div>`}
+            ${repo.ignoredCount > 0 && html`<div className="ff-hint">${t("Ignored by git and never in a checkpoint, but still in the worktree: {paths}", {paths: repo.ignored.join(", ") + (repo.ignoredCount > repo.ignored.length ? " …" : "")})}</div>`}
+        </div></div>`)}
+        ${(preview.inputs.length > 0 || preview.droppedInputs.length > 0) && html`<div className="ff-fact"><span>${t("Inputs")}</span><div>
+            ${preview.inputs.map(input => html`<div key=${input.name}><span className="ff-mono">${input.name} = ${input.value === "" ? "∅" : input.value}</span>
+                <span className="ff-hint"> · ${t(inputFrom[input.from] ?? input.from)}</span></div>`)}
+            ${preview.droppedInputs.length > 0 && html`<div className="ff-hint">${t("Inputs the workflow no longer has are left out: {names}", {names: preview.droppedInputs.join(", ")})}</div>`}
+        </div></div>`}
+        ${!preview.refused && (!drift || !drift.base) && html`<${Callout} compact intent="warning" title=${t("The project and the worktree cannot be compared")}>
+            ${drift ? t("They have no commit in common: what the project changed since cannot be told.") : t("Git could not read one of them. What lies between them is not shown.")}<//>`}
+        ${drift && (drift.project.length > 0 || drift.uncommitted.length > 0) && html`<${Callout} compact intent=${drift.overlap.length > 0 ? "warning" : "primary"} title=${t("The project has moved on, and the worktree has its own copies")}>
+            <p className="ff-hint">${t("Agents and commands read what is in the worktree. The Factory copies nothing there: bring over what the new run needs yourself first, then refresh this preview.")}</p>
+            ${drift.project.length > 0 && html`<div><b>${t("Committed in the project since the commit both come from")}</b><${Paths} paths=${drift.project}/></div>`}
+            ${drift.uncommitted.length > 0 && html`<div><b>${t("Changed in the project, not committed")}</b><${Paths} paths=${drift.uncommitted}/></div>`}
+            ${drift.overlap.length > 0 && html`<div><b>${t("Changed on both sides")}</b><${Paths} paths=${drift.overlap}/></div>`}<//>`}
+        <${Callout} compact intent=${preview.needsEffects ? "warning" : "primary"} title=${t("Outside the repository")}>
+            ${preview.done.length > 0 && html`<div><b>${t("The run did already")}</b>${preview.done.map(effect => html`<div key=${effect.block} className="ff-mono">${effect.block} <span className="ff-hint">· ${effect.type}${effect.summary ? " · " + effect.summary : ""}</span></div>`)}</div>`}
+            ${preview.possible.length > 0 && html`<div><b>${t("Blocks of the workflow that act outward")}</b>${preview.possible.map(effect => html`<div key=${effect.block} className="ff-mono">${effect.block} <span className="ff-hint">· ${effect.type}</span></div>`)}</div>`}
+            <p className="ff-hint">${t("Only blocks made for it are recognised: pushes, pull requests, merges, comments and labels. Agents, commands, checks and scripts can act outward too, and may have done so in this run. Nothing named here is no all-clear.")}</p>
+            ${preview.unclearRan.length > 0 && html`<div className="ff-hint">${t("Began in this run, finished or not: {blocks}", {blocks: preview.unclearRan.join(", ")})}</div>`}
+            ${preview.unclear.length > 0 && html`<div className="ff-hint">${t("In the workflow: {blocks}", {blocks: preview.unclear.join(", ")})}</div>`}<//>
+    </div>`;
+}
+
+// Continues a run with a workflow of the project as it is now, in its worktree, as a new run: first what that would
+// do, then, with what the new run is to do, the run itself.
+export function ContinueDialog({run, workflows, invoke, busy, failure, started, close}) {
+    const box = useRef(null);
+    useDialog(box);
+    const own = flowOf(run, workflows);
+    const [name, setName] = useState(workflows.some(w => w.name === own) ? own : workflows[0]?.name ?? "");
+    const [task, setTask] = useState("");
+    const [allowed, setAllowed] = useState(false);
+    const [preview, setPreview] = useState(null);
+    const [asked, setAsked] = useState(0);
+    // The preview is read again for another workflow and on request, as after files were brought over; what was agreed
+    // to before is asked again, and what the new run is to do stays. Nothing waits for a preview that was asked for before.
+    useEffect(() => {
+        let current = true;
+        setPreview(null);
+        setAllowed(false);
+        invoke("runs.continue.preview", {runId: run.id, name}, false).then(result => { if (current) setPreview(result ?? false); });
+        return () => { current = false; };
+    }, [run.id, name, asked]);
+    const ends = run.status === "running" || run.status === "blocked";
+    const ready = preview && !preview.refused && preview.faults.length === 0 && task.trim() && (!preview.needsEffects || allowed);
+    const go = async () => {
+        const next = await invoke("runs.continue", {runId: run.id, name, task, confirmation: preview.confirmation, allowEffects: allowed, language: language()});
+        if (next) started(next);
+    };
+    return html`<div className="ff-backdrop" onClick=${close}></div>
+        <section ref=${box} className="ff-dialog ff-dialog-wide" role="dialog" aria-label=${t("Continue with the current workflow")} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
+            <header className="ff-dialog-head"><h2>${t("Continue with the current workflow")}</h2>
+                <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></header>
+            <div className="ff-dialog-body">
+                <p><b>${headline(run)}</b> <span className="ff-mono ff-hint">${run.id}</span></p>
+                <p className="ff-hint">${t("A new run starts at the beginning of the workflow, in the worktree of this run, with every check and review anew. Nothing is approved by that.")}
+                    ${" "}${ends ? t("This run ends as continued and keeps its history.") : t("This run stays as it ended and hands its worktree over.")}</p>
+                <p className="ff-hint">${t("Its agents work in new sessions. What this run found reaches them only as history, and each block only what it reads of it.")}</p>
+                <div className="ff-continue-pick"><${Field} label=${t("Workflow")}><${Select} value=${name} change=${setName} options=${workflows.map(w => ({value: w.name, label: displayOf(w.name, workflows)}))}/><//>
+                    <${Action} variant="minimal" symbol="refresh-cw" disabled=${preview === null} onClick=${() => setAsked(asked + 1)} text=${t("Refresh the preview")}/></div>
+                ${preview === null ? html`<p className="ff-hint">${t("Looking at the worktree…")}</p>`
+                    : preview === false ? html`<p className="ff-hint">${t("The preview could not be read.")}</p>`
+                    : html`<${ContinuePreview} preview=${preview}/>`}
+                <${Field} label=${t("What should the new run do?")}>
+                    <${TextArea} fill rows=${4} value=${task} onChange=${e => setTask(e.target.value)} placeholder=${t("The next step, or what to improve, in your words")}/><//>
+                ${preview?.needsEffects && html`<label className="ff-check"><input type="checkbox" checked=${allowed} onChange=${e => setAllowed(e.target.checked)}/>
+                    ${t("The run acted outward already, and this workflow can do so again. Continue all the same.")}</label>`}
+                ${failure && html`<${Callout} compact intent="danger" style=${{marginTop: 10}} role="alert">${failure}<//>`}
+            </div>
+            <footer className="ff-dialog-foot">
+                <${Action} variant="minimal" onClick=${close} text=${t("Not now")}/>
+                <${Action} intent="primary" symbol="play" iconSize=${12} disabled=${busy || !ready} onClick=${go} text=${t("Continue as a new run")}/></footer>
         </section>`;
 }
 export function CleanupDialog({runs, invoke, busy, failure, done, close}) {

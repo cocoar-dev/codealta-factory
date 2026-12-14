@@ -20,8 +20,9 @@ export const does = {agent:"Gives its own task to an agent; the agent chooses on
 // What an end block does, which the end of the workflow does not say.
 export const endBlockDoes = "Ends its branch: a run that reaches it is finished, with the outcome chosen here. When parallel branches reach several, the run says the worst.";
 // How a finished run ended, as its end blocks say: the names, and the tones of the window for them.
-export const outcomes = {success: "success", stopped: "stopped", failed: "failed"};
-export const outcomeIntents = {success: "success", stopped: "warning", failed: "danger"};
+// continued: no end block says it; the run ended because another run took its worktree and went on with the workflow as it was then.
+export const outcomes = {success: "success", stopped: "stopped", failed: "failed", continued: "continued"};
+export const outcomeIntents = {success: "success", stopped: "warning", failed: "danger", continued: "primary"};
 // What a run does when it takes a port that leads nowhere, by the type of the block.
 export const stops = {agent:"A run whose agent chooses it would stop here.",script:"A run whose script chooses it would stop here.",command:"A run whose command passes would stop here.",
     wait:"A run where a person chooses it would stop here.",flow:"A run whose subflow ends there would stop here.",start:"A run could not begin.",

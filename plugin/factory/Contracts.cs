@@ -159,7 +159,56 @@ public sealed record RunInfo(string Id, string Workflow, string Project, string 
     string CreatedAt, string Task, string? Definition, RunSource? Source = null, string? Worktree = null,
     string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null, string? QuestionTag = null,
     RunOrigin? Origin = null, string? Outcome = null, Dictionary<string, string>? Inputs = null, bool WorkflowChanged = false, RunRepo[]? Repos = null,
-    string? RestartOf = null, RunVerdict? Verdict = null, RunEvent[]? Events = null);
+    string? RestartOf = null, RunVerdict? Verdict = null, RunEvent[]? Events = null,
+    string? Continues = null, string? ContinuedBy = null, Checkpoint[]? Checkpoints = null);
+
+// The files of a run at one moment, kept in git under a reference outside the branches (refs/factory/<run>/<number>),
+// so that they are in no branch and no push. State: pending while it is written, complete, incomplete (kept, with what
+// it leaves out named in the gaps of its repositories) or failed (nothing kept; Problem says why).
+// Kind: manual, wait (a wait block began to wait), continue (what a run handed over) or start (what a run that continues
+// another began with).
+public sealed record Checkpoint(int Number, string At, string Kind, string State, string? Label, string? AfterBlock, int? AfterRound, CheckpointRepo[] Repos,
+    RunOrigin? By = null, Message? Problem = null);
+
+// A repository in a checkpoint: Name "" for that of the run. Ref and Commit: null in a preview, which keeps nothing.
+// Tree identifies the files; Head is the commit they stand on; Files and Bytes: what differs from it. Ignored: the
+// first ignored paths, which are never in a checkpoint, and IgnoredCount how many there are. Changed: the first of the
+// files that differ from Head.
+public sealed record CheckpointRepo(string Name, string? Ref, string? Commit, string Tree, string? Head, int Files, long Bytes, CheckpointGap[] Gaps,
+    string[] Ignored, int IgnoredCount, string[]? Changed = null);
+
+// What lies between the folder of the project and a worktree a run takes over, as paths: Project, what the project
+// committed since the commit both have (Base); Uncommitted, what is changed in the folder of the project and committed
+// nowhere; Worktree, what the worktree changed, new files included; Overlap, the paths changed on both sides, where
+// bringing the two together would meet a conflict. The workflow of the run comes from the folder of the project;
+// what agents and commands read while they work comes from the worktree.
+public sealed record ProjectDrift(string? ProjectHead, string? WorktreeHead, string? Base, string[] Project, string[] Uncommitted, string[] Worktree, string[] Overlap);
+
+// Something a block does outside the repository of the run: a push, a pull request, a merge, a comment, labels.
+public sealed record OutwardEffect(string Block, string Type, string? Summary = null);
+
+// What continuing a run would do, without doing it. Faults: why the workflow cannot start. Refused: why this run cannot
+// be continued now. Checkpoint: the files that would be kept, with what they leave out. Done: what the run did outward.
+// Possible: the blocks of the workflow that act outward. Only blocks made for it are recognised: Unclear names the
+// agents, commands, checks and scripts of the workflow, and UnclearRan those that began in the run, finished or not, of which the Factory cannot
+// say whether they act outward. NeedsEffects: both Done and Possible hold something, so continuing asks for a word of
+// its own. Inputs: the values the new run starts with. Confirmation: binds the files, the workflow and these values, the
+// project, where the run stands and all of the above; continuing takes it back and refuses when any of them changed.
+public sealed record ContinuePreview(string Run, string Workflow, string WorkflowFolder, Message[] Faults, Message? Refused, string? Worktree, string? Branch, string? Base,
+    string CheckpointState, CheckpointRepo[] Checkpoint, ProjectDrift? Drift, OutwardEffect[] Done, OutwardEffect[] Possible, string[] Unclear, string[] UnclearRan,
+    ContinueInput[] Inputs, string[] DroppedInputs, bool NeedsEffects, string Handover, string Confirmation);
+
+// A value the run that continues starts with. From: given (with this continue), run (the run before had it), default (of the workflow).
+public sealed record ContinueInput(string Name, string Value, string From);
+
+// Task: what the run that continues is to do. Inputs: values that replace those of the run it continues.
+public sealed record ContinueRunRequest(string RunId, string Workflow, string Task, string Confirmation, bool AllowEffects = false,
+    Dictionary<string, string>? Inputs = null, RunOrigin? Origin = null, string Language = "en");
+
+// What a checkpoint leaves out. Kind: large (a new file over the size limit), confidential (a new file whose name says
+// it may hold a secret), nested (a repository inside the working tree), submodule (only its commit is kept, not its
+// changes), lfs (the pointer is kept, the content only in the local LFS store).
+public sealed record CheckpointGap(string Kind, string Path);
 
 // The version of the plugin and of the service, which are built from one checkout: a service that says another one
 // is older or newer than the plugin, and a restart brings the one that was installed with the plugin.
@@ -292,6 +341,12 @@ public interface IFactoryService
     // from, to: only the runs that began between two moments (2026-12-14, or with a time; a day alone as "to" includes it). run: only this run.
     Task<string> GetStats(string project, string? workflow = null, int days = 0, string? group = null, string? from = null, string? to = null, string? run = null);
     Task<RunInfo> CleanupWorktree(string runId);
+    // Keeps the files of a run as a checkpoint now. by: who asks; a caller that does not say is taken for the session of an agent.
+    Task<Checkpoint> CreateCheckpoint(string runId, string? label = null, RunOrigin? by = null);
+    // What continuing a run with a workflow of its project would do (workflow: its address, as a start gives it). Nothing changes.
+    Task<ContinuePreview> PreviewContinue(string runId, string workflow, Dictionary<string, string>? inputs = null, RunOrigin? by = null);
+    // Continues a run in its worktree with the workflow as it is now, as a new run that the calling CodeAlta owns.
+    Task<RunInfo> ContinueRun(ContinueRunRequest request);
     Task DeleteRun(string runId);
     // Removes the finished and cancelled runs of a project (every project when empty) that ended more than days ago
     // (0: all of them), with their worktrees.

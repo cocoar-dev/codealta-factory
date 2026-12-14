@@ -56,6 +56,8 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     public string WorkflowName => run.Workflow.Split('/')[^1];
     public string? TargetBranch => run.TargetBranch;
     public string? TargetCommit => run.TargetCommit;
+    // What the run this one continues handed over; null for a run that continues none.
+    public Handover? Handover { get; } = run.Handover == null ? null : JsonSerializer.Deserialize<Handover>(run.Handover, WorkflowDefinition.Json);
     // The values of the inputs of the run, by name.
     public IReadOnlyDictionary<string, string> Inputs { get; } = RunEngine.InputsOf(run);
     public IReadOnlyDictionary<string, string> Outputs => inputs ?? outputs;

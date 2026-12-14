@@ -15,7 +15,7 @@ import {types, lines, Legend, detailOf} from "./board.js";
 import {WorkflowSettings, ModelProfiles, SubflowMaker, EndsPanel, Inspector} from "./inspector.js";
 import {Palette} from "./palette.js";
 import {RunsOverview, RunHead, StepView, RunPanel} from "./runview.js";
-import {StartDialog, CancelDialog, CleanupDialog} from "./dialogs.js";
+import {StartDialog, CancelDialog, CleanupDialog, ContinueDialog} from "./dialogs.js";
 import {Insights} from "./insights.js";
 
 // What the canvas lets the host open: a script of the workflow is a plain file name, a preset a Markdown file in a
@@ -140,6 +140,7 @@ export default function FactoryFlow() {
     const [starting, setStarting] = useState(false);
     const [cleaning, setCleaning] = useState(false);
     const [cancelling, setCancelling] = useState(null);    // the run a person is about to cancel
+    const [continuing, setContinuing] = useState(null);    // the run a person is about to continue with the workflow as it is now
     // The step read over the board of its run: {id, block, round}; round null for the newest of the block.
     const [viewing, setViewing] = useState(null);
     // The definitions of the runs the overview shows that are not over, read once each: a run keeps its definition.
@@ -816,6 +817,7 @@ export default function FactoryFlow() {
             <pre>${draft.source}</pre></main>`
         : html`${shown && html`<${RunHead} run=${shown} definition=${definition} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
             back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now} cancel=${cancelRun}
+            open=${openRun} resume=${run => { setFailure(null); setContinuing(run); }}
             restart=${async () => { const next = await invoke("runs.restart", {runId: shown.id, language: language()}); if (next) openRun(next.id); }}/>`}
         <div className="ff-work">
             ${editing && sides.palette && html`<${Palette} presets=${presets.data ?? []} add=${addAfterSelected} selected=${selected} problems=${problems}
@@ -917,6 +919,8 @@ export default function FactoryFlow() {
             fixed=${view === "editor"} readyOf=${readyOf} keyOf=${keyOf} invoke=${invoke} busy=${busy}
             failure=${failure} started=${started => { setStarting(false); runs.reload(); openRun(started.id); }} close=${() => setStarting(false)}/>`}
         ${cancelling && view === "runs" && html`<${CancelDialog} run=${cancelling} invoke=${invoke} busy=${busy} failure=${failure} close=${() => setCancelling(null)}/>`}
+        ${continuing && view === "runs" && html`<${ContinueDialog} run=${continuing} workflows=${workflows} invoke=${invoke} busy=${busy} failure=${failure}
+            started=${next => { setContinuing(null); openRun(next.id); }} close=${() => setContinuing(null)}/>`}
         ${cleaning && view === "runs" && html`<${CleanupDialog} runs=${runs.data ?? []} invoke=${invoke} busy=${busy} failure=${failure} close=${() => setCleaning(false)}
             done=${outcome => { setCleaning(false); runs.reload();
                 alta.host.notify(cleanupText(outcome), {tone: "success"}); }}/>`}

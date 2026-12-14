@@ -45,6 +45,35 @@ public sealed class RunRow
     public string? RestartOf { get; set; }
     // How the result of the run was judged afterwards: a RunVerdict as JSON.
     public string? Verdict { get; set; }
+    // The run this one continues, in its worktree and with the workflow as it was then, and the run that continues this
+    // one. A run that is continued keeps what it names (its worktree, its branch, its base) as where it worked, and no
+    // longer owns it: the run that continues it does (RunEngine.Owns).
+    public string? Continues { get; set; }
+    public string? ContinuedBy { get; set; }
+    // What the run it continues hands over to its agents: a Handover as JSON.
+    public string? Handover { get; set; }
+}
+
+// The files of a run at one moment, kept in git under refs/factory/<run>/<number> of each of its repositories.
+// State: pending while git writes it, then complete, incomplete (kept, with what it leaves out named) or failed.
+// Kind: manual, wait (a wait block began to wait), continue (the files a run handed over) or start (the files a run
+// that continues another began with). Repos: a CheckpointRepo per repository as JSON. Evidence: what was kept outside
+// git with it; nothing yet.
+public sealed class CheckpointRow
+{
+    public long Id { get; set; }
+    public string RunId { get; set; } = "";
+    public int Number { get; set; }
+    public DateTime At { get; set; }
+    public string Kind { get; set; } = "";
+    public string State { get; set; } = CheckpointState.Pending;
+    public string? Label { get; set; }
+    public string? AfterBlock { get; set; }
+    public int? AfterRound { get; set; }
+    public string Repos { get; set; } = "[]";
+    public string? By { get; set; }
+    public string? Evidence { get; set; }
+    public string? Problem { get; set; }
 }
 
 // A further repository of a run: the folder the start gave, the branch and commit it is pinned to (no commit while the
@@ -161,6 +190,7 @@ public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(o
     public DbSet<ModelProfileRow> ModelProfiles => Set<ModelProfileRow>();
     public DbSet<EventRow> Events => Set<EventRow>();
     public DbSet<FactRow> Facts => Set<FactRow>();
+    public DbSet<CheckpointRow> Checkpoints => Set<CheckpointRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -191,6 +221,11 @@ public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(o
         {
             fact.ToTable("run_facts").HasKey(f => f.RunId);
             fact.HasIndex(f => new { f.Project, f.Workflow });
+        });
+        model.Entity<CheckpointRow>(checkpoint =>
+        {
+            checkpoint.ToTable("checkpoints").HasKey(c => c.Id);
+            checkpoint.HasIndex(c => new { c.RunId, c.Number }).IsUnique();
         });
     }
 }
@@ -252,6 +287,12 @@ public sealed class FactoryStore
             "CREATE INDEX IX_run_events_RunId ON run_events (RunId)",
             "CREATE TABLE run_facts (RunId TEXT NOT NULL CONSTRAINT PK_run_facts PRIMARY KEY, Project TEXT NOT NULL, Workflow TEXT NOT NULL, CreatedAt TEXT NOT NULL, Facts TEXT NOT NULL)",
             "CREATE INDEX IX_run_facts_Project_Workflow ON run_facts (Project, Workflow)"
+        ],
+        // A run continues another in its worktree, and the files of a run are kept as checkpoints.
+        [
+            "ALTER TABLE runs ADD COLUMN Continues TEXT NULL", "ALTER TABLE runs ADD COLUMN ContinuedBy TEXT NULL", "ALTER TABLE runs ADD COLUMN Handover TEXT NULL",
+            "CREATE TABLE checkpoints (Id INTEGER NOT NULL CONSTRAINT PK_checkpoints PRIMARY KEY AUTOINCREMENT, RunId TEXT NOT NULL, Number INTEGER NOT NULL, At TEXT NOT NULL, Kind TEXT NOT NULL, State TEXT NOT NULL, Label TEXT NULL, AfterBlock TEXT NULL, AfterRound INTEGER NULL, Repos TEXT NOT NULL, \"By\" TEXT NULL, Evidence TEXT NULL, Problem TEXT NULL)",
+            "CREATE UNIQUE INDEX IX_checkpoints_RunId_Number ON checkpoints (RunId, Number)"
         ]
     ];
 

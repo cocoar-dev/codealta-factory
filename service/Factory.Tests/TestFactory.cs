@@ -30,6 +30,9 @@ internal sealed class FakeCodeAlta : IClientTransport
     public TurnUsage? Usage;
     public AgentGateway Gateway = null!;
     public string WorktreeRoot = TestFolders.New("worktrees");
+    // The git repository whose worktrees the sessions get, and the worktree made last.
+    public string? Repository;
+    public volatile string? Made;
     private readonly Dictionary<string, Session> sessions = new();
     private readonly Dictionary<string, AgentRequest> requests = new();
     private int counter, created;
@@ -75,7 +78,11 @@ internal sealed class FakeCodeAlta : IClientTransport
             {
                 if (request.After != null && request.Reply == null) return;
                 var worktree = request.Worktree == "new" ? Path.Combine(WorktreeRoot, "worktree-" + ++counter) : request.Worktree == "" ? null : request.Worktree;
-                if (request.Worktree == "new") Directory.CreateDirectory(worktree!);
+                // As CodeAlta does for a session with a worktree of its own: a git worktree of the project on a new branch,
+                // when the test names the repository; else a folder.
+                if (request.Worktree == "new" && Repository != null) RepoTests.Git(Repository, "worktree", "add", "--quiet", "-b", "alta/test-" + counter, worktree!);
+                else if (request.Worktree == "new") Directory.CreateDirectory(worktree!);
+                if (request.Worktree == "new") Made = worktree;
                 sessions[request.Title] = session = new Session("session-" + ++created, worktree);
             }
             if (!session.Turns.Any(t => t.Request == request.Id))

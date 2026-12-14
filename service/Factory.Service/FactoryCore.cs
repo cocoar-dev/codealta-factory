@@ -80,6 +80,7 @@ public sealed class FactoryCore : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        await Engine.Settled();
         await Runner.DisposeAsync();
         await Scripts.DisposeAsync();
         await Flow.DisposeAsync();

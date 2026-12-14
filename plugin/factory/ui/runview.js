@@ -5,7 +5,7 @@ import {useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, NonIdealState, Spinner, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
 import {sectionsOf} from "./outputs.js";
-import {actionOf, at, cancelNote, countsOf, decisionOf, displayOf, flowOf, groupRuns, happenings, headline, kindOfSource, outcomeOf, runState, sentBack, usageOf, waitedOf, worktreesOf} from "./runs.js";
+import {actionOf, at, cancelNote, checkpointStates, continuable, countsOf, decisionOf, displayOf, flowOf, groupRuns, happenings, headline, kindOfSource, outcomeOf, runState, sentBack, usageOf, waitedOf, worktreesOf} from "./runs.js";
 import {faultName, spent, tokens} from "./stats.js";
 import {Action, Chip, Field, Segmented, Select, Text, arrowTo, icon, rich, useDialog} from "./controls.js";
 import {intents, outcomeIntents, outcomes, StateTag, live, span} from "./catalog.js";
@@ -174,7 +174,7 @@ function RunSummary({run, definition, invoke, busy, now}) {
             && ", " + t("{time} of it waiting for you", {time: span(0, waited)})}</span>
     </div>`;
 }
-export function RunHead({run, definition, workflows, position, count, step, back, toEditor, openLink, invoke, busy, now, restart, cancel}) {
+export function RunHead({run, definition, workflows, position, count, step, back, toEditor, openLink, invoke, busy, now, restart, cancel, resume, open}) {
     const [restarting, setRestarting] = useState(false);
     useEffect(() => setRestarting(false), [run.id]);
     const active = run.status === "running" || run.status === "blocked" || run.status === "queued";
@@ -192,6 +192,8 @@ export function RunHead({run, definition, workflows, position, count, step, back
                 text=${kind === "pr" ? t("PR #{number}", {number: run.source.id}) : kind === "issue" ? t("Issue #{number}", {number: run.source.id}) : t("Open source")}/>`}
             <${Action} symbol="pencil" disabled=${!workflows.some(w => w.name === flow)} title=${workflows.some(w => w.name === flow) ? "" : t("The workflow of this run no longer exists.")}
                 onClick=${() => toEditor(flow)} text=${t("Open in editor")}/>
+            ${continuable(run) && html`<${Action} symbol="redo-2" iconSize=${13} onClick=${() => resume(run)} text=${t("Continue…")}
+                title=${t("Go on in the worktree of this run with the workflow as it is now, as a new run. Shows first what that would do.")}/>`}
             ${active && html`<${Action} symbol="square" iconSize=${12} onClick=${() => cancel(run)} text=${t("Cancel the run…")}/>`}
         </div>
         <div className="ff-detail-meta">
@@ -203,6 +205,10 @@ export function RunHead({run, definition, workflows, position, count, step, back
             <${Chip} symbol="clock" title=${when(at(run.createdAt))}>${ago(at(run.createdAt), now)} · ${lasted(run, now)}<//>
             ${run.concurrencyKey && html`<${Chip} symbol="key-round" title=${t("Concurrency key")}>${run.concurrencyKey}<//>`}
             ${run.restartOf && html`<${Chip} symbol="rotate-ccw" mono title=${t("Started in the place of run {id}, which was cancelled for it.", {id: run.restartOf})}>${t("restart of {id}", {id: run.restartOf.slice(0, 6)})}<//>`}
+            ${run.continues && html`<button type="button" className="ff-chip-link" onClick=${() => open(run.continues)} title=${t("Goes on in the worktree of run {id}, with the workflow as it was when this run began.", {id: run.continues})}>
+                <${Chip} symbol="redo-2" mono>${t("continues {id}", {id: run.continues.slice(0, 6)})}<//></button>`}
+            ${run.continuedBy && html`<button type="button" className="ff-chip-link" onClick=${() => open(run.continuedBy)} title=${t("Run {id} took over the worktree of this run and goes on there.", {id: run.continuedBy})}>
+                <${Chip} symbol="redo-2" mono>${t("continued by {id}", {id: run.continuedBy.slice(0, 6)})}<//></button>`}
             ${Object.entries(run.inputs ?? {}).filter(([, value]) => value).map(([name, value]) => html`<${Chip} key=${"input/" + name} symbol="text-cursor-input" mono
                 title=${t("Input {name} of the run", {name})}>${name} = ${value}<//>`)}
         </div>
@@ -385,6 +391,8 @@ const usageLine = usage => [usage.models?.join(", "), usage.turns === 1 ? t("1 t
 const usageTitle = usage => t("Tokens read from the cache: {cached} · for reasoning: {reasoning} · tool calls: {calls} · prompt of the Factory: {chars} characters",
     {cached: tokens(usage.cachedInputTokens ?? 0), reasoning: tokens(usage.reasoningTokens ?? 0), calls: usage.toolCalls ?? 0, chars: tokens(usage.promptChars ?? 0)});
 // The colour of something that happened to a run: what failed is red, what a person had to do amber.
+// When a checkpoint was taken, as its kind says it.
+const checkpointKinds = {manual: "kept by hand", wait: "when a person was asked", continue: "handed over"};
 const eventTone = event => event.kind === "failed" ? "bad" : event.kind === "round-limit" || event.kind === "retry" || event.kind === "cancel" ? "warn"
     : event.kind === "verdict" ? {good: "ok", acceptable: "warn", bad: "bad"}[event.detail] ?? "ok"
     : event.kind === "finish" ? {failed: "bad", stopped: "warn"}[event.detail] ?? "ok" : event.kind === "decide" ? "ok" : "run";
@@ -402,6 +410,10 @@ function eventLine(event, run) {
         case "decide": return html`${rich("Decided {port} at {block}", {port: html`<b>${event.detail}</b>`, block})}${by}`;
         case "cancel": return html`${t("Cancelled")}${by}${event.detail === "restart" ? ", " + t("to start again with the workflow as it is now") : event.detail && ": “" + event.detail + "”"}`;
         case "verdict": return html`${rich("Verdict {value}", {value: html`<b>${verdictName(event.detail)}</b>`})}${by}`;
+        case "checkpoint": return html`${rich("Checkpoint {number}", {number: html`<b>#${event.detail.number}</b>`})} · ${t(checkpointKinds[event.detail.kind] ?? "kept by hand")} · ${t(checkpointStates[event.detail.state ?? "complete"] ?? event.detail.state)}${by}`;
+        case "continue": return event.detail.to
+            ? html`${rich("Continued by run {id}", {id: html`<span className="ff-mono">${event.detail.to}</span>`})}${by}`
+            : rich("Continues run {id}", {id: html`<span className="ff-mono">${event.detail.from}</span>`});
         case "finish": return html`${t("Finished")}${outcomes[event.detail] && " · " + t(outcomes[event.detail])}`;
         default: return event.kind;
     }
@@ -477,7 +489,17 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
         ${fact(t("Workflow"), html`${displayOf(flow, workflows)} <span className="ff-hint">· ${t("version of the run")}</span>`)}
         ${fact(t("Base"), run.targetCommit && html`<span className="ff-mono">${run.targetBranch} · ${run.targetCommit.slice(0, 10)}</span>`)}
         ${fact(t("Concurrency key"), run.concurrencyKey && html`<span className="ff-mono">${run.concurrencyKey}</span>`)}
-        ${fact(t("Worktree"), run.worktree && html`<span className="ff-mono">${run.worktree}</span>`)}
+        ${fact(t("Worktree"), run.worktree && html`<span className="ff-mono">${run.worktree}</span>
+            ${run.continuedBy && html`<div className="ff-hint">${t("Handed over to run {id}: this run worked here, and no longer owns it.", {id: run.continuedBy})}</div>`}`)}
+        ${fact(t("Checkpoints"), (run.checkpoints ?? []).length > 0 && html`<div>${run.checkpoints.map(kept => html`<div key=${kept.number} className="ff-checkpoint">
+            <${Tag} minimal round intent=${kept.state === "complete" ? "success" : kept.state === "incomplete" ? "warning" : kept.state === "failed" ? "danger" : "none"}>${t(checkpointStates[kept.state] ?? kept.state)}<//>
+            <b>#${kept.number}</b> · ${t(checkpointKinds[kept.kind] ?? kept.kind)}${kept.label ? " · " + kept.label : ""} · ${when(at(kept.at))}
+            ${kept.afterBlock && html` <span className="ff-hint">· ${t("after {block}", {block: kept.afterBlock})}</span>`}
+            ${kept.problem && html`<div className="ff-reason">${said(kept.problem)}</div>`}
+            ${kept.repos.map(repo => html`<div key=${repo.name} className="ff-hint ff-mono">${repo.name ? repo.name + " · " : ""}${repo.ref} · ${t("{count} files changed or new", {count: repo.files})}
+                ${repo.gaps.length > 0 && html`<div>${t("Not kept:")} ${repo.gaps.map(gap => gap.path).join(", ")}</div>`}</div>`)}</div>`)}</div>`)}
+        ${continuable(run) && html`<div className="ff-actions"><${Action} symbol="bookmark-plus" disabled=${busy} onClick=${() => invoke("runs.checkpoint", {runId: run.id})} text=${t("Keep a checkpoint")}
+            title=${t("Keeps the files of the worktree as they are now, in git under a reference of the Factory: in no branch, and nothing in the worktree changes.")}/></div>`}
         ${fact(t("Repositories"), (run.repos ?? []).length > 0 && html`<div className="ff-mono">${run.repos.map(repo => html`<div key=${repo.name}>
             <b>${repo.name}</b> · ${repo.targetBranch ?? html`<span className="ff-hint">${t("default branch")}</span>`}${repo.targetCommit ? " · " + repo.targetCommit.slice(0, 10) : ""}
             <div className="ff-hint">${repo.directory}${repo.worktree ? " → " + repo.worktree : ""}</div></div>`)}</div>`)}

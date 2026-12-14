@@ -109,30 +109,33 @@ public static partial class Git
             var tree = await Read("write-tree");
             return new CheckedRevision(head.ExitCode == 0 ? head.Stdout.Trim() : null, tree);
         }
-        finally
+        finally { Discard(temp, token); }
+    }
+
+    // Removes the private folder of a snapshot or a checkpoint.
+    private static void Discard(DirectoryInfo temp, CancellationToken token)
+    {
+        try
         {
-            try
+            // Git writes loose objects read-only. Windows refuses to delete them even after Git exits.
+            // Only touch files in the private object directory, never links or the repository's objects.
+            if (OperatingSystem.IsWindows())
             {
-                // Git writes loose objects read-only. Windows refuses to delete them even after Git exits.
-                // Only touch files in the private object directory, never links or the repository's objects.
-                if (OperatingSystem.IsWindows())
+                var options = new EnumerationOptions
                 {
-                    var options = new EnumerationOptions
-                    {
-                        RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false
-                    };
-                    foreach (var file in temp.EnumerateFiles("*", options))
-                        if (file.IsReadOnly) file.IsReadOnly = false;
-                }
-                temp.Delete(true);
+                    RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false
+                };
+                foreach (var file in temp.EnumerateFiles("*", options))
+                    if (file.IsReadOnly) file.IsReadOnly = false;
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                // A terminating process may still hold the index. Preserve timeout and cancellation.
-                token.ThrowIfCancellationRequested();
-                throw new FactoryException(new("Temporäre Git-Prüfdateien konnten nicht gelöscht werden. Dateisperren und Zugriffsrechte prüfen.",
-                    "Could not delete temporary Git snapshot files. Check file locks and permissions."));
-            }
+            temp.Delete(true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // A terminating process may still hold the index. Preserve timeout and cancellation.
+            token.ThrowIfCancellationRequested();
+            throw new FactoryException(new("Temporäre Git-Prüfdateien konnten nicht gelöscht werden. Dateisperren und Zugriffsrechte prüfen.",
+                "Could not delete temporary Git snapshot files. Check file locks and permissions."));
         }
     }
 

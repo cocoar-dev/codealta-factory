@@ -395,6 +395,18 @@ export const styles = `
 .ff-event-bad i {background:var(--red)}
 .ff-fact {display:flex;flex-direction:column;gap:3px;margin-top:12px;color:var(--sub);font-size:12px}
 .ff-fact>div {color:var(--ink);font-size:13px;overflow-wrap:anywhere}
+.ff-checkpoint {margin-bottom:8px}
+.ff-chip-link {padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+.ff-app .ff-dialog.ff-dialog-wide {width:min(720px,calc(100% - 32px))}
+.ff-continue-preview {margin:10px 0 14px;padding:2px 12px 12px;border:1px solid var(--line);border-radius:8px;background:var(--sheet)}
+.ff-continue-preview .bp6-callout {margin-top:12px}
+.ff-continue-gaps {margin-top:6px}
+.ff-paths {margin-top:4px;font-size:12px}
+.ff-link {padding:0;border:0;background:none;color:var(--sub);font:inherit;text-decoration:underline;cursor:pointer}
+.ff-link:hover {color:var(--ink)}
+.ff-continue-pick {display:flex;align-items:flex-end;gap:10px}
+.ff-continue-pick>:first-child {flex:1}
+.ff-check {display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:13px}
 .ff-prose-text {white-space:pre-wrap}
 
 /* The form that starts a run, over the canvas. */

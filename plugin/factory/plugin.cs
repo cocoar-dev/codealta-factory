@@ -830,6 +830,14 @@ public sealed partial class FactoryPlugin : PluginBase
             || !File.Exists(Path.Combine(Home, "workflows", workflow, "workflow.json"))
             ? workflow : "shared/" + workflow;
 
+    // The address of a workflow of a project a person names: projects/<project>/<name>, or shared/<name>.
+    private async Task<string> WorkflowAddress(string project, string workflow, CancellationToken token)
+    {
+        var directory = await ProjectDirectory(project, token);
+        var named = WorkflowName(directory, workflow);
+        return named.Contains('/') ? named : $"projects/{Path.GetFileName(directory)}/{named}";
+    }
+
     // The folders of the further repositories a start names: a full path is taken as it is, anything else is read as the
     // id or slug of a project of CodeAlta. The service checks that each is a repository.
     private async Task<Dictionary<string, string>?> RepoFolders(string project, Dictionary<string, string>? repos, CancellationToken token)
@@ -973,6 +981,41 @@ public sealed partial class FactoryPlugin : PluginBase
             return Shown(await Restart(factory, project, space, HostLanguage, Required(restarted, "the id of the run"), origin, token));
         }));
         root.Add(restart);
+
+        string? kept = null, keptLabel = null;
+        var checkpoint = new AltaCommand("checkpoint", "Keep the files of a run as they are now, as a checkpoint: a commit under refs/factory/<run-id>/<number> of its repositories, in no branch and no push, which changes nothing in the worktree. The answer says whether it is complete and what it leaves out.") { new CommandUsage(), new HelpOption() };
+        checkpoint.Add("<run-id>", "The id of the run.", value => kept = value);
+        checkpoint.Add("label=", "A few words that say what this state is.", value => keptLabel = value);
+        checkpoint.Add((_, _) => Run(context, "checkpoint", async (factory, _, _) => Shown(await factory.CreateCheckpoint(Required(kept, "the id of the run"), keptLabel, Caller(context))), needsProject: false));
+        root.Add(checkpoint);
+
+        string? continued = null, continueWorkflow = null, confirmed = null;
+        var dryRun = false; var allowEffects = false;
+        var continueInputs = new Dictionary<string, string>();
+        var go = new AltaCommand("continue", "Continue a run in its worktree with the workflow as it is now, as a new run: the run ends as continued and the new one begins at the start of the workflow, with every check and review anew. --dry-run shows what would happen and gives the confirmation; --confirm with it and --stdin continues.") { new CommandUsage(), new HelpOption() };
+        go.Add("<run-id>", "The id of the run to continue.", value => continued = value);
+        go.Add("workflow=", "The workflow to go on with: projects/<project>/<name>, shared/<name>, or only <name>. Defaults to the workflow of the run, as it is now.", value => continueWorkflow = value);
+        go.Add("dry-run", "Show what would happen, and change nothing: the files that would be kept, what lies between the project and the worktree, what acts outward.", _ => dryRun = true);
+        go.Add("confirm=", "The confirmation of the preview. Continuing is refused when anything it showed has changed since.", value => confirmed = value);
+        go.Add("allow-effects", "Continue although the run acted outward already and the workflow has blocks that can do so again.", _ => allowEffects = true);
+        go.Add("stdin", "Read what the new run is to do from standard input.", _ => { });
+        go.Add("input=", "A value of an input of the workflow, as name=value, instead of the one the run had; once per input.", value =>
+        {
+            var equals = value?.IndexOf('=') ?? -1;
+            if (value == null || equals <= 0) throw new InvalidOperationException("Give an input as name=value.");
+            continueInputs[value[..equals].Trim()] = value[(equals + 1)..];
+        });
+        go.Add((_, _) => Run(context, "continue", async (factory, _, token) =>
+        {
+            if (dryRun == (confirmed != null)) throw new InvalidOperationException("Give --dry-run for the preview, or --confirm with the confirmation it gave.");
+            var run = await factory.GetRun(Required(continued, "the id of the run"), false);
+            var address = continueWorkflow == null ? run.Workflow : await WorkflowAddress(run.Project, continueWorkflow, token);
+            var inputs = continueInputs.Count > 0 ? continueInputs : null;
+            if (dryRun) return Shown(await factory.PreviewContinue(run.Id, address, inputs, Caller(context)));
+            var (_, origin) = await MayStart(context, run.Project, token);
+            return Shown(await factory.ContinueRun(new ContinueRunRequest(run.Id, address, await context.Stdin.ReadToEndAsync(token), confirmed!, allowEffects, inputs, origin, HostLanguage)));
+        }, needsProject: false));
+        root.Add(go);
 
         string? stopped = null, why = null;
         var cancel = new AltaCommand("cancel", "End a run that is on its way: its commands are stopped and nothing more starts. The sessions of its agents and its worktrees stay, those of its further repositories too.") { new CommandUsage(), new HelpOption() };
@@ -1211,10 +1254,23 @@ public sealed partial class FactoryPlugin : PluginBase
 
     private static object Summary(RunInfo run) => new { run.Id, run.Workflow, run.Status, run.Outcome, run.Waiting, Error = run.Error?.In(HostLanguage), run.CreatedAt };
 
+    private static object Shown(Checkpoint kept) => new
+    {
+        kept.Number, kept.At, kept.Kind, kept.State, kept.Label, kept.AfterBlock, kept.AfterRound, kept.By, Problem = kept.Problem?.In(HostLanguage), kept.Repos
+    };
+
+    private static object Shown(ContinuePreview preview) => new
+    {
+        preview.Run, preview.Workflow, preview.WorkflowFolder, Faults = preview.Faults.Select(f => f.In(HostLanguage)).ToArray(), Refused = preview.Refused?.In(HostLanguage),
+        preview.Worktree, preview.Branch, preview.Base, preview.CheckpointState, preview.Checkpoint, preview.Drift, preview.Done, preview.Possible, preview.Unclear, preview.UnclearRan,
+        preview.Inputs, preview.DroppedInputs, preview.NeedsEffects, preview.Handover, preview.Confirmation
+    };
+
     private static object Shown(RunInfo run) => new
     {
         run.Id, run.Workflow, run.Project, run.Status, run.Outcome, Error = run.Error?.In(HostLanguage), run.WorkflowChanged, run.Waiting, run.Task, run.Inputs, run.CreatedAt, run.EndedAt, run.ConcurrencyKey, run.Origin,
-        run.RestartOf, run.Verdict, run.Events,
+        run.RestartOf, run.Verdict, run.Events, run.Continues, run.ContinuedBy,
+        Checkpoints = run.Checkpoints?.Select(Shown).ToArray(),
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree, run.Repos,
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief,
             b.StartedAt, b.EndedAt, b.Cause, b.Usage, b.NotRun, b.Problem, b.Fault })

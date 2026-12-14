@@ -17,7 +17,14 @@ export function runState(run) {
 }
 
 // How a finished run ended when that is not success, as its end blocks say: stopped or failed; else null.
-export const outcomeOf = run => run.status === "finished" && (run.outcome === "stopped" || run.outcome === "failed") ? run.outcome : null;
+export const outcomeOf = run => run.status === "finished" && ["stopped", "failed", "continued"].includes(run.outcome) ? run.outcome : null;
+
+// How a checkpoint says what it holds: the files git knows of, so nothing git ignores, such as evidence beside the product.
+export const checkpointStates = {complete: "files in git complete", incomplete: "files in git incomplete", failed: "failed", pending: "pending"};
+
+// Whether a run can be continued in its worktree with the workflow as it is now: it has a worktree that is its own.
+// Whether it can right now (no block of it works) is what the preview says.
+export const continuable = run => !!run.worktree && !run.continuedBy && run.status !== "queued";
 
 // What is wrong with the value of an input of a workflow for a start, as the service checks it: {message, params}, or
 // null. A pattern this window cannot read as a regular expression is left to the service.
@@ -59,8 +66,9 @@ export function lastRepos(runs, flow, workflows) {
     return Object.fromEntries((latest?.repos ?? []).map(repo => [repo.name, repo.directory]));
 }
 
-// The worktrees of a run that are there: its own (repo null), and those of its further repositories.
-export const worktreesOf = run => [...(run.worktree ? [{repo: null, path: run.worktree}] : []),
+// The worktrees of a run that are there and its own: its own (repo null), and those of its further repositories. A run
+// that was continued names where it worked; those worktrees are the next run's.
+export const worktreesOf = run => run.continuedBy ? [] : [...(run.worktree ? [{repo: null, path: run.worktree}] : []),
     ...(run.repos ?? []).filter(repo => repo.worktree).map(repo => ({repo: repo.name, path: repo.worktree}))];
 
 // What a person reads of a clean-up of runs: how many went, and for each run that stayed, why.
@@ -197,10 +205,11 @@ export function waitedOf(run, definition, now) {
 // decide, cancel, restart, verdict), and finish. A retry has what it cleared as its detail: {reason, fromStart}.
 export function happenings(run) {
     const events = (run.events ?? []).map(event => {
-        if (event.kind !== "retry") return event;
+        if (!["retry", "checkpoint", "continue"].includes(event.kind)) return event;
         let detail = null;
         try { detail = JSON.parse(event.detail ?? "null"); } catch { detail = null; }
-        return {...event, detail: {reason: detail?.reason ?? null, fromStart: detail?.fromStart === true}};
+        // A checkpoint says its number and whether it is complete; a continuation, the run it goes to or comes from.
+        return {...event, detail: event.kind === "retry" ? {reason: detail?.reason ?? null, fromStart: detail?.fromStart === true} : detail ?? {}};
     });
     const end = run.endedAt ?? run.createdAt;
     const ended = run.status === "finished" ? [{at: end, kind: "finish", detail: run.outcome ?? null}]

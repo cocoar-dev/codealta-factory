@@ -28,7 +28,7 @@ public sealed record EventFact(DateTime At, string Kind, string? Block, int? Rou
 // block that gave one (VerdictBy: block).
 public sealed record RunFact(string Id, string Project, string? Space, string Workflow, string Fingerprint, string SourceKind, string? SourceKey, string[] Labels,
     Dictionary<string, string> Groups, string? Origin, string Status, string? Outcome, DateTime CreatedAt, DateTime? EndedAt, string? RestartOf, string? Verdict,
-    string? VerdictBy, BlockFact[] Blocks, EventFact[] Events);
+    string? VerdictBy, BlockFact[] Blocks, EventFact[] Events, string? Continues = null, string? ContinuedBy = null);
 
 public static class Facts
 {
@@ -71,7 +71,7 @@ public static class Facts
             (source?.Labels ?? []).Where(label => IsName(label, LabelLength)).Distinct().Take(LabelsLimit).ToArray(), groups, OriginKind(run.Origin), run.Status, run.Outcome,
             run.CreatedAt, run.EndedAt, run.RestartOf,
             given?.Value ?? judged?.Verdict, given != null ? given.By?.Kind ?? "person" : judged != null ? "block" : null, blocks,
-            events.OrderBy(e => e.Id).Select(e => new EventFact(e.At, e.Kind, e.BlockId, e.Round, OriginKind(e.By))).ToArray());
+            events.OrderBy(e => e.Id).Select(e => new EventFact(e.At, e.Kind, e.BlockId, e.Round, OriginKind(e.By))).ToArray(), run.Continues, run.ContinuedBy);
     }
 
     private static string? OriginKind(string? origin)

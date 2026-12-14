@@ -387,6 +387,27 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<string> GetStats(string project, string? workflow = null, int days = 0, string? group = null, string? from = null, string? to = null, string? run = null) =>
         Answer(() => core.Engine.Stats(project, workflow, days, group, from, to, run));
     public Task<RunInfo> CleanupWorktree(string runId) => Answer(() => core.Engine.CleanupWorktree(runId));
+    public Task<Checkpoint> CreateCheckpoint(string runId, string? label = null, RunOrigin? by = null) =>
+        Answer(async () => (await core.Engine.Checkpoint(runId, "manual", label, by ?? new RunOrigin("agent")))!);
+
+    // The workflow is read from the folder of the project of the run, never from a folder a caller names.
+    public Task<ContinuePreview> PreviewContinue(string runId, string workflow, Dictionary<string, string>? inputs = null, RunOrigin? by = null) => Answer(async () =>
+    {
+        var directory = await core.Engine.ProjectDirectory(runId);
+        var folder = Path.GetFullPath(WorkflowFiles.Folder(workflow, directory, core.SharedWorkflowsRoot));
+        WorkflowDefinition? definition = null;
+        Message[] faults = [];
+        try { definition = await core.LoadWorkflow(workflow, directory); }
+        catch (WorkflowException error) { faults = error.Errors.ToArray(); }
+        return await core.Engine.ContinuePreview(runId, workflow, folder, definition, faults, inputs, by ?? new RunOrigin("agent"));
+    });
+
+    public Task<RunInfo> ContinueRun(ContinueRunRequest request) => Answer(async () =>
+    {
+        var directory = await core.Engine.ProjectDirectory(request.RunId);
+        return await core.Engine.Continue(request with { Origin = request.Origin ?? new RunOrigin("agent") }, await core.LoadWorkflow(request.Workflow, directory),
+            Path.GetFullPath(WorkflowFiles.Folder(request.Workflow, directory, core.SharedWorkflowsRoot)), Instance);
+    });
     public Task DeleteRun(string runId) => Answer(async () => { await core.Engine.DeleteRun(runId); return true; });
     public Task<RunCleanup> CleanupRuns(string project, int days) => Answer(() => core.Retention.Sweep(string.IsNullOrEmpty(project) ? null : project, Math.Max(0, days)));
 

@@ -44,6 +44,35 @@ def prepare(base):
     return project
 
 
+def product(home, base, project, run):
+    """Gives a run that waits for its owner what a run that works leaves: a worktree of its own with work that is not
+    committed, while the project moved on. Such a run can be continued with the workflow as it is now."""
+    def git(folder, *args):
+        subprocess.run(["git", "-c", "user.name=bookshelf", "-c", "user.email=bookshelf@example.invalid", *args], cwd=folder, check=True, stdout=subprocess.DEVNULL)
+    with open(os.path.join(project, ".gitignore"), "w") as f:
+        f.write("coverage/\n")
+    git(project, "add", "-A")
+    git(project, "commit", "-q", "-m", "The workflows of the Factory")
+    worktree = os.path.join(base, "worktrees", "quiet-harbor")
+    git(project, "worktree", "add", "-q", "-b", "alta/quiet-harbor", worktree)
+    with open(os.path.join(worktree, "src", "library.js"), "a") as f:
+        f.write("\nexport function borrowedBy(library, isbn) { return library.books.get(isbn)?.lentTo ?? null; }\n")
+    with open(os.path.join(worktree, "src", "library.test.js"), "w") as f:
+        f.write("import {borrowedBy} from './library.js';\n")
+    os.makedirs(os.path.join(worktree, "coverage"))
+    with open(os.path.join(worktree, "coverage", "lcov.info"), "w") as f:
+        f.write("TN:\n")
+    os.makedirs(os.path.join(project, "docs"))
+    with open(os.path.join(project, "docs", "review-checklist.md"), "w") as f:
+        f.write("# What a review checks\n")
+    git(project, "add", "-A")
+    git(project, "commit", "-q", "-m", "A checklist for reviews")
+    db = sqlite3.connect(os.path.join(home, "factory.db"), timeout=30)
+    db.execute("update runs set Worktree = ?, WorktreeBranch = ? where Id = ?", (os.path.realpath(worktree), "alta/quiet-harbor", run))
+    db.commit()
+    db.close()
+
+
 def stamp(now, minutes):
     """A time of the database: so many minutes before now, in UTC."""
     return (now - datetime.timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S.%f")
@@ -389,6 +418,19 @@ def run_waiting(window, runs):
     time.sleep(1)
 
 
+def run_continue(window, runs):
+    open_run(window, runs["waiting"])
+    click(window, ".ff-detail-head button", "Continue")
+    window.until("() => !!document.querySelector('.ff-continue-preview .ff-fact')", "what continuing the run would do", 30)
+    window.eval("""() => {
+        const field = document.querySelector('.ff-dialog textarea');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Review against the new checklist, and show who borrowed a book in the list of books.');
+        field.dispatchEvent(new Event('input', {bubbles: true}));
+        return true;
+    }""")
+    time.sleep(0.8)
+
+
 def run_finished(window, runs):
     open_run(window, runs["rework"])
     # A click on a block of the board goes to its newest step: the round that ran because the review sent the work back.
@@ -485,7 +527,7 @@ def start_dialog(window, runs):
 # The pictures, by the name of their files (factory-<name>-dark.webp and -light.webp), in the order they are taken.
 SCENES = {"editor": editor, "editor-sides": editor_sides, "editor-line": editor_line, "editor-limit": editor_limit, "editor-appearance": editor_appearance, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective, "editor-read-only": editor_read_only,
           "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-asking": run_asking,
-          "run-waiting": run_waiting, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
+          "run-waiting": run_waiting, "run-continue": run_continue, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
           "clean-up": clean_up, "insights": insights, "insights-more": insights_more, "insights-run": insights_run, "settings": factory_settings}
 
 
@@ -631,6 +673,7 @@ def main():
             time.sleep(0.5)
         window.alta("factory", "samples", "install", "--project", instance.project)
         runs = seed(instance.home, window, instance.project)
+        product(instance.home, instance.base, instance.project, runs["waiting"])
         if "editor-read-only" in names:
             folder = os.path.join(instance.project, ".alta", "factory", "workflows", "unsupported")
             os.makedirs(folder)
