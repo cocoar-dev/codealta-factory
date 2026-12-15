@@ -227,8 +227,7 @@ public sealed record PassedBlock(string Block, string Port, bool Rerouted = fals
 // The files of a run at one moment, kept in git under a reference outside the branches (refs/factory/<run>/<number>),
 // so that they are in no branch and no push. State: pending while it is written, complete, incomplete (kept, with what
 // it leaves out named in the gaps of its repositories) or failed (nothing kept; Problem says why).
-// Kind: manual, wait (a wait block began to wait), continue (what a run handed over) or start (what a run that continues
-// another began with).
+// Kind: manual, wait (a wait block began to wait) or continue (what a run handed over).
 public sealed record Checkpoint(int Number, string At, string Kind, string State, string? Label, string? AfterBlock, int? AfterRound, CheckpointRepo[] Repos,
     RunOrigin? By = null, Message? Problem = null);
 

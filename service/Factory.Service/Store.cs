@@ -59,9 +59,8 @@ public sealed class RunRow
 
 // The files of a run at one moment, kept in git under refs/factory/<run>/<number> of each of its repositories.
 // State: pending while git writes it, then complete, incomplete (kept, with what it leaves out named) or failed.
-// Kind: manual, wait (a wait block began to wait), continue (the files a run handed over) or start (the files a run
-// that continues another began with). Repos: a CheckpointRepo per repository as JSON. Evidence: what was kept outside
-// git with it; nothing yet.
+// Kind: manual, wait (a wait block began to wait) or continue (the files a run handed over). Repos: a CheckpointRepo per
+// repository as JSON. Evidence: what was kept outside git with it; nothing yet.
 public sealed class CheckpointRow
 {
     public long Id { get; set; }
