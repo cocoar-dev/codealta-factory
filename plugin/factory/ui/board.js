@@ -1,11 +1,12 @@
 // The board: a block and a line of the graph, their details, and the legend.
 import {t} from "./i18n.js";
 import {MIN_CARD, END, ERROR, START, pathOf, tagOf} from "./graph.js";
-import {useEffect} from "react";
+import {useEffect, useRef} from "react";
 import {NodeResizer, BaseEdge, EdgeLabelRenderer, Handle, useUpdateNodeInternals} from "@xyflow/react";
 import {html} from "codealta";
 import {icon} from "./controls.js";
 import {cardIcon, cardTone, colors, names, outcomes, StateTag} from "./catalog.js";
+import {pointBefore, rideOf} from "./tokens.js";
 
 const attachmentHint = () => t("Drag a line to reshape it. Right-click to reset.");
 
@@ -34,8 +35,10 @@ export function Block({id, data, selected}) {
     // resume: continues the run from this block, offered on the block selected in a run that can be continued.
     // handles: the inputs and ports with their side and place, as the routes have them; open: the ports that lead nowhere.
     // tip: how to connect, beside the first port that leads nowhere; connectFrom: starts a connection by a click.
-    // peek: opens a subflow of a run over the board.
-    const {type, label, detail, outputs, tier, join, status, faulty, run, open = [], tip, connectFrom, pending, peek} = data;
+    // peek: opens a subflow of a run over the board. tokens: those of the run at its input side, which came by none of
+    // the connections of the board: {key, state, text}; a screen reader hears them from the block (told).
+    // told: what the tokens at the block say, those on its lines too, for a screen reader, which reads the block.
+    const {type, label, detail, outputs, tier, join, status, faulty, run, open = [], tip, connectFrom, pending, peek, tokens = [], told} = data;
     const {fixed, appearance, description, resume} = data;
     const compact = fixed && fixed.height < 84;
     const lines = fixed ? Math.max(1, Math.floor((fixed.height - (run || outputs.length ? 92 : 66)) / 16)) : 1;
@@ -47,6 +50,7 @@ export function Block({id, data, selected}) {
         return data.menu && !handle.open && handle.id !== "in-left" ? label + "\n" + t("Drag this handle to another side or block.") : label;
     };
     const geometry = JSON.stringify(handles);
+    const entry = handles.find(handle => handle.target) ?? {side: "left", offset: null};
     useEffect(() => { updateNode(id); }, [id, geometry, updateNode]);
     const classes = ["ff-node", "ff-" + cardTone(data), fixed && "ff-sized", fixed && run && fixed.height < 116 && "ff-short-run",
         Object.hasOwn(colors, appearance?.color) && "ff-tinted", terminal && "ff-terminal", type === "flow" && "ff-stack",
@@ -60,6 +64,9 @@ export function Block({id, data, selected}) {
             onClick=${e => { e.stopPropagation(); peek(); }}>${icon("search", 13)}</button>`}
         ${resume && html`<button type="button" className="ff-resume nodrag nopan" title=${t("Go on in the worktree of this run from this block, as a new run. Shows first what that would do.")}
             onClick=${e => { e.stopPropagation(); resume(); }}>${icon("redo-2", 12)}${t("Continue from here…")}</button>`}
+        ${tokens.map((token, index) => html`<span key=${token.key} className=${"ff-token-node ff-token-" + token.state} aria-hidden="true" title=${token.text}
+            style=${tokenBeside(entry, index)}></span>`)}
+        ${told && html`<span className="ff-sr-only">${told}</span>`}
         ${status === "asking" && html`<span className="ff-badge ff-ask" title=${t("The agent asks something in its session")}>?</span>`}
         <div className="ff-node-row"><span className="ff-symbol">${icon(cardIcon(data), 17)}</span>
             <div><strong title=${id}>${terminal ? t(names[type]) : label?.trim() || id}</strong>
@@ -85,8 +92,28 @@ export function Block({id, data, selected}) {
                 ${tip && index === 0 && html`<span className="ff-tip" role="note">${t("Drag from a port onto a block, or click the port and then the block. The inspector connects it too.")}</span>`}</button></span>`)}
     </div>`;
 }
+// Where a token sits beside the input of a block, one after the other along its side.
+const tokenBeside = (entry, index) => {
+    const along = entry.offset == null ? `calc(50% + ${index * 18}px)` : entry.offset + index * 18;
+    return entry.side === "top" ? {top: -17, left: along} : entry.side === "bottom" ? {top: "calc(100% + 17px)", left: along}
+        : entry.side === "right" ? {left: "calc(100% + 17px)", top: along} : {left: -17, top: along};
+};
 export const types = {block: Block};
+// How far back from the end of its line a token sits, clear of the arrow, and how far the next one on the same line.
+const TOKEN_BACK = 27, TOKEN_GAP = 18;
+// A token on a line: when it is new there it rides once along the line to its place, unless motion is reduced.
+function LineToken({token, points, back}) {
+    const dot = useRef(null);
+    const [x, y] = pointBefore(points, back);
+    useEffect(() => {
+        if (!token.ride || !dot.current?.animate || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+        dot.current.animate(rideOf(points, back), {duration: 700, easing: "ease-in-out"});
+    }, []);
+    return html`<g ref=${dot} className=${"ff-token ff-token-" + token.state} aria-hidden="true"><title>${token.text}</title>
+        <circle className="ff-token-halo" cx=${x} cy=${y} r="7.5"/><circle cx=${x} cy=${y} r="7.5"/></g>`;
+}
 // The block names its outputs; the line stays clear even on short connections.
+// tokens: those of the run that came by this line: {key, state, text, ride}.
 export function Line({id, markerEnd, style, data}) {
     const {points} = data.route;
     const grip = data.grip;
@@ -101,6 +128,7 @@ export function Line({id, markerEnd, style, data}) {
                     : html`<circle r="5"/>`}
             </g>
         </g>`}
+        ${data.tokens?.map((token, index) => html`<${LineToken} key=${token.key} token=${token} points=${points} back=${TOKEN_BACK + index * TOKEN_GAP}/>`)}
         ${data.tag && html`<${EdgeLabelRenderer}><span className=${"ff-ptag" + (data.tag === ERROR ? " ff-ptag-error" : data.route.back ? " ff-ptag-back" : "")}
             style=${{transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`, opacity: style?.opacity}}>${data.route.back && icon("undo-2", 11)}${data.tag}</span><//>`}`;
 }

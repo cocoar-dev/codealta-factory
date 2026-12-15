@@ -1200,7 +1200,8 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         return Describe(run, await db.Blocks.AsNoTracking().Where(b => b.RunId == runId).ToListAsync(), includeOutputs, shown,
             await db.RunRepos.AsNoTracking().Where(r => r.RunId == runId).ToListAsync(),
             await db.Events.AsNoTracking().Where(e => e.RunId == runId).OrderBy(e => e.Id).ToListAsync(), said: true,
-            checkpoints: await db.Checkpoints.AsNoTracking().Where(c => c.RunId == runId).OrderBy(c => c.Number).ToListAsync());
+            checkpoints: await db.Checkpoints.AsNoTracking().Where(c => c.RunId == runId).OrderBy(c => c.Number).ToListAsync(),
+            engine: EngineTokens(run, (await db.States.AsNoTracking().SingleOrDefaultAsync(s => s.RunId == runId))?.State));
     }
 
     // What a run on its way started with, to compare with its workflow now; null for a run that has ended.
@@ -1226,15 +1227,23 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         var blocks = (await db.Blocks.AsNoTracking().Where(b => ids.Contains(b.RunId)).ToListAsync()).ToLookup(b => b.RunId);
         var events = (await db.Events.AsNoTracking().Where(e => ids.Contains(e.RunId)).OrderBy(e => e.Id).ToListAsync()).ToLookup(e => e.RunId);
         var repos = (await db.RunRepos.AsNoTracking().Where(r => ids.Contains(r.RunId)).ToListAsync()).ToLookup(r => r.RunId);
-        return runs.Select(run => Describe(run, blocks[run.Id].ToList(), false, null, repos[run.Id].ToList(), events[run.Id].ToList())).ToArray();
+        // The engine is asked where tokens lie only for the runs that have any.
+        var going = runs.Where(r => r.Status != RunStatus.Finished && r.ContinuedBy == null).Select(r => r.Id).ToList();
+        var states = await db.States.AsNoTracking().Where(s => going.Contains(s.RunId)).ToDictionaryAsync(s => s.RunId, s => s.State);
+        return runs.Select(run => Describe(run, blocks[run.Id].ToList(), false, null, repos[run.Id].ToList(), events[run.Id].ToList(),
+            engine: EngineTokens(run, states.GetValueOrDefault(run.Id)))).ToArray();
     }
 
     internal static RunRepo[] RunReposOf(IEnumerable<RunRepoRow> rows) =>
         rows.OrderBy(r => r.Name, StringComparer.Ordinal).Select(r => new RunRepo(r.Name, r.Directory, r.TargetBranch, r.TargetCommit, r.Worktree, r.HandedTo)).ToArray();
 
-    // said: with what the blocks said was wrong, read from their outputs.
+    // The tokens the engine holds for a run that has tokens; null for one that has none, or whose state cannot be read.
+    private EngineToken[]? EngineTokens(RunRow run, string? state) =>
+        state == null || run.Status == RunStatus.Finished || run.ContinuedBy != null ? null : flow.Tokens(state);
+
+    // said: with what the blocks said was wrong, read from their outputs. engine: the tokens the engine holds (EngineTokens).
     private static RunInfo Describe(RunRow run, List<BlockRow> blocks, bool outputs, string? definition, List<RunRepoRow> repos, List<EventRow> events, bool said = false,
-        List<CheckpointRow>? checkpoints = null)
+        List<CheckpointRow>? checkpoints = null, EngineToken[]? engine = null)
     {
         // What led to each round the run ran, and whether work was sent back there, from one place: the facts of the run,
         // which are its own rounds by the order of their rows. They infer the cause of a round kept before causes were
@@ -1244,11 +1253,11 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         var ran = blocks.Where(b => b.CarriedFrom == null).OrderBy(b => b.Id)
             .Select((b, index) => (b.Id, Fact: fact.Blocks[index])).ToDictionary(x => x.Id, x => (Back: back.Contains(x.Id),
                 Cause: x.Fact is { CauseBlock: { } block, CausePort: { } port, CauseRound: { } round } ? new BlockCause(block, port, round) : null));
-        return Described(run, blocks, outputs, definition, repos, events, said, checkpoints, ran);
+        return Described(run, blocks, outputs, definition, repos, events, said, checkpoints, ran, engine);
     }
 
     private static RunInfo Described(RunRow run, List<BlockRow> blocks, bool outputs, string? definition, List<RunRepoRow> repos, List<EventRow> events, bool said,
-        List<CheckpointRow>? checkpoints, Dictionary<long, (bool Back, BlockCause? Cause)> ran) => new(run.Id, run.Workflow, run.Project, run.Status,
+        List<CheckpointRow>? checkpoints, Dictionary<long, (bool Back, BlockCause? Cause)> ran, EngineToken[]? engine) => new(run.Id, run.Workflow, run.Project, run.Status,
         run.Error == null ? null : Message.FromWire(run.Error),
         blocks.Where(b => b.Status != BlockStatus.Done).Select(b => b.BlockId).Distinct().Order().ToArray(),
         blocks.OrderBy(b => b.Id).Select(b =>
@@ -1266,7 +1275,8 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         RestartOf: run.RestartOf, Verdict: run.Verdict == null ? null : JsonSerializer.Deserialize<RunVerdict>(run.Verdict, WorkflowDefinition.Json),
         Events: events.Select(e => new RunEvent(e.At.ToString("O"), e.Kind, e.BlockId, e.Round,
             e.By == null ? null : JsonSerializer.Deserialize<RunOrigin>(e.By, WorkflowDefinition.Json), e.Detail)).ToArray(),
-        Continues: run.Continues, ContinuedBy: run.ContinuedBy, Checkpoints: checkpoints?.Select(Describe).ToArray(), Walk: WalkOf(run));
+        Continues: run.Continues, ContinuedBy: run.ContinuedBy, Checkpoints: checkpoints?.Select(Describe).ToArray(), Walk: WalkOf(run),
+        Tokens: TokensOf(run, blocks, ran.ToDictionary(r => r.Key, r => r.Value.Cause), engine));
 
     // The rounds of a run that ran because work was sent back to them, by the id of their rows, as a prompt is told it:
     // those of the one rule of the limits and Insights (Stats.SentBack), and the round at each entry whose open round in

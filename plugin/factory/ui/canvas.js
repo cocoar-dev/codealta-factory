@@ -11,8 +11,9 @@ import {styles} from "./styles.js";
 import {at, cleanupText, continuable, countsOf, flowOf, groupRuns, roundType} from "./runs.js";
 import {gateResult} from "./outputs.js";
 import {Action, Field, Segmented, Select, Text, icon, rich} from "./controls.js";
-import {stops, workflowName, fitOptions, attempts, live, span} from "./catalog.js";
+import {stops, workflowName, fitOptions, attempts, span} from "./catalog.js";
 import {types, lines, Legend, detailOf} from "./board.js";
+import {announcement, arrivals, tokenKey, tokenLine, tokenPlaces, tokenText} from "./tokens.js";
 import {WorkflowSettings, ModelProfiles, SubflowMaker, EndsPanel, Inspector} from "./inspector.js";
 import {Palette} from "./palette.js";
 import {RunsOverview, RunHead, StepView, RunPanel} from "./runview.js";
@@ -361,27 +362,48 @@ export default function FactoryFlow() {
         // otherwise outlive Discard and move the board underneath the next drag.
         board.current?.fitView(fitOptions);
     };
+    // A run that stands somewhere is shown there instead (standingFit).
     useEffect(() => {
-        if (definition) fit();
+        if (definition && !shown?.tokens?.length) fit();
     }, [name, shown?.id, definition == null]);
+    // The board fits again when it gets another size, as when a notice comes above a run, until it is moved by hand:
+    // the workflow, or a run where it stands (standingFit, which this reads as it is then).
+    const refit = useRef(null);
     useEffect(() => {
-        if (!editing || !boardElement.current) return;
+        if ((!editing && !shown) || !boardElement.current) return;
         const observer = new ResizeObserver(() => {
-            if (autoFit.current && !gesture.active.current && !motion.current) board.current?.fitView(fitOptions);
+            if (autoFit.current && !gesture.active.current && !motion.current) board.current?.fitView(refit.current ?? fitOptions);
         });
         observer.observe(boardElement.current);
         return () => observer.disconnect();
-    }, [editing]);
+    }, [editing, shown?.id]);
 
-    // A long workflow is small when all of it is in view: a run is shown where it stands, with the blocks
-    // two columns to either side. The button of the board brings the whole back.
-    const standing = shown ? shown.blocks.filter(block => live.includes(block.status)).map(block => block.block).join("|") : "";
-    useEffect(() => {
-        if (!shown || !standing || !contexts[0]) return;
+    // A long workflow is small when all of it is in view: a run is shown where it stands, where its tokens are, with
+    // the blocks two columns to either side. The button of the board brings the whole back.
+    // It is also the fit the board makes when it mounts, as a run opens: two fits would end wherever the later one stops.
+    const standing = shown ? [...new Set((shown.tokens ?? []).map(token => token.at))].join("|") : "";
+    const standingFit = useMemo(() => {
+        if (!shown || !standing || !contexts[0]) return null;
         const places = layoutOf(contexts[0].drawn);
         const centers = standing.split("|").map(id => places[shownAs(id)]).filter(Boolean);
         const near = Object.keys(places).filter(id => centers.some(center => Math.abs(places[id][0] - center[0]) <= 540 && Math.abs(places[id][1] - center[1]) <= 420));
-        const timer = setTimeout(() => board.current?.fitView({nodes: near.map(id => ({id})), maxZoom: 1, padding: .15, duration: 300}), 150);
+        return {nodes: near.map(id => ({id})), minZoom: fitOptions.minZoom, maxZoom: 1, padding: .15};
+    }, [shown?.id, standing, contexts[0]?.drawn]);
+    // Each run that opens is fitted anew; once a person moved or zoomed the board, it stays as they left it (autoFit)
+    // until they fit it with the button of the board or open another run, also when the run goes on meanwhile.
+    useEffect(() => { autoFit.current = true; }, [shown?.id]);
+    refit.current = standingFit;
+    const stoodFor = useRef(null);
+    useEffect(() => {
+        // A run that no longer stands anywhere, as one that ended, shows its whole workflow.
+        if (!standingFit) {
+            if (shown && stoodFor.current === shown.id && autoFit.current) board.current?.fitView({...fitOptions, duration: 300});
+            stoodFor.current = null;
+            return;
+        }
+        stoodFor.current = shown.id;
+        if (!autoFit.current) return;
+        const timer = setTimeout(() => { if (autoFit.current) board.current?.fitView({...standingFit, duration: 300}); }, 150);
         return () => clearTimeout(timer);
     }, [shown?.id, standing]);
 
@@ -394,13 +416,38 @@ export default function FactoryFlow() {
         setPopup({edge, field, x: Math.max(0, Math.min(event.clientX - r.left, r.width - 270)),
             y: Math.max(0, Math.min(event.clientY - r.top, r.height - 255))});
     };
+    // The tokens of the run shown, where it says they are; those new since the board last showed this run ride there.
+    // Opening a run, or another one, rides nothing.
+    // Where one comes to rest where a person is needed, or where the run stands still, a screen reader is told.
+    const tokens = shown?.tokens ?? [];
+    const tokensSeen = useRef({run: null, tokens: null});
+    const before = shown && tokensSeen.current.run === shown.id ? tokensSeen.current.tokens : null;
+    const rides = shown ? arrivals(before?.map(tokenKey) ?? null, tokens) : new Set();
+    const [told, setTold] = useState("");
+    // What was to be said of a run is not said once another is shown.
+    const toldTimer = useRef(null);
+    useEffect(() => {
+        setTold("");
+        return () => clearTimeout(toldTimer.current);
+    }, [shown?.id]);
+    useEffect(() => {
+        const said = shown ? announcement(before, tokens, definition) : "";
+        // A live region set to the text it has says nothing: it is emptied first, so that the same words are heard again.
+        if (said) {
+            clearTimeout(toldTimer.current);
+            setTold("");
+            toldTimer.current = setTimeout(() => setTold(said), 120);
+        }
+        tokensSeen.current = shown ? {run: shown.id, tokens} : {run: null, tokens: null};
+    });
     const changeSide = (edge, field, side) => {
         setPopup(null);
         setHover(null);
         edit(d => setSide(d, edge, field, side));
     };
-    // The blocks and connections of one board. editable: the blocks move, connect and go away there.
-    const drawBoard = (ctx, editable) => {
+    // The blocks and connections of one board. editable: the blocks move, connect and go away there. marks: the tokens
+    // drawn on it, as a run says them.
+    const drawBoard = (ctx, editable, marks = []) => {
         const {base, merged, prefix, latestHere} = ctx;
         const preview = editable && gesture.preview;
         const drawn = preview ? preview.apply(ctx.drawn) : ctx.drawn;
@@ -443,6 +490,8 @@ export default function FactoryFlow() {
             return {status: latestHere[id]?.status};
         };
         const focus = hover?.prefix === prefix && hover.name === name ? hover : null;
+        const places = tokenPlaces(marks, drawn, merged, prefix);
+        const tokensOf = where => places.filter(where).map(({token}) => ({key: tokenKey(token), state: token.state, text: tokenText(token, definition), ride: rides.has(tokenKey(token))}));
         const outputs = {};
         for (const c of drawn.connections) {
             const route = routes.connections[edgeKey(c)];
@@ -476,6 +525,7 @@ export default function FactoryFlow() {
                     menu: editable ? (e, h) => chooseSides(e, edgeAt(h), h.target ? "toSide" : "fromSide") : null,
                     outputs: [...(outputs[id] ?? [])], tier: block?.tier ?? (block?.model || block?.modelProfile ? null : block?.preset?.tier),
                     detail: detailOf(id, drawn, shown && block?.type === "checks" && latestHere[id] ? gateOutputs[shown.id + "/" + full(id) + "#" + latestHere[id].round] : null), join: block?.join === "all", status, run: stands,
+                    tokens: tokensOf(p => p.edge == null && p.node === id), told: tokensOf(p => p.node === id).map(token => token.text).join(". "),
                     open, tip: id === firstOpen, pending: pending?.from === id ? pending.port : undefined,
                     connectFrom: editable ? port => setPending({from: id, port}) : undefined,
                     peek: shown && subflowOf(id) ? () => { setLayers(current => [...current, id]); select(null); } : undefined,
@@ -484,21 +534,22 @@ export default function FactoryFlow() {
                         ? () => { setFailure(null); setContinuing({run: shown, entries: [full(id)]}); } : undefined,
                     faulty: wrong === 0 ? undefined : wrong === 1 ? t("1 problem") : t("{count} problems", {count: wrong})}};
         });
-        // In a run: every connection it took stands out, and the one into the block where it stands now moves.
+        // In a run: every connection it took stands out, also one a token went along and lies on, before a block that has
+        // not started for it; its tokens say where it stands now.
         const originals = Object.fromEntries(base.connections.map(c => [edgeKey(c), c]));
         const typeOf = id => base.blocks.find(b => b.id === id)?.type;
         const reached = id => id === END ? ended : typeOf(id) === "exit" ? true
             : typeOf(id) === "flow" ? subflowOf(id) != null && (subflowState(subflowOf(id), latest) != null || subflowOf(id).blocks.some(passed))
             : latestHere[id] != null || passed(full(id));
-        const takenOf = c => shown != null && (c.from === START || took(full(c.from), c.port)) && reached(c.to);
-        const currentOf = c => takenOf(c) && live.includes(latestHere[c.to]?.status) && (c.from === START || lastPort(full(c.from)) === c.port);
+        const lies = c => marks.some(token => tokenLine(token, prefix) === edgeKey(c));
+        const takenOf = c => shown != null && ((c.from === START || took(full(c.from), c.port)) && reached(c.to) || lies(c));
         const edges = drawn.connections.map(c => {
             const key = edgeKey(c);
             const route = routes.connections[key];
             if (!route) return null;
             // A connection of a subflow in a run stands for the connections of its blocks it merges.
             const parts = (merged[key] ?? [key]).map(k => originals[k]).filter(Boolean);
-            const taken = parts.some(takenOf), current = parts.some(currentOf);
+            const taken = parts.some(takenOf);
             const error = c.port === ERROR;
             const highlight = focus && (focus.edge === key || focus.node === c.from || focus.node === c.to);
             // A connection back to a block nearer the start is dashed and orange; the way of a failure dashed and red.
@@ -508,10 +559,9 @@ export default function FactoryFlow() {
                 grip = {...grip, ...onPath(route.points, Math.min(grip.index, 2 * route.points.length - 4))};
             const cursor = !grip ? undefined : grip.kind !== "segment" ? "move" : grip.axis ? "ns-resize" : "ew-resize";
             return {id: key, source: c.from, sourceHandle: c.port, target: c.to, targetHandle: route.target, type: "line", className: cursor ? "ff-drag-" + cursor : "",
-                data: {route, grip, tag: focus?.edge === key && !preview ? c.port : null},
+                data: {route, grip, tag: focus?.edge === key && !preview ? c.port : null, tokens: tokensOf(p => p.edge === key)},
                 deletable: editable, reconnectable: editable, markerEnd: {type: MarkerType.ArrowClosed, color, width: 15, height: 15},
-                style: {stroke: color, strokeWidth: highlight ? 3 : taken ? 2.4 : 1.9, strokeDasharray: error ? "8 3 2 3" : route.back ? "5 4" : undefined, opacity: shown && !taken ? .45 : undefined},
-                animated: current};
+                style: {stroke: color, strokeWidth: highlight ? 3 : taken ? 2.4 : 1.9, strokeDasharray: error ? "8 3 2 3" : route.back ? "5 4" : undefined, opacity: shown && !taken ? .45 : undefined}};
         }).filter(Boolean);
         return {nodes, edges, routes, drawn};
     };
@@ -521,8 +571,8 @@ export default function FactoryFlow() {
         onEdgeMouseEnter: (_, edge) => setHover({name, prefix, edge: edge.id}),
         onEdgeMouseLeave: () => setHover(null)
     });
-    const below = contexts[0] ? drawBoard(contexts[0], editing) : null;
-    const above = overlay ? drawBoard(overlay, false) : null;
+    const below = contexts[0] ? drawBoard(contexts[0], editing, tokens) : null;
+    const above = overlay ? drawBoard(overlay, false, tokens) : null;
     // In a run a subflow opens over the board; in the editor a click selects.
     const clicked = (ctx, node) => {
         if (shown && ranSubflows.some(s => s.id === ctx.prefix + node.id)) { setLayers(current => [...current, node.id]); select(null); return; }
@@ -856,7 +906,7 @@ export default function FactoryFlow() {
                     const at = board.current.screenToFlowPosition({x: e.clientX, y: e.clientY});
                     addTo(type, found, [Math.round(at.x - BLOCK.w / 2), Math.round(at.y - BLOCK.h / 2)], null, fields);
                 }}>
-                ${below ? html`<${ReactFlow} nodes=${below.nodes} edges=${below.edges} nodeTypes=${types} edgeTypes=${lines} minZoom=${fitOptions.minZoom} fitView fitViewOptions=${fitOptions} onInit=${instance => { board.current = instance; }}
+                ${below ? html`<${ReactFlow} nodes=${below.nodes} edges=${below.edges} nodeTypes=${types} edgeTypes=${lines} minZoom=${fitOptions.minZoom} fitView fitViewOptions=${standingFit ?? fitOptions} onInit=${instance => { board.current = instance; }}
                     onMoveStart=${event => { if (event) autoFit.current = false; }}
                     nodesDraggable=${editing && !overlay} nodesConnectable=${editing && !overlay} edgesReconnectable=${editing && !overlay} reconnectRadius=${5} elementsSelectable=${true}
                     ...${hoverEvents("")}
@@ -895,6 +945,7 @@ export default function FactoryFlow() {
                     }}/></div>
                     <small>${t("Arrow keys move a segment. Use [ and ] to switch segments and bends. R resets the route.")}</small>
                 </section>`}
+                ${shown && html`<div className="ff-sr-only" aria-live="polite">${told}</div>`}
                 ${editing && pending && html`<div className="ff-pending" role="status">${rich("Click the block that {port} of {block} leads to. Esc cancels.",
                     {port: html`<code>${pending.port}</code>`, block: html`<b>${pending.from}</b>`})}</div>`}
                 ${above && html`<div className="ff-backdrop"></div>

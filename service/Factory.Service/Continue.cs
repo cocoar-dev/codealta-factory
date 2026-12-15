@@ -267,10 +267,21 @@ public sealed partial class RunEngine
     private static List<BlockRow> Latest(List<BlockRow> rows) => rows.Where(r => r.Status == BlockStatus.Done).GroupBy(r => r.BlockId)
         .OrderBy(g => rows.Where(r => r.BlockId == g.Key).Min(r => r.Id)).Select(g => g.MaxBy(r => r.Round)!).ToList();
 
-    // Where a run stood: the blocks whose latest round did not end as done, as one that waits, failed, reached a round
-    // limit or was cancelled while it worked, in the order they began. A run that finished stood nowhere.
-    private static string[] StoodAt(RunRow run, List<BlockRow> rows) => run.Status == RunStatus.Finished ? []
-        : rows.GroupBy(r => r.BlockId).Select(g => g.MaxBy(r => r.Round)!).Where(r => r.Status != BlockStatus.Done).OrderBy(r => r.Id).Select(r => r.BlockId).ToArray();
+    // Where a run stood: the rounds that did not end as done, as one that works, waits, failed, reached a round limit or
+    // was cancelled while it worked, in the order they began; each is a token the engine holds (Apply keeps one open round
+    // for each), and a block may hold two, as one that branches of different lengths lead to without a join. A run that
+    // finished stood nowhere. This is where continuing goes on and where the tokens of a run are (TokensOf).
+    private static List<BlockRow> Stood(RunRow run, List<BlockRow> rows) => run.Status == RunStatus.Finished ? [] : OpenRounds(rows).ToList();
+
+    private static IEnumerable<BlockRow> OpenRounds(List<BlockRow> rows) => rows.Where(r => r.Status != BlockStatus.Done).OrderBy(r => r.Id);
+
+    // The round a run stands at in a block, which continuing goes on with: its open round, whatever rounds of the block
+    // ended since. Asked of the rows alone, also once the run itself has ended as continued. A block with two open rounds
+    // is not continued at (Twice); one with one open round beside a newer one that ended is, as long as the walk brings it
+    // one token, which depends on the order the walk passes the branches into it.
+    private static BlockRow? OpenRound(List<BlockRow> rows, string block) => OpenRounds(rows).FirstOrDefault(r => r.BlockId == block);
+
+    private static string[] StoodAt(RunRow run, List<BlockRow> rows) => Stood(run, rows).Select(r => r.BlockId).Distinct().ToArray();
 
     // The blocks that read a block: by its name in their reads, or by a placeholder of a field of its output.
     private static string[] ReadBy(WorkflowDefinition definition, string block) => definition.Blocks.Where(b =>
@@ -350,7 +361,9 @@ public sealed partial class RunEngine
     // entries. Passed: the blocks the walk passed, in order, each with the port it took. Beside: the blocks that keep a
     // token besides the entries, as the walk could not pass them. Unreached: the entries no token came to; Twice: the
     // blocks that hold more than one token.
-    internal sealed record Walk(FlowPosition Position, PassedBlock[] Passed, string[] Beside, string[] Unreached, string[] Twice);
+    // Took: for each block that holds a token at the end, how many tokens of the engine lay on the connections into it
+    // when it began to wait (RunWalk.Took).
+    internal sealed record Walk(FlowPosition Position, PassedBlock[] Passed, string[] Beside, string[] Unreached, string[] Twice, Dictionary<string, int> Took);
 
     // The token is walked forward on the real graph, and no block works on the way: Elsa takes what is forward from the
     // start of a flowchart, so that a join (join: all) of one started at the entries waits for the wrong branches in a
@@ -370,6 +383,16 @@ public sealed partial class RunEngine
         IReadOnlyDictionary<string, string?> carried, bool rerouting)
     {
         var position = await flow.Start(runId, definition);
+        // How many tokens lay into each block as it began to wait: the round it goes on with took those; a block the
+        // walk passes takes its tokens, and counts anew should it wait again.
+        var took = new Dictionary<string, int>();
+        void Waits()
+        {
+            var lying = flow.Tokens(position.State);
+            foreach (var waiting in position.Waiting.Distinct().Where(b => !took.ContainsKey(b)))
+                if (lying != null) took[waiting] = lying.Count(t => t.To == waiting);
+        }
+        Waits();
         var passed = new List<PassedBlock>();
         var kept = new HashSet<string>();
         var order = definition.Blocks.Select((block, index) => (block.Id, index)).ToDictionary(b => b.Id, b => b.index);
@@ -390,11 +413,13 @@ public sealed partial class RunEngine
             }
             position = await flow.Resume(runId, definition, position.State, block, port);
             passed.Add(new PassedBlock(block, port, had != null && had != port));
+            took.Remove(block);
+            Waits();
         }
         // What the walk leaves is counted as tokens: an entry is reached by one token, and a block may hold no more than one.
         var tokens = position.Waiting.GroupBy(b => b).ToDictionary(g => g.Key, g => g.Count());
         return new Walk(position, passed.ToArray(), tokens.Keys.Where(b => !entries.Contains(b)).ToArray(), entries.Where(e => !tokens.ContainsKey(e)).ToArray(),
-            tokens.Where(t => t.Value > 1).Select(t => t.Key).ToArray());
+            tokens.Where(t => t.Value > 1).Select(t => t.Key).ToArray(), took);
     }
 
     // The port of a block from which entries not reached yet are reached: the most of them, then the nearest, a way that
@@ -577,7 +602,7 @@ public sealed partial class RunEngine
         // An end block is not carried, whatever its id; of the others, a block whose id is gone may be mapped. Each says
         // whether the run stood at it, with the round it stood at.
         var stoodNow = StoodAt(run, mapping.Rows);
-        int? Open(string block) => stoodNow.Contains(block) ? mapping.Rows.Where(r => r.BlockId == block).Max(r => r.Round) : null;
+        int? Open(string block) => stoodNow.Contains(block) ? OpenRound(mapping.Rows, block)?.Round : null;
         var left = definition == null || fresh ? [] : Latest(mapping.Rows).Where(r => !carried.Contains(r))
             .Select(r => MadeOf(r, mapping.Rows, old, was: mapping.Was(r))?.Type == "end" ? new LeftResult(r.BlockId, r.Round, EndNotCarried, null, Open(r.BlockId))
                 : new LeftResult(r.BlockId, r.Round, NoSuchBlock, targets, Open(r.BlockId)))
@@ -687,7 +712,7 @@ public sealed partial class RunEngine
             var own = rows.Where(r => r.CarriedFrom == null).OrderBy(r => r.Id).ToList();
             string? CauseOf(BlockRow row) => own.IndexOf(row) is var at and >= 0 && facts.Blocks[at] is { CauseBlock: { } by, CausePort: { } port, CauseRound: { } round }
                 ? JsonSerializer.Serialize(new BlockCause(by, port, round), WorkflowDefinition.Json) : row.Cause;
-            var returned = walk == null ? [] : preview.Entries.Where(e => rows.Where(r => r.BlockId == mapping.Was(e)).MaxBy(r => r.Round) is { Status: not BlockStatus.Done } open
+            var returned = walk == null ? [] : preview.Entries.Where(e => OpenRound(rows, mapping.Was(e)) is { } open
                 && back.Contains(open.Id)).ToArray();
             var kept = (await Take(db, old, "continue", null, request.Origin, at, default))!;
             var checkpoint = Describe(kept);
@@ -746,7 +771,8 @@ public sealed partial class RunEngine
             run.WorktreeBranch = old.WorktreeBranch;
             run.WorktreeOwner = "continues:" + old.Id;
             run.Handover = JsonSerializer.Serialize(handover, WorkflowDefinition.Json);
-            run.Walk = walk == null ? null : JsonSerializer.Serialize(new RunWalk(preview.Entries, walk.Passed, walk.Beside, returned.Length == 0 ? null : returned),
+            run.Walk = walk == null ? null : JsonSerializer.Serialize(new RunWalk(preview.Entries, walk.Passed, walk.Beside, returned.Length == 0 ? null : returned,
+                    walk.Took.Where(t => walk.Position.Waiting.Contains(t.Key)).ToDictionary()),
                 WorkflowDefinition.Json);
             db.Runs.Add(run);
             // The further repositories the new workflow names come with their worktrees, and the earlier run says to which
@@ -781,7 +807,7 @@ public sealed partial class RunEngine
             // A round at an entry goes on with the open round of the run before: what led to that one led to it.
             if (walk != null)
                 foreach (var round in rounds.Where(r => r.CarriedFrom == null))
-                    if (rows.Where(r => r.BlockId == mapping.Was(round.BlockId)).MaxBy(r => r.Round) is { Status: not BlockStatus.Done } open)
+                    if (OpenRound(rows, mapping.Was(round.BlockId)) is { } open)
                         round.Cause = CauseIn(mapping.Cause(CauseOf(open)), carried!);
             await db.SaveChangesAsync();
             await transaction.CommitAsync();

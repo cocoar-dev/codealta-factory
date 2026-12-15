@@ -410,6 +410,89 @@ def run_running(window, runs):
     open_run(window, runs["running"])
 
 
+def run_token(window, runs):
+    """The tokens of a run where branches run side by side: two reviewers of the parallel review delivered and hold
+    their tokens before the synthesis, which waits for all of them, while the third still works. The workflow (the
+    sample, started from text here) and the run are there for this picture only, and go after it.
+
+    Where a token lies before a block is the engine's to say, from the state it saved (FlowRunner.Tokens): the run gets a
+    real one. A copy of the review whose blocks before the synthesis wait for a person, with the same ids, join and
+    connections and so the same graph for the engine, is started and decided up to there; the run then takes the
+    definition of the review itself, from a run started of it, and the blocks the picture shows are written here."""
+    project, home = runs["project"], runs["home"]
+    folder = os.path.join(project, ".alta", "factory", "workflows", "parallel-review")
+    with open(os.path.join(project, ".alta", "factory", "workflows", "pr-review", "workflow.json")) as f:
+        workflow = json.load(f)
+    workflow.pop("sources", None)
+    made = []
+
+    def undo():
+        db = sqlite3.connect(os.path.join(home, "factory.db"), timeout=30)
+        for run in made:
+            for table in ("outputs", "calls", "run_state", "run_events", "checkpoints"):
+                db.execute(f"delete from {table} where RunId = ?", (run,))
+            db.execute("delete from runs where Id = ?", (run,))
+        db.commit()
+        db.close()
+        shutil.rmtree(folder, ignore_errors=True)
+    UNDO.append(undo)
+    os.makedirs(folder)
+
+    def start(definition):
+        with open(os.path.join(folder, "workflow.json"), "w") as f:
+            json.dump(definition, f, indent=2)
+        text = window.call("alta", {"args": ["factory", "start", "--workflow", "parallel-review", "--project", project, "--stdin"], "stdin": "Review the pull request."})
+        run = next(json.loads(line)["result"]["id"] for line in text.splitlines() if line.startswith('{"type":"factory.start"'))
+        made.append(run)
+        return run
+    ports = {"files": ["pass"], "architecture": ["next"], "security": ["next"], "tests-docs": ["next"]}
+    waiting = {**workflow, "blocks": [{"id": b["id"], "type": "wait", "ports": ports[b["id"]]} if b["id"] in ports else b for b in workflow["blocks"]]}
+    run = start(waiting)
+    for block, port in (("files", "pass"), ("architecture", "next"), ("security", "next")):
+        for _ in range(40):
+            try:
+                window.alta("factory", "decide", run, "--block", block, "--port", port)
+                break
+            except RuntimeError:
+                time.sleep(0.25)
+        else:
+            raise AssertionError(f"waited in vain: {block} of the picture's run waits for a decision")
+    # Without a pull request the first block of the review fails: its run gives the definition, and goes.
+    shown = start(workflow)
+    time.sleep(2)
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    db = sqlite3.connect(os.path.join(home, "factory.db"), timeout=30)
+    definition = db.execute("select Definition from runs where Id = ?", (shown,)).fetchone()[0]
+    for table in ("outputs", "calls", "run_events"):
+        db.execute(f"delete from {table} where RunId = ?", (run,))
+    source = {"kind": "pr", "id": "31", "title": "Close the tooltip on Escape", "url": "https://github.com/example/bookshelf/pull/31", "body": "Closes the tooltip of a book on Escape.",
+              "labels": [], "comments": []}
+    db.execute("update runs set Status = 'running', Error = null, Task = ?, Source = ?, SourceKey = ?, CreatedAt = ?, Definition = ? where Id = ?",
+               ("Review pull request #31: Close the tooltip on Escape.", json.dumps(source), "pr:" + source["url"], stamp(now, 6.2), definition, run))
+    after = json.dumps({"block": "files", "port": "pass", "round": 0})
+    for name, status, port, output, started, ended, used, cause in [
+            ("files", "done", "pass", {"stdout": "src/library.js\nsrc/tooltip.js\nsrc/tooltip.test.js\n", "summary": "3 files changed."}, 6, 5.9, None, None),
+            ("architecture", "done", "next", {"summary": "The change stays inside the tooltip module.", "findings": []}, 5.9, 3.1, usage("claude-fable-5-2", 74000, 2100, 0.15, 160), after),
+            ("security", "done", "next", {"summary": "Nothing to report.", "findings": []}, 5.9, 2.4, usage("claude-opus-5-5", 61000, 1500, 0.12, 200), after),
+            ("tests-docs", "running", None, None, 5.9, None, None, after)]:
+        db.execute("insert into outputs (RunId, BlockId, Round, Status, Port, Output, StartedAt, EndedAt, Cause, Usage, NotRun) values (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 0)",
+                   (run, name, status, port, None if output is None else json.dumps(output), stamp(now, started), None if ended is None else stamp(now, ended), cause,
+                    None if used is None else json.dumps(used)))
+    for table in ("outputs", "calls", "run_state", "run_events", "checkpoints"):
+        db.execute(f"delete from {table} where RunId = ?", (shown,))
+    db.execute("delete from runs where Id = ?", (shown,))
+    db.commit()
+    # The canvas reads its list of runs again when a run changes in the service, not when its rows are written here: a
+    # verdict tells it, and goes again at once.
+    window.alta("factory", "verdict", run, "--as", "good")
+    db.execute("update runs set Verdict = null where Id = ?", (run,))
+    db.execute("delete from run_events where RunId = ? and Kind = 'verdict'", (run,))
+    db.commit()
+    db.close()
+    open_run(window, run)
+    window.until("() => document.querySelectorAll('.ff-token').length === 3", "the three tokens of the run", 20)
+
+
 def run_waiting(window, runs):
     open_run(window, runs["waiting"])
     window.eval("() => { const step = [...document.querySelectorAll('.ff-step')].find(s => s.querySelector('header strong')?.textContent === 'approval');"
@@ -628,7 +711,7 @@ def start_dialog(window, runs):
 
 # The pictures, by the name of their files (factory-<name>-dark.webp and -light.webp), in the order they are taken.
 SCENES = {"editor": editor, "editor-sides": editor_sides, "editor-line": editor_line, "editor-limit": editor_limit, "editor-appearance": editor_appearance, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective, "editor-read-only": editor_read_only,
-          "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-asking": run_asking,
+          "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-token": run_token, "run-asking": run_asking,
           "run-waiting": run_waiting, "run-changed": run_changed, "run-continue": run_continue, "run-continue-map": run_continue_map, "run-carried": run_carried, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
           "clean-up": clean_up, "insights": insights, "insights-more": insights_more, "insights-run": insights_run, "settings": factory_settings}
 
@@ -712,7 +795,41 @@ def dress(window):
     else:
         raise AssertionError(f"waited in vain: the zoom of the window at {ZOOM}")
     window.call("press_key", {"key": "Escape"})
+    # CodeAlta folds the buttons at the right of its title bar into a handle 10 s after the window opens, and 1 s after
+    # the pointer, the focus or a menu left them (appearance.title_bar_buttons "auto", titleBar/titleBarFold.ts of its
+    # frontend): a picture taken then shows the title bar cut. In the pictures they always show.
+    window.alta("settings", "set", "appearance.title_bar_buttons", "always")
+    whole(window)
     time.sleep(0.5)
+
+
+# The window is whole: the buttons of its title bar show in their own room, neither folded into the handle nor over the
+# tabs (data-fold is there only in the mode "auto").
+WHOLE = "() => { const box = document.querySelector('.window-actions'); return !!box && [undefined, 'shown'].includes(box.dataset.fold); }"
+
+
+def whole(window):
+    window.until(WHOLE, "the buttons of the title bar shown, not folded", 20)
+
+
+# Where the boards of the canvas show their blocks: the transform of each viewport of React Flow.
+VIEWPORTS = "() => [...document.querySelectorAll('.react-flow__viewport')].map(v => v.style.transform).join('|')"
+
+
+def settled(window, seconds=10):
+    """Waits until the canvas stands still: the same viewports in two reads a moment apart, so that no fit or move of a
+    board is in flight, and the title bar whole. A board fits again when it gets another size, as when a notice comes."""
+    deadline = time.time() + seconds
+    before = window.eval(VIEWPORTS)
+    while True:
+        time.sleep(0.5)
+        now = window.eval(VIEWPORTS)
+        if now == before:
+            break
+        if time.time() > deadline:
+            raise AssertionError("waited in vain: the boards of the canvas stand still")
+        before = now
+    whole(window)
 
 
 def take(window, project, runs, names, out):
@@ -735,6 +852,7 @@ def take(window, project, runs, names, out):
                 path = os.path.join(out if name in names else aside, file)
                 try:
                     SCENES[name](window, runs)
+                    settled(window)
                     webp(window.picture(), path)
                 finally:
                     while UNDO:

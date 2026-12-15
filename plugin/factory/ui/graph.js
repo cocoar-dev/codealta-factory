@@ -683,7 +683,9 @@ export function paste(definition, copied) {
 // merged: for every connection shown, the keys of the connections of the run it stands for.
 export function viewOf(definition) {
     const closed = definition.subflows ?? [];
-    const into = id => closed.find(s => s.blocks.includes(id))?.id ?? id;
+    // A subflow inside another is part of it: a block of it is drawn as the outermost.
+    const outer = closed.filter(s => !closed.some(o => o !== s && s.id.startsWith(o.id + ".")));
+    const into = id => outer.find(s => s.blocks.includes(id))?.id ?? id;
     const connections = [], merged = {};
     for (const c of definition.connections) {
         const shown = {...c, from: into(c.from), to: into(c.to)};
@@ -692,8 +694,6 @@ export function viewOf(definition) {
         if (!merged[key]) { merged[key] = []; connections.push(shown); }
         merged[key].push(edgeKey(c));
     }
-    // A subflow inside another is part of it.
-    const outer = closed.filter(s => !closed.some(o => o !== s && s.id.startsWith(o.id + ".")));
     const hidden = new Set(closed.flatMap(s => s.blocks));
     const blocks = [...definition.blocks.filter(b => !hidden.has(b.id)), ...outer.map(s => ({id: s.id, type: "flow", flow: s.flow, label: s.displayLabel || s.label,
         description: s.description, appearance: s.appearance,

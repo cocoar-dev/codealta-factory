@@ -162,18 +162,33 @@ public sealed record DialogEntry(string Question, string? QuestionUrl, string As
 // Definition is the workflow as it was when the run started, without the text of its scripts; a list of runs leaves it out.
 // Outcome: how a finished run ended, success, stopped or failed, as its end blocks say.
 // RestartOf: the run this one replaced. Verdict: how its result was judged afterwards. Events: what happened to it
-// besides the results of its blocks.
+// besides the results of its blocks. Tokens: where the run stands, as the canvas draws it.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
     string CreatedAt, string Task, string? Definition, RunSource? Source = null, string? Worktree = null,
     string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null, string? QuestionTag = null,
     RunOrigin? Origin = null, string? Outcome = null, Dictionary<string, string>? Inputs = null, bool WorkflowChanged = false, RunRepo[]? Repos = null,
     string? RestartOf = null, RunVerdict? Verdict = null, RunEvent[]? Events = null,
-    string? Continues = null, string? ContinuedBy = null, Checkpoint[]? Checkpoints = null, RunWalk? Walk = null);
+    string? Continues = null, string? ContinuedBy = null, Checkpoint[]? Checkpoints = null, RunWalk? Walk = null, RunToken[]? Tokens = null);
+
+// A token of a run: the block it is at (a block of a subflow by its dotted id), and the round of that block it belongs
+// to; From and Port, the block and port whose result led it there, null where nothing did, as after the start or at an
+// entry of a run that continues another. State: working (the block works), waiting (a person decides, or an agent asks
+// and waits for the answer), stopped (the run stands there and does nothing: the block failed, a limit was reached, or
+// the run was cancelled) or held (the token lies on the connection From.Port into At, which waits for its other branches:
+// a join, or a block another branch is still on its way to; Round is the round At will run). A block that branches of
+// different lengths lead to can have two open rounds, a token each. A run that finished, or that another run continues,
+// has none.
+public sealed record RunToken(string At, int Round, string? From, string? Port, string State)
+{
+    public const string Working = "working", Waiting = "waiting", Stopped = "stopped", Held = "held";
+}
 
 // Where a run that continues another began: its entries, the blocks its token passed on the way there from the start of
 // the workflow, in order, each with its port, and the blocks that got a token of their own beside the entries.
 // SentBack: the entries whose open round in the run before ran because work was sent back to it, as that run said it.
-public sealed record RunWalk(string[] Entries, PassedBlock[] Passed, string[] Beside, string[]? SentBack = null);
+// Took: for each block that held a token at the end of the walk, how many tokens of the engine lay on the connections
+// into it when it began to wait: the round it began with took them, and a token that came after lies on its connection.
+public sealed record RunWalk(string[] Entries, PassedBlock[] Passed, string[] Beside, string[]? SentBack = null, Dictionary<string, int>? Took = null);
 
 // A block the token passed on its way to the entries, without working, and the port it took. Rerouted: the block
 // carries a result whose port was another one.

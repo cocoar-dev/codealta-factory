@@ -1285,7 +1285,7 @@ public sealed partial class FactoryPlugin : PluginBase
     private static object Shown(RunInfo run) => new
     {
         run.Id, run.Workflow, run.Project, run.Status, run.Outcome, Error = run.Error?.In(HostLanguage), run.WorkflowChanged, run.Waiting, run.Task, run.Inputs, run.CreatedAt, run.EndedAt, run.ConcurrencyKey, run.Origin,
-        run.RestartOf, run.Verdict, run.Events, run.Continues, run.ContinuedBy, run.Walk,
+        run.RestartOf, run.Verdict, run.Events, run.Continues, run.ContinuedBy, run.Walk, run.Tokens,
         Checkpoints = run.Checkpoints?.Select(Shown).ToArray(),
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree, run.Repos,
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief,

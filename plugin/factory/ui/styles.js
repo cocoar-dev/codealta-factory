@@ -542,6 +542,16 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-running {--status:var(--blue)}.ff-waiting,.ff-asking {--status:var(--amber)}.ff-failed,.ff-blocked {--status:var(--red)}.ff-done,.ff-finished {--status:var(--green)}.ff-cancelled {--status:var(--sub)}
 .ff-node.ff-running,.ff-node.ff-waiting,.ff-node.ff-asking,.ff-node.ff-failed {border-color:var(--status);box-shadow:0 0 0 3px color-mix(in srgb,var(--status) 28%,transparent),0 6px 18px -12px #000}
 .ff-node .react-flow__handle {width:9px;height:9px}
+/* The tokens of a run: at the end of the line they came by, or beside the input of their block. */
+.ff-token-working {--token:var(--blue)}.ff-token-waiting {--token:var(--amber)}.ff-token-held {--token:var(--sub)}.ff-token-stopped {--token:var(--red)}
+.ff-token circle {fill:var(--token);stroke:var(--sheet);stroke-width:2.5;pointer-events:all}
+.ff-token .ff-token-halo {stroke:none;opacity:0;transform-box:fill-box;transform-origin:center}
+.ff-token-working .ff-token-halo {animation:ff-token-pulse 1.6s ease-out infinite}
+.ff-token-node {position:absolute;z-index:2;width:15px;height:15px;border-radius:50%;background:var(--token);border:2.5px solid var(--sheet);box-sizing:content-box;transform:translate(-50%,-50%)}
+.ff-token-node.ff-token-working {animation:ff-token-ring 1.6s ease-out infinite}
+@keyframes ff-token-pulse {from {opacity:.6;transform:scale(1)} to {opacity:0;transform:scale(2.4)}}
+@keyframes ff-token-ring {from {box-shadow:0 0 0 0 color-mix(in srgb,var(--token) 60%,transparent)} to {box-shadow:0 0 0 9px color-mix(in srgb,var(--token) 0%,transparent)}}
+@media (prefers-reduced-motion:reduce) {.ff-token-working .ff-token-halo,.ff-token-node.ff-token-working {animation:none}}
 .ff-badge {position:absolute;top:-9px;height:20px;min-width:20px;border-radius:10px;background:var(--amber);color:var(--sheet);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 5px}
 .ff-ask {right:-9px;font-size:12px}
 .ff-app .ff-peek {position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:6px;border:1px solid var(--line);background:var(--sheet);color:var(--violet);display:grid;place-items:center;padding:0;cursor:pointer}

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {actionOf, cancelNote, cleanupText, continueAsked, countsOf, entryChoices, givenTo, mapRows, mappedTo, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
     worktreesOf} from "../ui/runs.js";
+import {announcement, arrivals, pointBefore, rideOf, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
+import {viewOf} from "../ui/graph.js";
 
 const block = (name, status, more = {}) => ({block: name, round: 0, status, ...more});
 const run = (id, status, blocks, more = {}) => ({id, status, blocks, workflow: "projects/shop/issue-fix", task: "Task " + id,
@@ -221,3 +223,80 @@ assert.equal(givenTo(preview([], [], {map: [{from: "implement", to: "lead"}]}), 
 assert.equal(givenTo(preview([], [{from: "owner", to: "judge", round: 0, stood: 0, targets: ["judge"]}], {entries: ["plan"]}), "owner"), null);
 assert.equal(givenTo(preview([], [{from: "owner", to: "judge", round: 0, stood: 0, targets: ["judge"]}], {entries: ["judge"]}), "owner"), "judge");
 console.log("PASS where a run that continues goes on, and the results it gives to blocks of another id");
+
+// The tokens of a run on a board: on the connection shown they came by, else beside the input of their block.
+const forked = {blocks: [{id: "lead", type: "wait"}, {id: "a", type: "agent", label: "Security"}, {id: "b", type: "agent"}, {id: "j", type: "wait", join: "all", label: "Approval"},
+    {id: "gates.look", type: "wait"}, {id: "gates.fix", type: "agent"}],
+    connections: [{from: "start", port: "next", to: "lead"}, {from: "lead", port: "next", to: "a"}, {from: "lead", port: "next", to: "b"}, {from: "a", port: "pass", to: "j"},
+        {from: "b", port: "pass", to: "j"}, {from: "j", port: "pass", to: "gates.look"}, {from: "gates.look", port: "fail", to: "gates.fix"}, {from: "gates.fix", port: "next", to: "gates.look"},
+        {from: "gates.look", port: "pass", to: "end"}],
+    subflows: [{id: "gates", label: "Gates", flow: "gates", blocks: ["gates.look", "gates.fix"],
+        definition: {blocks: [{id: "look", type: "wait"}, {id: "fix", type: "agent"}, {id: "pass", type: "exit"}],
+            connections: [{from: "start", port: "next", to: "look"}, {from: "look", port: "fail", to: "fix"}, {from: "fix", port: "next", to: "look"}, {from: "look", port: "pass", to: "pass"}]}}]};
+const token = (at, from, port, state, round = 0) => ({at, round, from, port, state});
+const placed = (tokens, definition = forked, prefix = "") => {
+    const {definition: drawn, merged} = viewOf(definition);
+    return tokenPlaces(tokens, drawn, merged, prefix).map(p => [p.token.at, p.edge, p.node]);
+};
+assert.deepEqual(placed([token("b", "lead", "next", "working"), token("j", "a", "pass", "held"), token("lead", null, null, "waiting")]),
+    [["b", "lead|next|b", "b"], ["j", "a|pass|j", "j"], ["lead", null, "lead"]]);
+// In a collapsed subflow a token is at its block: on the connection into it, or beside it when it came from inside.
+assert.deepEqual(placed([token("gates.look", "j", "pass", "waiting"), token("gates.look", "gates.fix", "next", "waiting", 1)]),
+    [["gates.look", "j|pass|gates", "gates"], ["gates.look", null, "gates"]]);
+// In the opened subflow at its own block: from inside by its connection, from outside by the start; one outside is not there.
+const sub = forked.subflows[0].definition;
+assert.deepEqual(placed([token("gates.look", "gates.fix", "next", "waiting", 1), token("gates.look", "j", "pass", "waiting"), token("j", "a", "pass", "held")], sub, "gates."),
+    [["gates.look", "fix|next|look", "look"], ["gates.look", "start|next|look", "look"]]);
+// Two levels: a token in a subflow inside a collapsed subflow is at the outer one, on the connection drawn into it.
+const nested = {blocks: [{id: "lead", type: "wait"}, {id: "gates.inner.look", type: "wait"}, {id: "gates.fix", type: "agent"}],
+    connections: [{from: "start", port: "next", to: "lead"}, {from: "lead", port: "next", to: "gates.inner.look"}, {from: "gates.inner.look", port: "fail", to: "gates.fix"},
+        {from: "gates.fix", port: "next", to: "end"}],
+    subflows: [{id: "gates.inner", blocks: ["gates.inner.look"], definition: {blocks: [], connections: []}},
+        {id: "gates", blocks: ["gates.inner.look", "gates.fix"], definition: {blocks: [], connections: []}}]};
+assert.deepEqual(viewOf(nested).definition.connections.map(c => c.from + "." + c.port + " -> " + c.to), ["start.next -> lead", "lead.next -> gates", "gates.next -> end"]);
+assert.deepEqual(placed([token("gates.inner.look", "lead", "next", "waiting"), token("gates.fix", "gates.inner.look", "fail", "working")], nested),
+    [["gates.inner.look", "lead|next|gates", "gates"], ["gates.fix", null, "gates"]]);
+// The connection a token lies on, which the board draws as taken: in the opened subflow, one from outside lies on its start.
+assert.equal(tokenLine(token("gates.look", "j", "pass", "held"), "gates."), "start|next|look");
+assert.equal(tokenLine(token("gates.look", "gates.fix", "next", "held"), "gates."), "fix|next|look");
+assert.equal(tokenLine(token("gates.look", "j", "pass", "held")), "j|pass|gates.look");
+assert.equal(tokenLine(token("j", "a", "pass", "held"), "gates."), null);
+assert.equal(tokenLine(token("lead", null, null, "waiting")), null);
+// A connection the board does not have, as one of a workflow before, leaves the token beside its block.
+assert.deepEqual(placed([token("b", "gone", "next", "waiting")]), [["b", null, "b"]]);
+
+// What a token says, by its state and its block.
+assert.equal(tokenText(token("j", null, null, "waiting"), forked), "Approval waits for your decision");
+assert.equal(tokenText(token("a", "lead", "next", "waiting"), forked), "Security asks and waits for your answer");
+assert.equal(tokenText(token("b", "lead", "next", "working"), forked), "b works");
+assert.equal(tokenText(token("j", "a", "pass", "held"), forked), "Came from Security: waits at Approval for the other branches");
+assert.equal(tokenText(token("b", "lead", "next", "stopped"), forked), "The run stands still at b");
+
+// A token rides when it is new: at another block, round or connection than the board showed for the run before; never
+// when the board shows the run first.
+const before = [token("b", "lead", "next", "waiting"), token("j", "a", "pass", "held")];
+assert.deepEqual([...arrivals(null, before)], []);
+assert.deepEqual([...arrivals(before.map(tokenKey), [token("j", "b", "pass", "waiting")])], ["j#0|b.pass"]);
+assert.deepEqual([...arrivals(before.map(tokenKey), [token("b", "lead", "next", "stopped"), token("j", "a", "pass", "stopped")])], []);
+assert.deepEqual([...arrivals([tokenKey(token("lead", null, null, "waiting"))], [token("lead", "j", "rework", "waiting", 1)])], ["lead#1|j.rework"]);
+
+// A screen reader is told where a token comes to rest at a person or where the run stands still; not each step of the
+// work, not what it was told before, and nothing when the board shows the run first.
+assert.equal(announcement(null, [token("j", null, null, "waiting")], forked), "");
+assert.equal(announcement(before, [token("b", "lead", "next", "working"), token("j", "a", "pass", "held")], forked), "");
+assert.equal(announcement(before, [token("b", "lead", "next", "stopped"), token("j", "b", "pass", "waiting")], forked),
+    "The run stands still at b. Approval waits for your decision");
+assert.equal(announcement([token("j", "b", "pass", "waiting")], [token("j", "b", "pass", "waiting")], forked), "");
+// A block reached again says its round, so that its second arrival is not the words of the first.
+assert.equal(tokenText(token("j", "lead", "next", "waiting", 1), forked), "Approval waits for your decision · Round 2");
+assert.equal(announcement([token("j", "b", "pass", "waiting")], [token("j", "b", "pass", "waiting", 1)], forked), "Approval waits for your decision · Round 2");
+
+// It sits back from the end of its line, and rides there from the start of the line by its corners.
+const bent = [[0, 0], [100, 0], [100, 50]];
+assert.deepEqual(pointBefore(bent, 24), [100, 26]);
+assert.deepEqual(pointBefore(bent, 80), [70, 0]);
+assert.deepEqual(pointBefore([[0, 0], [10, 0]], 24), [0, 0]);
+assert.deepEqual(rideOf(bent, 24), [{transform: "translate(-100px, -26px)", offset: 0}, {transform: "translate(0px, -26px)", offset: 100 / 126},
+    {transform: "translate(0px, 0px)", offset: 1}]);
+assert.deepEqual(rideOf(bent, 80).map(f => f.offset), [0, 1]);
+console.log("PASS where the tokens of a run are drawn, what they say and when they ride");
