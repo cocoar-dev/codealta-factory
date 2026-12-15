@@ -321,6 +321,9 @@ internal sealed class TestFactory : IAsyncDisposable
     }
 
     public static object Script(string id, string? join = null) => new { id, type = "script", file = id + ".ts", join };
+    // Who acts in a test unless it says otherwise: a person, with alta in a terminal. A caller that says nothing is none.
+    public static readonly RunOrigin Person = new("alta");
+
     public static object Command(string id, string command, string? join = null) => new { id, type = "command", command, join };
     public static object Wait(string id, params string[] ports) => new { id, type = "wait", ports };
     public static object Agent(string id, string prompt, params string[] ports) => new { id, type = "agent", prompt, ports = ports.Length == 0 ? null : ports };

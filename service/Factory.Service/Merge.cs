@@ -22,8 +22,10 @@ public static class MergeModule
     public sealed record ChecksFailed(string PullRequest, FailedCheck[] Failed, string Summary, Verification? Verification = null);
     public sealed record Refused(string PullRequest, string Reason, Verification? Verification = null);
 
+    // skipped: the gates the token of a run that continues another passed without a result of their own that took the
+    // port it took, as a person agreed to (RunWalk.SkippedGates): they are left out while the run has run none of them.
     internal static async Task<Verification?> Verify(string directory, string? head, WorkflowDefinition definition,
-        BlockExecution merge, IReadOnlyList<BlockRow> history, CancellationToken token)
+        BlockExecution merge, IReadOnlyList<BlockRow> history, CancellationToken token, IReadOnlyCollection<string>? skipped = null)
     {
         var repo = definition.Block(merge.BlockId).Repo;
         var ids = definition.Blocks.Where(b => b.Type == "checks" && b.Repo == repo).Select(b => b.Id).ToHashSet();
@@ -33,6 +35,7 @@ public static class MergeModule
         var gates = new List<Gate>();
         foreach (var group in history.Where(b => ids.Contains(b.BlockId)).GroupBy(b => b.BlockId))
         {
+            if (skipped?.Contains(group.Key) == true && group.All(b => b.CarriedFrom != null)) continue;
             var row = group.MaxBy(b => b.Round)!;
             if (row.CarriedFrom != null && !(RunEngine.MadeOf(row) is { Type: "checks", Changed: false, Unconfirmed: false } made && made.Repo == repo))
             {

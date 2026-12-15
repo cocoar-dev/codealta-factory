@@ -990,17 +990,20 @@ public sealed partial class FactoryPlugin : PluginBase
         root.Add(checkpoint);
 
         string? continued = null, continueWorkflow = null, confirmed = null;
-        var dryRun = false; var allowEffects = false; var fresh = false;
+        var dryRun = false; var allowEffects = false; var allowSkippedGates = false; var fresh = false;
         var continueInputs = new Dictionary<string, string>();
         var continueFrom = new List<string>();
+        var continueReset = new List<string>();
         var continueMap = new List<BlockMap>();
-        var go = new AltaCommand("continue", "Continue a run in its worktree with the workflow as it is now, as a new run: the run ends as continued, and the new one goes on at the blocks where it stood, with the latest result of each of its blocks carried over; one that had finished begins at the start. --from names other blocks to go on at; --map gives a result whose block got another id to the block it is now; --fresh begins at the start and carries nothing, every check and review anew. --dry-run shows what would happen and gives the confirmation; --confirm with it continues, and --stdin gives the new run a task of its own.") { new CommandUsage(), new HelpOption() };
+        var go = new AltaCommand("continue", "Continue a run in its worktree with the workflow as it is now, as a new run: the run ends as continued, and the new one goes on at the blocks where it stood, with the latest result of each of its blocks carried over; one that had finished begins at the start. --from names other blocks to go on at, a block alone (the token before it) or with a port as <block>.<port> (the token behind it, on every connection of that port, which counts for maxReturns); --map gives a result whose block got another id to the block it is now; --fresh begins at the start and carries nothing, every check and review anew. --dry-run shows what would happen and gives the confirmation; --confirm with it continues, and --stdin gives the new run a task of its own.") { new CommandUsage(), new HelpOption() };
         go.Add("<run-id>", "The id of the run to continue.", value => continued = value);
         go.Add("workflow=", "The workflow to go on with: projects/<project>/<name>, shared/<name>, or only <name>. Defaults to the workflow of the run, as it is now.", value => continueWorkflow = value);
         go.Add("dry-run", "Show what would happen, and change nothing: the files that would be kept, what lies between the project and the worktree, what acts outward.", _ => dryRun = true);
         go.Add("confirm=", "The confirmation of the preview. Continuing is refused when anything it showed has changed since.", value => confirmed = value);
         go.Add("allow-effects", "Continue although the run acted outward already and the workflow has blocks that can do so again.", _ => allowEffects = true);
-        go.Add("from=", "A block to go on at instead of where the run stood; once per block. Give the same as with --dry-run.", value => continueFrom.Add(value ?? ""));
+        go.Add("allow-skipped-gates", "Continue although the token passes a Quality gates block without a result of its own that took the port it takes: a merge of the new run does not check it. A person gives this, not the session of an agent.", _ => allowSkippedGates = true);
+        go.Add("from=", "Where to go on instead of where the run stood: a block (the token before it), or <block>.<port> (the token behind the block, on every connection of that port: they count as ways back where they send work back); once each. Give the same as with --dry-run.", value => continueFrom.Add(value ?? ""));
+        go.Add("reset=", "A port as <block>.<port> whose connections count their ways back anew in the new run: their counters run on across continued runs otherwise. A person gives this, not the session of an agent; once each. Give the same as with --dry-run.", value => continueReset.Add(value ?? ""));
         go.Add("fresh", "Begin at the start of the workflow and carry nothing over: every check and review runs anew, and the results of the run are history in the prompts. Give the same as with --dry-run.", _ => fresh = true);
         go.Add("map=", "A block of the run whose id changed, as old=new: its result, and where the run stood at it, go on as those of the block new; once per block. Give the same as with --dry-run.", value =>
         {
@@ -1024,12 +1027,33 @@ public sealed partial class FactoryPlugin : PluginBase
             var inputs = continueInputs.Count > 0 ? continueInputs : null;
             string[]? from = continueFrom.Count > 0 ? continueFrom.ToArray() : null;
             var map = continueMap.Count > 0 ? continueMap.ToArray() : null;
-            if (dryRun) return Shown(await factory.PreviewContinue(run.Id, address, inputs, Caller(context), from, fresh, map));
+            string[]? reset = continueReset.Count > 0 ? continueReset.ToArray() : null;
+            if (dryRun) return Shown(await factory.PreviewContinue(run.Id, address, inputs, Caller(context), from, fresh, map, reset));
             var (_, origin) = await MayStart(context, run.Project, token);
             return Shown(await factory.ContinueRun(new ContinueRunRequest(run.Id, address, await context.Stdin.ReadToEndAsync(token), confirmed!, allowEffects, inputs, origin, HostLanguage,
-                from, fresh, map)));
+                from, fresh, map, allowSkippedGates, reset)));
         }, needsProject: false));
         root.Add(go);
+
+        string? resetRun = null, resetPort = null;
+        var returns = new AltaCommand("returns", "The counters of the ways back of a run: how often each connection with maxReturns sent work back, counted across the runs that continue one another (alta factory show gives them as returns).") { new CommandUsage(), new HelpOption() };
+        var returnsReset = new AltaCommand("reset", "Count the ways back of the connections of a port anew from now on, at a run that runs or stands, as an event of the run with who did it. A block the limit had stopped goes on once retried: the answer names it (retry, next). A person resets a counter: from the session of an agent the command is refused, as an agent that lifts its own limit would have none.") { new CommandUsage(), new HelpOption() };
+        returnsReset.Add("<run-id>", "The id of the run.", value => resetRun = value);
+        returnsReset.Add("<block.port>", "The port, as <block>.<port>, such as owner.rework.", value => resetPort = value);
+        returnsReset.Add((_, _) => Run(context, "returns.reset", async (factory, _, _) =>
+        {
+            var reset = await factory.ResetReturns(Required(resetRun, "the id of the run"), Required(resetPort, "the port as <block>.<port>"), Caller(context));
+            // A block the limit had stopped stays stopped until it is retried: the answer says which, as its event does.
+            var retry = reset.Retry;
+            return new
+            {
+                reset.Block, reset.Port, Retry = retry, Next = retry.Length == 0 ? null : string.Join("; ", retry.Select(block => $"alta factory retry {reset.Run.Id} --block {block}"))
+                    + (retry.Length == 1 ? $" lets '{retry[0]}', which the limit stopped, go on." : $" let {string.Join(", ", retry.Select(b => $"'{b}'"))}, which the limit stopped, go on."),
+                Run = Shown(reset.Run)
+            };
+        }, needsProject: false));
+        returns.Add(returnsReset);
+        root.Add(returns);
 
         string? stopped = null, why = null;
         var cancel = new AltaCommand("cancel", "End a run that is on its way: its commands are stopped and nothing more starts. The sessions of its agents and its worktrees stay, those of its further repositories too.") { new CommandUsage(), new HelpOption() };
@@ -1277,7 +1301,8 @@ public sealed partial class FactoryPlugin : PluginBase
     {
         preview.Run, preview.Workflow, preview.WorkflowFolder, Faults = preview.Faults.Select(f => f.In(HostLanguage)).ToArray(), Refused = preview.Refused?.In(HostLanguage),
         preview.Worktree, preview.Branch, preview.Base, preview.CheckpointState, preview.Checkpoint, preview.Drift, preview.Done, preview.Possible, preview.Unclear, preview.UnclearRan,
-        preview.Inputs, preview.DroppedInputs, preview.Changes, preview.NeedsEffects, preview.Fresh, preview.Entries, preview.Beside, preview.Passed, preview.Carried, preview.Skipped,
+        preview.Inputs, preview.DroppedInputs, preview.Changes, preview.NeedsEffects, preview.Fresh, preview.Entries, preview.Crossed, preview.Beside, preview.Passed, preview.Carried, preview.Skipped,
+        preview.SkippedGates,
         Left = preview.Left.Select(l => new { l.Block, l.Round, Why = l.Why.In(HostLanguage), l.Targets, l.Stood }).ToArray(), preview.Blocks, preview.Map,
         EntryFaults = preview.EntryFaults.Select(f => f.In(HostLanguage)).ToArray(), MapFaults = preview.MapFaults.Select(f => f.In(HostLanguage)).ToArray(), preview.Mapped, preview.Tokens, preview.Handover, preview.Confirmation
     };
@@ -1285,7 +1310,7 @@ public sealed partial class FactoryPlugin : PluginBase
     private static object Shown(RunInfo run) => new
     {
         run.Id, run.Workflow, run.Project, run.Status, run.Outcome, Error = run.Error?.In(HostLanguage), run.WorkflowChanged, run.Waiting, run.Task, run.Inputs, run.CreatedAt, run.EndedAt, run.ConcurrencyKey, run.Origin,
-        run.RestartOf, run.Verdict, run.Events, run.Continues, run.ContinuedBy, run.Walk, run.Tokens,
+        run.RestartOf, run.Verdict, run.Events, run.Continues, run.ContinuedBy, run.Walk, run.Tokens, run.Returns,
         Checkpoints = run.Checkpoints?.Select(Shown).ToArray(),
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree, run.Repos,
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief,

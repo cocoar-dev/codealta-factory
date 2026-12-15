@@ -24,15 +24,24 @@ public sealed record Call(string Key, string Id);
 // was when it gave it.
 public sealed record BlockTrigger(string Block, string Port, int Round, string Output, string? CarriedFrom = null, string? Type = null);
 
+// A token put behind Block by Port when the run, or the run it continues, began, which came to this round: by a person,
+// or by Who as a kind of origin when another put it there. Output: what Block gave by that port, as the run carries it,
+// and null when its result took another, or it has none; CarriedFrom and Type as of a trigger.
+// Back: that connection sends work back, so that what Block gave is the work to do now.
+public sealed record BlockCrossing(string Block, string Port, string? Output, string? CarriedFrom, string? Type, string? Who, bool Back);
+
 // The latest result of a block that is done, as an agent reads it: who gave it, in which round, by which port.
 // CarriedFrom: the run it was given in, when the run carried it over from the run it continues.
 public sealed record BlockResult(string Block, int Round, string? Port, string Output, string? CarriedFrom = null);
 
 public sealed partial class BlockContext(FactoryStore store, AgentGateway agents, IBlockResults results, ModelProfiles models, FactoryOptions options,
     BlockExecution execution, RunRow run, WorkflowDefinition definition, IReadOnlyDictionary<string, string> outputs, CancellationToken cancellation,
-    BlockTrigger? trigger = null, IReadOnlyList<BlockResult>? done = null, IReadOnlyList<RunRepoRow>? repos = null, bool sentBack = false)
+    BlockTrigger? trigger = null, IReadOnlyList<BlockResult>? done = null, IReadOnlyList<RunRepoRow>? repos = null, bool sentBack = false,
+    IReadOnlyList<BlockCrossing>? crossings = null)
 {
     public BlockTrigger? Trigger => trigger;
+    // The tokens a person put behind a block that came to this round (BlockCrossing).
+    public IReadOnlyList<BlockCrossing> Crossings => crossings ?? [];
     // The round runs because work was sent back to the block, by the rule of the limits and Insights (Stats.SentBack),
     // or it goes on with a round of the run it continues that work had been sent back to. Not so for a forward step in
     // a later round, such as the review after the reworked work.
@@ -412,6 +421,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         List<BlockResult> latest;
         WorkflowDefinition definition;
         BlockTrigger? trigger;
+        List<BlockCrossing> crossings;
         bool sentBack;
         List<RunRepoRow> repos;
         List<BlockRow> history;
@@ -437,12 +447,27 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             // A carried one is told only to a block that may read its block, as what its block was when it gave it.
             var reads = definition.Blocks.FirstOrDefault(b => b.Id == execution.BlockId && b.Type is "agent" or "wait")?.Reads;
             if (came?.CarriedFrom != null && reads != null && !reads.Any(read => came.BlockId == read || came.BlockId.StartsWith(read + ".", StringComparison.Ordinal))) came = null;
-            trigger = came == null ? null : new BlockTrigger(came.BlockId, came.Port!, came.Round, came.Output!, came.CarriedFrom,
-                RunEngine.MadeOf(came)?.Type ?? definition.Blocks.FirstOrDefault(b => b.Id == came.BlockId)?.Type);
+            string? TypeOf(BlockRow? row, string block) => (row == null ? null : RunEngine.MadeOf(row)?.Type) ?? definition.Blocks.FirstOrDefault(b => b.Id == block)?.Type;
+            // Behind a block a person named with a port, the crossing is why the round runs, with what that block gave by
+            // that port, and nothing it gave by another.
             sentBack = RunEngine.SentBackRounds(run, history, fact).Contains(row!.Id);
+            // The tokens put behind a block that came to this round, each told as what it is, all of them: those the walk
+            // crossed into its block, for its first round in the run, whichever token the engine took first, and the one
+            // its open round in the run before came by (its cause, as that round came back or not). What the block before
+            // gave is the round the run carried of it, fixed when the run began, and told only when it took that port.
+            var first = history.FirstOrDefault(b => b.BlockId == execution.BlockId && b.CarriedFrom == null)?.Id == row.Id;
+            var origin = run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json);
+            var was = sentBack;
+            crossings = (first ? RunEngine.WalkOf(run)?.Crossed ?? [] : []).Where(c => c.To == execution.BlockId).Select(c => (c.From, c.Port, c.Back))
+                .Concat(here is { Crossed: true, CauseBlock: { } from, CausePort: { } port } ? [(from, port, was)] : []).DistinctBy(c => (c.From, c.Port))
+                .Select(c => (c.From, c.Port, c.Back, Gave: done.FirstOrDefault(b => b.BlockId == c.From && b.CarriedFrom != null) is { } gave && gave.Port == c.Port
+                    && (reads == null || reads.Any(read => gave.BlockId == read || gave.BlockId.StartsWith(read + ".", StringComparison.Ordinal))) ? gave : null))
+                .Select(c => new BlockCrossing(c.From, c.Port, c.Gave?.Output, c.Gave?.CarriedFrom, TypeOf(c.Gave, c.From), RunEngine.IsPerson(origin) ? null : origin?.Kind ?? "", c.Back))
+                .ToList();
+            trigger = here.Crossed == true || came == null ? null : new BlockTrigger(came.BlockId, came.Port!, came.Round, came.Output!, came.CarriedFrom, TypeOf(came, came.BlockId));
         }
         var block = definition.Block(execution.BlockId);
-        var context = new BlockContext(store, agents, results, models, options, execution, run, definition, outputs, cancellation, trigger, latest, repos, sentBack);
+        var context = new BlockContext(store, agents, results, models, options, execution, run, definition, outputs, cancellation, trigger, latest, repos, sentBack, crossings);
         var held = block.Lock is { } name ? await Lock(run.Project, name, execution, cancellation) : null;
         try
         {
@@ -497,7 +522,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                         async arguments => await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend("gh")),
                             async _ => await context.RunProgram(directory, "gh", arguments, arguments is ["pr", "checks", _, "--watch", ..] ? limit : null)),
                         span => Task.Delay(span, context.Cancellation),
-                        verification: await MergeModule.Verify(directory, head, definition, execution, history, cancellation));
+                        verification: await MergeModule.Verify(directory, head, definition, execution, history, cancellation, RunEngine.WalkOf(run)?.SkippedGates));
                     await results.Completed(execution, mergePort, JsonSerializer.SerializeToElement(landed, landed.GetType(), WorkflowDefinition.Json));
                     return;
                 case "labels":

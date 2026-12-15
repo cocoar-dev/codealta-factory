@@ -199,7 +199,7 @@ public class AgentTests
         Assert.Contains("Build it.", again);
         Assert.Null(factory.Alta.Sent.ToArray()[0].Request.Followup);
 
-        await factory.Core.Engine.Decide(run.Id, "approval", "rework", "Name the gate.");
+        await factory.Core.Engine.Decide(run.Id, "approval", "rework", "Name the gate.", by: Person);
         await factory.Until(() => factory.Alta.Sent.Count == 3, "the work comes back");
         var reworked = factory.Alta.Sent.ToArray()[2].Request.Prompt;
         Assert.Contains("A person chose 'rework' at the block 'approval', which leads to you, and wrote: Name the gate.", reworked);
@@ -226,12 +226,12 @@ public class AgentTests
         await using var factory = new TestFactory();
         factory.Workflow("release", [Wait("approval", "ship", "again")], ["start.next -> approval", "approval.again -> approval", "approval.ship -> end"]);
         var run = await factory.Start("release");
-        await factory.Core.Engine.Decide(run.Id, "approval", "again", "Add the date.", round: 0);
+        await factory.Core.Engine.Decide(run.Id, "approval", "again", "Add the date.", round: 0, by: Person);
 
         // A canvas that still shows round 1 decides nothing for round 2.
-        var stale = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Decide(run.Id, "approval", "ship", "Old note", round: 0));
+        var stale = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Decide(run.Id, "approval", "ship", "Old note", round: 0, by: Person));
         Assert.Contains("Round 1 of 'approval' no longer waits", stale.Message);
-        run = await factory.Core.Engine.Decide(run.Id, "approval", "ship", null, round: 1);
+        run = await factory.Core.Engine.Decide(run.Id, "approval", "ship", null, round: 1, by: Person);
         Assert.Equal(RunStatus.Finished, run.Status);
         Assert.DoesNotContain("Old note", string.Join("", run.Blocks.Select(b => b.Output)));
     }
@@ -245,7 +245,7 @@ public class AgentTests
 
         var release = await factory.Start("release", task: "Release the new book list");
         await factory.Until(() => factory.Alta.Notices.Count == 1, "the decision is told");
-        await factory.Core.Engine.Decide(release.Id, "approval", "again", null);
+        await factory.Core.Engine.Decide(release.Id, "approval", "again", null, by: Person);
         await factory.Until(() => factory.Alta.Notices.Count == 2, "the decision of the next round is told");
         var waits = factory.Alta.Notices.ToArray();
         Assert.All(waits, n => Assert.Null(n.Session));
@@ -302,7 +302,7 @@ public class AgentTests
         // The summary runs on the tier the wait block chooses, not on the model of the workflow.
         Assert.Equal("quick", asked.Tier);
 
-        await factory.Core.Engine.Decide(run.Id, "approval", "approve", null);
+        await factory.Core.Engine.Decide(run.Id, "approval", "approve", null, by: Person);
         await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
     }
 
@@ -316,13 +316,13 @@ public class AgentTests
         var run = await factory.Start("ship");
         await factory.Until(run.Id, r => r.Waiting.SequenceEqual(["approval"]), "the run waits for the approval");
 
-        await factory.Core.Engine.Decide(run.Id, "approval", "rework", "Hide the line until the first load succeeds.");
+        await factory.Core.Engine.Decide(run.Id, "approval", "rework", "Hide the line until the first load succeeds.", by: Person);
         await factory.Until(run.Id, r => r.Blocks.Count(b => b.Block == "approval") == 2 && r.Waiting.SequenceEqual(["approval"]), "the work comes back");
 
         Assert.DoesNotContain("A person chose", factory.Alta.Sent.ToArray()[0].Request.Prompt);
         Assert.Contains("A person chose 'rework' at the block 'approval', which leads to you, and wrote: Hide the line until the first load succeeds.\n",
             factory.Alta.Sent.ToArray()[1].Request.Prompt);
-        run = await factory.Core.Engine.Decide(run.Id, "approval", "merge", null);
+        run = await factory.Core.Engine.Decide(run.Id, "approval", "merge", null, by: Person);
         Assert.Equal(RunStatus.Finished, run.Status);
     }
 
@@ -358,7 +358,7 @@ public class AgentTests
         Assert.Equal(BlockStatus.Waiting, run.Blocks.Single().Status);
         Assert.Null(run.Blocks.Single().Brief);
         Assert.Contains("The summary for the decision failed", run.Blocks.Single().Reason!.En);
-        await factory.Core.Engine.Decide(run.Id, "approval", "approve", null);
+        await factory.Core.Engine.Decide(run.Id, "approval", "approve", null, by: Person);
         await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
     }
 
@@ -870,8 +870,8 @@ public class AgentTests
         Assert.Equal(3, File.ReadAllLines(factory.File("rounds.txt")).Length);
         var stopped = run.Blocks.Last();
         Assert.Equal(("work", 3, BlockStatus.Failed), (stopped.Block, stopped.Round, stopped.Status));
-        Assert.Equal("Limit of the way back reached: 'check' sent the work back to 'work' through 'fail' 2 times in this run. A retry allows one more.", stopped.Reason!.En);
-        Assert.StartsWith("Limit des Rückwegs erreicht: 'check' hat die Arbeit in diesem Lauf 2-mal über 'fail' an 'work' zurückgeschickt.", stopped.Reason.De);
+        Assert.Equal($"Limit of the way back reached: 'check' sent the work back to 'work' through 'fail' 2 times, counted across continued runs since the last start at the beginning or reset. A retry allows one more; `alta factory returns reset {run.Id} check.fail` counts anew.", stopped.Reason!.En);
+        Assert.StartsWith("Limit des Rückwegs erreicht: 'check' hat die Arbeit 2-mal über 'fail' an 'work' zurückgeschickt, gezählt über fortgesetzte Läufe", stopped.Reason.De);
 
         // One more, and the run stops at the same connection again: the checks that follow the work are not limited.
         await factory.Core.Engine.Retry(run.Id, "work");
@@ -891,7 +891,7 @@ public class AgentTests
         async Task<RunInfo> Decide(string block, string port)
         {
             await factory.Until(run.Id, r => r.Blocks.Any(b => b.Block == block && b.Status == BlockStatus.Waiting), block + " waits");
-            return await factory.Core.Engine.Decide(run.Id, block, port, null);
+            return await factory.Core.Engine.Decide(run.Id, block, port, null, by: Person);
         }
         await Decide("first", "back");
         for (var i = 0; i < 3; i++)
@@ -939,13 +939,13 @@ public class AgentTests
         await using var factory = new TestFactory();
         factory.Workflow("ask", new { maxReturns = 1 }, [Wait("approval", "approve", "revise")], ["start.next -> approval", "approval.revise -> approval", "approval.approve -> end"]);
         var run = await factory.Start("ask");
-        run = await factory.Core.Engine.Decide(run.Id, "approval", "revise", null);
+        run = await factory.Core.Engine.Decide(run.Id, "approval", "revise", null, by: Person);
         Assert.Equal(BlockStatus.Waiting, run.Blocks.Last().Status);
-        run = await factory.Core.Engine.Decide(run.Id, "approval", "revise", null);
+        run = await factory.Core.Engine.Decide(run.Id, "approval", "revise", null, by: Person);
         Assert.Equal(RunStatus.Blocked, run.Status);
         run = await factory.Core.Engine.Retry(run.Id, "approval");
         Assert.Equal(BlockStatus.Waiting, run.Blocks.Last().Status);
-        run = await factory.Core.Engine.Decide(run.Id, "approval", "approve", null);
+        run = await factory.Core.Engine.Decide(run.Id, "approval", "approve", null, by: Person);
         Assert.Equal(RunStatus.Finished, run.Status);
     }
 
@@ -998,7 +998,7 @@ public class AgentTests
         Assert.Contains("rootCause", factory.Alta.Sent.First().Request.Prompt);
         await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Report(run.Id));
         await factory.Until(run.Id, r => r.Waiting.SequenceEqual(["approval"]), "the run waits");
-        await factory.Core.Engine.Decide(run.Id, "approval", "approve", "passt");
+        await factory.Core.Engine.Decide(run.Id, "approval", "approve", "passt", by: Person);
 
         var report = await factory.Core.Engine.Report(run.Id);
         Assert.Equal("h474 · Tooltip schließen", report.Title);
@@ -1010,7 +1010,7 @@ public class AgentTests
         Assert.Equal(["src/tooltip.ts", "src/tooltip.test.ts"], Section("Changed files · fix"));
         Assert.Equal(["Commit: ✓", "Push: ✗"], Section("Git status the agent reports · fix"));
         Assert.Equal(["echo ok → Exit 0"], Section("Command · lint"));
-        Assert.Equal(["approve: passt"], Section("Decision · approval"));
+        Assert.Equal(["approve (with alta factory decide): passt"], Section("Decision · approval"));
         Assert.Contains(report.Sections, s => s.Heading.De == "Ursache · fix");
     }
 

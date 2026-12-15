@@ -37,8 +37,9 @@ public sealed partial class RunEngine
     // each as continuing gives it. Nothing is kept. old: the run before; position: where the walk to the entries, or the
     // start for a run that begins afresh, left the engine; walk: what the new run keeps of the walk, null for one that
     // begins afresh; carried: the rounds it carries, under the ids of the workflow; causes: what led to the round at a
-    // block (EntryCauses), null for none.
-    private RunToken[] TokensAfter(RunRow old, WorkflowDefinition definition, FlowPosition position, RunWalk? walk, List<BlockRow> carried, Func<string, string?>? causes)
+    // block (EntryCauses), null for none; ways: what its counters begin with.
+    private RunToken[] TokensAfter(RunRow old, WorkflowDefinition definition, FlowPosition position, RunWalk? walk, List<BlockRow> carried, Func<string, BlockCause?>? causes,
+        Ways ways)
     {
         var run = new RunRow
         {
@@ -47,10 +48,8 @@ public sealed partial class RunEngine
         };
         var rows = carried.Select(r => new BlockRow { RunId = run.Id, BlockId = r.BlockId, Round = r.Round, Status = BlockStatus.Done, Port = r.Port, CarriedFrom = r.CarriedFrom ?? old.Id })
             .ToList();
-        var walked = walk?.Passed.Select(p => p.Block).ToArray() ?? [];
         foreach (var waiting in position.Waiting.GroupBy(id => id))
-            for (var i = 0; i < waiting.Count(); i++) rows.Add(Begin(run.Id, definition, rows, walked, waiting.Key, null));
-        foreach (var row in rows.Where(r => r.CarriedFrom == null)) row.Cause = causes?.Invoke(row.BlockId);
+            for (var i = 0; i < waiting.Count(); i++) rows.Add(Begin(run.Id, definition, rows, ways, waiting.Key, causes?.Invoke(waiting.Key)));
         // As they would be saved, in this order.
         for (var i = 0; i < rows.Count; i++) rows[i].Id = i + 1;
         return TokensOf(run, rows, new Dictionary<long, BlockCause?>(), flow.Tokens(position.State));

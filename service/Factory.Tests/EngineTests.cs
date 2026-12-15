@@ -48,7 +48,7 @@ public class EngineTests
         await factory.Restart();
         engine = factory.Core.Engine;
         Assert.Equal(first.Id, (await engine.Start(factory.Load("analysis"), request, "alta-1")).Id);
-        await engine.Decide(first.Id, "hold", "go", null);
+        await engine.Decide(first.Id, "hold", "go", null, by: Person);
         var again = await engine.Start(factory.Load("analysis"), request, "alta-1");
         Assert.NotEqual(first.Id, again.Id);
     }
@@ -300,12 +300,12 @@ public class EngineTests
         run = await factory.Until(run.Id, r => r.Waiting.SequenceEqual(["approval"]), "the run waits for the approval");
 
         await factory.Restart();
-        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Decide(run.Id, "approval", "maybe", null));
-        await factory.Core.Engine.Decide(run.Id, "approval", "revise", "Erfolgsfall fehlt");
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Decide(run.Id, "approval", "maybe", null, by: Person));
+        await factory.Core.Engine.Decide(run.Id, "approval", "revise", "Erfolgsfall fehlt", by: Person);
         run = await factory.Until(run.Id, r => r.Blocks.Count(b => b.Block == "plan" && b.Status == BlockStatus.Done) == 2 && r.Waiting.SequenceEqual(["approval"]), "plan ran again");
 
         await factory.Restart();
-        run = await factory.Core.Engine.Decide(run.Id, "approval", "approve", null);
+        run = await factory.Core.Engine.Decide(run.Id, "approval", "approve", null, by: Person);
         Assert.Equal(RunStatus.Finished, run.Status);
         Assert.Contains("Erfolgsfall fehlt", run.Blocks.First(b => b.Block == "approval").Output);
         Assert.Equal([0, 1], run.Blocks.Where(b => b.Block == "approval").Select(b => b.Round));
@@ -411,7 +411,7 @@ public class EngineTests
         Assert.Equal("""{"question":"Welche iOS-Version?"}""", run.Blocks.Single(b => b.Block == "triage").Output);
         Assert.Contains(AgentModule.NeedsInputMarker, factory.Alta.Sent.First().Request.Prompt);
 
-        await factory.Core.Engine.Decide(run.Id, "answer", "answered", "iOS 18");
+        await factory.Core.Engine.Decide(run.Id, "answer", "answered", "iOS 18", by: Person);
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
         Assert.Equal("""{"text":"Der Fehler liegt am Touch-Handler."}""", run.Blocks.Last(b => b.Block == "triage").Output);
     }

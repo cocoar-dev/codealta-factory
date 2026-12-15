@@ -140,7 +140,7 @@ public class CheckpointTests
         var (run, worktree) = await Waiting(factory);
         async Task<RunInfo> Rework()
         {
-            await factory.Core.Engine.Decide(run.Id, "owner", "rework", null);
+            await factory.Core.Engine.Decide(run.Id, "owner", "rework", null, by: Person);
             await factory.Until(run.Id, r => r.Blocks.Count(b => b.Block == "owner") > run.Blocks.Count(b => b.Block == "owner") && r.Blocks.Last().Status == BlockStatus.Waiting, "the owner is asked again");
             await factory.Core.Engine.Settled();
             return run = await factory.Core.Engine.Get(run.Id, false);

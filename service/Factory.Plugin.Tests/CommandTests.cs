@@ -433,6 +433,48 @@ public class CommandTests
         Assert.Equal("the product", File.ReadAllText(Path.Combine(worktree, "product.txt")));
     }
 
+    // The counts of one workflow are of that workflow only.
+    [Fact]
+    public async Task The_counts_of_a_workflow_named_are_of_that_workflow_only()
+    {
+        await using var bridge = await Start();
+        bridge.Workflow(bridge.Here, "one", [new { id = "work", type = "command", command = "exit 0" }], ["start.next -> work", "work.pass -> end"]);
+        bridge.Workflow(bridge.Here, "two", [new { id = "work", type = "command", command = "exit 0" }], ["start.next -> work", "work.pass -> end"]);
+        foreach (var name in new[] { "one", "two" })
+        {
+            var run = (await bridge.Session(bridge.Here.Id, "Go.", null, "start", "--workflow", name, "--stdin")).Result["id"]!.GetValue<string>();
+            await Until(async () => Status(await bridge.Show(run)) == "finished", "the run of " + name + " finishes");
+        }
+        var counted = await bridge.Flow(bridge.Here.Id, "stats", "--workflow", "one");
+        Assert.Equal(0, counted.ExitCode);
+        Assert.Equal(["one"], counted.Result["workflows"]!.AsArray().Select(w => w!["workflow"]!.GetValue<string>().Split('/')[^1]));
+    }
+
+    // The counter of a way back is reset by a person, at a run that stands, as an event of the run; the session of an
+    // agent is refused, as it would lift its own limit.
+    [Fact]
+    public async Task A_person_resets_the_counter_of_a_way_back_and_the_session_of_an_agent_is_refused()
+    {
+        await using var bridge = await Start();
+        bridge.Workflow(bridge.Here, "loop", false, [new { id = "work", type = "command", command = "exit 0" }, Wait("owner", "approve", "rework")],
+            ["start.next -> work", "work.pass -> owner", "owner.rework -> work", "owner.approve -> end"]);
+        var run = (await bridge.Session(bridge.Here.Id, "Loop.", null, "start", "--workflow", "loop", "--stdin")).Result["id"]!.GetValue<string>();
+        await Until(async () => (await bridge.Show(run))["waiting"]!.AsArray().Any(w => w!.GetValue<string>() == "owner"), "the run waits for its owner");
+        Assert.Equal(0, (await bridge.Flow(null, "decide", run, "--block", "owner", "--port", "rework")).ExitCode);
+        await Until(async () => (await bridge.Show(run))["blocks"]!.AsArray().Count(b => b!["block"]!.GetValue<string>() == "owner") == 2, "the owner waits again");
+        int Count(System.Text.Json.Nodes.JsonNode shown) => shown["returns"]!.AsArray().Single(r => r!["from"]!.GetValue<string>() == "owner")!["count"]!.GetValue<int>();
+        Assert.Equal(1, Count(await bridge.Show(run)));
+
+        var byAgent = await bridge.Session(bridge.Here.Id, null, "session-1", "returns", "reset", run, "owner.rework");
+        Assert.Equal(1, byAgent.ExitCode);
+        Assert.StartsWith("A person resets the counter", byAgent.Error);
+        var reset = await bridge.Flow(null, "returns", "reset", run, "owner.rework");
+        Assert.Equal(0, reset.ExitCode);
+        Assert.Equal(0, Count(reset.Result["run"]!));
+        Assert.Empty(reset.Result["retry"]!.AsArray());
+        Assert.Contains(reset.Result["run"]!["events"]!.AsArray(), e => e!["kind"]!.GetValue<string>() == "returns-reset" && e["block"]!.GetValue<string>() == "owner");
+    }
+
     [Fact]
     public async Task A_person_decides_at_a_wait_block_and_the_session_of_an_agent_is_refused()
     {

@@ -19,14 +19,14 @@ public class OutcomeTests
             ["start.next -> approval", "approval.approve -> end", "approval.stop -> stopped"]);
 
         var stopped = await factory.Start("gate", "erstens");
-        await factory.Core.Engine.Decide(stopped.Id, "approval", "stop", null);
+        await factory.Core.Engine.Decide(stopped.Id, "approval", "stop", null, by: Person);
         stopped = await factory.Until(stopped.Id, r => r.Status == RunStatus.Finished, "the run ends at the end block");
         Assert.Equal(("stopped", null), (stopped.Outcome, stopped.Error));
         Assert.Contains((await factory.Core.Engine.Report(stopped.Id)).Sections, s => s.Heading.En == "Outcome" && s.Lines.SequenceEqual(["stopped"]));
         Assert.Equal("""{"outcome":"stopped"}""", stopped.Blocks.Single(b => b.Block == "stopped").Output);
 
         var approved = await factory.Start("gate", "zweitens");
-        await factory.Core.Engine.Decide(approved.Id, "approval", "approve", null);
+        await factory.Core.Engine.Decide(approved.Id, "approval", "approve", null, by: Person);
         approved = await factory.Until(approved.Id, r => r.Status == RunStatus.Finished, "the run ends at the end");
         Assert.Equal("success", approved.Outcome);
         Assert.Null((await factory.Core.Engine.List("project-1")).Single(r => r.Id == stopped.Id).Error);

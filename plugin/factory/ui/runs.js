@@ -52,6 +52,19 @@ export const previewCurrent = (state, asking) =>
 // was ticked at, by its confirmation (agreedFor), and counts only while that is the preview of what is asked.
 export const effectsAgreed = (current, agreedFor) => !!current && (!current.needsEffects || current.confirmation === agreedFor);
 
+// Whether a person agreed that the token may pass the Quality gates the preview says it skips (skippedGates), in the
+// same way: for the preview it was ticked at, and only while that is the preview of what is asked.
+export const gatesAgreed = (current, agreedFor) => !!current && ((current.skippedGates ?? []).length === 0 || current.confirmation === agreedFor);
+
+// The connections the token goes on at their beginning, by the block and port they leave (a block named with a port,
+// <block>.<port>), each with the connections of that port as the preview crossed them: [{from, port, lines}].
+export const exitsOf = crossed => (crossed ?? []).reduce((exits, line) => {
+    const exit = exits.find(e => e.from === line.from && e.port === line.port);
+    if (exit) exit.lines.push(line);
+    else exits.push({from: line.from, port: line.port, lines: [line]});
+    return exits;
+}, []);
+
 // What "From the start, carry nothing" shows: what is asked, unless the preview of exactly that request begins afresh
 // though nothing asked it, as for a run that had finished and stood nowhere; then it is locked so (until a block is named).
 export const freshChoice = (where, current) => {
@@ -60,8 +73,8 @@ export const freshChoice = (where, current) => {
 };
 
 // What continuing sends: exactly what the preview shown was asked with, the workflow included, with its confirmation.
-export const continueRequest = (run, preview, task, allowEffects, language) =>
-    ({runId: run.id, ...preview.asking, task, confirmation: preview.confirmation, allowEffects, language});
+export const continueRequest = (run, preview, task, allowEffects, language, allowSkippedGates = false) =>
+    ({runId: run.id, ...preview.asking, task, confirmation: preview.confirmation, allowEffects, allowSkippedGates, language});
 
 // What becomes of the answer to continuing: the new run opens when the preview it was sent from is still the one open
 // (open: the preview open now, sent: the key of the one it was sent from); else the person is told, and nothing shown

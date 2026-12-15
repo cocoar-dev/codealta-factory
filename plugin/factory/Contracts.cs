@@ -74,7 +74,9 @@ public sealed record BlockUsage(int Turns, string[] Models, long InputTokens, lo
     string? CostUnit, int ToolCalls, long DurationMs, long PromptChars, string? LastTurn = null);
 
 // The block and port whose result started a round of a block: why it ran, and in a later round why it ran again.
-public sealed record BlockCause(string Block, string Port, int Round);
+// Crossed: a person, or the session of an agent, put the token behind Block by Port when continuing a run
+// (RunWalk.Crossed); Round is then the round of Block the run carries when its result took Port, else -1.
+public sealed record BlockCause(string Block, string Port, int Round, bool? Crossed = null);
 
 // Something that happened to a run besides the results of its blocks, kept in the order it happened: failed (a block
 // failed; Detail is the reason), round-limit, retry (Detail: the reason of the failure that was retried), decide
@@ -162,13 +164,31 @@ public sealed record DialogEntry(string Question, string? QuestionUrl, string As
 // Definition is the workflow as it was when the run started, without the text of its scripts; a list of runs leaves it out.
 // Outcome: how a finished run ended, success, stopped or failed, as its end blocks say.
 // RestartOf: the run this one replaced. Verdict: how its result was judged afterwards. Events: what happened to it
-// besides the results of its blocks. Tokens: where the run stands, as the canvas draws it.
+// besides the results of its blocks. Tokens: where the run stands, as the canvas draws it. Returns: for each connection
+// with a limit that can send work back (one on a loop of the workflow, or one that did), how often it did, counted
+// across the runs this one continues since the last that began at the start or the last reset of its port; for a
+// workflow of format 3 on.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
     string CreatedAt, string Task, string? Definition, RunSource? Source = null, string? Worktree = null,
     string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null, string? QuestionTag = null,
     RunOrigin? Origin = null, string? Outcome = null, Dictionary<string, string>? Inputs = null, bool WorkflowChanged = false, RunRepo[]? Repos = null,
     string? RestartOf = null, RunVerdict? Verdict = null, RunEvent[]? Events = null,
-    string? Continues = null, string? ContinuedBy = null, Checkpoint[]? Checkpoints = null, RunWalk? Walk = null, RunToken[]? Tokens = null);
+    string? Continues = null, string? ContinuedBy = null, Checkpoint[]? Checkpoints = null, RunWalk? Walk = null, RunToken[]? Tokens = null, LineCount[]? Returns = null);
+
+// How often one connection of a workflow (From.Port -> To) sent work back. Limit: its maxReturns, 0 for none; null where
+// it is not said, as in RunWalk.Returns.
+public sealed record LineCount(string From, string Port, string To, int Count, int? Limit = null);
+
+// What resetting the counters of a port (Block.Port) did: Retry, the blocks its limit had stopped, which go on once
+// retried; Run, the run as it is after the reset.
+public sealed record ReturnsReset(string Block, string Port, string[] Retry, RunInfo Run);
+
+// A connection a run that continues another crossed as it began, as a person put its token behind From by Port
+// (--from <block>.<port>): the token went on every connection of that port. Back: the connection sends work back by the
+// rule of the limits and Insights, so that it counts. Count: how often it did with this crossing, across the runs since
+// the last that began at the start or the last reset of its port; Limit: its maxReturns, 0 for none; both null for a
+// connection that sends nothing back, or of a workflow before format 3.
+public sealed record CrossedLine(string From, string Port, string To, bool Back, int? Count = null, int? Limit = null);
 
 // A token of a run: the block it is at (a block of a subflow by its dotted id), and the round of that block it belongs
 // to; From and Port, the block and port whose result led it there, null where nothing did, as after the start or at an
@@ -188,7 +208,13 @@ public sealed record RunToken(string At, int Round, string? From, string? Port, 
 // SentBack: the entries whose open round in the run before ran because work was sent back to it, as that run said it.
 // Took: for each block that held a token at the end of the walk, how many tokens of the engine lay on the connections
 // into it when it began to wait: the round it began with took them, and a token that came after lies on its connection.
-public sealed record RunWalk(string[] Entries, PassedBlock[] Passed, string[] Beside, string[]? SentBack = null, Dictionary<string, int>? Took = null);
+// Crossed: the connections the token was put on at their beginning, as the preview said them. SkippedGates: the Quality
+// gates blocks the token passed without a result of their own that took the port it took, which a person agreed to: a
+// merge does not check them, unless the run runs them itself. Returns: how often each connection had sent work back when
+// the run began, across the runs it continues (since the last that began at the start); the connections that had not
+// are left out.
+public sealed record RunWalk(string[] Entries, PassedBlock[] Passed, string[] Beside, string[]? SentBack = null, Dictionary<string, int>? Took = null,
+    CrossedLine[]? Crossed = null, string[]? SkippedGates = null, LineCount[]? Returns = null);
 
 // A block the token passed on its way to the entries, without working, and the port it took. Rerouted: the block
 // carries a result whose port was another one.
@@ -244,11 +270,15 @@ public sealed record OutwardEffect(string Block, string Type, string? Summary = 
 // the blocks the walk to the entries leaves waiting, or at the start for one that begins afresh, each waiting or working as
 // that block would be, with the connection that led there as continuing gives it; also when the preview has faults, as far
 // as the walk came. None when the workflow cannot be loaded.
+// Crossed: the connections the token goes on at their beginning, for a block named with one of its ports (from: <block>.<port>),
+// each with its count; Entries then holds only the blocks named alone. SkippedGates: the Quality gates blocks the token
+// passes without a result of their own that took the port it takes: continuing asks for a word of its own for them
+// (AllowSkippedGates), which the session of an agent cannot give, and a merge of the new run does not check them.
 public sealed record ContinuePreview(string Run, string Workflow, string WorkflowFolder, Message[] Faults, Message? Refused, string? Worktree, string? Branch, string? Base,
     string CheckpointState, CheckpointRepo[] Checkpoint, ProjectDrift? Drift, OutwardEffect[] Done, OutwardEffect[] Possible, string[] Unclear, string[] UnclearRan,
     ContinueInput[] Inputs, string[] DroppedInputs, WorkflowChanges? Changes, bool NeedsEffects, bool Fresh, string[] Entries, string[] Beside, PassedBlock[] Passed, CarriedResult[] Carried,
     SkippedBlock[] Skipped, LeftResult[] Left, ContinueBlock[] Blocks, Message[] EntryFaults, BlockMap[] Map, Message[] MapFaults, MappedResult[] Mapped, string Handover, string Confirmation,
-    string? Definition, RunToken[] Tokens);
+    string? Definition, RunToken[] Tokens, CrossedLine[] Crossed, string[] SkippedGates);
 
 // A result of the run before that the preview gives to the block it is now (From, To, as asked): Round, the round of its
 // result, or the round the run stood at it without one; Stood, the round the run stood at it; Targets, the blocks it may
@@ -299,11 +329,14 @@ public sealed record ContinueInput(string Name, string Value, string From);
 
 // Task: what the run that continues is to do; empty keeps the task of the run it continues, unless it begins afresh.
 // Inputs: values that replace those of the run it continues. From: the blocks to go on at instead of where the run stood.
+// From: the blocks to go on at instead of where the run stood, a block alone (the token before it) or with one of its
+// ports, as <block>.<port> (the token behind it, on every connection of that port).
 // Fresh: begin at the start and carry nothing. Map: blocks of the run before whose id changed, each given to the block
-// it is now: the result and the open round of the old id go on as those of the new one.
+// it is now: the result and the open round of the old id go on as those of the new one. AllowSkippedGates: the word for
+// ContinuePreview.SkippedGates. Reset: ports as <block>.<port> whose connections count anew from this run on.
 public sealed record ContinueRunRequest(string RunId, string Workflow, string Task, string Confirmation, bool AllowEffects = false,
     Dictionary<string, string>? Inputs = null, RunOrigin? Origin = null, string Language = "en", string[]? From = null, bool Fresh = false,
-    BlockMap[]? Map = null);
+    BlockMap[]? Map = null, bool AllowSkippedGates = false, string[]? Reset = null);
 
 // What a checkpoint leaves out. Kind: large (a new file over the size limit), confidential (a new file whose name says
 // it may hold a secret), nested (a repository inside the working tree), submodule (only its commit is kept, not its
@@ -444,12 +477,16 @@ public interface IFactoryService
     // Keeps the files of a run as a checkpoint now. by: who asks; a caller that does not say is taken for the session of an agent.
     Task<Checkpoint> CreateCheckpoint(string runId, string? label = null, RunOrigin? by = null);
     // What continuing a run with a workflow of its project would do (workflow: its address, as a start gives it). Nothing
-    // changes. from: the blocks to go on at instead of where the run stood; fresh: begin at the start and carry nothing.
-    // map: blocks of the run before whose id changed, each given to the block it is now.
+    // changes. from: the blocks to go on at instead of where the run stood, alone or as <block>.<port>; fresh: begin at
+    // the start and carry nothing. map: blocks of the run before whose id changed, each given to the block it is now.
+    // reset: ports as <block>.<port> whose connections are to count anew in the new run.
     Task<ContinuePreview> PreviewContinue(string runId, string workflow, Dictionary<string, string>? inputs = null, RunOrigin? by = null, string[]? from = null, bool fresh = false,
-        BlockMap[]? map = null);
+        BlockMap[]? map = null, string[]? reset = null);
     // Continues a run in its worktree with the workflow as it is now, as a new run that the calling CodeAlta owns.
     Task<RunInfo> ContinueRun(ContinueRunRequest request);
+    // The connections of a port (<block>.<port>) of a run that runs or stands count their ways back anew from now on, as
+    // an event of the run with who did it. A person does it: the session of an agent is refused.
+    Task<ReturnsReset> ResetReturns(string runId, string port, RunOrigin? by = null);
     Task DeleteRun(string runId);
     // Removes the finished and cancelled runs of a project (every project when empty) that ended more than days ago
     // (0: all of them), with their worktrees.

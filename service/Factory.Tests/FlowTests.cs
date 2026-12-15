@@ -274,6 +274,41 @@ public class FlowTests
         Assert.Equal(["fix"], back.Position.Waiting);
     }
 
+    // A block named with a port is left by it, whatever its result took and without one, and the walk stops behind it, at
+    // every block a connection of that port leads to; an exit behind an entry is not reached, as an entry behind one is not.
+    [Fact]
+    public async Task The_walk_leaves_a_block_named_with_a_port_by_it_and_stops_at_each_block_behind_it()
+    {
+        await using var flow = new FlowRunner();
+        var back = await RunEngine.WalkTo(flow, "run", Line, [], Carried("lead.verify", "unity.pass", "visual.pass", "record.ready", "owner.approve"), [new RunEngine.Exit("owner", "rework")]);
+        Assert.Equal(["lead.verify", "unity.pass", "visual.pass", "record.ready", "owner.rework"], Passed(back));
+        Assert.Equal(["owner"], back.Passed.Where(p => p.Rerouted).Select(p => p.Block));
+        Assert.Equal(["lead"], back.Position.Waiting);
+        Assert.Equal([("owner", "rework", "lead")], back.Lines);
+        Assert.Equal((0, 0), (back.Beside.Length, back.Unreached.Length));
+
+        var forward = await RunEngine.WalkTo(flow, "run", Line, [], Carried("lead.verify"), [new RunEngine.Exit("unity", "pass")]);
+        Assert.Equal(["lead.verify", "unity.pass"], Passed(forward));
+        Assert.Equal(["visual"], forward.Position.Waiting);
+        Assert.Equal([("unity", "pass", "visual")], forward.Lines);
+
+        var two = Definition(["lead", "owner", "notes"], "start.next -> lead", "lead.next -> owner", "owner.rework -> lead", "owner.rework -> notes", "owner.approve -> end", "notes.pass -> end");
+        var both = await RunEngine.WalkTo(flow, "run", two, [], Carried("lead.next"), [new RunEngine.Exit("owner", "rework")]);
+        Assert.Equal(["lead", "notes"], both.Position.Waiting.Order());
+        Assert.Equal([("owner", "rework", "lead"), ("owner", "rework", "notes")], both.Lines);
+        Assert.Empty(both.Beside);
+
+        // Into a join, the token waits there for the other branch, which brings its own.
+        var join = await RunEngine.WalkTo(flow, "run", Fork(), [], Carried("lead.next", "a.pass"), [new RunEngine.Exit("b", "pass")]);
+        Assert.Equal(["lead.next", "a.pass", "b.pass"], Passed(join));
+        Assert.Equal(["j"], join.Position.Waiting);
+
+        var behind = await RunEngine.WalkTo(flow, "run", Line, ["unity"], Carried("lead.verify", "unity.pass", "visual.pass", "record.ready"), [new RunEngine.Exit("owner", "rework")]);
+        Assert.Equal(["unity"], behind.Position.Waiting);
+        Assert.Equal(["owner"], behind.Unreached);
+        Assert.Empty(behind.Lines);
+    }
+
     [Fact]
     public async Task A_saved_state_is_not_continued_on_another_workflow()
     {

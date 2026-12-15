@@ -210,7 +210,7 @@ public class SubflowTests
         // A change of the subflow does not reach a run that started before it.
         factory.Workflow("approved", [Exit("done")], ["start.next -> done"]);
         await factory.Restart();
-        await factory.Core.Engine.Decide(run.Id, "check.approval", "approve", null);
+        await factory.Core.Engine.Decide(run.Id, "check.approval", "approve", null, by: Person);
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
         Assert.Equal(["check.fragile", "check.approval"], run.Blocks.Where(b => b.Status == BlockStatus.Done).Select(b => b.Block).Distinct());
     }

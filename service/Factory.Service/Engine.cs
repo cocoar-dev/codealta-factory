@@ -304,7 +304,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             db.RunRepos.AddRange(repos);
             if (run.RestartOf != null) Record(db, run.Id, "restart", by: request.Origin, detail: run.RestartOf);
             db.States.Add(new RunStateRow { RunId = id, State = position.State });
-            started = Apply(db, run, definition, position, []);
+            started = Apply(db, run, definition, position, [], Ways.None);
             await db.SaveChangesAsync();
             if (transaction != null) await transaction.CommitAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
@@ -387,7 +387,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             run.TargetCommit = commit;
             db.RunRepos.UpdateRange(repos);
             db.States.Add(new RunStateRow { RunId = run.Id, State = position.State });
-            started = Apply(db, run, definition, position, []);
+            started = Apply(db, run, definition, position, [], Ways.None);
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
             attention = Attention(run, definition, started, RunStatus.Queued);
@@ -414,17 +414,19 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     }
 
     // Brings the rows of a run in line with where Elsa says it stands. Returns the executions that are new.
-    // cause: the block and port whose result moved the run on, which is what led to the rounds that start now.
-    private static List<BlockExecution> Apply(FactoryDb db, RunRow run, WorkflowDefinition definition, FlowPosition position, List<BlockRow> rows, BlockCause? cause = null)
+    // ways: what the counters of the run begin with (Ways.Of). cause: the block and port whose result moved the run on,
+    // which is what led to the rounds that start now; entry: for a run that continues another as it begins, what led to
+    // the round at each block (EntryCauses).
+    private static List<BlockExecution> Apply(FactoryDb db, RunRow run, WorkflowDefinition definition, FlowPosition position, List<BlockRow> rows, Ways ways, BlockCause? cause = null,
+        Func<string, BlockCause?>? entry = null)
     {
         var started = new List<BlockExecution>();
-        var walked = WalkOf(run)?.Passed.Select(p => p.Block).ToArray() ?? [];
         foreach (var waiting in position.Waiting.GroupBy(id => id))
         {
             var open = rows.Count(r => r.BlockId == waiting.Key && r.Status != BlockStatus.Done);
             for (var i = open; i < waiting.Count(); i++)
             {
-                var row = Begin(run.Id, definition, rows, walked, waiting.Key, cause);
+                var row = Begin(run.Id, definition, rows, ways, waiting.Key, cause ?? entry?.Invoke(waiting.Key));
                 db.Blocks.Add(row);
                 rows.Add(row);
                 if (row.NotRun) Record(db, run.Id, "round-limit", row.BlockId, row.Round);
@@ -439,10 +441,10 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     // The round a block the engine left waiting begins with: after the highest round the block has, as a run that
     // continues another carries rounds it did not run; failed without running when the limit of its workflow is reached,
     // as a loop that does not end by itself stops there (a retry of the block lets it go round once more). Its id is 0
-    // until it is saved. rows: the rounds of the run so far; walked: the blocks its token passed; cause: what led to it.
-    private static BlockRow Begin(string runId, WorkflowDefinition definition, List<BlockRow> rows, string[] walked, string block, BlockCause? cause)
+    // until it is saved. rows: the rounds of the run so far; ways: what its counters begin with; cause: what led to it.
+    private static BlockRow Begin(string runId, WorkflowDefinition definition, List<BlockRow> rows, Ways ways, string block, BlockCause? cause)
     {
-        var limit = Limit(definition, rows, walked, block, cause);
+        var limit = Limit(runId, definition, rows, ways, block, cause);
         return new BlockRow
         {
             RunId = runId, BlockId = block, Round = rows.Where(r => r.BlockId == block).Select(r => r.Round + 1).DefaultIfEmpty(0).Max(), StartedAt = DateTime.UtcNow,
@@ -450,43 +452,6 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             Cause = cause == null ? null : JsonSerializer.Serialize(cause, WorkflowDefinition.Json), NotRun = limit != null,
             Reason = limit?.ToWire()
         };
-    }
-
-    // When a run first visited a block, for what a way back is, in the limits, in the prompt and in the counts of Insights
-    // alike: the blocks its token passed when it continued another run, in that order, come first, then the rounds it ran
-    // by the order of their rows (a retry gives a row a new start time, not a new place); a round it carried is no visit.
-    // firstRow: the place of the first round the run ran of the block, null for none.
-    internal static (int, long) FirstVisit(string[] walked, string block, long? firstRow) =>
-        Array.IndexOf(walked, block) is var at and >= 0 ? (0, at) : firstRow is { } row ? (1, row) : (2, 0);
-
-    // Why a block that is to start does not: the limit of its workflow is reached. Null when it may run.
-    // Format 2 counts how often the block ran, whatever led to it. From format 3 the connection that leads to it
-    // counts for itself, and only when it sends work back: to a block that ran before the block it comes from, or to
-    // that block itself. The blocks that follow in the loop, such as the checks after the reworked work, are not limited.
-    // Neither counts a round carried over from the run before: the limits count what happens after a person continued.
-    // Which block came first is decided by this run alone: the blocks its token passed when it began, in that order, then
-    // the rounds it ran; a round it carried is no visit, and one that a carried round led to no way back of this run.
-    // rows: the rounds of the run so far; those without an id yet begin now. walked: the blocks its token passed.
-    private static Message? Limit(WorkflowDefinition definition, List<BlockRow> rows, string[] walked, string block, BlockCause? cause)
-    {
-        if (!definition.LimitsReturns)
-        {
-            var ran = rows.Count(r => r.BlockId == block && r.CarriedFrom == null);
-            return definition.RoundLimit > 0 && ran >= definition.RoundLimit
-                ? M($"Rundenlimit erreicht: Der Baustein ist in diesem Lauf {ran}-mal gelaufen. Ein neuer Versuch erlaubt eine weitere Runde.",
-                    $"Round limit reached: the block ran {ran} times in this run. A retry allows one more round.")
-                : null;
-        }
-        if (cause == null) return null;
-        (int, long) First(string id) => FirstVisit(walked, id, rows.Where(r => r.BlockId == id && r.CarriedFrom == null).Select(r => (long?)(r.Id == 0 ? long.MaxValue : r.Id)).Min());
-        if (cause.Block != block && First(cause.Block).CompareTo(First(block)) <= 0) return null;
-        var most = definition.ReturnLimit(cause.Block, cause.Port, block);
-        var returns = rows.Count(r => r.BlockId == block && !r.NotRun && r.CarriedFrom == null && Facts.Cause(r) is { } led && led.Block == cause.Block && led.Port == cause.Port
-            && rows.Any(c => c.BlockId == led.Block && c.Round == led.Round && c.CarriedFrom == null));
-        return most > 0 && returns >= most
-            ? M($"Limit des Rückwegs erreicht: '{cause.Block}' hat die Arbeit in diesem Lauf {returns}-mal über '{cause.Port}' an '{block}' zurückgeschickt. Ein neuer Versuch erlaubt ein weiteres Mal.",
-                $"Limit of the way back reached: '{cause.Block}' sent the work back to '{block}' through '{cause.Port}' {(returns == 1 ? "once" : returns + " times")} in this run. A retry allows one more.")
-            : null;
     }
 
     // How a finished run ended: as its end blocks say, the worst of them when parallel branches reached several; success
@@ -573,7 +538,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             happened?.Invoke(db);
             // The output and the new state are saved together or not at all.
             var before = run.Status;
-            started = Apply(db, run, definition, position, rows, row.Status == BlockStatus.Done ? new BlockCause(execution.BlockId, port, execution.Round) : null);
+            started = Apply(db, run, definition, position, rows, await WaysOf(db, run), row.Status == BlockStatus.Done ? new BlockCause(execution.BlockId, port, execution.Round) : null);
             waits = Owns(run) && started.Any(next => definition.Block(next.BlockId).Type == "wait");
             if (run.Status == RunStatus.Finished) finishedRun = run;
             await db.SaveChangesAsync();
@@ -864,7 +829,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         await using (var db = store.Open())
         {
             var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
-            if (by?.Kind == "agent" && Definition(run).Blocks.FirstOrDefault(b => b.Id == block) is { Type: "wait", AgentDecides: not true })
+            if (Definition(run).Blocks.FirstOrDefault(b => b.Id == block) is { } wait && !Decides(wait, by))
                 throw new FactoryException(M($"Bei '{block}' entscheidet eine Person: im Canvas der Factory oder mit `alta factory decide` in einem Terminal. Die Session eines Agenten entscheidet hier nicht, solange der Baustein es nicht erlaubt (agentDecides).",
                     $"A person decides at '{block}': in the Factory canvas, or with `alta factory decide` in a terminal. The session of an agent does not decide here unless the block allows it (agentDecides)."));
             var row = await db.Blocks.Where(b => b.RunId == runId && b.BlockId == block && b.Status == BlockStatus.Waiting && (round == null || b.Round == round))
@@ -1259,7 +1224,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         var back = SentBackRounds(run, blocks, fact);
         var ran = blocks.Where(b => b.CarriedFrom == null).OrderBy(b => b.Id)
             .Select((b, index) => (b.Id, Fact: fact.Blocks[index])).ToDictionary(x => x.Id, x => (Back: back.Contains(x.Id),
-                Cause: x.Fact is { CauseBlock: { } block, CausePort: { } port, CauseRound: { } round } ? new BlockCause(block, port, round) : null));
+                Cause: x.Fact is { CauseBlock: { } block, CausePort: { } port, CauseRound: { } round } ? new BlockCause(block, port, round, x.Fact.Crossed) : null));
         return Described(run, blocks, outputs, definition, repos, events, said, checkpoints, ran, engine);
     }
 
@@ -1283,19 +1248,21 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         Events: events.Select(e => new RunEvent(e.At.ToString("O"), e.Kind, e.BlockId, e.Round,
             e.By == null ? null : JsonSerializer.Deserialize<RunOrigin>(e.By, WorkflowDefinition.Json), e.Detail)).ToArray(),
         Continues: run.Continues, ContinuedBy: run.ContinuedBy, Checkpoints: checkpoints?.Select(Describe).ToArray(), Walk: WalkOf(run),
-        Tokens: TokensOf(run, blocks, ran.ToDictionary(r => r.Key, r => r.Value.Cause), engine));
+        Tokens: TokensOf(run, blocks, ran.ToDictionary(r => r.Key, r => r.Value.Cause), engine), Returns: ReturnsOf(Definition(run), blocks, Ways.Of(run, events)));
 
     // The rounds of a run that ran because work was sent back to them, by the id of their rows, as a prompt is told it:
-    // those of the one rule of the limits and Insights (Stats.SentBack), and the round at each entry whose open round in
-    // the run before had been, as that run said it when this one continued it (RunWalk.SentBack).
+    // those of the one rule of the limits and Insights (Stats.SentBack), the round at each entry whose open round in the
+    // run before had been, as that run said it when this one continued it (RunWalk.SentBack), and the first round of each
+    // block behind a connection a person put the token on that sends work back (RunWalk.Crossed).
     // fact: the facts of the run, of these rows.
     internal static HashSet<long> SentBackRounds(RunRow run, List<BlockRow> rows, RunFact fact)
     {
         var own = rows.Where(r => r.CarriedFrom == null).OrderBy(r => r.Id).ToList();
         var back = Service.Stats.SentBack(fact).ToHashSet(ReferenceEqualityComparer.Instance);
         var ids = own.Where((_, index) => back.Contains(fact.Blocks[index])).Select(r => r.Id).ToHashSet();
-        foreach (var block in WalkOf(run)?.SentBack ?? [])
-            if (own.FirstOrDefault(r => r.BlockId == block) is { } entry) ids.Add(entry.Id);
+        var walk = WalkOf(run);
+        foreach (var block in (walk?.SentBack ?? []).Concat((walk?.Crossed ?? []).Where(c => c.Back).Select(c => c.To)))
+            if (own.FirstOrDefault(r => r.BlockId == block && !r.NotRun) is { } entry) ids.Add(entry.Id);
         return ids;
     }
 

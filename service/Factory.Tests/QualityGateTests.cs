@@ -111,7 +111,7 @@ public class QualityGateTests
         File.WriteAllText(factory.File("code.txt"), "changed again");
         File.WriteAllText(factory.File("ignored.txt"), "ignored by Git");
         File.WriteAllText(factory.File("new.txt"), "new file");
-        await factory.Core.Engine.Decide(run.Id, "review", "rework", null);
+        await factory.Core.Engine.Decide(run.Id, "review", "rework", null, by: Person);
         run = await factory.Until(run.Id, r => r.Blocks.Any(b => b.Block == "review" && b.Round == 1), "the second review");
 
         var revisions = run.Blocks.Where(b => b.Block == "gate").Select(b =>
@@ -256,7 +256,7 @@ public class QualityGateTests
         RepoTests.Git(factory.Project, "config", "filter.probe.clean", "echo started > marker.txt; sleep 20; cat");
         var retry = factory.Core.Engine.Retry(run.Id, "gate");
         await factory.Until(() => File.Exists(factory.File("marker.txt")), "Git started the filter");
-        await factory.Core.Engine.Decide(run.Id, "parallel", "ok", null).WaitAsync(TimeSpan.FromSeconds(5));
+        await factory.Core.Engine.Decide(run.Id, "parallel", "ok", null, by: Person).WaitAsync(TimeSpan.FromSeconds(5));
         var duplicate = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Retry(run.Id, "gate", fromStart: true));
         Assert.Contains("already checking", duplicate.Message);
         await factory.Core.Engine.Cancel(run.Id).WaitAsync(TimeSpan.FromSeconds(8));

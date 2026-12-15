@@ -153,7 +153,7 @@ public class MergeTests
             await db.SaveChangesAsync();
         }
         await factory.Restart();
-        await factory.Core.Engine.Decide(run.Id, "approval", "ok", null);
+        await factory.Core.Engine.Decide(run.Id, "approval", "ok", null, by: TestFactory.Person);
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "merge refused");
         var merge = run.Blocks.Single(b => b.Block == "merge");
         Assert.Equal("checks-failed", merge.Port);
@@ -179,14 +179,14 @@ public class MergeTests
         var run = await factory.Start("late");
         await factory.Until(run.Id, r => r.Waiting.Contains("review"), "the first review");
         File.WriteAllText(factory.File("code.txt"), "rework");
-        await factory.Core.Engine.Decide(run.Id, "review", "rework", null);
+        await factory.Core.Engine.Decide(run.Id, "review", "rework", null, by: TestFactory.Person);
         await factory.Until(run.Id, r => r.Blocks.Any(b => b.Block == "review" && b.Round == 1), "the second review");
         File.AppendAllText(factory.File("code.txt"), "late edit");
         RepoTests.Commit(factory.Project, "publish");
         var head = RepoTests.Output(factory.Project, "rev-parse", "HEAD");
-        await factory.Core.Engine.Decide(run.Id, "review", "pass", null);
+        await factory.Core.Engine.Decide(run.Id, "review", "pass", null, by: TestFactory.Person);
         await factory.Until(run.Id, r => r.Waiting.Contains("approval"), "approval");
-        await factory.Core.Engine.Decide(run.Id, "approval", "ok", null);
+        await factory.Core.Engine.Decide(run.Id, "approval", "ok", null, by: TestFactory.Person);
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the merge is prevented");
         var merge = run.Blocks.Single(b => b.Block == "merge");
         Assert.Equal("checks-failed", merge.Port);

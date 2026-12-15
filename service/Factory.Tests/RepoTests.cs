@@ -219,7 +219,7 @@ public class RepoTests
         await factory.Restart();
 
         // The next block that works there takes the worktree as it is, with the file the first one wrote, and records it again.
-        await factory.Core.Engine.Decide(run.Id, "hold", "go", null);
+        await factory.Core.Engine.Decide(run.Id, "hold", "go", null, by: Person);
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
         Assert.Equal("pass", run.Blocks.Single(b => b.Block == "read").Port);
         Assert.Equal(worktree, run.Repos!.Single().Worktree);
@@ -270,7 +270,7 @@ public class RepoTests
             db.RunRepos.Single(r => r.RunId == gone.Id).Directory = Path.Combine(svc, "nowhere");
             await db.SaveChangesAsync();
         }
-        await factory.Core.Engine.Decide(first.Id, "hold", "go", null);
+        await factory.Core.Engine.Decide(first.Id, "hold", "go", null, by: Person);
         queued = await factory.Until(queued.Id, r => r.Status == RunStatus.Finished, "the queued run starts and finishes");
         Assert.Equal(Output(svc, "rev-parse", "main"), queued.Repos!.Single().TargetCommit);
 

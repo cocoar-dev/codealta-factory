@@ -48,7 +48,7 @@ public class WorkflowChangeTests
         Assert.True(await factory.Core.WorkflowChanged(run.Id));
 
         // Once the run has ended, there is nothing to tell.
-        await factory.Core.Engine.Decide(run.Id, "hold", "go", null);
+        await factory.Core.Engine.Decide(run.Id, "hold", "go", null, by: Person);
         await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
         Assert.False(await factory.Core.WorkflowChanged(run.Id));
     }

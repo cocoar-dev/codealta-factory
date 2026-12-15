@@ -435,7 +435,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         else Head(block, settings, text, german, comments, works: ending);
         var why = Why(block, german);
         if (why is { } reason) text.Append('\n').Append(reason.Text).Append('\n');
-        Results(block, text, german, why?.HasOutput == true ? block.Trigger!.Block : null);
+        Results(block, text, german, why?.Given ?? []);
         if (!ending) return text.ToString();
         // One valid object, with the ports beside it and the fields of the block in it: an example an agent copies must parse.
         var choice = string.Join(german ? " oder " : " or ", settings.Ports.Select(port => "`" + port + "`"));
@@ -454,7 +454,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
                 ? $"Wählst du {named}, geht die Arbeit zurück: Ergänze dann im JSON-Block `\"problem\"`, einen Satz, der sagt, was nicht stimmt.\n"
                 : $"When you choose {named}, the work goes back: add `\"problem\"` to the JSON block then, one sentence that says what is wrong.\n");
         }
-        if (why?.HasOutput == true) text.Append(german
+        if (why?.Given.Length > 0) text.Append(german
             ? "Ergänze im JSON-Block `\"problem\"`, einen Satz, der sagt, was tatsächlich das Problem war, jetzt, wo du es bearbeitet hast, und `\"fault\"`, wo es lag: `work` (in der Arbeit), `check` (die Prüfung oder Rückgabe selbst war falsch) oder `environment` (der Rechner oder etwas außerhalb der Arbeit).\n"
             : "Add to the JSON block `\"problem\"`, one sentence that says what the problem actually was, now that you have dealt with it, and `\"fault\"`, where it lay: `work` (in the work), `check` (the check or the review itself was wrong) or `environment` (the machine, or something outside the work).\n");
         if (settings.Report) text.Append(CompletionReport.Instructions.In(block.Language)).Append('\n');
@@ -496,12 +496,12 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
     internal const int ResultsRoom = 24 * 1024;
 
     // The latest result of each block the block reads (all when it names none), each with its round and port and, when
-    // the run carried it over from the run it continues, that run; the newest last. What does not fit into ResultsRoom is left out from the oldest on, and named. shown: the block whose output
+    // the run carried it over from the run it continues, that run; the newest last. What does not fit into ResultsRoom is left out from the oldest on, and named. shown: the blocks whose output
     // the reason why this block runs holds already.
-    static void Results(BlockContext block, StringBuilder text, bool german, string? shown)
+    static void Results(BlockContext block, StringBuilder text, bool german, string[] shown)
     {
         var reads = Spec(block)?.Reads;
-        var chosen = block.Done.Where(r => r.Block != shown
+        var chosen = block.Done.Where(r => !shown.Contains(r.Block)
             && (reads == null || reads.Any(read => r.Block == read || r.Block.StartsWith(read + ".", StringComparison.Ordinal)))).ToList();
         if (chosen.Count == 0) return;
         var lines = new List<string>();
@@ -561,23 +561,60 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             : "You may work in these worktrees. Commits and pull requests there are the workflow's, not yours.\n");
     }
 
-    // Why this block runs, put before the results so that an agent does not pass over it: the note of the decision of
-    // a person whose port led here, and in a later round what the block that sent the work back gave, such as the
-    // findings of a review or the output of a check that failed. Only the last block that led here: an older note or
-    // finding is in the results, as history.
-    // HasOutput: the reason holds the output of the block that led here, which the results then leave out.
-    static (string Text, bool HasOutput)? Why(BlockContext block, bool german)
+    // Why this block runs, put before the results so that an agent does not pass over it: every token a person put behind
+    // a block that came to it, as it happened; the note of the decision of a person whose port led here; and in a later
+    // round what the block that sent the work back gave, such as the findings of a review or the output of a check that
+    // failed. Only the last block that led here: an older note or finding is in the results, as history.
+    // Given: the blocks whose output the reason holds, which the results then leave out: only of a way back, or of an
+    // error path. A token put behind a block on a way forward says where it was put, and what that block gave stays its result.
+    static (string Text, string[] Given)? Why(BlockContext block, bool german)
+    {
+        var parts = new List<string>();
+        var given = new List<string>();
+        string Carried(string? from) => from == null ? "" : german ? $" (übernommen aus Lauf {from})" : $" (carried over from run {from})";
+        bool Leads(string from, string port) => block.Definition.Connections.Any(c => c.From == from && c.Port == port && c.To == block.Execution.BlockId);
+        bool Wait(string from, string? type) => (type ?? block.Definition.Blocks.FirstOrDefault(b => b.Id == from)?.Type) == "wait";
+        foreach (var put in block.Crossings)
+        {
+            var who = put.Who == null ? german ? "Eine Person" : "A person"
+                : put.Who == "agent" ? german ? "Die Session eines Agenten" : "The session of an agent" : $"'{put.Who}'";
+            var leads = Leads(put.Block, put.Port);
+            var text = german
+                ? $"{who} hat beim Fortsetzen des Laufs den Token hinter '{put.Block}' über „{put.Port}“ gesetzt, {(leads ? "das zu dir führt" : "das damals hierher führte")}."
+                : $"{who} put the token behind '{put.Block}' by '{put.Port}' when continuing the run, {(leads ? "which leads to you" : "which led here then")}.";
+            if (put.Output != null && Wait(put.Block, put.Type))
+            {
+                if (Note(put.Output) is { } chosen)
+                    text += german ? $" '{put.Block}' war so entschieden{Carried(put.CarriedFrom)}, mit der Notiz: {chosen}" : $" '{put.Block}' had been decided so{Carried(put.CarriedFrom)}, with the note: {chosen}";
+            }
+            else if (put.Output != null && put.Back)
+            {
+                text += german
+                    ? $" Was '{put.Block}' über „{put.Port}“ gefunden hat{Carried(put.CarriedFrom)}, ist deine Aufgabe jetzt: {Shortened(put.Output)}"
+                    : $" What '{put.Block}' found by '{put.Port}'{Carried(put.CarriedFrom)} is your task now: {Shortened(put.Output)}";
+                given.Add(put.Block);
+            }
+            parts.Add(text);
+        }
+        if (Came(block, german, Carried, Leads, Wait) is { } came)
+        {
+            parts.Add(came.Text);
+            if (came.HasOutput) given.Add(block.Trigger!.Block);
+        }
+        return parts.Count == 0 ? null : (string.Join("\n", parts), given.Distinct().ToArray());
+    }
+
+    // What the trigger of a round says of why it runs (Why).
+    static (string Text, bool HasOutput)? Came(BlockContext block, bool german, Func<string?, string> carriedFrom, Func<string, string, bool> leadsHere, Func<string, string?, bool> isWait)
     {
         if (block.Trigger is not { } came) return null;
-        var carried = came.CarriedFrom == null ? "" : german ? $" (übernommen aus Lauf {came.CarriedFrom})" : $" (carried over from run {came.CarriedFrom})";
+        var carried = carriedFrom(came.CarriedFrom);
         // A transition of the run before that the workflow no longer has is said as what it was then.
-        var leads = block.Definition.Connections.Any(c => c.From == came.Block && c.Port == came.Port && c.To == block.Execution.BlockId);
-        if ((came.Type ?? block.Definition.Blocks.FirstOrDefault(b => b.Id == came.Block)?.Type) == "wait")
+        var leads = leadsHere(came.Block, came.Port);
+        if (isWait(came.Block, came.Type))
         {
             using var decision = JsonDocument.Parse(came.Output);
-            var note = decision.RootElement.ValueKind == JsonValueKind.Object && decision.RootElement.TryGetProperty("note", out var said)
-                && said.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(said.GetString()) ? said.GetString()!.Trim() : null;
-            if (note == null) return null;
+            if (Note(came.Output) is not { } note) return null;
             // Who decided, as the decision recorded it: the session of an agent where a block let one, else a person.
             var agent = decision.RootElement.TryGetProperty("by", out var by) && by.ValueKind == JsonValueKind.Object && by.TryGetProperty("kind", out var kind)
                 && kind.ValueKind == JsonValueKind.String && kind.GetString() == "agent";
@@ -593,6 +630,14 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         return (german
             ? $"Du läufst in Runde {block.Execution.Round + 1}, weil '{came.Block}' „{came.Port}“ gewählt hat{carried}. Was es gefunden hat, ist deine Aufgabe jetzt: {Shortened(came.Output)}"
             : $"You run in round {block.Execution.Round + 1} because '{came.Block}' chose '{came.Port}'{carried}. What it found is your task now: {Shortened(came.Output)}", true);
+    }
+
+    // The note of the decision of a wait block, when it has one.
+    static string? Note(string output)
+    {
+        using var decision = JsonDocument.Parse(output);
+        return decision.RootElement.ValueKind == JsonValueKind.Object && decision.RootElement.TryGetProperty("note", out var said)
+            && said.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(said.GetString()) ? said.GetString()!.Trim() : null;
     }
 }
 

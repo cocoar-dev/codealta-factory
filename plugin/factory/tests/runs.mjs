@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {actionOf, cancelNote, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, entryChoices, givenTo, mapRows, mappedTo, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
+import {actionOf, cancelNote, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, entryChoices, givenTo, mapRows, mappedTo, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
     worktreesOf} from "../ui/runs.js";
 import {announcement, arrivals, pointBefore, rideOf, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
 import {viewOf} from "../ui/graph.js";
@@ -335,7 +335,8 @@ console.log("PASS where the tokens of a run are drawn, what they say and when th
     assert.equal(previewCurrent(failed, one), null);
     // Continuing sends what the preview shown was asked with, its workflow too, and its confirmation.
     assert.deepEqual(continueRequest({id: "r1"}, state.shown, "Go on.", true, "de"),
-        {runId: "r1", name: "make", fresh: false, entries: ["check"], map: null, task: "Go on.", confirmation: "c2", allowEffects: true, language: "de"});
+        {runId: "r1", name: "make", fresh: false, entries: ["check"], map: null, task: "Go on.", confirmation: "c2", allowEffects: true, allowSkippedGates: false, language: "de"});
+    assert.equal(continueRequest({id: "r1"}, state.shown, "", false, "en", true).allowSkippedGates, true);
 }
 
 // The graph of a preview: the workflow it read, the results it carries at their blocks as the run that continues will have
@@ -375,6 +376,21 @@ console.log("PASS where the tokens of a run are drawn, what they say and when th
     assert.equal(effectsAgreed(asks, null), false);
     assert.equal(effectsAgreed({needsEffects: false, confirmation: "c3"}, null), true);
     assert.equal(effectsAgreed(null, "c1"), false);
+    // So is the word for the gates the token skips.
+    const skips = {skippedGates: ["gate"], confirmation: "c1"};
+    assert.equal(gatesAgreed(skips, "c1"), true);
+    assert.equal(gatesAgreed({...skips, confirmation: "c2"}, "c1"), false);
+    assert.equal(gatesAgreed(skips, null), false);
+    assert.equal(gatesAgreed({skippedGates: [], confirmation: "c3"}, null), true);
+    assert.equal(gatesAgreed(null, "c1"), false);
+}
+
+// The connections crossed, by the block and port the token leaves: a port with two connections is one exit.
+{
+    const crossed = [{from: "owner", port: "rework", to: "lead", back: true, count: 2, limit: 3}, {from: "owner", port: "rework", to: "docs", back: true, count: 1, limit: 3},
+        {from: "unity", port: "pass", to: "visual", back: false}];
+    assert.deepEqual(exitsOf(crossed).map(e => [e.from, e.port, e.lines.map(l => l.to)]), [["owner", "rework", ["lead", "docs"]], ["unity", "pass", ["visual"]]]);
+    assert.deepEqual(exitsOf(null), []);
 }
 
 // From the start shows what is asked; only the preview of exactly that request begins afresh where nothing asked it, for a

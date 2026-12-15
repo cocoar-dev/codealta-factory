@@ -30,7 +30,7 @@ public class QueueTests
         Assert.Equal(RunStatus.Queued, second.Status);
         Assert.Empty(second.Blocks);
 
-        await factory.Core.Engine.Decide(first.Id, "hold", "go", null);
+        await factory.Core.Engine.Decide(first.Id, "hold", "go", null, by: Person);
         await factory.Until(first.Id, r => r.Status == RunStatus.Finished, "the first finishes");
         second = await factory.Until(second.Id, r => r.Status == RunStatus.Finished, "the second starts and finishes");
         Assert.Equal("pass", second.Blocks.Single().Port);
@@ -69,7 +69,7 @@ public class QueueTests
 
         await factory.Restart();
         Assert.Equal(RunStatus.Queued, (await factory.Core.Engine.Get(second.Id, false)).Status);
-        await factory.Core.Engine.Decide(first.Id, "hold", "go", null);
+        await factory.Core.Engine.Decide(first.Id, "hold", "go", null, by: Person);
         await factory.Until(second.Id, r => r.Status == RunStatus.Finished, "the second starts after the restart");
     }
 
@@ -82,7 +82,7 @@ public class QueueTests
         var broken = await factory.Core.Engine.Start(factory.Load("tests"), factory.Request("tests") with { TargetBranch = "main" }, "alta-1");
         var next = await factory.Start("tests", task: "Danach");
 
-        await factory.Core.Engine.Decide(first.Id, "hold", "go", null);
+        await factory.Core.Engine.Decide(first.Id, "hold", "go", null, by: Person);
         broken = await factory.Until(broken.Id, r => r.Status == RunStatus.Finished, "the broken run ends");
         Assert.Equal("failed", broken.Outcome);
         Assert.NotNull(broken.Error);

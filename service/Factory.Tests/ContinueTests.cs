@@ -13,20 +13,20 @@ public class ContinueTests
     private static string Folder(TestFactory factory, string workflow) => Path.Combine(factory.Project, ".alta", "factory", "workflows", workflow);
 
     private static async Task<ContinuePreview> Preview(TestFactory factory, string run, string workflow, RunOrigin? by = null, Dictionary<string, string>? inputs = null,
-        bool fresh = false, BlockMap[]? map = null, params string[] from)
+        bool fresh = false, BlockMap[]? map = null, string[]? reset = null, params string[] from)
     {
         WorkflowDefinition? definition = null;
         Message[] faults = [];
         try { definition = factory.Load(workflow); }
         catch (WorkflowException error) { faults = error.Errors.ToArray(); }
-        return await factory.Core.Engine.ContinuePreview(run, Address(workflow), Folder(factory, workflow), definition, faults, inputs, by, from, fresh, map);
+        return await factory.Core.Engine.ContinuePreview(run, Address(workflow), Folder(factory, workflow), definition, faults, inputs, by ?? Person, from, fresh, map, reset);
     }
 
     // As the preview it confirms: at the same entries, afresh, and with the same mapping, unless map gives another. The
     // blocks of the new run are held until it was read once: it stands where the preview said, as it begins, whatever its
     // blocks do then.
     private static async Task<RunInfo> Continue(TestFactory factory, string run, string workflow, string task, ContinuePreview preview, bool allowEffects = false, RunOrigin? by = null,
-        Action<string>? at = null, Dictionary<string, string>? inputs = null, string[]? from = null, BlockMap[]? map = null)
+        Action<string>? at = null, Dictionary<string, string>? inputs = null, string[]? from = null, BlockMap[]? map = null, bool allowSkippedGates = false, string[]? reset = null)
     {
         var engine = factory.Core.Engine;
         var runner = engine.Runner;
@@ -35,8 +35,8 @@ public class ContinueTests
         RunInfo next;
         try
         {
-            next = await engine.Continue(new ContinueRunRequest(run, Address(workflow), task, preview.Confirmation, allowEffects, inputs, by, From: from, Fresh: preview.Fresh,
-                    Map: map ?? (preview.Map.Length > 0 ? preview.Map : null)),
+            next = await engine.Continue(new ContinueRunRequest(run, Address(workflow), task, preview.Confirmation, allowEffects, inputs, by ?? Person, From: from, Fresh: preview.Fresh,
+                    Map: map ?? (preview.Map.Length > 0 ? preview.Map : null), AllowSkippedGates: allowSkippedGates, Reset: reset),
                 factory.Load(workflow), Folder(factory, workflow), "alta-1", at);
         }
         finally { engine.Runner = runner; }
@@ -460,7 +460,7 @@ public class ContinueTests
         Assert.StartsWith("This run has no worktree of its own", (await Preview(factory, here.Id, "here")).Refused!.En);
 
         // A block that works: the run is continued when none does.
-        await factory.Core.Engine.Decide(run.Id, "owner", "rework", null);
+        await factory.Core.Engine.Decide(run.Id, "owner", "rework", null, by: Person);
         factory.Workflow("slow", new { worktree = true, keepWorktree = true }, [Command("work", TestShell.WritePidThenWait(30)), Wait("owner", "approve")],
             ["start.next -> work", "work.pass -> owner", "owner.approve -> end"]);
         var slow = await factory.Start("slow");
@@ -590,7 +590,7 @@ public class ContinueTests
         Assert.StartsWith("Something changed since the preview", aimed.Text.En);
 
         // Nor after the run went on to another wait block, with every file as it was.
-        await factory.Core.Engine.Decide(run.Id, "first", "on", null);
+        await factory.Core.Engine.Decide(run.Id, "first", "on", null, by: Person);
         await factory.Until(run.Id, r => r.Blocks.Any(b => b.Block == "second" && b.Status == BlockStatus.Waiting), "the run waits again");
         await factory.Core.Engine.Settled();
         var moved = await Assert.ThrowsAsync<FactoryException>(() => Continue(factory, run.Id, "aim", "Go on.", preview));
@@ -640,7 +640,7 @@ public class ContinueTests
             Assert.StartsWith(said, refused.Errors.Single().En);
             // Nor with the confirmation of a workflow that can continue it.
             var other = (await Preview(factory, run.Id, "build")).Confirmation;
-            await Assert.ThrowsAsync<WorkflowException>(() => factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, Address(workflow), "Go on.", other),
+            await Assert.ThrowsAsync<WorkflowException>(() => factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, Address(workflow), "Go on.", other, Origin: Person),
                 factory.Load(workflow), Folder(factory, workflow), "alta-1", null));
         }
 
@@ -788,7 +788,7 @@ public class ContinueTests
         Assert.Equal((true, 0, 0, 0, 0), (fresh.Fresh, fresh.Entries.Length, fresh.Carried.Length, fresh.Skipped.Length, fresh.Left.Length));
         Assert.Contains("- work (round 1, pass)", fresh.Handover);
         Assert.NotEqual(preview.Confirmation, fresh.Confirmation);
-        var stale = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, Address("make"), "Go on.", fresh.Confirmation),
+        var stale = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, Address("make"), "Go on.", fresh.Confirmation, Origin: Person),
             factory.Load("make"), Folder(factory, "make"), "alta-1", null));
         Assert.StartsWith("Something changed since the preview", stale.Text.En);
 
@@ -808,12 +808,12 @@ public class ContinueTests
         Assert.StartsWith("Either from the start", Assert.Single(both.Faults).En);
         // A preview with a fault of the request stands for no other request: not for the fresh start alone, nor for an entry
         // without the one the workflow lacks.
-        var alone = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, Address("make"), "Go on.", both.Confirmation, Fresh: true),
+        var alone = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, Address("make"), "Go on.", both.Confirmation, Origin: Person, Fresh: true),
             factory.Load("make"), Folder(factory, "make"), "alta-1", null));
         Assert.StartsWith("Something changed since the preview", alone.Text.En);
         var missing = await Preview(factory, run.Id, "make", from: ["check", "nothere"]);
         Assert.Equal("The workflow has no block 'nothere'.", Assert.Single(missing.Faults).En);
-        var fewer = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, Address("make"), "", missing.Confirmation, From: ["check"]),
+        var fewer = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, Address("make"), "", missing.Confirmation, Origin: Person, From: ["check"]),
             factory.Load("make"), Folder(factory, "make"), "alta-1", null));
         Assert.StartsWith("Something changed since the preview", fewer.Text.En);
         // None of the previews wrote anything.
@@ -827,7 +827,7 @@ public class ContinueTests
         Assert.Contains(next.Events!, e => e.Kind == "continue" && e.Detail!.Contains("\"entries\":[\"owner\"]"));
 
         // The person decides there: the work goes round again, through the block more, as in any run.
-        await factory.Core.Engine.Decide(next.Id, "owner", "rework", null);
+        await factory.Core.Engine.Decide(next.Id, "owner", "rework", null, by: Person);
         next = await factory.Until(next.Id, r => r.Blocks.Any(b => b is { Block: "owner", Round: 1, Status: BlockStatus.Waiting }), "the run waits for its owner again");
         Assert.Equal(["work#0:done:carried", "check#0:done:carried", "owner#0:done", "work#1:done", "brief#0:done", "check#1:done", "owner#1:waiting"], Rounds(next));
     }
@@ -966,7 +966,7 @@ public class ContinueTests
                 new { id = "note", type = "git", args = "-c factory.said={lead.summary} config factory.said" }],
             [.. connections, "owner.approve -> play", "play.pass -> record", "record.next -> note", "note.pass -> end"]);
         var next = await Continue(factory, run.Id, "review", "", await Preview(factory, run.Id, "review"));
-        await factory.Core.Engine.Decide(next.Id, "owner", "approve", null);
+        await factory.Core.Engine.Decide(next.Id, "owner", "approve", null, by: Person);
         next = await factory.Until(next.Id, r => r.Status == RunStatus.Finished, "the run that continues finishes");
         Assert.Equal(["lead", "gate", "visual"], next.Blocks.Where(b => b.CarriedFrom == run.Id).Select(b => b.Block));
 
@@ -991,11 +991,12 @@ public class ContinueTests
         Assert.Contains(report.Sections, s => s.Heading.En == "Result · play");
     }
 
-    // The limits count what happens after a person continued: neither the ways back nor the rounds of the run before.
+    // Format 2 counts the rounds a block ran after a person continued; from format 3 a connection counts its ways back
+    // across the runs that continue one another, so that a run continued where it stood has none left.
     [Theory]
     [InlineData(2)]
     [InlineData(3)]
-    public async Task The_limits_of_a_run_that_continues_count_from_where_it_went_on(int format)
+    public async Task The_limits_of_a_run_that_continues_count_rounds_anew_and_ways_back_on(int format)
     {
         await using var factory = new TestFactory();
         RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
@@ -1004,20 +1005,30 @@ public class ContinueTests
         object settings = format == 2 ? new { version = 2, worktree = true, keepWorktree = true, maxRounds = 2 } : new { worktree = true, keepWorktree = true, maxReturns = 1 };
         factory.Workflow("loop", settings, [Command("work", "exit 0"), Wait("owner", "approve", "rework")], ["start.next -> work", "work.pass -> owner", "owner.rework -> work", "owner.approve -> end"]);
         var run = await Waits(factory, (await factory.Start("loop")).Id, "owner", "the run waits");
-        await factory.Core.Engine.Decide(run.Id, "owner", "rework", null);
+        await factory.Core.Engine.Decide(run.Id, "owner", "rework", null, by: Person);
         run = await factory.Until(run.Id, r => r.Blocks.Any(b => b is { Block: "owner", Round: 1, Status: BlockStatus.Waiting }), "the run waits again, its limit used up");
         await factory.Core.Engine.Settled();
 
         var next = await Continue(factory, run.Id, "loop", "", await Preview(factory, run.Id, "loop"));
         Assert.Equal(["work#1:done:carried", "owner#0:done:carried", "owner#1:waiting"], Rounds(next));
-        // As many times again as the limit lets a run, and then no more: format 2 stops the owner at its third round in
-        // this run, after the work ran twice more; format 3 stops the second way back.
-        await factory.Core.Engine.Decide(next.Id, "owner", "rework", null);
+        if (format == 3)
+        {
+            // The one way back the limit allows was taken in the run before: the next stops at once.
+            Assert.Equal([new LineCount("owner", "rework", "work", 1, 1)], next.Returns);
+            await factory.Core.Engine.Decide(next.Id, "owner", "rework", null, by: Person);
+            next = await factory.Until(next.Id, r => r.Status == RunStatus.Blocked, "the limit stops the run");
+            Assert.Equal(["work#1:done:carried", "owner#0:done:carried", "owner#1:done", "work#2:failed"], Rounds(next));
+            Assert.True(next.Blocks.Last().NotRun);
+            return;
+        }
+        Assert.Null(next.Returns);
+        // As many rounds again as the limit lets a run, and then no more: the owner stops at its third round in this run,
+        // after the work ran twice more.
+        await factory.Core.Engine.Decide(next.Id, "owner", "rework", null, by: Person);
         next = await factory.Until(next.Id, r => r.Blocks.Any(b => b is { Block: "owner", Round: 2, Status: BlockStatus.Waiting }), "the work went round once more");
-        await factory.Core.Engine.Decide(next.Id, "owner", "rework", null);
+        await factory.Core.Engine.Decide(next.Id, "owner", "rework", null, by: Person);
         next = await factory.Until(next.Id, r => r.Status == RunStatus.Blocked, "the limit stops the run");
-        Assert.Equal(format == 2 ? ["work#1:done:carried", "owner#0:done:carried", "owner#1:done", "work#2:done", "owner#2:done", "work#3:done", "owner#3:failed"]
-            : ["work#1:done:carried", "owner#0:done:carried", "owner#1:done", "work#2:done", "owner#2:done", "work#3:failed"], Rounds(next));
+        Assert.Equal(["work#1:done:carried", "owner#0:done:carried", "owner#1:done", "work#2:done", "owner#2:done", "work#3:done", "owner#3:failed"], Rounds(next));
         Assert.True(next.Blocks.Last().NotRun);
     }
 
@@ -1048,7 +1059,7 @@ public class ContinueTests
             var definition = System.Text.Json.JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
             using var published = System.Text.Json.JsonDocument.Parse(history.Last(b => b.BlockId == "publish").Output!);
             var head = published.RootElement.GetProperty("stdout").GetString()!.Trim();
-            var proof = await MergeModule.Verify(run.Worktree!, head, definition, execution, history, default);
+            var proof = await MergeModule.Verify(run.Worktree!, head, definition, execution, history, default, RunEngine.WalkOf(run)?.SkippedGates);
             var gh = new MergeTests.Gh();
             var (port, output) = await MergeModule.Land("42", head, "merge", false, gh.Run, gh.Wait, verification: proof);
             lock (Calls) Calls.AddRange(gh.Calls);
@@ -1086,7 +1097,7 @@ public class ContinueTests
         if (failedAgain)
         {
             File.WriteAllText(marker, "");
-            await factory.Core.Engine.Decide(run.Id, "owner", "rework", null);
+            await factory.Core.Engine.Decide(run.Id, "owner", "rework", null, by: Person);
             run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the gate fails in its second round");
             File.Delete(marker);
         }
@@ -1109,7 +1120,7 @@ public class ContinueTests
         }
         int calls;
         lock (merges.Calls) calls = merges.Calls.Count;
-        await factory.Core.Engine.Decide(next.Id, "owner", "approve", null);
+        await factory.Core.Engine.Decide(next.Id, "owner", "approve", null, by: Person);
         next = await factory.Until(next.Id, r => r.Status == RunStatus.Finished, "the merge follows");
         var merge = next.Blocks.Single(b => b.Block == "merge");
         using var output = System.Text.Json.JsonDocument.Parse(merge.Output!);
@@ -1201,7 +1212,7 @@ public class ContinueTests
                 "merge.merged -> end", "merge.checks-failed -> end", "merge.refused -> end"]);
         var third = await Continue(factory, second.Id, "line", "", await Preview(factory, second.Id, "line"));
         Assert.Null(third.Blocks.Single(b => b.Block == "owner").Cause);
-        await factory.Core.Engine.Decide(third.Id, "owner", "approve", null);
+        await factory.Core.Engine.Decide(third.Id, "owner", "approve", null, by: Person);
         third = await factory.Until(third.Id, r => r.Status == RunStatus.Finished, "the merge of the third run follows");
         Assert.Equal("merged", third.Blocks.Single(b => b.Block == "merge").Port);
         Assert.Null(third.Blocks.Single(b => b.Block == "owner").Cause);
@@ -1427,9 +1438,9 @@ public class ContinueTests
         var next = await Continue(factory, run.Id, "loop", "", preview);
         Assert.Equal(["plan", "lead", "look"], next.Walk!.Passed.Select(p => p.Block));
 
-        await factory.Core.Engine.Decide(next.Id, "owner", "rework", null);
+        await factory.Core.Engine.Decide(next.Id, "owner", "rework", null, by: Person);
         next = await factory.Until(next.Id, r => r.Blocks.Any(b => b is { Block: "owner", Round: 1, Status: BlockStatus.Waiting }), "the work went back once");
-        await factory.Core.Engine.Decide(next.Id, "owner", "rework", null);
+        await factory.Core.Engine.Decide(next.Id, "owner", "rework", null, by: Person);
         next = await factory.Until(next.Id, r => r.Status == RunStatus.Blocked, "the limit of the way back stops the run");
         Assert.Equal(["lead#0:done:carried", "owner#0:done", "plan#0:done", "lead#1:done", "look#0:done", "owner#1:done", "plan#1:failed"], Rounds(next));
         Assert.True(next.Blocks.Last().NotRun);
@@ -1469,7 +1480,7 @@ public class ContinueTests
                 ["start.next -> lead", "lead.verify -> gate", "gate.pass -> visual", "visual.pass -> owner", "owner.rework -> lead", "owner.approve -> end"]);
             var run = await Waits(factory, (await factory.Start(workflow)).Id, "owner", "the run waits");
             await factory.Core.Engine.Settled();
-            await factory.Core.Engine.Decide(run.Id, "owner", "rework", "NOTEMARK: the jump is too short");
+            await factory.Core.Engine.Decide(run.Id, "owner", "rework", "NOTEMARK: the jump is too short", by: Person);
             await factory.Until(() => { lock (prompts) return prompts.Count(p => p.Run == run.Id && p.Block == "lead") == 2; }, "the lead works again");
             await factory.Core.Engine.Cancel(run.Id);
 
@@ -1506,7 +1517,7 @@ public class ContinueTests
         Assert.Empty(preview.EntryFaults);
         var next = await Continue(factory, first.Id, "loop", "", preview);
         Assert.Equal(["lead"], next.Walk!.Passed.Select(p => p.Block));
-        await factory.Core.Engine.Decide(next.Id, "owner", "rework", null);
+        await factory.Core.Engine.Decide(next.Id, "owner", "rework", null, by: Person);
         next = await factory.Until(next.Id, r => r.Blocks.Count(b => b is { Block: "owner", CarriedFrom: null }) == 2 && r.Blocks.Last().Status == BlockStatus.Waiting,
             "the owner waits again");
         Assert.Equal(["lead:carried:False", "owner:0:False", "lead:1:True", "owner:1:False"],
@@ -1522,13 +1533,15 @@ public class ContinueTests
         factory.Workflow("loop", [Command("lead", "exit 0"), Wait("owner", "approve", "rework")],
             ["start.next -> lead", "lead.pass -> owner", "owner.rework -> lead", "owner.approve -> end"]);
         var run = await Waits(factory, (await factory.Start("loop")).Id, "owner", "the run waits");
-        await factory.Core.Engine.Decide(run.Id, "owner", "rework", null);
+        await factory.Core.Engine.Decide(run.Id, "owner", "rework", null, by: Person);
         await factory.Until(run.Id, r => r.Blocks.Count(b => b.Block == "owner") == 2 && r.Blocks.Last().Status == BlockStatus.Waiting, "the owner waits again");
         await using (var db = factory.Core.Store.Open())
             await db.Blocks.Where(b => b.RunId == run.Id).ExecuteUpdateAsync(set => set.SetProperty(b => b.Cause, (string?)null));
         var shown = await factory.Core.Engine.Get(run.Id, false);
         var back = Assert.Single(shown.Blocks, b => b.SentBack);
         Assert.Equal(("lead", 1, new BlockCause("owner", "rework", 0)), (back.Block, back.Round, back.Cause));
+        // The counter of the connection reads the same causes as Insights.
+        Assert.Equal([new LineCount("owner", "rework", "lead", 1, 2)], shown.Returns);
     }
 
     // A result carried on twice is still what its block was when it gave it: a command changed since is reported without
@@ -1556,7 +1569,7 @@ public class ContinueTests
         Assert.Empty(preview.Done);
         Assert.False(preview.NeedsEffects);
         var third = await Continue(factory, second.Id, "twice", "", preview);
-        await factory.Core.Engine.Decide(third.Id, "owner", "approve", null);
+        await factory.Core.Engine.Decide(third.Id, "owner", "approve", null, by: Person);
         await factory.Until(third.Id, r => r.Status == RunStatus.Finished, "the third run finishes");
         var report = await factory.Core.Engine.Report(third.Id);
         Assert.Equal(["→ Exit 0"], report.Sections.Single(s => s.Heading.En == $"Command · work (carried over from run {first.Id})").Lines);
@@ -1584,7 +1597,7 @@ public class ContinueTests
         Assert.Equal(("stop", "An end block ends only the branch that reaches it: the new run reaches its ends itself."), (Assert.Single(preview.Left).Block, preview.Left[0].Why.En));
         Assert.Contains("Results of that run this run does not carry over", preview.Handover);
         var next = await Continue(factory, run.Id, "branches", "", preview);
-        await factory.Core.Engine.Decide(next.Id, "owner", "approve", null);
+        await factory.Core.Engine.Decide(next.Id, "owner", "approve", null, by: Person);
         next = await factory.Until(next.Id, r => r.Status == RunStatus.Finished, "the run that continues finishes");
         Assert.Equal("stopped", next.Outcome);
         Assert.Null(next.Blocks.Single(b => b.Block == "stop").CarriedFrom);
@@ -1667,7 +1680,7 @@ public class ContinueTests
             ["start.next -> lead", "lead.verify -> owner", "owner.rework -> lead", "owner.approve -> end"]);
         var decided = await Waits(factory, (await factory.Start("person")).Id, "owner", "the run waits for its owner");
         await factory.Core.Engine.Settled();
-        await factory.Core.Engine.Decide(decided.Id, "owner", "rework", "NOTEMARK");
+        await factory.Core.Engine.Decide(decided.Id, "owner", "rework", "NOTEMARK", by: Person);
         await factory.Until(() => { lock (prompts) return prompts.Count(p => p.Run == decided.Id && p.Block == "lead") == 2; }, "the lead works again");
         await factory.Core.Engine.Cancel(decided.Id);
         factory.Workflow("person", new { worktree = true, keepWorktree = true }, [Agent("lead", "Build.", "verify"), Agent("owner", "Judge.", "approve", "rework"), Command("plan", "exit 0")],
@@ -1690,9 +1703,9 @@ public class ContinueTests
             ["start.next -> lead", "lead.verify -> owner", "owner.rework -> lead", "owner.approve -> end"]);
         var run = await Waits(factory, (await factory.Start("old")).Id, "owner", "the run waits");
         await factory.Core.Engine.Settled();
-        await factory.Core.Engine.Decide(run.Id, "owner", "rework", "the first note");
+        await factory.Core.Engine.Decide(run.Id, "owner", "rework", "the first note", by: Person);
         await factory.Until(run.Id, r => r.Blocks.Any(b => b is { Block: "owner", Round: 1, Status: BlockStatus.Waiting }), "the run waits again");
-        await factory.Core.Engine.Decide(run.Id, "owner", "rework", "NOTEMARK");
+        await factory.Core.Engine.Decide(run.Id, "owner", "rework", "NOTEMARK", by: Person);
         await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the limit of the way back stops the lead");
         await using (var db = factory.Core.Store.Open())
         {
@@ -1791,7 +1804,7 @@ public class ContinueTests
         var run = await Waits(factory, (await factory.Start("reviews")).Id, "owner", "the run waits for its owner");
         await factory.Core.Engine.Settled();
         if (continued) run = await Continue(factory, run.Id, "reviews", "", await Preview(factory, run.Id, "reviews"));
-        await factory.Core.Engine.Decide(run.Id, "owner", "rework", "NOTEMARK");
+        await factory.Core.Engine.Decide(run.Id, "owner", "rework", "NOTEMARK", by: Person);
         await factory.Until(run.Id, r => r.Blocks.Any(b => b is { Block: "owner", Round: 1, Status: BlockStatus.Waiting }), "the work went round to the owner again");
 
         string[] Of(string block) { lock (prompts) return prompts.Where(p => p.Run == run.Id && p.Block == block).Select(p => p.Prompt).ToArray(); }
@@ -1889,8 +1902,8 @@ public class ContinueTests
         var run = await factory.Until((await factory.Start("both")).Id, r => r.Waiting.Length == 2, "both branches wait");
         // The branch whose row came first is decided last.
         var (early, late) = run.Blocks[0].Block == "a" ? ("a", "b") : ("b", "a");
-        await factory.Core.Engine.Decide(run.Id, late, "go", "ROWNOTE");
-        await factory.Core.Engine.Decide(run.Id, early, "go", "TIMENOTE");
+        await factory.Core.Engine.Decide(run.Id, late, "go", "ROWNOTE", by: Person);
+        await factory.Core.Engine.Decide(run.Id, early, "go", "TIMENOTE", by: Person);
         await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the joined agent works past its time limit");
         await using (var db = factory.Core.Store.Open())
         {
@@ -1958,7 +1971,7 @@ public class ContinueTests
         var again = await Preview(factory, next.Id, "named");
         Assert.Equal(new CarriedResult("lead", 0, "verify", false, run.Id, false, "implement", "agent"), again.Carried[0]);
         var third = await Continue(factory, next.Id, "named", "", again);
-        await factory.Core.Engine.Decide(third.Id, "owner", "approve", null);
+        await factory.Core.Engine.Decide(third.Id, "owner", "approve", null, by: Person);
         third = await factory.Until(third.Id, r => r.Status == RunStatus.Finished, "the run finishes");
         Assert.Contains($"- lead (round 1, verify, carried over from run {run.Id}): ", PromptOf(prompts, third.Id, "review"));
         Assert.Contains("LEADMARK", PromptOf(prompts, third.Id, "review"));
@@ -2012,7 +2025,7 @@ public class ContinueTests
         factory.Workflow("again", new { worktree = true, keepWorktree = true }, [Command("work", "exit 0"), Wait("owner", "approve", "rework")],
             ["start.next -> work", "work.pass -> owner", "owner.rework -> work", "owner.approve -> end"]);
         var twice = await Waits(factory, (await factory.Start("again")).Id, "owner", "the run waits");
-        await factory.Core.Engine.Decide(twice.Id, "owner", "rework", null);
+        await factory.Core.Engine.Decide(twice.Id, "owner", "rework", null, by: Person);
         twice = await factory.Until(twice.Id, r => r.Blocks.Any(b => b is { Block: "owner", Round: 1, Status: BlockStatus.Waiting }), "the run waits again");
         await factory.Core.Engine.Settled();
         factory.Workflow("again", new { worktree = true, keepWorktree = true }, [Command("work", "exit 0"), Wait("judge", "approve", "rework")],
@@ -2123,7 +2136,7 @@ public class ContinueTests
         Assert.Equal(refused.Faults, refused.EntryFaults);
         Assert.Empty(refused.Mapped);
         await Assert.ThrowsAsync<WorkflowException>(() => Continue(factory, run.Id, "faults", "", refused));
-        var without = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, Address("faults"), "", refused.Confirmation),
+        var without = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, Address("faults"), "", refused.Confirmation, Origin: Person),
             factory.Load("faults"), Folder(factory, "faults"), "alta-1", null));
         Assert.StartsWith("Something changed since the preview", without.Text.En);
         Assert.Null((await factory.Core.Engine.Get(run.Id, false)).ContinuedBy);
@@ -2216,5 +2229,754 @@ public class ContinueTests
         var next = await Continue(factory, run.Id, "build", "", await Preview(factory, run.Id, "build"));
         Assert.Equal((run.Id, worktree, run.Task), (next.Continues, next.Worktree, next.Task));
         Assert.Equal(["work:pass:" + run.Id, "owner::"], next.Blocks.Select(b => $"{b.Block}:{b.Port}:{b.CarriedFrom}"));
+    }
+
+    private static RunOrigin AgentSession => new("agent", "session-1");
+
+    // Behind a block a person named with a port, the token goes on every connection of that port. owner.rework leads back
+    // to the lead, which the token passed: the crossing is a way back, which counts for the limit and in Insights and is
+    // what led to the round of the lead. The lead is told who put the token there, and nothing of the decision the owner
+    // made before, which took another port.
+    [Fact]
+    public async Task A_token_put_behind_a_block_crosses_its_way_back_which_counts_and_says_why()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        var prompts = Prompts(factory, (_, _) => Result("verify", "LEADMARK"));
+        factory.Workflow("ship", new { worktree = true, keepWorktree = true }, [Agent("lead", "Build.", "verify"), Wait("owner", "approve", "rework"), Command("publish", "exit 1")],
+            ["start.next -> lead", "lead.verify -> owner", "owner.rework -> lead", "owner.approve -> publish", "publish.pass -> end"]);
+        var run = await Waits(factory, (await factory.Start("ship")).Id, "owner", "the run waits");
+        await factory.Core.Engine.Settled();
+        await factory.Core.Engine.Decide(run.Id, "owner", "approve", "APPROVEMARK: ship it", by: Person);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the publish fails");
+        await factory.Core.Engine.Settled();
+
+        var preview = await Preview(factory, run.Id, "ship", from: "owner.rework");
+        Assert.Empty(preview.Faults);
+        Assert.Empty(preview.Entries);
+        Assert.Equal([new CrossedLine("owner", "rework", "lead", true, 1, 2)], preview.Crossed);
+        Assert.Equal(["lead.verify", "owner.rework:rerouted"], preview.Passed.Select(p => $"{p.Block}.{p.Port}{(p.Rerouted ? ":rerouted" : "")}"));
+        Assert.Empty(preview.SkippedGates);
+        Assert.Contains(") behind 'owner' by 'rework': in the same worktree", preview.Handover);
+        var next = await Continue(factory, run.Id, "ship", "", preview, from: ["owner.rework"]);
+        Assert.Equal(preview.Crossed, next.Walk!.Crossed);
+        next = await Waits(factory, next.Id, "owner", "the lead worked, and the owner waits");
+        var lead = next.Blocks.Single(b => b is { Block: "lead", CarriedFrom: null });
+        Assert.Equal((new BlockCause("owner", "rework", -1, true), true), (lead.Cause, lead.SentBack));
+        var prompt = PromptOf(prompts, next.Id, "lead");
+        Assert.Contains("A person put the token behind 'owner' by 'rework' when continuing the run, which leads to you.", prompt);
+        Assert.DoesNotContain("chose 'approve'", prompt);
+        Assert.DoesNotContain("had been decided so", prompt);
+        Assert.Equal([new LineCount("owner", "rework", "lead", 1, 2)], next.Returns);
+        using (var stats = System.Text.Json.JsonDocument.Parse(await factory.Core.Engine.Stats(factory.Request("ship").Project, run: next.Id)))
+            Assert.Equal(["owner.rework -> lead: 1"], stats.RootElement.GetProperty("workflows")[0].GetProperty("rework").EnumerateArray()
+                .Select(r => $"{r.GetProperty("from").GetString()}.{r.GetProperty("port").GetString()} -> {r.GetProperty("to").GetString()}: {r.GetProperty("rounds").GetInt32()}"));
+
+        // The crossing is one of the two ways back the limit allows.
+        await factory.Core.Engine.Decide(next.Id, "owner", "rework", null, by: Person);
+        next = await factory.Until(next.Id, r => r.Blocks.Count(b => b is { Block: "owner", CarriedFrom: null, Status: BlockStatus.Waiting }) == 1
+            && r.Blocks.Count(b => b is { Block: "lead", CarriedFrom: null }) == 2, "the owner sent the work back once");
+        Assert.Equal([new LineCount("owner", "rework", "lead", 2, 2)], next.Returns);
+        await factory.Core.Engine.Decide(next.Id, "owner", "rework", "REWORKMARK: the jump is too short", by: Person);
+        next = await factory.Until(next.Id, r => r.Status == RunStatus.Blocked, "the limit stops the run");
+        Assert.True(next.Blocks.Last() is { Block: "lead", NotRun: true });
+        await factory.Core.Engine.Settled();
+
+        // Continued behind the owner again, whose result took 'rework' this time, with a counter that a person resets: the
+        // lead is told what the owner wrote with that decision.
+        var again = await Preview(factory, next.Id, "ship", reset: ["owner.rework"], from: "owner.rework");
+        Assert.Equal([new CrossedLine("owner", "rework", "lead", true, 1, 2)], again.Crossed);
+        var third = await Continue(factory, next.Id, "ship", "", again, from: ["owner.rework"], reset: ["owner.rework"], by: new RunOrigin("alta"));
+        await Waits(factory, third.Id, "owner", "the lead of the third run worked");
+        Assert.Contains("'owner' had been decided so (carried over from run " + next.Id + "), with the note: REWORKMARK", PromptOf(prompts, third.Id, "lead"));
+    }
+
+    // The counter of a connection runs on across continued runs since the last that began at the start: behind the owner
+    // the way back would go past its limit, and the token goes on at the end of the connection, before the work, which
+    // does not count, or a person counts it anew, when continuing or at a run that stands. The session of an agent does not.
+    [Fact]
+    public async Task The_counter_of_a_way_back_runs_on_across_continued_runs_until_a_person_resets_it()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        factory.Workflow("loop", new { worktree = true, keepWorktree = true, maxReturns = 1 }, [Command("work", "exit 0"), Wait("owner", "approve", "rework")],
+            ["start.next -> work", "work.pass -> owner", "owner.rework -> work", "owner.approve -> end"]);
+        var first = await Waits(factory, (await factory.Start("loop")).Id, "owner", "the run waits");
+        await factory.Core.Engine.Decide(first.Id, "owner", "rework", null, by: Person);
+        first = await factory.Until(first.Id, r => r.Blocks.Any(b => b is { Block: "owner", Round: 1, Status: BlockStatus.Waiting }), "the run waits again");
+        await factory.Core.Engine.Settled();
+        Assert.Equal([new LineCount("owner", "rework", "work", 1, 1)], first.Returns);
+
+        var behind = await Preview(factory, first.Id, "loop", from: "owner.rework");
+        Assert.Equal([new CrossedLine("owner", "rework", "work", true, 2, 1)], behind.Crossed);
+        Assert.StartsWith("The connection 'owner' 'rework' → 'work' sent the work back once already", Assert.Single(behind.EntryFaults).En);
+        var before = await Preview(factory, first.Id, "loop", from: "work");
+        Assert.Equal((0, 0), (before.Faults.Length, before.Crossed.Length));
+        // From the start nothing is counted to reset, and a port must be one of the block.
+        Assert.Contains((await Preview(factory, first.Id, "loop", fresh: true, reset: ["owner.rework"])).Faults, f => f.En.StartsWith("From the start every connection counts from nothing"));
+        Assert.Contains((await Preview(factory, first.Id, "loop", reset: ["owner.nothere"])).Faults, f => f.En.StartsWith("'owner' has no port 'nothere'"));
+
+        var counted = await Preview(factory, first.Id, "loop", reset: ["owner.rework"], from: "owner.rework");
+        Assert.Empty(counted.Faults);
+        Assert.Equal([new CrossedLine("owner", "rework", "work", true, 1, 1)], counted.Crossed);
+        // Without the reset, it goes past the limit; and the confirmation binds the reset as it was asked.
+        Assert.Contains("--reset owner.rework", (await Assert.ThrowsAsync<WorkflowException>(() => Continue(factory, first.Id, "loop", "", counted, from: ["owner.rework"]))).Message);
+        Assert.StartsWith("Something changed since the preview",
+            (await Assert.ThrowsAsync<FactoryException>(() => Continue(factory, first.Id, "loop", "", before, from: ["work"], reset: ["owner.rework"]))).Text.En);
+        var second = await Continue(factory, first.Id, "loop", "", counted, from: ["owner.rework"], reset: ["owner.rework"], by: new RunOrigin("alta"));
+        Assert.Equal([new LineCount("owner", "rework", "work", 1)], second.Walk!.Returns);
+        Assert.Contains(second.Events!, e => e is { Kind: RunEngine.ResetKind, Block: "owner", By.Kind: "alta" });
+        second = await Waits(factory, second.Id, "owner", "the work ran behind the owner");
+        Assert.Equal([new LineCount("owner", "rework", "work", 1, 1)], second.Returns);
+        await factory.Core.Engine.Decide(second.Id, "owner", "rework", null, by: Person);
+        second = await factory.Until(second.Id, r => r.Status == RunStatus.Blocked, "the limit stops the run");
+        Assert.True(second.Blocks.Last() is { Block: "work", NotRun: true });
+        await factory.Core.Engine.Settled();
+        // Counting anew is a person's: the session of an agent is refused, also where it could continue the run.
+        Assert.Null((await Preview(factory, second.Id, "loop", AgentSession, from: "work")).Refused);
+        Assert.StartsWith("A person resets the counter", (await Preview(factory, second.Id, "loop", AgentSession, reset: ["owner.rework"], from: "work")).Refused!.En);
+
+        // At a run that stands, without continuing it: a person, not the session of an agent, and not at a run that ended.
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.ResetReturns(second.Id, "owner.rework", AgentSession));
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.ResetReturns(first.Id, "owner.rework", new RunOrigin("alta")));
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.ResetReturns(second.Id, "owner.nothere", new RunOrigin("alta")));
+        var reset = await factory.Core.Engine.ResetReturns(second.Id, "owner.rework", new RunOrigin("alta"));
+        Assert.Equal(("owner", "rework"), (reset.Block, reset.Port));
+        Assert.Equal(["work"], reset.Retry);
+        second = reset.Run;
+        Assert.Equal([new LineCount("owner", "rework", "work", 0, 1)], second.Returns);
+        // The work the limit stopped goes on once retried, as the event of the reset says.
+        Assert.Contains("\"retry\":[\"work\"]", second.Events!.Last(e => e is { Kind: RunEngine.ResetKind, Block: "owner", By.Kind: "alta" }).Detail);
+        await factory.Core.Engine.Retry(second.Id, "work");
+        second = await Waits(factory, second.Id, "owner", "the work ran again");
+        await factory.Core.Engine.Decide(second.Id, "owner", "rework", null, by: Person);
+        second = await factory.Until(second.Id, r => r.Blocks.Count(b => b is { Block: "owner", Status: BlockStatus.Waiting }) == 1
+            && r.Blocks.Count(b => b is { Block: "work", CarriedFrom: null, Status: BlockStatus.Done }) == 3, "the counted-anew way back is taken");
+        Assert.Equal([new LineCount("owner", "rework", "work", 1, 1)], second.Returns);
+    }
+
+    // Behind a decision by another port than it took: a connection that leads on sends nothing back and counts nothing,
+    // and the block of another id the decision now has is mapped as any. The session of an agent puts no token past the
+    // person who decides there.
+    [Fact]
+    public async Task A_token_put_behind_a_decision_by_another_port_goes_on_forward_with_a_mapping_and_not_by_an_agent()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        object[] Blocks(string pick) => [Wait(pick, "a", "b"), Command("x", "exit 1"), Command("y", "exit 0"), Wait("owner", "approve")];
+        string[] Lines(string pick) => [$"start.next -> {pick}", $"{pick}.a -> x", $"{pick}.b -> y", "x.pass -> owner", "y.pass -> owner", "owner.approve -> end"];
+        factory.Workflow("pick", new { worktree = true, keepWorktree = true }, Blocks("triage"), Lines("triage"));
+        var run = await Waits(factory, (await factory.Start("pick")).Id, "triage", "the run waits for the triage");
+        await factory.Core.Engine.Decide(run.Id, "triage", "a", "AMARK", by: Person);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "x fails");
+        await factory.Core.Engine.Settled();
+        factory.Workflow("pick", new { worktree = true, keepWorktree = true }, Blocks("choose"), Lines("choose"));
+
+        var preview = await Preview(factory, run.Id, "pick", map: Map("triage=choose"), from: "choose.b");
+        Assert.Empty(preview.Faults);
+        Assert.Equal([new CrossedLine("choose", "b", "y", false)], preview.Crossed);
+        Assert.Equal(["choose.b:rerouted"], preview.Passed.Select(p => $"{p.Block}.{p.Port}{(p.Rerouted ? ":rerouted" : "")}"));
+        Assert.Equal("triage", preview.Carried.Single(c => c.Block == "choose").Was);
+        Assert.StartsWith("The way to the entries passes 'choose'", (await Preview(factory, run.Id, "pick", AgentSession, map: Map("triage=choose"), from: "choose.b")).Refused!.En);
+        var next = await Continue(factory, run.Id, "pick", "", preview, from: ["choose.b"]);
+        next = await Waits(factory, next.Id, "owner", "y ran, and the owner waits");
+        var y = next.Blocks.Single(b => b.Block == "y");
+        Assert.Equal((new BlockCause("choose", "b", -1, true), false), (y.Cause, y.SentBack));
+        Assert.DoesNotContain(next.Returns!, l => l.Count > 0);
+    }
+
+    // A port with two connections puts a token on each: one back to the lead, which counts, one on to the notes, which
+    // does not. A connection into a join brings the token there, where it waits for the other branch, which brings its own.
+    [Fact]
+    public async Task A_token_put_behind_a_block_goes_on_every_connection_of_its_port_and_into_a_join()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        factory.Workflow("two", new { worktree = true, keepWorktree = true }, [Command("lead", "exit 0"), Wait("owner", "approve", "rework"), Command("notes", "exit 0")],
+            ["start.next -> lead", "lead.pass -> owner", "owner.rework -> lead", "owner.rework -> notes", "owner.approve -> end", "notes.pass -> end"]);
+        var run = await Waits(factory, (await factory.Start("two")).Id, "owner", "the run waits");
+        await factory.Core.Engine.Settled();
+        var preview = await Preview(factory, run.Id, "two", from: "owner.rework");
+        Assert.Empty(preview.Faults);
+        Assert.Equal([new CrossedLine("owner", "rework", "lead", true, 1, 2), new CrossedLine("owner", "rework", "notes", false)], preview.Crossed);
+        Assert.Equal(["lead", "notes"], preview.Tokens.Select(t => t.At).Order());
+        var next = await Continue(factory, run.Id, "two", "", preview, from: ["owner.rework"]);
+        Assert.All(next.Blocks.Where(b => b.CarriedFrom == null), b => Assert.Equal(new BlockCause("owner", "rework", -1, true), b.Cause));
+
+        factory.Workflow("join", new { worktree = true, keepWorktree = true },
+            [Command("lead", "exit 0"), Command("a", "exit 0"), Command("b", "exit 1"), Command("j", "exit 0", join: "all"), Wait("owner", "approve")],
+            ["start.next -> lead", "lead.pass -> a", "lead.pass -> b", "a.pass -> j", "b.pass -> j", "j.pass -> owner", "owner.approve -> end"]);
+        var joined = await factory.Until((await factory.Start("join")).Id, r => r.Status == RunStatus.Blocked && r.Blocks.Any(b => b is { Block: "a", Status: BlockStatus.Done }),
+            "b fails, and a passed");
+        await factory.Core.Engine.Settled();
+        var into = await Preview(factory, joined.Id, "join", from: "b.pass");
+        Assert.Empty(into.Faults);
+        Assert.Equal([new CrossedLine("b", "pass", "j", false)], into.Crossed);
+        Assert.Equal(["lead.pass", "a.pass", "b.pass"], into.Passed.Select(p => $"{p.Block}.{p.Port}"));
+        Assert.Equal(["j"], into.Tokens.Select(t => t.At));
+        var after = await Continue(factory, joined.Id, "join", "", into, from: ["b.pass"]);
+        after = await Waits(factory, after.Id, "owner", "the join ran");
+        Assert.Equal(new BlockCause("b", "pass", -1, true), after.Blocks.Single(b => b.Block == "j").Cause);
+    }
+
+    // How a block and a port are named, and what is wrong with a name.
+    [Fact]
+    public async Task A_block_and_a_port_are_named_as_they_are_or_the_preview_says_why_not()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        factory.Workflow("names", new { worktree = true, keepWorktree = true }, [Command("lead", "exit 0"), Wait("owner", "approve", "rework")],
+            ["start.next -> lead", "lead.pass -> owner", "owner.rework -> lead", "owner.approve -> end"]);
+        var run = await Waits(factory, (await factory.Start("names")).Id, "owner", "the run waits");
+        await factory.Core.Engine.Settled();
+        async Task<string> Fault(bool fresh = false, params string[] from) => Assert.Single((await Preview(factory, run.Id, "names", fresh: fresh, from: from)).EntryFaults).En;
+        Assert.StartsWith("'owner' has no port 'nothere'", await Fault(false, "owner.nothere"));
+        Assert.StartsWith("The port 'fail' of 'lead' leads nowhere", await Fault(false, "lead.fail"));
+        Assert.StartsWith("'owner' is named as an entry and as an exit", await Fault(false, "owner", "owner.rework"));
+        Assert.StartsWith("Either from the start", await Fault(true, "owner.rework"));
+        Assert.StartsWith("The workflow has no block 'ghost.port'", await Fault(false, "ghost.port"));
+    }
+
+    // A Quality gates block the token passes without a result of its own that took the port it takes would not be seen
+    // by a merge: continuing asks for a word of its own, which the session of an agent cannot give, also at a block after
+    // it. With the word the merge leaves out that gate, and only that one, and the report names it.
+    [Fact]
+    public async Task A_gate_the_token_skips_asks_for_a_word_of_its_own_and_the_merge_leaves_out_only_that_gate()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        var merges = Merging(factory);
+        factory.Workflow("ship", new { worktree = true, keepWorktree = true },
+            [Command("work", TestShell.Of("echo made > made.txt", "echo made> made.txt")), Gate("lint", "exit 0"), Gate("gate", "exit 1"), Wait("owner", "approve"),
+                new { id = "publish", type = "git", args = "rev-parse HEAD" }, new { id = "merge", type = "merge", pullRequest = "42", head = "{publish.stdout}" }],
+            ["start.next -> work", "work.pass -> lint", "lint.pass -> gate", "gate.pass -> owner", "owner.approve -> publish", "publish.pass -> merge", "merge.merged -> end",
+                "merge.checks-failed -> end", "merge.refused -> end"]);
+        var run = await factory.Until((await factory.Start("ship")).Id, r => r.Status == RunStatus.Blocked, "the gate fails");
+        await factory.Core.Engine.Settled();
+        RepoTests.Commit(run.Worktree!, "the checked files");
+        foreach (var from in new[] { "gate.pass", "owner" })
+        {
+            var asked = await Preview(factory, run.Id, "ship", from: from);
+            Assert.Equal(["gate"], asked.SkippedGates);
+            // The session of an agent is refused: at the gate it would make the gate's decision, after it skip the gate.
+            Assert.StartsWith(from == "owner" ? "The token skips the gate 'gate'" : "The way leaves 'gate' by 'pass' without a result of it",
+                (await Preview(factory, run.Id, "ship", AgentSession, from: from)).Refused!.En);
+            var refused = await Assert.ThrowsAsync<FactoryException>(() => Continue(factory, run.Id, "ship", "", asked, from: [from]));
+            Assert.Contains("--allow-skipped-gates", refused.Text.En);
+        }
+        var preview = await Preview(factory, run.Id, "ship", from: "gate.pass");
+        var next = await Continue(factory, run.Id, "ship", "", preview, from: ["gate.pass"], allowSkippedGates: true);
+        Assert.Equal(["gate"], next.Walk!.SkippedGates);
+        await factory.Until(next.Id, r => r.Blocks.Any(b => b is { Block: "owner", Status: BlockStatus.Waiting }), "the owner waits");
+        await factory.Core.Engine.Decide(next.Id, "owner", "approve", null, by: Person);
+        next = await factory.Until(next.Id, r => r.Status == RunStatus.Finished, "the merge follows");
+        var merge = next.Blocks.Single(b => b.Block == "merge");
+        Assert.Equal("merged", merge.Port);
+        using (var output = System.Text.Json.JsonDocument.Parse(merge.Output ?? (await factory.Core.Engine.Get(next.Id, true)).Blocks.Single(b => b.Block == "merge").Output!))
+            Assert.Equal(["lint"], output.RootElement.GetProperty("verification").GetProperty("gates").EnumerateArray().Select(g => g.GetProperty("block").GetString()));
+        var report = await factory.Core.Engine.Report(next.Id);
+        Assert.StartsWith("gate: the token passed it", Assert.Single(report.Sections, s => s.Heading.En == "Gates skipped when continuing").Lines.Single());
+    }
+
+    // Two connections a person put tokens on that lead into one block: the engine holds two tokens there, and continuing
+    // does not choose which goes on where, so that the preview refuses it. Where one round took more than one crossing,
+    // as a join does, each connection counts once all the same: a crossing is a fact of the walk, not of the round that
+    // took its token (here the walk of the run is given a second crossing into the round of the first).
+    [Fact]
+    public async Task Each_connection_crossed_counts_once_whichever_round_took_its_token()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        factory.Workflow("two", new { worktree = true, keepWorktree = true, maxReturns = 1 },
+            [Command("lead", "exit 0"), Command("a", "exit 0"), Command("b", "exit 0"), Command("j", "exit 0", join: "all"), Wait("owner", "approve")],
+            ["start.next -> lead", "lead.pass -> a", "lead.pass -> b", "a.pass -> j", "b.pass -> j", "a.fail -> lead", "b.fail -> lead", "j.pass -> owner", "owner.approve -> end"]);
+        var run = await Waits(factory, (await factory.Start("two")).Id, "owner", "the run waits");
+        await factory.Core.Engine.Settled();
+        var both = await Preview(factory, run.Id, "two", from: ["a.fail", "b.fail"]);
+        Assert.StartsWith("'lead' would hold more than one token", Assert.Single(both.EntryFaults).En);
+        Assert.Equal([new CrossedLine("a", "fail", "lead", true, 1, 1), new CrossedLine("b", "fail", "lead", true, 1, 1)], both.Crossed);
+
+        var next = await Continue(factory, run.Id, "two", "", await Preview(factory, run.Id, "two", from: "a.fail"), from: ["a.fail"]);
+        next = await factory.Until(next.Id, r => r.Blocks.Any(b => b is { Block: "owner", CarriedFrom: null, Status: BlockStatus.Waiting }), "the lead ran once more, and the owner waits");
+        await factory.Core.Engine.Settled();
+        await using (var db = factory.Core.Store.Open())
+        {
+            var row = await db.Runs.SingleAsync(r => r.Id == next.Id);
+            var walk = RunEngine.WalkOf(row)!;
+            row.Walk = System.Text.Json.JsonSerializer.Serialize(walk with { Crossed = [.. walk.Crossed!, new CrossedLine("b", "fail", "lead", true, 1, 1)] }, WorkflowDefinition.Json);
+            await db.SaveChangesAsync();
+        }
+        next = await factory.Core.Engine.Get(next.Id, false);
+        Assert.Single(next.Blocks, b => b is { Block: "lead", CarriedFrom: null });
+        Assert.Contains(new LineCount("a", "fail", "lead", 1, 1), next.Returns!);
+        Assert.Contains(new LineCount("b", "fail", "lead", 1, 1), next.Returns!);
+        using (var stats = System.Text.Json.JsonDocument.Parse(await factory.Core.Engine.Stats(factory.Request("two").Project, run: next.Id)))
+            Assert.Equal(["a.fail -> lead: 1", "b.fail -> lead: 1"], stats.RootElement.GetProperty("workflows")[0].GetProperty("rework").EnumerateArray()
+                .Select(r => $"{r.GetProperty("from").GetString()}.{r.GetProperty("port").GetString()} -> {r.GetProperty("to").GetString()}: {r.GetProperty("rounds").GetInt32()}").Order());
+        Assert.StartsWith("The connection 'b' 'fail' → 'lead' sent the work back once already", Assert.Single((await Preview(factory, next.Id, "two", from: "b.fail")).EntryFaults).En);
+    }
+
+    // A token put behind a block that waits at a join for the other branch stays told when the other branch completes
+    // the join and becomes the cause of its round: the walk says where a person put it.
+    [Fact]
+    public async Task A_token_put_behind_a_block_into_a_join_is_told_when_the_other_branch_completes_it()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        var prompts = Prompts(factory, (_, _) => Result("pass", "JOINMARK"));
+        object[] Blocks(string b) => [Command("lead", "exit 0"), Command("a", "exit 1"), Command("b", b), new { id = "j", type = "agent", prompt = "Join.", ports = new[] { "pass" }, join = "all" },
+            Wait("owner", "approve")];
+        string[] lines = ["start.next -> lead", "lead.pass -> a", "lead.pass -> b", "a.pass -> j", "b.pass -> j", "j.pass -> owner", "owner.approve -> end"];
+        factory.Workflow("join", new { worktree = true, keepWorktree = true }, Blocks("exit 1"), lines);
+        var run = await factory.Until((await factory.Start("join")).Id, r => r.Blocks.Count(b => b.Status == BlockStatus.Failed) == 2, "both branches fail");
+        await factory.Core.Engine.Settled();
+        factory.Workflow("join", new { worktree = true, keepWorktree = true }, Blocks("exit 0"), lines);
+        var preview = await Preview(factory, run.Id, "join", from: "a.pass");
+        Assert.Empty(preview.Faults);
+        Assert.Equal([new CrossedLine("a", "pass", "j", false)], preview.Crossed);
+        Assert.Equal(["b"], preview.Beside);
+        var next = await Continue(factory, run.Id, "join", "", preview, from: ["a.pass"]);
+        next = await Waits(factory, next.Id, "owner", "b completed the join, and the owner waits");
+        Assert.Equal(new BlockCause("b", "pass", 0), next.Blocks.Single(b => b.Block == "j").Cause);
+        Assert.Contains("A person put the token behind 'a' by 'pass' when continuing the run, which leads to you.", PromptOf(prompts, next.Id, "j"));
+    }
+
+    // Leaving a block by another port than its result took makes its decision for it: a person's, however it is asked.
+    // The gate failed: going on behind the route by fail, or at fast, which the way reaches only by fail, passes no gate
+    // and would merge without one. The session of an agent is refused both; a person may.
+    [Fact]
+    public async Task The_session_of_an_agent_goes_no_way_its_results_did_not_take_and_a_person_may()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        factory.Workflow("route", new { worktree = true, keepWorktree = true }, [Command("route", "exit 0"), Gate("gate", "exit 1"), Command("fast", "exit 0"), Command("publish", "exit 0")],
+            ["start.next -> route", "route.pass -> gate", "route.fail -> fast", "gate.pass -> publish", "fast.pass -> publish", "publish.pass -> end"]);
+        var run = await factory.Until((await factory.Start("route")).Id, r => r.Status == RunStatus.Blocked, "the gate fails");
+        await factory.Core.Engine.Settled();
+        foreach (var from in new[] { "route.fail", "fast" })
+        {
+            Assert.StartsWith("The way leaves 'route' by 'fail', while its result took 'pass'", (await Preview(factory, run.Id, "route", AgentSession, from: from)).Refused!.En);
+            var person = await Preview(factory, run.Id, "route", from: from);
+            Assert.Null(person.Refused);
+            Assert.Contains(person.Passed, p => p is { Block: "route", Port: "fail", Rerouted: true });
+        }
+        // The port its result took is the agent's way too.
+        var taken = await Preview(factory, run.Id, "route", AgentSession, from: "route.pass");
+        Assert.Null(taken.Refused);
+        Assert.Equal([new CrossedLine("route", "pass", "gate", false)], taken.Crossed);
+    }
+
+    // The same for a review whose result sent the work back: the way past it by pass is a person's. The fix it sent the
+    // work to failed, and the run stands there.
+    [Fact]
+    public async Task The_session_of_an_agent_does_not_walk_past_a_review_that_sent_the_work_back()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        Prompts(factory, (block, _) => block == "review" ? Result("rework", "REVIEWMARK") : Result("verify", "LEADMARK"));
+        factory.Workflow("review", new { worktree = true, keepWorktree = true },
+            [Agent("lead", "Build.", "verify"), Agent("review", "Review.", "pass", "rework"), Command("fix", "exit 1"), Command("record", "exit 0")],
+            ["start.next -> lead", "lead.verify -> review", "review.rework -> fix", "fix.pass -> review", "review.pass -> record", "record.pass -> end"]);
+        var run = await factory.Until((await factory.Start("review")).Id, r => r.Status == RunStatus.Blocked, "the fix fails");
+        await factory.Core.Engine.Settled();
+        Assert.StartsWith("The way leaves 'review' by 'pass', while its result took 'rework'", (await Preview(factory, run.Id, "review", AgentSession, from: "record")).Refused!.En);
+        Assert.Null((await Preview(factory, run.Id, "review", from: "record")).Refused);
+    }
+
+    // A block the way passes that has no result at all, as one new in the workflow, decides nothing: the session of an
+    // agent goes on past it.
+    [Fact]
+    public async Task The_session_of_an_agent_passes_a_block_new_in_the_workflow()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        factory.Workflow("line", new { worktree = true, keepWorktree = true }, [Command("work", "exit 0"), Command("check", "exit 1")],
+            ["start.next -> work", "work.pass -> check", "check.pass -> end"]);
+        var run = await factory.Until((await factory.Start("line")).Id, r => r.Status == RunStatus.Blocked, "the check fails");
+        await factory.Core.Engine.Settled();
+        factory.Workflow("line", new { worktree = true, keepWorktree = true }, [Command("work", "exit 0"), Command("lint", "exit 0"), Command("check", "exit 0")],
+            ["start.next -> work", "work.pass -> lint", "lint.pass -> check", "check.pass -> end"]);
+        var preview = await Preview(factory, run.Id, "line", AgentSession);
+        Assert.Null(preview.Refused);
+        Assert.Empty(preview.Faults);
+        Assert.Equal(["work.pass", "lint.pass"], preview.Passed.Select(p => $"{p.Block}.{p.Port}"));
+    }
+
+    // Only a person decides at a wait block, and the session of an agent where the block lets one: no other kind.
+    [Fact]
+    public async Task A_wait_block_takes_a_decision_from_a_person_and_from_no_other_kind()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("hold", [Wait("hold", "go"), new { id = "free", type = "wait", ports = new[] { "go" }, agentDecides = true }],
+            ["start.next -> hold", "hold.go -> free", "free.go -> end"]);
+        var run = await factory.Until((await factory.Start("hold")).Id, r => r.Waiting.Contains("hold"), "the run waits");
+        foreach (var kind in new[] { "agent", "block", "trigger", "nobody knows" })
+            await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Decide(run.Id, "hold", "go", null, by: new RunOrigin(kind, "x")));
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Decide(run.Id, "hold", "go", null));
+        await factory.Core.Engine.Decide(run.Id, "hold", "go", null, by: new RunOrigin("canvas"));
+        await factory.Until(run.Id, r => r.Waiting.Contains("free"), "the run waits where an agent may decide");
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Decide(run.Id, "free", "go", null, by: new RunOrigin("block", "x")));
+        await factory.Core.Engine.Decide(run.Id, "free", "go", null, by: new RunOrigin("agent", "session-1"));
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+    }
+
+    // Counts of one connection kept under two ids add up when a mapping gives them one block: the work of the first run
+    // and the build of the second are the same block in the third.
+    [Fact]
+    public async Task Counts_of_one_connection_under_two_ids_add_up_when_a_mapping_joins_them()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        void Loop(string work) => factory.Workflow("loop", new { worktree = true, keepWorktree = true, maxReturns = 3 }, [Command(work, "exit 0"), Wait("owner", "approve", "rework")],
+            [$"start.next -> {work}", $"{work}.pass -> owner", $"owner.rework -> {work}", "owner.approve -> end"]);
+        async Task<RunInfo> Rework(RunInfo run)
+        {
+            await factory.Core.Engine.Decide(run.Id, "owner", "rework", null, by: Person);
+            run = await factory.Until(run.Id, r => r.Blocks.Count(b => b is { Block: "owner", CarriedFrom: null }) == 2 && r.Blocks.Last().Status == BlockStatus.Waiting,
+                "the owner waits again");
+            await factory.Core.Engine.Settled();
+            return run;
+        }
+        Loop("work");
+        var first = await Rework(await Waits(factory, (await factory.Start("loop")).Id, "owner", "the run waits"));
+        Loop("build");
+        var second = await Continue(factory, first.Id, "loop", "", await Preview(factory, first.Id, "loop"));
+        second = await Rework(second);
+        Assert.Contains(new LineCount("owner", "rework", "build", 1, 3), second.Returns!);
+        Loop("work");
+        var third = await Continue(factory, second.Id, "loop", "", await Preview(factory, second.Id, "loop", map: Map("build=work")));
+        Assert.Equal([new LineCount("owner", "rework", "work", 2)], third.Walk!.Returns);
+    }
+
+    // What a block behind a crossing is told of the block before is the round the run carried of it, fixed as the run
+    // began, not a newer result of that block; and each crossing that came to the round is told as what it is: the one
+    // that sends work back with what it found as the work to do, the one forward with where the token was put alone.
+    [Fact]
+    public async Task A_round_behind_crossings_is_told_each_as_what_it_is_by_the_round_carried()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        var prompts = Prompts(factory, (block, _) => block == "review" ? Result("rework", "REVIEWMARK") : Result("next", block.ToUpperInvariant() + "MARK"));
+        factory.Workflow("review", new { worktree = true, keepWorktree = true, maxReturns = 1 },
+            [Agent("prep", "Prepare.", "next"), Agent("lead", "Build.", "next"), Agent("review", "Review.", "pass", "rework"), Command("record", "exit 0")],
+            ["start.next -> prep", "prep.next -> lead", "lead.next -> review", "review.rework -> lead", "review.pass -> record", "record.pass -> end"]);
+        var run = await factory.Until((await factory.Start("review")).Id, r => r.Status == RunStatus.Blocked, "the limit stops the run");
+        await factory.Core.Engine.Settled();
+        var preview = await Preview(factory, run.Id, "review", reset: ["review.rework"], from: "review.rework");
+        Assert.Equal([new CrossedLine("review", "rework", "lead", true, 1, 1)], preview.Crossed);
+        // As the run that continues begins, before its lead works: a newer result of the review, which the walk was not
+        // put behind, and a second crossing into the round, forward from prep, as a join would take it.
+        void Before(string step)
+        {
+            if (step != "switched") return;
+            using var db = factory.Core.Store.Open();
+            var next = db.Runs.Single(r => r.Continues == run.Id);
+            var walk = RunEngine.WalkOf(next)!;
+            next.Walk = System.Text.Json.JsonSerializer.Serialize(walk with { Crossed = [.. walk.Crossed!, new CrossedLine("prep", "next", "lead", false)] }, WorkflowDefinition.Json);
+            db.Blocks.Add(new BlockRow { RunId = next.Id, BlockId = "review", Round = 9, Status = BlockStatus.Done, Port = "rework", StartedAt = DateTime.UtcNow, EndedAt = DateTime.UtcNow,
+                Output = "{\"port\":\"rework\",\"summary\":\"NEWERMARK\"}" });
+            db.SaveChanges();
+        }
+        var next = await Continue(factory, run.Id, "review", "", preview, at: Before, from: ["review.rework"], reset: ["review.rework"]);
+        await factory.Until(() => { lock (prompts) return prompts.Any(p => p.Run == next.Id && p.Block == "lead"); }, "the lead works");
+        var prompt = PromptOf(prompts, next.Id, "lead");
+        Assert.Contains("A person put the token behind 'review' by 'rework' when continuing the run, which leads to you. What 'review' found by 'rework' (carried over from run", prompt);
+        Assert.Contains("REVIEWMARK", prompt);
+        Assert.DoesNotContain("NEWERMARK", prompt);
+        Assert.Contains("A person put the token behind 'prep' by 'next' when continuing the run, which leads to you.\n", prompt);
+        Assert.DoesNotContain("What 'prep' found", prompt);
+        Assert.Contains("PREPMARK", prompt);
+        await factory.Core.Engine.Cancel(next.Id);
+    }
+
+    // A token put behind a block whose port leads to the end finishes the new run as it begins, and it gets what any run
+    // that finishes gets: its worktree goes, as the workflow does not keep it.
+    [Fact]
+    public async Task A_run_that_finishes_as_it_begins_is_cleaned_up_as_any_run_that_finishes()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        factory.Workflow("end", new { worktree = true }, [Command("work", "exit 0"), Wait("owner", "approve", "rework")],
+            ["start.next -> work", "work.pass -> owner", "owner.rework -> work", "owner.approve -> end"]);
+        var run = await Waits(factory, (await factory.Start("end")).Id, "owner", "the run waits");
+        await factory.Core.Engine.Settled();
+        var preview = await Preview(factory, run.Id, "end", from: "owner.approve");
+        Assert.Empty(preview.Faults);
+        Assert.Empty(preview.Tokens);
+        var next = await Continue(factory, run.Id, "end", "", preview, from: ["owner.approve"]);
+        Assert.Equal((RunStatus.Finished, "success"), (next.Status, next.Outcome));
+        await factory.Until(() => !Directory.Exists(run.Worktree!), "the worktree goes, as after any run that finishes");
+    }
+
+    // A forward connection a person put the token on says where it was put, and what the block before gave is its result,
+    // not work sent back: nobody asks what the problem was.
+    [Fact]
+    public async Task A_token_put_behind_a_block_on_a_way_forward_is_told_where_and_not_that_work_came_back()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        var prompts = Prompts(factory, (block, _) => Result("pass", block.ToUpperInvariant() + "MARK"));
+        factory.Workflow("review", new { worktree = true, keepWorktree = true }, [Agent("build", "Build.", "pass"), Agent("reviewer", "Review.", "pass", "rework"), Wait("owner", "approve")],
+            ["start.next -> build", "build.pass -> reviewer", "reviewer.pass -> owner", "reviewer.rework -> build", "owner.approve -> end"]);
+        var run = await Waits(factory, (await factory.Start("review")).Id, "owner", "the run waits");
+        await factory.Core.Engine.Settled();
+        var preview = await Preview(factory, run.Id, "review", from: "build.pass");
+        Assert.Equal([new CrossedLine("build", "pass", "reviewer", false)], preview.Crossed);
+        var next = await Continue(factory, run.Id, "review", "", preview, from: ["build.pass"]);
+        next = await Waits(factory, next.Id, "owner", "the reviewer ran");
+        var prompt = PromptOf(prompts, next.Id, "reviewer");
+        Assert.Contains("A person put the token behind 'build' by 'pass' when continuing the run, which leads to you.", prompt);
+        Assert.Contains("BUILDMARK", prompt);
+        Assert.DoesNotContain("is your task now", prompt);
+        Assert.DoesNotContain("what the problem actually was", prompt);
+        Assert.False(next.Blocks.Single(b => b is { Block: "reviewer", CarriedFrom: null }).SentBack);
+    }
+
+    // A round a crossing led to that is still open when its run is continued goes on with that cause: it is told how its
+    // token got there, and the connection is not counted a second time.
+    [Fact]
+    public async Task An_open_round_behind_a_crossing_keeps_its_cause_when_its_run_is_continued()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        // The lead of the second run works until that run is cancelled.
+        var prompts = Prompts(factory, (block, asked) => block == "lead" && asked == 2 ? null : Result("verify", "LEADMARK"));
+        factory.Workflow("loop", new { worktree = true, keepWorktree = true }, [Agent("lead", "Build.", "verify"), Wait("owner", "approve", "rework")],
+            ["start.next -> lead", "lead.verify -> owner", "owner.rework -> lead", "owner.approve -> end"]);
+        var first = await Waits(factory, (await factory.Start("loop")).Id, "owner", "the run waits");
+        await factory.Core.Engine.Settled();
+        var second = await Continue(factory, first.Id, "loop", "", await Preview(factory, first.Id, "loop", from: "owner.rework"), from: ["owner.rework"]);
+        await factory.Until(() => { lock (prompts) return prompts.Any(p => p.Run == second.Id && p.Block == "lead"); }, "the lead of the second run works");
+        await factory.Core.Engine.Cancel(second.Id);
+        await factory.Core.Engine.Settled();
+        var preview = await Preview(factory, second.Id, "loop");
+        Assert.Equal(["lead"], preview.Entries);
+        Assert.Empty(preview.Crossed);
+        var third = await Continue(factory, second.Id, "loop", "", preview);
+        third = await Waits(factory, third.Id, "owner", "the lead of the third run worked");
+        Assert.Equal(new BlockCause("owner", "rework", -1, true), third.Blocks.Single(b => b is { Block: "lead", CarriedFrom: null }).Cause);
+        Assert.Contains("A person put the token behind 'owner' by 'rework' when continuing the run", PromptOf(prompts, third.Id, "lead"));
+        Assert.Equal([new LineCount("owner", "rework", "lead", 1, 2)], third.Returns);
+    }
+
+    // The counters begin at nothing in a run that began at the start, also in the middle of a chain, and a run that
+    // continued another before the counters were kept with the walk counts back through the run it continues.
+    [Fact]
+    public async Task The_counters_begin_anew_from_the_start_and_count_back_through_a_run_kept_before_them()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        factory.Workflow("loop", new { worktree = true, keepWorktree = true, maxReturns = 1 }, [Command("work", "exit 0"), Wait("owner", "approve", "rework")],
+            ["start.next -> work", "work.pass -> owner", "owner.rework -> work", "owner.approve -> end"]);
+        async Task<RunInfo> Reworked()
+        {
+            var run = await Waits(factory, (await factory.Start("loop")).Id, "owner", "the run waits");
+            await factory.Core.Engine.Decide(run.Id, "owner", "rework", null, by: Person);
+            run = await factory.Until(run.Id, r => r.Blocks.Any(b => b is { Block: "owner", Round: 1, Status: BlockStatus.Waiting }), "the run waits again");
+            await factory.Core.Engine.Settled();
+            return run;
+        }
+        var first = await Reworked();
+        var fresh = await Continue(factory, first.Id, "loop", "Again.", await Preview(factory, first.Id, "loop", fresh: true));
+        Assert.Null(fresh.Walk);
+        fresh = await Waits(factory, fresh.Id, "owner", "the run from the start waits");
+        Assert.Equal([new LineCount("owner", "rework", "work", 0, 1)], fresh.Returns);
+        await factory.Core.Engine.Settled();
+        var after = await Continue(factory, fresh.Id, "loop", "", await Preview(factory, fresh.Id, "loop"));
+        Assert.Equal([new LineCount("owner", "rework", "work", 0, 1)], after.Returns);
+
+        // A run that continued another before this version kept no counters with its walk: the one after it counts the
+        // way back of the run before it.
+        var old = await Reworked();
+        var kept = await Continue(factory, old.Id, "loop", "", await Preview(factory, old.Id, "loop"));
+        await factory.Core.Engine.Settled();
+        await using (var db = factory.Core.Store.Open())
+        {
+            var row = await db.Runs.SingleAsync(r => r.Id == kept.Id);
+            var walk = RunEngine.WalkOf(row)!;
+            row.Walk = System.Text.Json.JsonSerializer.Serialize(walk with { Returns = null }, WorkflowDefinition.Json);
+            await db.SaveChangesAsync();
+        }
+        var behind = await Preview(factory, kept.Id, "loop", from: "owner.rework");
+        Assert.Equal([new CrossedLine("owner", "rework", "work", true, 2, 1)], behind.Crossed);
+        var next = await Continue(factory, kept.Id, "loop", "", await Preview(factory, kept.Id, "loop"));
+        Assert.Equal([new LineCount("owner", "rework", "work", 1)], next.Walk!.Returns);
+    }
+
+    // What a connection counted stays counted through a block that got another id (--map), a version of the workflow
+    // without that connection, and a changed limit.
+    [Fact]
+    public async Task A_counter_keeps_its_count_through_a_renamed_block_a_version_without_its_connection_and_a_new_limit()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        void Loop(string work, int limit, bool back) => factory.Workflow("loop", new { worktree = true, keepWorktree = true, maxReturns = limit },
+            back ? [Command(work, "exit 0"), Wait("owner", "approve", "rework")] : [Command(work, "exit 0"), Wait("owner", "approve", "rework"), Command("note", "exit 0")],
+            back ? [$"start.next -> {work}", $"{work}.pass -> owner", $"owner.rework -> {work}", "owner.approve -> end"]
+                : [$"start.next -> {work}", $"{work}.pass -> owner", "owner.rework -> note", "note.pass -> end", "owner.approve -> end"]);
+        Loop("work", 1, true);
+        var first = await Waits(factory, (await factory.Start("loop")).Id, "owner", "the run waits");
+        await factory.Core.Engine.Decide(first.Id, "owner", "rework", null, by: Person);
+        first = await factory.Until(first.Id, r => r.Blocks.Any(b => b is { Block: "owner", Round: 1, Status: BlockStatus.Waiting }), "the run waits again");
+        await factory.Core.Engine.Settled();
+
+        Loop("build", 1, false);
+        var second = await Continue(factory, first.Id, "loop", "", await Preview(factory, first.Id, "loop", map: Map("work=build")));
+        Assert.Equal([new LineCount("owner", "rework", "build", 1)], second.Walk!.Returns);
+        Assert.DoesNotContain(second.Returns!, l => l.To == "build");
+        await factory.Core.Engine.Settled();
+
+        Loop("build", 3, true);
+        var third = await Continue(factory, second.Id, "loop", "", await Preview(factory, second.Id, "loop"));
+        Assert.Equal([new LineCount("owner", "rework", "build", 1, 3)], third.Returns);
+        Assert.Equal([new CrossedLine("owner", "rework", "build", true, 2, 3)], (await Preview(factory, second.Id, "loop", from: "owner.rework")).Crossed);
+    }
+
+    // A block of a subflow is named by its dotted id, with a port as for any block, and so is the port of a reset.
+    [Fact]
+    public async Task A_block_of_a_subflow_is_left_by_a_port_and_its_counter_reset_by_its_dotted_id()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        factory.Workflow("gates", [Command("check", "exit 0"), Command("fix", "exit 0"), new { id = "ok", type = "exit" }],
+            ["start.next -> check", "check.pass -> ok", "check.fail -> fix", "fix.pass -> check"]);
+        factory.Workflow("outer", new { worktree = true, keepWorktree = true }, [new { id = "gates", type = "flow", flow = "gates", ports = new[] { "ok" } }, Wait("owner", "approve")],
+            ["start.next -> gates", "gates.ok -> owner", "owner.approve -> end"]);
+        var run = await Waits(factory, (await factory.Start("outer")).Id, "owner", "the run waits");
+        await factory.Core.Engine.Settled();
+        var preview = await Preview(factory, run.Id, "outer", reset: ["gates.fix.pass"], from: "gates.check.fail");
+        Assert.Empty(preview.Faults);
+        Assert.Equal([new CrossedLine("gates.check", "fail", "gates.fix", false)], preview.Crossed);
+        Assert.StartsWith("'gates.check' has no port 'nothere'", Assert.Single((await Preview(factory, run.Id, "outer", reset: ["gates.check.nothere"])).Faults).En);
+    }
+
+    // The word for a gate holds for that continue: a gate the new run runs again is checked by its merge as any, and a
+    // further continue that passes it again asks anew.
+    [Fact]
+    public async Task A_gate_agreed_to_skip_counts_again_once_it_runs_and_the_word_is_not_carried_on()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        var merges = Merging(factory);
+        factory.Workflow("ship", new { worktree = true, keepWorktree = true },
+            [Command("work", TestShell.Of("echo made > made.txt", "echo made> made.txt")), Gate("gate", "exit 1"), Wait("owner", "approve", "rework"),
+                new { id = "publish", type = "git", args = "rev-parse HEAD" }, new { id = "merge", type = "merge", pullRequest = "42", head = "{publish.stdout}" }],
+            ["start.next -> work", "work.pass -> gate", "gate.pass -> owner", "gate.fail -> owner", "owner.rework -> work", "owner.approve -> publish", "publish.pass -> merge",
+                "merge.merged -> end", "merge.checks-failed -> end", "merge.refused -> end"]);
+        var run = await Waits(factory, (await factory.Start("ship")).Id, "owner", "the gate failed, and the owner waits");
+        await factory.Core.Engine.Settled();
+        RepoTests.Commit(run.Worktree!, "the checked files");
+        var preview = await Preview(factory, run.Id, "ship", from: "gate.pass");
+        Assert.Equal(["gate"], preview.SkippedGates);
+        var next = await Continue(factory, run.Id, "ship", "", preview, from: ["gate.pass"], allowSkippedGates: true);
+        await factory.Until(next.Id, r => r.Blocks.Any(b => b is { Block: "owner", CarriedFrom: null, Status: BlockStatus.Waiting }), "the owner waits");
+        await factory.Core.Engine.Settled();
+
+        // Continued again behind the gate, the token passes it without a result that took that port once more: the word
+        // the run before was given does not hold, and is asked anew.
+        Assert.Equal(["gate"], next.Walk!.SkippedGates);
+        var again = await Preview(factory, next.Id, "ship", from: "gate.pass");
+        Assert.Equal(["gate"], again.SkippedGates);
+        Assert.Contains("--allow-skipped-gates", (await Assert.ThrowsAsync<FactoryException>(() => Continue(factory, next.Id, "ship", "", again, from: ["gate.pass"]))).Text.En);
+
+        // The gate runs again in the run, and fails: its merge checks it as any gate.
+        await factory.Core.Engine.Decide(next.Id, "owner", "rework", null, by: Person);
+        next = await factory.Until(next.Id, r => r.Blocks.Count(b => b is { Block: "owner", CarriedFrom: null }) == 2 && r.Blocks.Last().Status == BlockStatus.Waiting,
+            "the gate ran and failed, and the owner waits again");
+        await factory.Core.Engine.Decide(next.Id, "owner", "approve", null, by: Person);
+        next = await factory.Until(next.Id, r => r.Status == RunStatus.Finished, "the merge follows");
+        Assert.Equal("checks-failed", next.Blocks.Single(b => b.Block == "merge").Port);
+    }
+
+    // A counter reset at the run between the preview and continuing changes what the preview counted: the confirmation
+    // of that preview continues nothing.
+    [Fact]
+    public async Task A_counter_reset_at_the_run_after_the_preview_makes_the_preview_one_of_the_past()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        factory.Workflow("loop", new { worktree = true, keepWorktree = true }, [Command("work", "exit 0"), Wait("owner", "approve", "rework")],
+            ["start.next -> work", "work.pass -> owner", "owner.rework -> work", "owner.approve -> end"]);
+        var run = await Waits(factory, (await factory.Start("loop")).Id, "owner", "the run waits");
+        await factory.Core.Engine.Decide(run.Id, "owner", "rework", null, by: Person);
+        run = await factory.Until(run.Id, r => r.Blocks.Any(b => b is { Block: "owner", Round: 1, Status: BlockStatus.Waiting }), "the run waits again");
+        await factory.Core.Engine.Settled();
+        var preview = await Preview(factory, run.Id, "loop");
+        await factory.Core.Engine.ResetReturns(run.Id, "owner.rework", Person);
+        Assert.StartsWith("Something changed since the preview", (await Assert.ThrowsAsync<FactoryException>(() => Continue(factory, run.Id, "loop", "", preview))).Text.En);
+    }
+
+    // A result a later round of its block did not confirm is no decision for the session of an agent to follow: the run
+    // stood at that review. A person may go on past it, and the preview says the result is unconfirmed.
+    [Fact]
+    public async Task The_session_of_an_agent_does_not_walk_past_a_result_a_later_round_did_not_confirm()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        var marker = Path.Combine(Path.GetDirectoryName(factory.Project)!, "fail-now");
+        factory.Workflow("ship", new { worktree = true, keepWorktree = true },
+            [Command("work", "exit 0"), Command("review", TestShell.Of($"test ! -f '{marker}'", $"if exist \"{marker}\" (exit 1) else (exit 0)")),
+                new { id = "owner", type = "wait", ports = new[] { "approve", "rework" }, agentDecides = true }, Command("publish", "exit 0")],
+            ["start.next -> work", "work.pass -> review", "review.pass -> owner", "owner.rework -> work", "owner.approve -> publish", "publish.pass -> end"]);
+        var run = await Waits(factory, (await factory.Start("ship")).Id, "owner", "the review passed, and the owner waits");
+        File.WriteAllText(marker, "");
+        try
+        {
+            await factory.Core.Engine.Decide(run.Id, "owner", "rework", null, by: Person);
+            run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the review fails in its second round");
+            await factory.Core.Engine.Settled();
+        }
+        finally { File.Delete(marker); }
+        Assert.StartsWith("The way passes 'review' by 'pass', the result of a round a later round did not confirm",
+            (await Preview(factory, run.Id, "ship", AgentSession, from: "publish")).Refused!.En);
+        var person = await Preview(factory, run.Id, "ship", from: "publish");
+        Assert.Null(person.Refused);
+        Assert.True(person.Carried.Single(c => c.Block == "review").Unconfirmed);
+    }
+
+    // A block a limit stopped is named to retry, also when a later round of it came by another connection.
+    [Fact]
+    public async Task A_reset_names_the_block_its_limit_stopped_whatever_came_to_that_block_later()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        factory.Workflow("loop", new { worktree = true, keepWorktree = true, maxReturns = 1 }, [Command("work", "exit 0"), Wait("owner", "approve", "rework")],
+            ["start.next -> work", "work.pass -> owner", "owner.rework -> work", "owner.approve -> end"]);
+        var run = await Waits(factory, (await factory.Start("loop")).Id, "owner", "the run waits");
+        await factory.Core.Engine.Decide(run.Id, "owner", "rework", null, by: Person);
+        await factory.Until(run.Id, r => r.Blocks.Any(b => b is { Block: "owner", Round: 1, Status: BlockStatus.Waiting }), "the run waits again");
+        await factory.Core.Engine.Decide(run.Id, "owner", "rework", null, by: Person);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the limit stops the work");
+        await factory.Core.Engine.Settled();
+        await using (var db = factory.Core.Store.Open())
+        {
+            db.Blocks.Add(new BlockRow { RunId = run.Id, BlockId = "work", Round = 9, Status = BlockStatus.Done, Port = "pass", StartedAt = DateTime.UtcNow, EndedAt = DateTime.UtcNow,
+                Output = "{}", Cause = System.Text.Json.JsonSerializer.Serialize(new BlockCause("start", "next", 0), WorkflowDefinition.Json) });
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(["work"], (await factory.Core.Engine.ResetReturns(run.Id, "owner.rework", Person)).Retry);
     }
 }

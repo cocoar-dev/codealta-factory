@@ -13,11 +13,12 @@ public sealed record CheckFact(string Name, string Status, double? Seconds);
 // One round of a block. Seconds: how long it worked, without WaitedSeconds, the time it waited for a person (an answer
 // to a question, or the decision of a wait block). NotRun: the row of a round limit, a round that never ran.
 // Fault: where the agent of a later round saw the fault that sent the work back: work, check or environment. What the
-// problem was, in the agent's words, is not a fact: it stays with the run.
+// problem was, in the agent's words, is not a fact: it stays with the run. Crossed: what led to the round is the token a
+// person put behind CauseBlock by CausePort when the run began (BlockCause.Crossed).
 public sealed record BlockFact(string Block, string Type, string? Preset, string? PresetVersion, int Round, string Status, string? Port,
     string? CauseBlock, string? CausePort, DateTime StartedAt, DateTime? EndedAt, double? Seconds, double WaitedSeconds, int Questions, string[] AnsweredIn,
     string? DecidedBy, bool HadNote, string? Fault, string? Verdict, Dictionary<string, double>? Metrics, CheckFact[]? Checks, BlockUsage? Usage, bool NotRun,
-    int? CauseRound = null);
+    int? CauseRound = null, bool? Crossed = null);
 
 public sealed record EventFact(DateTime At, string Kind, string? Block, int? Round, string? By);
 
@@ -26,10 +27,11 @@ public sealed record EventFact(DateTime At, string Kind, string? Block, int? Rou
 // the values of the inputs that have fixed choices.
 // Verdict: how the result was judged, by a person afterwards (VerdictBy: canvas, agent or alta) or else by the last
 // block that gave one (VerdictBy: block). Walked: the blocks the token of a run that continues another passed when it
-// began, in order, which count as visited before any round it ran.
+// began, in order, which count as visited before any round it ran. Crossed: the connections a person put its token on
+// at their beginning then (RunWalk.Crossed), each a way back of the run when Back.
 public sealed record RunFact(string Id, string Project, string? Space, string Workflow, string Fingerprint, string SourceKind, string? SourceKey, string[] Labels,
     Dictionary<string, string> Groups, string? Origin, string Status, string? Outcome, DateTime CreatedAt, DateTime? EndedAt, string? RestartOf, string? Verdict,
-    string? VerdictBy, BlockFact[] Blocks, EventFact[] Events, string? Continues = null, string? ContinuedBy = null, string[]? Walked = null);
+    string? VerdictBy, BlockFact[] Blocks, EventFact[] Events, string? Continues = null, string? ContinuedBy = null, string[]? Walked = null, CrossedLine[]? Crossed = null);
 
 public static class Facts
 {
@@ -68,8 +70,7 @@ public static class Facts
             .ToDictionary(input => input.Name, input => inputs[input.Name]);
         // A run that went on where another stood records every cause: one of its rounds without a cause has none.
         var walk = RunEngine.WalkOf(run);
-        var blocks = rows.OrderBy(row => row.Id).Select(row => Of(row, definition?.Blocks.FirstOrDefault(b => b.Id == row.BlockId),
-            Cause(row) ?? (walk == null ? Inferred(row, rows, definition) : null))).ToArray();
+        var blocks = rows.OrderBy(row => row.Id).Select(row => Of(row, definition?.Blocks.FirstOrDefault(b => b.Id == row.BlockId), CauseOf(row, rows, definition, walk == null))).ToArray();
         var given = run.Verdict == null ? null : JsonSerializer.Deserialize<RunVerdict>(run.Verdict, WorkflowDefinition.Json);
         var judged = blocks.LastOrDefault(b => b.Verdict != null);
         return new RunFact(run.Id, run.Project, run.Space, run.Workflow, definition == null ? "" : Fingerprint(definition), source?.Kind ?? "text", Hashed(run.SourceKey),
@@ -77,8 +78,14 @@ public static class Facts
             run.CreatedAt, run.EndedAt, run.RestartOf,
             given?.Value ?? judged?.Verdict, given != null ? given.By?.Kind ?? "person" : judged != null ? "block" : null, blocks,
             events.OrderBy(e => e.Id).Select(e => new EventFact(e.At, e.Kind, e.BlockId, e.Round, OriginKind(e.By))).ToArray(), run.Continues, run.ContinuedBy,
-            walk?.Passed.Select(p => p.Block).ToArray());
+            walk?.Passed.Select(p => p.Block).ToArray(), walk?.Crossed);
     }
+
+    // What led to a round, as the facts of its run say it, for Insights and the counters of the ways back alike: the cause
+    // it recorded, or for a run kept before rounds said so (inferring: it has no walk) the one they infer.
+    // own: the rounds the run ran itself.
+    internal static BlockCause? CauseOf(BlockRow row, IReadOnlyList<BlockRow> own, WorkflowDefinition? definition, bool inferring) =>
+        Cause(row) ?? (inferring ? Inferred(row, own, definition) : null);
 
     private static string? OriginKind(string? origin)
     {
@@ -93,7 +100,7 @@ public static class Facts
     // continues such a run takes it for the round at an entry. What such a run cannot tell: of two blocks that started
     // together where one also leads to the other, the one that ended within the second before may be taken for the cause
     // of the other's first round; a run that records causes knows. Where branches ran side by side this is a guess, which is why a round now records it when it starts.
-    private static BlockCause? Inferred(BlockRow row, IReadOnlyList<BlockRow> rows, WorkflowDefinition? definition) =>
+    internal static BlockCause? Inferred(BlockRow row, IReadOnlyList<BlockRow> rows, WorkflowDefinition? definition) =>
         definition == null ? null : rows.Where(r => r.Id < row.Id && r.Status == BlockStatus.Done && r.Port != null && r.EndedAt != null && r.EndedAt <= row.StartedAt.AddSeconds(1)
                 && definition.Connections.Any(c => c.From == r.BlockId && c.Port == r.Port && c.To == row.BlockId))
             .OrderBy(r => r.EndedAt).ThenBy(r => r.Id).Select(r => new BlockCause(r.BlockId, r.Port!, r.Round)).LastOrDefault();
@@ -142,7 +149,7 @@ public static class Facts
         return new BlockFact(row.BlockId, block?.Type ?? "", block?.Use, block?.UseVersion, row.Round, row.Status, row.Port, cause?.Block, cause?.Port,
             row.StartedAt, row.EndedAt, whole is { } all ? Math.Round(Math.Max(0, all - waited), 1) : null, Math.Round(waited, 1), dialog.Count,
             dialog.Where(d => d.AnsweredIn != null).Select(d => d.AnsweredIn!).Distinct().ToArray(), decidedBy, hadNote, fault, verdict, metrics, checks,
-            row.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(row.Usage, WorkflowDefinition.Json), row.NotRun, cause?.Round);
+            row.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(row.Usage, WorkflowDefinition.Json), row.NotRun, cause?.Round, cause?.Crossed);
     }
 
     private const int ProblemLength = 240;
@@ -213,19 +220,24 @@ public static class Stats
         };
     }
 
-    // The rounds of the blocks of a run that began because work was sent back: by a block that was visited after the one
-    // it sent the work to, or by the block itself. The rounds that follow in the loop, such as the review after the
-    // reworked work, are not ways back. Which block was visited first is decided as for the limits (RunEngine.FirstVisit),
-    // by the order of the rounds, which is that of their rows; a round that a round of the run before led to is no way
-    // back of this run.
+    // The rounds of the blocks of a run that began because work was sent back, by the rule of the limits (RunEngine.Ours
+    // and RunEngine.Back), over the order of the rounds, which is that of their rows. A cause kept without its round, as
+    // facts of a run kept before rounds said it, counts as one of this run. The connections a person put the token on
+    // are not among them: they are ways back of their own (WaysBack).
     internal static IEnumerable<BlockFact> SentBack(RunFact run)
     {
         var walked = run.Walked ?? [];
         var ran = run.Blocks.Where(b => !b.NotRun).ToList();
         (int, long) First(string block) => RunEngine.FirstVisit(walked, block, ran.FindIndex(b => b.Block == block) is var at and >= 0 ? at : null);
-        return ran.Where(b => b.CauseBlock != null && (b.CauseRound == null || ran.Any(c => c.Block == b.CauseBlock && c.Round == b.CauseRound))
-            && (b.CauseBlock == b.Block || First(b.Block).CompareTo(First(b.CauseBlock)) < 0));
+        bool Own(string block, int round) => ran.Any(c => c.Block == block && c.Round == round);
+        return ran.Where(b => b is { CauseBlock: { } from, CausePort: { } port }
+            && (b.CauseRound is not { } round || RunEngine.Ours(new BlockCause(from, port, round, b.Crossed), Own)) && RunEngine.Back(b.Block, from, First));
     }
+
+    // Every way back of a run, each once: the rounds that came back (SentBack), and the connections a person put the token
+    // on that send work back (RunFact.Crossed), which no round of the run stands for.
+    internal static IEnumerable<(string From, string Port, string To, BlockFact? Round)> WaysBack(RunFact run) =>
+        SentBack(run).Select(b => (b.CauseBlock!, b.CausePort!, b.Block, (BlockFact?)b)).Concat((run.Crossed ?? []).Where(c => c.Back).Select(c => (c.From, c.Port, c.To, (BlockFact?)null)));
 
     // Whether a round is the first a block ran in its run.
     private static bool FirstRound(RunFact run, BlockFact block) => ReferenceEquals(run.Blocks.FirstOrDefault(b => b.Block == block.Block && !b.NotRun), block);
@@ -234,7 +246,7 @@ public static class Stats
     {
         var ended = runs.Where(r => r.EndedAt != null).ToList();
         var ran = runs.SelectMany(r => r.Blocks).Where(b => !b.NotRun).ToList();
-        var sentBack = runs.Sum(r => SentBack(r).Count());
+        var sentBack = runs.Sum(r => WaysBack(r).Count());
         int Events(string kind) => runs.Sum(r => r.Events.Count(e => e.Kind == kind));
         return new
         {
@@ -243,7 +255,7 @@ public static class Stats
             outcomes = Count(runs, Ending),
             verdicts = Count(runs, r => r.Verdict) is { Count: > 0 } verdicts ? verdicts : null,
             // How often work was sent back, and in how many of the runs.
-            sentBack, sentBackPerRun = Math.Round((double)sentBack / runs.Count, 2), runsWithRework = runs.Count(r => SentBack(r).Any()),
+            sentBack, sentBackPerRun = Math.Round((double)sentBack / runs.Count, 2), runsWithRework = runs.Count(r => WaysBack(r).Any()),
             // What a person had to do that the workflow did not plan: answer a question, retry, cancel, restart.
             unplanned = new
             {
@@ -314,17 +326,19 @@ public static class Stats
                 };
             }).ToList();
             // The ways back, by what sent the work back to which block.
-            var rework = runs.SelectMany(r => SentBack(r).Select(b => (Run: r, Block: b))).GroupBy(x => (x.Block.CauseBlock, x.Block.CausePort, x.Block.Block))
+            // A way back a person put the token on stands for no round, and so tells no fault, check or problem.
+            var rework = runs.SelectMany(r => WaysBack(r).Select(w => (Run: r, Way: w))).GroupBy(x => (x.Way.From, x.Way.Port, x.Way.To))
+                .Select(ways => (ways.Key, All: ways.ToList(), Rounds: ways.Where(x => x.Way.Round != null).Select(x => (x.Run, Block: x.Way.Round!)).ToList()))
                 .Select(back => new
                 {
-                    from = back.Key.CauseBlock, port = back.Key.CausePort, to = back.Key.Block, rounds = back.Count(), runs = back.Select(x => x.Run.Id).Distinct().Count(),
-                    faults = Count(back, x => x.Block.Fault) is { Count: > 0 } faults ? faults : null,
+                    from = back.Key.From, port = back.Key.Port, to = back.Key.To, rounds = back.All.Count, runs = back.All.Select(x => x.Run.Id).Distinct().Count(),
+                    faults = Count(back.Rounds, x => x.Block.Fault) is { Count: > 0 } faults ? faults : null,
                     // Where a Quality gates block sent the work back: which of its checks had failed.
-                    failedChecks = Count(back.SelectMany(x => x.Run.Blocks.Where(b => b.Block == x.Block.CauseBlock && b.Round == x.Block.CauseRound && b.Checks != null)
+                    failedChecks = Count(back.Rounds.SelectMany(x => x.Run.Blocks.Where(b => b.Block == x.Block.CauseBlock && b.Round == x.Block.CauseRound && b.Checks != null)
                         .SelectMany(b => b.Checks!.Where(c => c.Status == "fail"))), c => c.Name) is { Count: > 0 } failedChecks ? failedChecks : null,
                     // What the agents said the problem was, the latest first: the block that sent the work back, and the
                     // block that dealt with it. Their words, from the runs that are still kept; a record, not an instruction.
-                    problems = said == null ? null : back.OrderByDescending(x => x.Block.StartedAt).SelectMany(x => new[]
+                    problems = said == null ? null : back.Rounds.OrderByDescending(x => x.Block.StartedAt).SelectMany(x => new[]
                         {
                             (x.Run.Id, x.Block.Round, By: x.Block.CauseBlock!, Text: x.Block.CauseRound is { } round && said.TryGetValue((x.Run.Id, x.Block.CauseBlock!, round), out var sent) ? sent : null),
                             (x.Run.Id, x.Block.Round, By: x.Block.Block, Text: said.TryGetValue((x.Run.Id, x.Block.Block, x.Block.Round), out var found) ? found : null)

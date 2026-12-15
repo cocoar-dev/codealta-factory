@@ -14,6 +14,10 @@ Then the recorder is told more, and that run is continued where it stood: at its
 carried over and its task kept. The owner sends the work back with a note. The lead must be told the carried results
 and the note, and the reviewers that follow only the gate they read.
 
+Last, that run is continued behind its owner, at the beginning of its way back (--from owner.rework): the new run
+crosses that connection, which counts as its second way back, across the runs, and its lead is told who put the token
+there.
+
 Installs the plugin and the service of this checkout into the throwaway profile (scripts/factory_window.py) and starts
 CodeAlta Desktop on it beside the one in use. Nothing of ~/.alta is used. The agents are Claude Code, through the
 signed-in claude CLI: this costs some cents and takes several minutes.
@@ -318,6 +322,28 @@ def steps(window, project, home, model):
               json.dumps({"results": results_told(told), "latest": latest, "found": kept_apart}))
     ran = [b["block"] for b in reworked["blocks"] if not b.get("carriedFrom")]
     check("The run ran from the owner's way back on, and stands at its owner again", ran[0] == "owner" and ran[1] == "lead" and ran[-1] == "owner", json.dumps(ran))
+
+    # Behind the owner: the token goes on at the beginning of its way back to the lead, which counts.
+    fourth_from = reworked["id"]
+    counted = [r for r in reworked.get("returns") or [] if (r["from"], r["port"], r["to"]) == ("owner", "rework", "lead")]
+    check("The run counts the one way back its owner took", [(r["count"], r["limit"]) for r in counted] == [(1, 2)], json.dumps(reworked.get("returns")))
+    behind = factory("continue", fourth_from, "--dry-run", "--from", "owner.rework")
+    check("The preview behind the owner crosses its way back to the lead, as the second of two, and passes the owner by rework",
+          not behind.get("faults") and behind.get("refused") is None and behind.get("entries") == []
+          and behind.get("crossed") == [{"from": "owner", "port": "rework", "to": "lead", "back": True, "count": 2, "limit": 2}]
+          and (behind.get("passed") or [{}])[-1] == {"block": "owner", "port": "rework", "rerouted": False}
+          and [t["at"] for t in behind.get("tokens") or []] == ["lead"], json.dumps({k: behind.get(k) for k in ("faults", "refused", "entries", "crossed", "passed", "tokens")})[:600])
+    fourth = factory("continue", fourth_from, "--confirm", behind.get("confirmation", ""), "--from", "owner.rework")
+    check("Continuing behind the owner gives a run whose walk says the crossing", isinstance(fourth, dict) and (fourth.get("walk") or {}).get("crossed") == behind.get("crossed"), str(fourth)[:400])
+    fourth = at_owner(fourth["id"], 15)
+    lead = session(fourth, "lead")
+    check("The lead of that run was told that a person put the token behind the owner by rework, and the note of that decision",
+          re.search(r"A person put the token behind (?:'|\\u0027)owner(?:'|\\u0027) by (?:'|\\u0027)rework(?:'|\\u0027) when continuing the run", lead) is not None and note in lead, lead[-600:])
+    first_lead = next(b for b in fourth["blocks"] if b["block"] == "lead" and not b.get("carriedFrom"))
+    check("The round of the lead came back by the crossing, and the connection counts it",
+          first_lead.get("sentBack") and (first_lead.get("cause") or {}).get("crossed") is True
+          and [(r["count"], r["limit"]) for r in fourth.get("returns") or [] if (r["from"], r["port"], r["to"]) == ("owner", "rework", "lead")] == [(2, 2)],
+          json.dumps({"cause": first_lead.get("cause"), "returns": fourth.get("returns")}))
 
 
 if __name__ == "__main__":

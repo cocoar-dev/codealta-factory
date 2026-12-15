@@ -8,6 +8,7 @@ namespace Factory.Tests;
 // Elsa waits, and a token held on a connection into a join is the one that starts the join when its other branch comes.
 public class TokenTests
 {
+
     private static object Join(string id, params string[] ports) => new { id, type = "wait", ports, join = "all" };
     private static object Flow(string id, string flow, params string[] ports) => new { id, type = "flow", flow, ports };
     private static object Exit(string id) => new { id, type = "exit" };
@@ -38,7 +39,7 @@ public class TokenTests
 
     private static async Task<RunInfo> Decide(TestFactory factory, string run, string block, string port)
     {
-        await factory.Core.Engine.Decide(run, block, port, null);
+        await factory.Core.Engine.Decide(run, block, port, null, by: Person);
         return await Checked(factory, run);
     }
 
@@ -62,7 +63,7 @@ public class TokenTests
         var run = await factory.Start("line");
         Assert.Equal(["a#0:waiting"], Shown(await Checked(factory, run.Id)));
         Assert.Equal(["a.go -> b#0:waiting"], Shown(await Decide(factory, run.Id, "a", "go")));
-        await factory.Core.Engine.Decide(run.Id, "b", "go", null);
+        await factory.Core.Engine.Decide(run.Id, "b", "go", null, by: Person);
         var finished = await factory.Core.Engine.Get(run.Id, false);
         Assert.Equal((RunStatus.Finished, 0), (finished.Status, finished.Tokens!.Length));
         // The list of runs says it too.
@@ -149,7 +150,7 @@ public class TokenTests
         await Decide(factory, run.Id, "lead", "next");
         Assert.Equal(["lead.next -> b#0:waiting", "a.pass -> c#0:held"], Shown(await Decide(factory, run.Id, "a", "pass")));
         Assert.Equal(["b.pass -> c#0:waiting"], Shown(await Decide(factory, run.Id, "b", "pass")));
-        await factory.Core.Engine.Decide(run.Id, "c", "pass", null);
+        await factory.Core.Engine.Decide(run.Id, "c", "pass", null, by: Person);
         Assert.Equal(RunStatus.Finished, (await factory.Core.Engine.Get(run.Id, false)).Status);
     }
 
@@ -167,12 +168,12 @@ public class TokenTests
         Assert.Equal(["lead.next -> b#0:waiting", "a.pass -> c#0:waiting"], Shown(await Decide(factory, run.Id, "a", "pass")));
         await Decide(factory, run.Id, "b", "pass");
         Assert.Equal(["a.pass -> c#0:waiting", "x.pass -> c#1:waiting"], Shown(await Decide(factory, run.Id, "x", "pass")));
-        var preview = await factory.Core.Engine.ContinuePreview(run.Id, "projects/test/long", Path.Combine(factory.Project, ".alta", "factory", "workflows", "long"), factory.Load("long"), []);
+        var preview = await factory.Core.Engine.ContinuePreview(run.Id, "projects/test/long", Path.Combine(factory.Project, ".alta", "factory", "workflows", "long"), factory.Load("long"), [], by: Person);
         Assert.Contains(preview.Faults, f => f.En.StartsWith("'c' would hold more than one token"));
         // The later round ends first: the earlier one still waits, and is still a token.
-        await factory.Core.Engine.Decide(run.Id, "c", "pass", null, round: 1);
+        await factory.Core.Engine.Decide(run.Id, "c", "pass", null, round: 1, by: Person);
         Assert.Equal(["a.pass -> c#0:waiting"], Shown(await Checked(factory, run.Id)));
-        await factory.Core.Engine.Decide(run.Id, "c", "pass", null, round: 0);
+        await factory.Core.Engine.Decide(run.Id, "c", "pass", null, round: 0, by: Person);
         Assert.Equal(RunStatus.Finished, (await factory.Core.Engine.Get(run.Id, false)).Status);
     }
 
@@ -215,15 +216,15 @@ public class TokenTests
         await Decide(factory, run.Id, "x", "pass");
         await factory.Core.Engine.Settled();
         var folder = Path.Combine(factory.Project, ".alta", "factory", "workflows", "long");
-        Task<ContinuePreview> Preview() => factory.Core.Engine.ContinuePreview(run.Id, "projects/test/long", folder, factory.Load("long"), []);
+        Task<ContinuePreview> Preview() => factory.Core.Engine.ContinuePreview(run.Id, "projects/test/long", folder, factory.Load("long"), [], by: Person);
         Task<RunInfo> Continue(ContinuePreview preview) =>
-            factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, "projects/test/long", "", preview.Confirmation), factory.Load("long"), folder, "alta-1");
+            factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, "projects/test/long", "", preview.Confirmation, Origin: Person), factory.Load("long"), folder, "alta-1");
         var two = await Preview();
         Assert.Contains(two.Faults, f => f.En.StartsWith("'c' would hold more than one token"));
         await Assert.ThrowsAsync<WorkflowException>(() => Continue(two));
 
         // The newer round ends: the older one is still open, and the run stands at the block.
-        await factory.Core.Engine.Decide(run.Id, "c", "pass", null, round: 1);
+        await factory.Core.Engine.Decide(run.Id, "c", "pass", null, round: 1, by: Person);
         await factory.Core.Engine.Settled();
         Assert.Equal(["a.pass -> c#0:waiting"], Shown(await Checked(factory, run.Id)));
         var one = await Preview();
@@ -275,9 +276,9 @@ public class TokenTests
         Assert.Equal(["a.pass -> c#0:waiting", "b.pass -> y#0:waiting", "x.pass -> c#1:held"], Shown(await Decide(factory, run.Id, "x", "pass")));
         await factory.Core.Engine.Settled();
         var folder = Path.Combine(factory.Project, ".alta", "factory", "workflows", "beside");
-        var preview = await factory.Core.Engine.ContinuePreview(run.Id, "projects/test/beside", folder, factory.Load("beside"), []);
+        var preview = await factory.Core.Engine.ContinuePreview(run.Id, "projects/test/beside", folder, factory.Load("beside"), [], by: Person);
         Assert.Empty(preview.Faults);
-        var next = await factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, "projects/test/beside", "", preview.Confirmation), factory.Load("beside"), folder, "alta-1");
+        var next = await factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, "projects/test/beside", "", preview.Confirmation, Origin: Person), factory.Load("beside"), folder, "alta-1");
         Assert.Equal(["a.pass -> c#0:waiting", "b.pass -> y#0:waiting", "x.pass -> c#1:held"], Shown(await Checked(factory, next.Id)));
         Assert.Equal(["a.pass -> c#0:waiting", "y.pass -> c#1:waiting"], Shown(await Decide(factory, next.Id, "y", "pass")));
     }
@@ -325,10 +326,10 @@ public class TokenTests
         factory.Workflow("fork", new { worktree = true, keepWorktree = true }, [Command("begin", "exit 0"), Wait("a", "pass"), Wait("b", "pass"), Wait("c", "pass"), Join("j", "pass")],
             ["start.next -> begin", "begin.pass -> a", "begin.pass -> b", "begin.pass -> c", "a.pass -> j", "b.pass -> j", "c.pass -> j", "j.pass -> end"]);
         var folder = Path.Combine(factory.Project, ".alta", "factory", "workflows", "fork");
-        var preview = await factory.Core.Engine.ContinuePreview(run.Id, "projects/test/fork", folder, factory.Load("fork"), []);
+        var preview = await factory.Core.Engine.ContinuePreview(run.Id, "projects/test/fork", folder, factory.Load("fork"), [], by: Person);
         Assert.Equal(["b"], preview.Entries);
         Assert.Equal(["c"], preview.Beside);
-        var next = await factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, "projects/test/fork", "", preview.Confirmation), factory.Load("fork"), folder, "alta-1");
+        var next = await factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, "projects/test/fork", "", preview.Confirmation, Origin: Person), factory.Load("fork"), folder, "alta-1");
 
         Assert.Empty((await factory.Core.Engine.Get(run.Id, false)).Tokens!);
         next = await Checked(factory, next.Id);

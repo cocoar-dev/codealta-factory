@@ -52,6 +52,11 @@ public static class CompletionReport
         if (run.Outcome is "stopped" or "failed") Add(M("Ergebnis", "Outcome"), run.Outcome == "stopped" ? M("angehalten", "stopped").In(run.Language) : M("gescheitert", "failed").In(run.Language));
         if (run.TargetCommit != null) Add(M("Basis", "Base"), $"{run.TargetBranch} · {run.TargetCommit}");
         if (run.Worktree != null) Add(WorktreeHeading, run.Worktree);
+        // What a person agreed to when continuing the run: a merge of this run did not check these gates.
+        if (RunEngine.WalkOf(run)?.SkippedGates is { Length: > 0 } skipped)
+            Add(M("Beim Fortsetzen übersprungene Gates", "Gates skipped when continuing"), skipped.Select(gate => M(
+                $"{gate}: Der Token passierte es ohne eigenes Ergebnis, das seinen Port nahm, wie eine Person beim Fortsetzen von Lauf {run.Continues} bestätigt hat; ein Merge prüft es nicht, solange dieser Lauf es nicht selbst laufen ließ.",
+                $"{gate}: the token passed it without a result of its own that took its port, as a person agreed when continuing run {run.Continues}; a merge does not check it unless this run ran it itself.").In(run.Language)).ToArray());
         Add(M("Repositorys", "Repositories"), (repos ?? []).Select(r => r.TargetCommit == null ? $"{r.Name}: {r.TargetBranch}" : $"{r.Name}: {r.TargetBranch} · {r.TargetCommit}").ToArray());
         Add(RepoFoldersHeading, (repos ?? []).Select(r => r.Worktree == null ? $"{r.Name}: {r.Directory}" : $"{r.Name}: {r.Directory} → {r.Worktree}").ToArray());
         foreach (var row in rows)

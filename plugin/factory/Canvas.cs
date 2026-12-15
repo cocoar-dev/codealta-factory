@@ -34,7 +34,7 @@ public sealed partial class FactoryPlugin
         ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null, int Days = 0, string? Session = null,
         string? When = null, string? Label = null, string? Cron = null, bool Shared = false, bool FromStart = false, Dictionary<string, string>? Inputs = null,
         bool OneRunAtATime = false, Dictionary<string, string>? Repos = null, string? Group = null, string? Verdict = null, string? From = null, string? To = null,
-        string? Confirmation = null, bool AllowEffects = false, string[]? Entries = null, bool Fresh = false, BlockMap[]? Map = null);
+        string? Confirmation = null, bool AllowEffects = false, string[]? Entries = null, bool Fresh = false, BlockMap[]? Map = null, bool AllowSkippedGates = false);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
@@ -333,7 +333,8 @@ public sealed partial class FactoryPlugin
                     await factory.PreviewContinue(request.RunId ?? "", await ContinuedWith(factory, project, request, token), null, new RunOrigin("canvas"), request.Entries, request.Fresh, request.Map));
                 Handle("runs.continue", async (factory, _, request, token) =>
                     await factory.ContinueRun(new ContinueRunRequest(request.RunId ?? "", await ContinuedWith(factory, project, request, token), request.Task ?? "",
-                        request.Confirmation ?? "", request.AllowEffects, null, new RunOrigin("canvas"), request.Language == "de" ? "de" : "en", request.Entries, request.Fresh, request.Map)));
+                        request.Confirmation ?? "", request.AllowEffects, null, new RunOrigin("canvas"), request.Language == "de" ? "de" : "en", request.Entries, request.Fresh, request.Map,
+                        request.AllowSkippedGates)));
                 Handle("runs.delete", async (factory, _, request, _) => { await factory.DeleteRun(request.RunId ?? ""); return true; });
                 Handle("runs.clean", (factory, _, request, _) => factory.CleanupRuns(project, request.Days));
 
