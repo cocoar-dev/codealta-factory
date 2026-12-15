@@ -239,8 +239,23 @@ internal sealed class TestFactory : IAsyncDisposable
 
     private readonly TimeProvider? clock;
 
+    // The first TypeScript a process transpiles loads the compiler JsEval embeds into Jint; every later one, also of
+    // another ScriptHost, is quick. Measured on 2026-12-15 on 11 cores: 1.7 s at a load of 6, 8.7 s under 33 busy loops
+    // (load climbing to 36), against 80–650 ms for each later script and 14–260 ms for factory.Stats through the
+    // transport. At the loads of 20–140 seen in verify.sh, that one-off cost passed the 20 seconds of Until in the
+    // first test to run a script block (RetrospectiveTests). It is paid here, once, before the clock of any test runs.
+    private static readonly Lazy<string> Transpiler = new(() =>
+    {
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        Cocoar.JsEval.TypeScript.ServiceCollectionExtensions.AddTsTranspiler(services);
+        using var provider = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services);
+        return Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Cocoar.JsEval.TypeScript.TsTranspiler>(provider)
+            .Transpile("export const warm: number = 1;");
+    });
+
     public TestFactory(TimeProvider? clock = null)
     {
+        _ = Transpiler.Value;
         this.clock = clock;
         Directory.CreateDirectory(Project);
         Alta.WorktreeRoot = folder;

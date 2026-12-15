@@ -1625,6 +1625,14 @@ public class ContinueTests
         lock (prompts) return prompts.Last(p => p.Run == run && p.Block == block).Prompt;
     }
 
+    // The prompt of the first round of a block in a run. Where a fake agent answers at once and the work comes back to
+    // it (a gate that fails, a review that sends it back), its next round can be asked before the test reads: the last
+    // prompt is then of a round the assertion is not about.
+    private static string FirstPromptOf(List<(string Run, string Block, string Prompt)> prompts, string run, string block)
+    {
+        lock (prompts) return prompts.First(p => p.Run == run && p.Block == block).Prompt;
+    }
+
     // A block the token passed when the run began was visited: work the gate sends back to it is a way back, and its agent
     // is told why it runs again, as the limits and Insights count it.
     [Fact]
@@ -1640,7 +1648,7 @@ public class ContinueTests
         factory.Workflow("back", new { worktree = true, keepWorktree = true }, blocks, ["start.next -> lead", "lead.verify -> gate", "gate.fail -> lead", "gate.pass -> owner", "owner.approve -> end"]);
         var next = await Continue(factory, run.Id, "back", "", await Preview(factory, run.Id, "back"));
         await factory.Until(() => { lock (prompts) return prompts.Any(p => p.Run == next.Id && p.Block == "lead"); }, "the gate sends the work back to the lead");
-        var lead = PromptOf(prompts, next.Id, "lead");
+        var lead = FirstPromptOf(prompts, next.Id, "lead");
         Assert.Contains("You run in round 2 because 'gate' chose 'fail'", lead);
         Assert.Contains("\"problem\"", lead);
         await factory.Core.Engine.Cancel(next.Id);
@@ -1852,11 +1860,12 @@ public class ContinueTests
         var third = await Continue(factory, second.Id, "back", "", preview);
         Assert.Equal([block], third.Walk!.SentBack);
         await factory.Until(() => { lock (prompts) return prompts.Any(p => p.Run == third.Id && p.Block == block); }, "the lead of the third run works");
-        var lead = PromptOf(prompts, third.Id, block);
+        var lead = FirstPromptOf(prompts, third.Id, block);
         Assert.Contains($"You run in round 1 because 'gate' chose 'fail' (carried over from run {second.Id}). What it found is your task now: ", lead);
         Assert.Contains("\"fault\"", lead);
-        // The step says so too, as the agent was told it.
-        Assert.True((await factory.Core.Engine.Get(third.Id, false)).Blocks.Single(b => b.Block == block).SentBack);
+        // The step says so too, as the agent was told it: the round at the entry, the first of the block in this run. The
+        // lead answers at once, so the gate may have failed and sent the work back to a later round already.
+        Assert.True((await factory.Core.Engine.Get(third.Id, false)).Blocks.Where(b => b is { CarriedFrom: null } && b.Block == block).MinBy(b => b.Round)!.SentBack);
         await factory.Core.Engine.Cancel(third.Id);
     }
 
@@ -1883,7 +1892,7 @@ public class ContinueTests
         Assert.Equal(new BlockCause("gate", "fail", 0), next.Blocks.Single(b => b is { Block: "lead", CarriedFrom: null }).Cause);
         Assert.Equal(["lead"], next.Walk!.SentBack);
         await factory.Until(() => { lock (prompts) return prompts.Any(p => p.Run == next.Id && p.Block == "lead"); }, "the lead of the run that continues works");
-        Assert.Contains($"You run in round 2 because 'gate' chose 'fail' (carried over from run {run}). What it found is your task now: ", PromptOf(prompts, next.Id, "lead"));
+        Assert.Contains($"You run in round 2 because 'gate' chose 'fail' (carried over from run {run}). What it found is your task now: ", FirstPromptOf(prompts, next.Id, "lead"));
         await factory.Core.Engine.Cancel(next.Id);
     }
 
@@ -2739,7 +2748,7 @@ public class ContinueTests
         }
         var next = await Continue(factory, run.Id, "review", "", preview, at: Before, from: ["review.rework"], reset: ["review.rework"]);
         await factory.Until(() => { lock (prompts) return prompts.Any(p => p.Run == next.Id && p.Block == "lead"); }, "the lead works");
-        var prompt = PromptOf(prompts, next.Id, "lead");
+        var prompt = FirstPromptOf(prompts, next.Id, "lead");
         Assert.Contains("A person put the token behind 'review' by 'rework' when continuing the run, which leads to you. What 'review' found by 'rework' (carried over from run", prompt);
         Assert.Contains("REVIEWMARK", prompt);
         Assert.DoesNotContain("NEWERMARK", prompt);
