@@ -472,8 +472,9 @@ public interface IFactoryService
     // round: the round the person saw; null for the round that waits longest (the CLI). by: who decides; a wait block
     // takes no decision from the session of an agent unless it says so (agentDecides).
     Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null, RunOrigin? by = null);
-    // fromStart: every call of the block runs again; else those with a result keep it.
-    Task<RunInfo> Retry(string runId, string block, bool fromStart = false, RunOrigin? by = null);
+    // fromStart: every call of the block runs again; else those with a result keep it. round: the round to run again;
+    // null for the round that failed while it ran, else the one its limit stopped, which a person retries.
+    Task<RunInfo> Retry(string runId, string block, bool fromStart = false, RunOrigin? by = null, int? round = null);
     // note: why the run is ended, for whoever reads its record later.
     Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null);
     // How the result of a run was judged afterwards: good, acceptable or bad.

@@ -718,14 +718,16 @@ public sealed partial class FactoryPlugin : PluginBase
     // Answers the question a block of a run asks: the text goes to the agent's session as its next prompt, as if the
     // person wrote it there, and the run goes on as after an answer in the session (a run from an issue or pull request
     // gets the answer there too).
-    // round: the round the person saw the question of; null for the block's latest (the CLI).
-    internal async Task<RunInfo> AnswerQuestion(string runId, string block, string text, CancellationToken token, int? round = null)
+    // round: the round the person saw the question of; null for the block's latest (the CLI). by: who answers, the canvas
+    // or the caller of alta factory answer, who also starts the block anew when its session is gone.
+    internal async Task<RunInfo> AnswerQuestion(string runId, string block, string text, RunOrigin by, CancellationToken token, int? round = null)
     {
         var factory = service ?? throw Refused("Der Factory-Service ist nicht verbunden.", "The Factory service is not connected.");
         if (string.IsNullOrWhiteSpace(text)) throw Refused("Eine Antwort eingeben.", "Enter an answer.");
         var run = await factory.GetRun(runId, false);
-        var asking = run.Blocks.LastOrDefault(b => b.Block == block);
-        if (asking is not { Status: "asking" })
+        // The round that asks, which need not be the last of the block: one its limit stopped can follow it.
+        var asking = run.Blocks.LastOrDefault(b => b.Block == block && b.Status == "asking");
+        if (asking == null)
             throw Refused($"Der Baustein '{block}' wartet auf keine Antwort.", $"The block '{block}' does not wait for an answer.");
         if (round != null && asking.Round != round)
             throw Refused($"Die Frage von Runde {round + 1} von '{block}' ist nicht mehr offen. Den Lauf neu laden.",
@@ -739,7 +741,7 @@ public sealed partial class FactoryPlugin : PluginBase
             // The session is gone, as when a person deleted it: the block starts again in a new one, and asks anew
             // if it still needs to.
             canvasAnswers.TryRemove(session, out _);
-            await factory.Retry(runId, block);
+            await factory.Retry(runId, block, by: by, round: asking.Round);
             throw Refused($"Die Session des Bausteins '{block}' gibt es nicht mehr. Der Baustein startet in einer neuen Session und fragt, falls nötig, erneut.",
                 $"The session of the block '{block}' is gone. The block starts again in a new session and asks again if it needs to.");
         }
@@ -1097,13 +1099,13 @@ public sealed partial class FactoryPlugin : PluginBase
         answer.Add((_, token) => Run(context, "answer", async (_, _, cancellation) =>
         {
             if (!answerStdin) throw new InvalidOperationException("Give the answer with --stdin.");
-            return Shown(await AnswerQuestion(Required(runId, "the id of the run"), Required(asked, "the block with --block"), await context.Stdin.ReadToEndAsync(cancellation), cancellation));
+            return Shown(await AnswerQuestion(Required(runId, "the id of the run"), Required(asked, "the block with --block"), await context.Stdin.ReadToEndAsync(cancellation), Caller(context), cancellation));
         }, needsProject: false));
         root.Add(answer);
 
         string? failed = null;
         var fromStart = false;
-        var retry = new AltaCommand("retry", "Run a block again that failed or was interrupted, or let a block at its round limit run once more. What the block did before it failed, such as a comment it posted, is not done again.") { new CommandUsage(), new HelpOption() };
+        var retry = new AltaCommand("retry", "Run a block again that failed or was interrupted, or let a block its limit stopped run once more. What the block did before it failed, such as a comment it posted, is not done again. A person lets a block past its limit: from the session of an agent that retry is refused, as an agent that lifts its own limit would have none.") { new CommandUsage(), new HelpOption() };
         retry.Add("<run-id>", "The id of the run.", value => runId = value);
         retry.Add("block=", "The block to run again.", value => failed = value);
         retry.Add("from-start", "Run every step of the block again, also those that had a result.", _ => fromStart = true);

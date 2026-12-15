@@ -859,7 +859,7 @@ public class AgentTests
     }
 
     [Fact]
-    public async Task A_way_back_stops_at_its_limit_and_a_retry_allows_one_more()
+    public async Task A_way_back_stops_at_its_limit_and_a_retry_by_a_person_allows_one_more()
     {
         await using var factory = new TestFactory();
         factory.Workflow("loop", [Command("work", "echo round >> rounds.txt"), Command("check", "exit 1")],
@@ -870,11 +870,18 @@ public class AgentTests
         Assert.Equal(3, File.ReadAllLines(factory.File("rounds.txt")).Length);
         var stopped = run.Blocks.Last();
         Assert.Equal(("work", 3, BlockStatus.Failed), (stopped.Block, stopped.Round, stopped.Status));
-        Assert.Equal($"Limit of the way back reached: 'check' sent the work back to 'work' through 'fail' 2 times, counted across continued runs since the last start at the beginning or reset. A retry allows one more; the counter of the connection counts anew once reset, in the Factory canvas or with `alta factory returns reset {run.Id} check.fail`.", stopped.Reason!.En);
+        Assert.Equal($"Limit of the way back reached: 'check' sent the work back to 'work' through 'fail' 2 times, counted across continued runs since the last start at the beginning or reset. A person's retry allows one more; the counter of the connection counts anew once reset, in the Factory canvas or with `alta factory returns reset {run.Id} check.fail`.", stopped.Reason!.En);
         Assert.StartsWith("Limit des Rückwegs erreicht: 'check' hat die Arbeit 2-mal über 'fail' an 'work' zurückgeschickt, gezählt über fortgesetzte Läufe", stopped.Reason.De);
 
+        // The session of an agent, and a caller that says nothing, lift no limit, not even one round at a time.
+        var refused = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Retry(run.Id, "work", by: new RunOrigin("agent", "session-1")));
+        Assert.Equal($"The limit of a way back stopped 'work': a person lets it go round once more, with Retry in the Factory canvas or `alta factory retry {run.Id} --block work` in a terminal, after resetting the counter of the connection if they want it to count anew; the session of an agent lifts no limit, not even one round at a time.", refused.Text.En);
+        Assert.StartsWith("Das Limit eines Rückwegs hat 'work' angehalten", refused.Text.De);
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Retry(run.Id, "work"));
+        Assert.True((await factory.Core.Engine.Get(run.Id, false)).Blocks.Last() is { Block: "work", Round: 3, NotRun: true });
+
         // One more, and the run stops at the same connection again: the checks that follow the work are not limited.
-        await factory.Core.Engine.Retry(run.Id, "work");
+        await factory.Core.Engine.Retry(run.Id, "work", by: new RunOrigin("canvas"));
         run = await factory.Until(run.Id, r => r.Blocks.Last() is { Block: "work", Round: 4 } && r.Status == RunStatus.Blocked, "it was sent back once more");
         Assert.Equal(4, File.ReadAllLines(factory.File("rounds.txt")).Length);
         Assert.Equal(4, run.Blocks.Count(b => b.Block == "check" && b.Status == BlockStatus.Done));
@@ -927,10 +934,68 @@ public class AgentTests
         Assert.Contains("Round limit reached", stopped.Reason!.En);
         Assert.Contains("Rundenlimit erreicht", stopped.Reason.De);
 
-        await factory.Core.Engine.Retry(run.Id, "work");
+        var refused = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Retry(run.Id, "work", by: new RunOrigin("agent", "session-1")));
+        Assert.StartsWith("The round limit stopped 'work': a person lets it go round once more", refused.Text.En);
+        Assert.StartsWith("Das Rundenlimit hat 'work' angehalten", refused.Text.De);
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Retry(run.Id, "work"));
+        await factory.Core.Engine.Retry(run.Id, "work", by: Person);
         run = await factory.Until(run.Id, r => r.Blocks.Last().Block == "check" && r.Status == RunStatus.Blocked, "one more round ran");
         Assert.Equal(4, File.ReadAllLines(factory.File("rounds.txt")).Length);
         Assert.Equal(("check", 3, BlockStatus.Failed), (run.Blocks.Last().Block, run.Blocks.Last().Round, run.Blocks.Last().Status));
+    }
+
+    // Two branches lead to the block without a join, the second further back, behind a wait block (gate): the first
+    // starts the block, and once gate is passed (SecondRound) the block runs a second time, a round the round limit
+    // stops. port: the one the block goes on by.
+    private static void TwoRounds(TestFactory factory, object block, string port) =>
+        factory.Workflow("two", new { version = 2, maxRounds = 1 },
+            [Command("a", "exit 0"), Wait("gate", "pass"), Command("b", "exit 0"), block, Wait("hold", "ok")],
+            ["start.next -> a", "start.next -> gate", "gate.pass -> b", "a.pass -> work", "b.pass -> work", $"work.{port} -> hold", "hold.ok -> end"]);
+
+    private static async Task<RunInfo> SecondRound(TestFactory factory, string runId)
+    {
+        await factory.Core.Engine.Decide(runId, "gate", "pass", null, by: Person);
+        return await factory.Until(runId, r => r.Blocks.Any(b => b is { Block: "work", NotRun: true }), "the round limit stops the second round of the work");
+    }
+
+    [Fact]
+    public async Task The_session_of_an_agent_retries_the_round_that_failed_while_it_ran_beside_one_its_limit_stopped()
+    {
+        await using var factory = new TestFactory();
+        TwoRounds(factory, Command("work", TestShell.Exists("go.txt")), "pass");
+        var run = await factory.Until((await factory.Start("two")).Id, r => r.Blocks.Any(b => b is { Block: "work", Status: BlockStatus.Failed }), "the work fails");
+        run = await SecondRound(factory, run.Id);
+        await factory.Core.Engine.Settled();
+        Assert.Equal(2, run.Blocks.Count(b => b is { Block: "work", Status: BlockStatus.Failed }));
+        var ran = run.Blocks.Single(b => b is { Block: "work", NotRun: false });
+
+        File.WriteAllText(factory.File("go.txt"), "");
+        run = await factory.Core.Engine.Retry(run.Id, "work", by: new RunOrigin("agent", "session-1"));
+        Assert.Contains(run.Events!, e => e is { Kind: "retry", Block: "work", By.Kind: "agent" } && e.Round == ran.Round);
+        run = await factory.Until(run.Id, r => r.Blocks.Any(b => b is { Block: "hold", Status: BlockStatus.Waiting }), "the work that failed went on");
+        await factory.Core.Engine.Settled();
+        // What is left to retry its limit stopped: a person's.
+        var refused = await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.Retry(run.Id, "work", by: new RunOrigin("agent", "session-1")));
+        Assert.StartsWith("The round limit stopped 'work'", refused.Text.En);
+        await factory.Core.Engine.Retry(run.Id, "work", by: Person);
+    }
+
+    [Fact]
+    public async Task A_retry_of_a_round_runs_that_round_and_not_another_that_failed()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => "Welche Version?";
+        TwoRounds(factory, Agent("work", "Frage."), "next");
+        var run = await factory.Until((await factory.Start("two")).Id, r => r.Blocks.Any(b => b is { Block: "work", Status: BlockStatus.Asking }), "the work asks");
+        run = await SecondRound(factory, run.Id);
+        await factory.Core.Engine.Settled();
+        Assert.Contains(run.Blocks, b => b is { Block: "work", Status: BlockStatus.Asking });
+        var asking = run.Blocks.Single(b => b is { Block: "work", Status: BlockStatus.Asking });
+
+        // As when the session of the question is gone: the round that asked starts anew, not the one its limit stopped.
+        run = await factory.Core.Engine.Retry(run.Id, "work", by: new RunOrigin("agent", "session-1"), round: asking.Round);
+        Assert.Contains(run.Events!, e => e is { Kind: "retry", Block: "work" } && e.Round == asking.Round);
+        Assert.True(run.Blocks.Single(b => b is { Block: "work", NotRun: true }) is { Status: BlockStatus.Failed });
     }
 
     [Fact]
@@ -943,7 +1008,7 @@ public class AgentTests
         Assert.Equal(BlockStatus.Waiting, run.Blocks.Last().Status);
         run = await factory.Core.Engine.Decide(run.Id, "approval", "revise", null, by: Person);
         Assert.Equal(RunStatus.Blocked, run.Status);
-        run = await factory.Core.Engine.Retry(run.Id, "approval");
+        run = await factory.Core.Engine.Retry(run.Id, "approval", by: Person);
         Assert.Equal(BlockStatus.Waiting, run.Blocks.Last().Status);
         run = await factory.Core.Engine.Decide(run.Id, "approval", "approve", null, by: Person);
         Assert.Equal(RunStatus.Finished, run.Status);

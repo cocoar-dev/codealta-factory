@@ -101,14 +101,16 @@ A run keeps the workflow it started with. When a run shows that the workflow its
 
 - **When:** while no block of the run works: it stands at its wait blocks, stopped at a failed block, finished or was cancelled, and its worktree is still there. A run without a worktree of its own has nothing to hand over; start that one again.
 - **With which workflow:** one that works in a worktree (`worktree: true`, **Each run works in a git worktree of its own** in its settings): a workflow without would run its commands, checks and agents in the folder of the project, not in the worktree that is handed over. And one that names only further repositories the run worked in: where a repository lies is given when a run starts, so one the run did not have has no folder. The preview names either as a fault of the workflow, and continuing is refused; another workflow, or a new run, is the way on.
-- **Who:** some steps of continuing are a person's, one in the canvas or with `alta` in a terminal, as at a wait block; anyone else, the session of an agent included, is refused them.
+- **Who:** some steps of continuing are a person's, and so is a step past a limit at any run, one in the canvas or with `alta` in a terminal, as at a wait block; anyone else, the session of an agent included, is refused them.
   - **What only a person does:**
     - go on where the run waits for a person, also when it stopped at a failed block of another branch meanwhile;
     - pass a wait block on the way to the entries, unless that block has `agentDecides`: passing it decides there;
     - leave a block by another port than its result took, or by a port without a result (`--from <block>.<port>` on a block that has none): that makes the block's decision for it, whether the block is named with the port or the way to an entry after it goes so (`rerouted` in `passed`);
     - follow a result a later round of its block did not confirm: that is no decision to follow, since the run stood there;
     - reset a counter (`--reset`);
-    - agree to skip a gate (`--allow-skipped-gates`).
+    - agree to skip a gate (`--allow-skipped-gates`);
+    - go on at a block whose open round a limit stopped, where the run stood or named as an entry: the token before the block crosses nothing and counts nothing, and format 2 counts the rounds of the new run anew, so the block would go round once more;
+    - retry a block a limit stopped, of a connection or the round limit of format 2 (**Retry**, `alta factory retry`), also in a run that was not continued: a retry would lift the limit one round at a time. A block that failed while it ran, or was interrupted, the session of an agent retries, also where the block has a round its limit stopped beside it.
 
     The session of an agent continues a run only on the ways the results took. A block the way passes that has no result at all, as one new in the workflow, decides nothing, so that way stays open to it; a gate among such blocks is skipped as below.
   - **Who counts as a person** is who the caller says it is, here as at a wait block and at a counter. The canvas says the canvas. `alta factory` says the session of an agent when CodeAlta names the session that calls it, and a terminal when it names none, so an automation that runs `alta` without a session counts as a person: CodeAlta tells the Factory no more of who calls it. A caller that says nothing is taken for the session of an agent.

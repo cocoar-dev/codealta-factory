@@ -1019,6 +1019,7 @@ public class ContinueTests
             next = await factory.Until(next.Id, r => r.Status == RunStatus.Blocked, "the limit stops the run");
             Assert.Equal(["work#1:done:carried", "owner#0:done:carried", "owner#1:done", "work#2:failed"], Rounds(next));
             Assert.True(next.Blocks.Last().NotRun);
+            await OnlyAPersonGoesOnAt("work");
             return;
         }
         Assert.Null(next.Returns);
@@ -1030,6 +1031,22 @@ public class ContinueTests
         next = await factory.Until(next.Id, r => r.Status == RunStatus.Blocked, "the limit stops the run");
         Assert.Equal(["work#1:done:carried", "owner#0:done:carried", "owner#1:done", "work#2:done", "owner#2:done", "work#3:done", "owner#3:failed"], Rounds(next));
         Assert.True(next.Blocks.Last().NotRun);
+        await OnlyAPersonGoesOnAt("owner");
+
+        // Where the run stands, at the block its limit stopped, the session of an agent does not go on: the new run would
+        // let the block go round once more. A person does.
+        async Task OnlyAPersonGoesOnAt(string block)
+        {
+            await factory.Core.Engine.Settled();
+            var agent = new RunOrigin("agent", "session-1");
+            var byAgent = await Preview(factory, next.Id, "loop", agent);
+            Assert.StartsWith(format == 2 ? $"The round limit stopped the open round of '{block}'" : $"A limit stopped the open round of '{block}'", byAgent.Refused!.En);
+            Assert.Contains("Die Session eines Agenten hebt kein Limit auf", byAgent.Refused.De, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(byAgent.Refused, (await Preview(factory, next.Id, "loop", agent, from: block)).Refused);
+            await Assert.ThrowsAsync<FactoryException>(() => Continue(factory, next.Id, "loop", "", byAgent, by: agent));
+            var byPerson = await Preview(factory, next.Id, "loop");
+            Assert.Null(byPerson.Refused);
+        }
     }
 
     // Stands in for the merge blocks of the runs: what a merge block does with the history of its run, kept as it is,
@@ -1722,7 +1739,7 @@ public class ContinueTests
             lead.Cause = null;
             await db.SaveChangesAsync();
         }
-        await factory.Core.Engine.Retry(run.Id, "lead");
+        await factory.Core.Engine.Retry(run.Id, "lead", by: Person);
         await factory.Until(() => { lock (prompts) return prompts.Count(p => p.Run == run.Id && p.Block == "lead") == 3; }, "the retried lead works");
         Assert.Contains("A person chose 'rework' at the block 'owner', which leads to you, and wrote: NOTEMARK", PromptOf(prompts, run.Id, "lead"));
 
@@ -2350,8 +2367,11 @@ public class ContinueTests
         second = await factory.Until(second.Id, r => r.Status == RunStatus.Blocked, "the limit stops the run");
         Assert.True(second.Blocks.Last() is { Block: "work", NotRun: true });
         await factory.Core.Engine.Settled();
-        // Counting anew is a person's: the session of an agent is refused, also where it could continue the run.
-        Assert.Null((await Preview(factory, second.Id, "loop", AgentSession, from: "work")).Refused);
+        // Going on before the work its limit stopped lets it go round once more, as a retry does: a person's, not the
+        // session of an agent's. Counting anew is a person's too.
+        Assert.StartsWith("A limit stopped the open round of 'work'", (await Preview(factory, second.Id, "loop", AgentSession, from: "work")).Refused!.En);
+        Assert.StartsWith("A limit stopped the open round of 'work'", (await Preview(factory, second.Id, "loop", AgentSession)).Refused!.En);
+        Assert.Null((await Preview(factory, second.Id, "loop", from: "work")).Refused);
         Assert.StartsWith("A person resets the counter", (await Preview(factory, second.Id, "loop", AgentSession, reset: ["owner.rework"], from: "work")).Refused!.En);
 
         // At a run that stands, without continuing it: a person, not the session of an agent, and not at a run that ended.
@@ -2365,7 +2385,7 @@ public class ContinueTests
         Assert.Equal([new LineCount("owner", "rework", "work", 0, 1)], second.Returns);
         // The work the limit stopped goes on once retried, as the event of the reset says.
         Assert.Contains("\"retry\":[\"work\"]", second.Events!.Last(e => e is { Kind: RunEngine.ResetKind, Block: "owner", By.Kind: "alta" }).Detail);
-        await factory.Core.Engine.Retry(second.Id, "work");
+        await factory.Core.Engine.Retry(second.Id, "work", by: Person);
         second = await Waits(factory, second.Id, "owner", "the work ran again");
         await factory.Core.Engine.Decide(second.Id, "owner", "rework", null, by: Person);
         second = await factory.Until(second.Id, r => r.Blocks.Count(b => b is { Block: "owner", Status: BlockStatus.Waiting }) == 1

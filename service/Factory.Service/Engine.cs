@@ -440,8 +440,8 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
 
     // The round a block the engine left waiting begins with: after the highest round the block has, as a run that
     // continues another carries rounds it did not run; failed without running when the limit of its workflow is reached,
-    // as a loop that does not end by itself stops there (a retry of the block lets it go round once more). Its id is 0
-    // until it is saved. rows: the rounds of the run so far; ways: what its counters begin with; cause: what led to it.
+    // as a loop that does not end by itself stops there (a person's retry of the block lets it go round once more). Its id
+    // is 0 until it is saved. rows: the rounds of the run so far; ways: what its counters begin with; cause: what led to it.
     private static BlockRow Begin(string runId, WorkflowDefinition definition, List<BlockRow> rows, Ways ways, string block, BlockCause? cause)
     {
         var limit = Limit(runId, definition, rows, ways, block, cause);
@@ -851,8 +851,12 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
 
     // Runs a block again that failed or was interrupted. Calls that have a result keep it, so that what a block did
     // before it failed, such as a comment it posted, is not done twice. fromStart: every call runs again, for a block that
-    // would fail the same way with the results it recorded.
-    public async Task<RunInfo> Retry(string runId, string block, bool fromStart = false, RunOrigin? by = null)
+    // would fail the same way with the results it recorded. A round its limit stopped (NotRun) goes round once more for a
+    // person only (IsPerson), as a counter is reset by one: the session of an agent that lets itself past its limit one
+    // round at a time would have none. A block that failed while it ran, or was interrupted, anyone retries, and it is
+    // the round retried where the block also has one its limit stopped. round: the round to run again, as the one that
+    // asked whose session is gone; null for the one chosen so.
+    public async Task<RunInfo> Retry(string runId, string block, bool fromStart = false, RunOrigin? by = null, int? round = null)
     {
         BlockExecution execution;
         var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
@@ -872,16 +876,18 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
                 throw new FactoryException(M("Die Wiederholung wird bereits geprüft.", "Retry is already checking the Git snapshot."));
             var rows = await db.Blocks.Where(b => b.RunId == runId).ToListAsync();
             // A block that failed, or one that asks and whose session is gone, such as one a person deleted.
-            var row = rows.FirstOrDefault(r => r.BlockId == block && r.Status == BlockStatus.Failed)
-                ?? rows.Where(r => r.BlockId == block && r.Status == BlockStatus.Asking).MaxBy(r => r.Round)
+            var rounds = rows.Where(r => r.BlockId == block && (round == null || r.Round == round)).ToList();
+            var row = rounds.Where(r => r.Status == BlockStatus.Failed).OrderBy(r => r.NotRun).ThenBy(r => r.Round).FirstOrDefault()
+                ?? rounds.Where(r => r.Status == BlockStatus.Asking).MaxBy(r => r.Round)
                 ?? throw new FactoryException(M($"'{block}' ist nicht gescheitert.", $"'{block}' has not failed."));
             var asking = row.Status == BlockStatus.Asking;
+            var definition = Definition(run);
+            if (row.NotRun && !IsPerson(by)) throw new FactoryException(RetryByPerson(runId, block, definition));
             execution = new BlockExecution(runId, block, row.Round);
             var prefix = execution.Key + "/";
             // Only the calls that did not succeed run again: the one that was cut off or failed, and a command that ended
             // with an error. A block that asked starts anew in a new session.
             var calls = await db.Calls.Where(c => c.RunId == runId && c.Key.StartsWith(prefix)).ToListAsync();
-            var definition = Definition(run);
             // A retry can follow a manual edit. A previous success is reusable only for the same files.
             if (!fromStart && definition.Block(block) is { Type: "checks" } checks && calls.Any(Succeeded))
             {

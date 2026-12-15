@@ -123,14 +123,14 @@ public sealed partial class RunEngine
         {
             var ran = rows.Count(r => r.BlockId == block && r.CarriedFrom == null);
             return definition.RoundLimit > 0 && ran >= definition.RoundLimit
-                ? M($"Rundenlimit erreicht: Der Baustein ist in diesem Lauf {ran}-mal gelaufen. Ein neuer Versuch erlaubt eine weitere Runde.",
-                    $"Round limit reached: the block ran {ran} times in this run. A retry allows one more round.")
+                ? M($"Rundenlimit erreicht: Der Baustein ist in diesem Lauf {ran}-mal gelaufen. Ein neuer Versuch durch eine Person erlaubt eine weitere Runde.",
+                    $"Round limit reached: the block ran {ran} times in this run. A person's retry allows one more round.")
                 : null;
         }
         if (cause == null || Returning(definition, rows, ways, block, cause) is not { } counted || counted.Limit <= 0 || counted.Count <= counted.Limit) return null;
         var returns = counted.Count - 1;
-        return M($"Limit des Rückwegs erreicht: '{cause.Block}' hat die Arbeit {returns}-mal über '{cause.Port}' an '{block}' zurückgeschickt, gezählt über fortgesetzte Läufe seit dem letzten Beginn von vorn oder dem Zurücksetzen. Ein neuer Versuch erlaubt ein weiteres Mal; neu zählt der Zähler der Verbindung, zurückgesetzt im Canvas der Factory oder mit `alta factory returns reset {runId} {cause.Block}.{cause.Port}`.",
-            $"Limit of the way back reached: '{cause.Block}' sent the work back to '{block}' through '{cause.Port}' {(returns == 1 ? "once" : returns + " times")}, counted across continued runs since the last start at the beginning or reset. A retry allows one more; the counter of the connection counts anew once reset, in the Factory canvas or with `alta factory returns reset {runId} {cause.Block}.{cause.Port}`.");
+        return M($"Limit des Rückwegs erreicht: '{cause.Block}' hat die Arbeit {returns}-mal über '{cause.Port}' an '{block}' zurückgeschickt, gezählt über fortgesetzte Läufe seit dem letzten Beginn von vorn oder dem Zurücksetzen. Ein neuer Versuch durch eine Person erlaubt ein weiteres Mal; neu zählt der Zähler der Verbindung, zurückgesetzt im Canvas der Factory oder mit `alta factory returns reset {runId} {cause.Block}.{cause.Port}`.",
+            $"Limit of the way back reached: '{cause.Block}' sent the work back to '{block}' through '{cause.Port}' {(returns == 1 ? "once" : returns + " times")}, counted across continued runs since the last start at the beginning or reset. A person's retry allows one more; the counter of the connection counts anew once reset, in the Factory canvas or with `alta factory returns reset {runId} {cause.Block}.{cause.Port}`.");
     }
 
     // The counters of a run (RunInfo.Returns, and ContinuePreview.Returns for the run a preview would begin): every
@@ -207,6 +207,23 @@ public sealed partial class RunEngine
 
     private static readonly Message ResetByPerson = M("Den Zähler eines Rückwegs setzt eine Person zurück, am Zähler der Verbindung im Canvas der Factory, mit `alta factory returns reset` oder `alta factory continue --reset`; die Session eines Agenten hebt kein Limit auf.",
         "A person resets the counter of a way back, at the counter of the connection in the Factory canvas, with `alta factory returns reset` or `alta factory continue --reset`; the session of an agent lifts no limit.");
+
+    // Why the session of an agent, or a caller that says nothing, does not retry a round its limit stopped (Retry), with
+    // what a person does instead: retry it, or, from format 3, reset the counter of the connection first.
+    private static Message RetryByPerson(string runId, string block, WorkflowDefinition definition) => definition.LimitsReturns
+        ? M($"Das Limit eines Rückwegs hat '{block}' angehalten: Eine weitere Runde erlaubt eine Person, mit Retry im Canvas der Factory oder `alta factory retry {runId} --block {block}` in einem Terminal, nachdem sie, wenn sie will, den Zähler der Verbindung zurückgesetzt hat; die Session eines Agenten hebt kein Limit auf, auch nicht Runde um Runde.",
+            $"The limit of a way back stopped '{block}': a person lets it go round once more, with Retry in the Factory canvas or `alta factory retry {runId} --block {block}` in a terminal, after resetting the counter of the connection if they want it to count anew; the session of an agent lifts no limit, not even one round at a time.")
+        : M($"Das Rundenlimit hat '{block}' angehalten: Eine weitere Runde erlaubt eine Person, mit Retry im Canvas der Factory oder `alta factory retry {runId} --block {block}` in einem Terminal; die Session eines Agenten hebt kein Limit auf, auch nicht Runde um Runde.",
+            $"The round limit stopped '{block}': a person lets it go round once more, with Retry in the Factory canvas or `alta factory retry {runId} --block {block}` in a terminal; the session of an agent lifts no limit, not even one round at a time.");
+
+    // Why the session of an agent, or a caller that says nothing, does not continue a run at a block whose open round its
+    // limit stopped (ContinuePreview): the token before the block crosses and counts nothing, and a workflow of format 2
+    // counts the rounds of the new run anew, so the block would go round once more, as by a retry.
+    private static Message ContinueByPerson(string block, WorkflowDefinition definition) => definition.LimitsReturns
+        ? M($"Ein Limit hat die offene Runde von '{block}' angehalten: Dort fortzusetzen lässt den Baustein eine weitere Runde laufen, und das tut eine Person, im Canvas der Factory oder mit `alta factory continue` in einem Terminal, vor dem Baustein oder mit zurückgesetztem Zähler der Verbindung (--reset); die Session eines Agenten hebt kein Limit auf, auch nicht durch Fortsetzen.",
+            $"A limit stopped the open round of '{block}': going on there lets the block go round once more, which a person does, in the Factory canvas or with `alta factory continue` in a terminal, before the block or with the counter of the connection reset (--reset); the session of an agent lifts no limit, not by continuing the run either.")
+        : M($"Das Rundenlimit hat die offene Runde von '{block}' angehalten: Dort fortzusetzen lässt den Baustein in einem neuen Lauf, der seine Runden neu zählt, weiterlaufen, und das tut eine Person, im Canvas der Factory oder mit `alta factory continue` in einem Terminal; die Session eines Agenten hebt kein Limit auf, auch nicht durch Fortsetzen.",
+            $"The round limit stopped the open round of '{block}': going on there lets the block run on in a new run, which counts its rounds anew, and a person does that, in the Factory canvas or with `alta factory continue` in a terminal; the session of an agent lifts no limit, not by continuing the run either.");
 
     // Counts the ways back of the connections of a port of a run anew from now on, as an event of the run with who did it.
     // The limit is the person's: a session of an agent that lifts its own limit would have none.

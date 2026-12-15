@@ -311,7 +311,7 @@ public class EvidenceTests
             ["start.next -> work", "work.fail -> fix", "fix.pass -> work", "work.pass -> end"]);
         var run = await factory.Start("loop");
         await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the loop stops at its round limit");
-        await factory.Core.Engine.Retry(run.Id, "work");
+        await factory.Core.Engine.Retry(run.Id, "work", by: Person);
         run = await factory.Until(run.Id, r => r.Events!.Count(e => e.Kind == "round-limit") == 2, "the loop stops at its limit again");
 
         // The row of the first limit ran after the retry, and the loop stopped at the same connection once more; that

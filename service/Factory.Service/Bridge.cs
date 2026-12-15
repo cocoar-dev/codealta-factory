@@ -381,7 +381,8 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     // A decision says who makes it: a caller that does not is taken for the session of an agent, which a wait block refuses.
     public Task<RunInfo> Decide(string runId, string block, string port, string? note, int? round = null, RunOrigin? by = null) =>
         Answer(() => core.Engine.Decide(runId, block, port, note, round, by ?? new RunOrigin("agent")));
-    public Task<RunInfo> Retry(string runId, string block, bool fromStart = false, RunOrigin? by = null) => Answer(() => core.Engine.Retry(runId, block, fromStart, by));
+    public Task<RunInfo> Retry(string runId, string block, bool fromStart = false, RunOrigin? by = null, int? round = null) =>
+        Answer(() => core.Engine.Retry(runId, block, fromStart, by, round));
     public Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null) => Answer(() => core.Engine.Cancel(runId, note, by));
     public Task<RunInfo> SetVerdict(string runId, string verdict, string? note = null, RunOrigin? by = null) => Answer(() => core.Engine.SetVerdict(runId, verdict, note, by));
     public Task<string> GetStats(string project, string? workflow = null, int days = 0, string? group = null, string? from = null, string? to = null, string? run = null) =>

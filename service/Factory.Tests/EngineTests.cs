@@ -337,9 +337,9 @@ public class EngineTests
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the block fails");
         Assert.Contains("not ready", run.Error!.En);
         Assert.Equal(run.Error.En, run.Error.De);
-        // A command that failed runs again on a retry.
+        // A command that failed runs again on a retry, also one the session of an agent asks for: no limit stopped it.
         File.WriteAllText(factory.File("ready.txt"), "");
-        await factory.Core.Engine.Retry(run.Id, "fragile");
+        await factory.Core.Engine.Retry(run.Id, "fragile", by: new RunOrigin("agent", "session-1"));
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the retry runs the command again");
         Assert.Equal("\"ready\"", (await factory.Core.Engine.Get(run.Id, true)).Blocks.Single().Output);
     }

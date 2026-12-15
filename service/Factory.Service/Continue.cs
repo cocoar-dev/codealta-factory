@@ -750,6 +750,9 @@ public sealed partial class RunEngine
         if (skippedGates.Length > 0 && !IsPerson(by))
             refused ??= M($"Der Token überspringt das Gate {string.Join(", ", skippedGates.Select(g => $"'{g}'"))}: Es hat kein eigenes Ergebnis, das den Port nahm, über den der Token es verlässt. Das bestätigt eine Person, nicht die Session eines Agenten. Im Canvas der Factory oder mit `alta factory continue --allow-skipped-gates` in einem Terminal.",
                 $"The token skips the gate {string.Join(", ", skippedGates.Select(g => $"'{g}'"))}: it has no result of its own that took the port the token leaves it by. A person agrees to that, not the session of an agent. In the Factory canvas, or with `alta factory continue --allow-skipped-gates` in a terminal.");
+        // Going on at a block whose open round its limit stopped lets it go round once more, as a retry does: a person's.
+        if (!IsPerson(by) && definition != null && entries.FirstOrDefault(e => OpenRound(mapping.Rows, e) is { NotRun: true }) is { } stopped)
+            refused ??= ContinueByPerson(stopped, definition);
         var entryFaults = problems.Skip(placed).ToArray();
         CarriedMade? Made(BlockRow row) => MadeOf(row, mapping.Rows, old, definition, otherValues, mapping.Was(row));
         var shownCarried = carried.Select(r => (Row: r, Made: Made(r)))
