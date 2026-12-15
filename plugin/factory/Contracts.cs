@@ -146,7 +146,8 @@ public sealed record EnvironmentValues(Dictionary<string, string>? Values, strin
 // that continues it; it counts for no limit, cost or time of this run. CarriedChanged, CarriedUnconfirmed: as the preview
 // said them when the round was carried (CarriedResult). CarriedType: the type of the block that made the round, which
 // its output is of, whatever type the block of that id has now. SentBack: the run ran this round because work was sent
-// back, as its limits and the counts of Insights take it.
+// back, as its limits and the counts of Insights take it, and as its agent is told it; a round at an entry also when its
+// open round in the run before was.
 public sealed record BlockInfo(string Block, int Round, string Status, string? Port, string? Output, Message? Reason,
     string? Session = null, string? Question = null, string? StartedAt = null, string? EndedAt = null, string? QuestionUrl = null,
     DialogEntry[]? Dialog = null, string? Brief = null, BlockCause? Cause = null, BlockUsage? Usage = null, bool NotRun = false,
@@ -169,7 +170,8 @@ public sealed record RunInfo(string Id, string Workflow, string Project, string 
 
 // Where a run that continues another began: its entries, the blocks its token passed on the way there from the start of
 // the workflow, in order, each with its port, and the blocks that got a token of their own beside the entries.
-public sealed record RunWalk(string[] Entries, PassedBlock[] Passed, string[] Beside);
+// SentBack: the entries whose open round in the run before ran because work was sent back to it, as that run said it.
+public sealed record RunWalk(string[] Entries, PassedBlock[] Passed, string[] Beside, string[]? SentBack = null);
 
 // A block the token passed on its way to the entries, without working, and the port it took. Rerouted: the block
 // carries a result whose port was another one.

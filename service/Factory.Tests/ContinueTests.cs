@@ -1659,6 +1659,140 @@ public class ContinueTests
         Assert.Equal(["work.fail -> work: 1"], rework.EnumerateArray().Select(r => $"{r.GetProperty("from").GetString()}.{r.GetProperty("port").GetString()} -> {r.GetProperty("to").GetString()}: {r.GetProperty("rounds").GetInt32()}"));
     }
 
+    // Only a round that work was sent back to is told why it runs with what the sender gave: the lead a review sent back,
+    // not the review after the reworked work, which reads only the gate and learns nothing of the review before it. The
+    // same in a run that never continued another and in one that went on at the owner.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Only_a_round_that_work_was_sent_back_to_is_told_what_the_sender_gave(bool continued)
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        var prompts = Prompts(factory, (block, asked) => block switch
+        {
+            "lead" => Result("verify", "LEADMARK"),
+            "reviewA" => asked switch { 1 => Result("pass", "AFIRSTMARK"), 2 => Result("rework", "AFOUNDMARK"), _ => Result("pass", "APASSMARK") },
+            _ => Result("pass", "BMARK")
+        });
+        factory.Workflow("reviews", new { worktree = true, keepWorktree = true },
+            [Agent("lead", "Build.", "verify"), Command("gate", "exit 0"), Agent("reviewA", "Review the look.", "pass", "rework"),
+                new { id = "reviewB", type = "agent", prompt = "Review the play.", ports = new[] { "pass" }, reads = new[] { "gate" } }, Wait("owner", "approve", "rework")],
+            ["start.next -> lead", "lead.verify -> gate", "gate.pass -> reviewA", "reviewA.rework -> lead", "reviewA.pass -> reviewB", "reviewB.pass -> owner",
+                "owner.rework -> lead", "owner.approve -> end"]);
+        var run = await Waits(factory, (await factory.Start("reviews")).Id, "owner", "the run waits for its owner");
+        await factory.Core.Engine.Settled();
+        if (continued) run = await Continue(factory, run.Id, "reviews", "", await Preview(factory, run.Id, "reviews"));
+        await factory.Core.Engine.Decide(run.Id, "owner", "rework", "NOTEMARK");
+        await factory.Until(run.Id, r => r.Blocks.Any(b => b is { Block: "owner", Round: 1, Status: BlockStatus.Waiting }), "the work went round to the owner again");
+
+        string[] Of(string block) { lock (prompts) return prompts.Where(p => p.Run == run.Id && p.Block == block).Select(p => p.Prompt).ToArray(); }
+        // The lead: sent back by the owner with its note, then by the first review with what it found.
+        var lead = Of("lead")[^2..];
+        Assert.Contains("A person chose 'rework' at the block 'owner', which leads to you, and wrote: NOTEMARK", lead[0]);
+        Assert.Contains("You run in round 3 because 'reviewA' chose 'rework'. What it found is your task now: ", lead[1]);
+        Assert.Contains("AFOUNDMARK", lead[1]);
+        // The reviews after the reworked work step forward: neither is told it runs because of the block before it.
+        Assert.All(Of("reviewA")[^2..].Concat(Of("reviewB")[^1..]), prompt => Assert.DoesNotContain("You run in round", prompt));
+        var reviewB = Of("reviewB")[^1];
+        foreach (var mark in new[] { "AFIRSTMARK", "AFOUNDMARK", "APASSMARK" }) Assert.DoesNotContain(mark, reviewB);
+    }
+
+    // A round at an entry goes on with the open round of the run before as that run said it: there the gate had sent the
+    // work back to a lead the token had passed, so the lead of the run that continues is told why it runs again, and asked
+    // what the problem was, although it has no round of its own before.
+    [Fact]
+    public async Task A_round_at_an_entry_is_sent_back_when_the_run_before_said_so()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        // The lead of the second run works until that run is cancelled; the one after answers.
+        var prompts = Prompts(factory, (block, asked) => block == "lead" && asked == 1 ? null : Result("verify", "LEADMARK"));
+        factory.Workflow("back", new { worktree = true, keepWorktree = true }, [Gate("gate", "exit 3"), Wait("owner", "approve")], ["start.next -> gate", "gate.pass -> owner", "owner.approve -> end"]);
+        var first = await factory.Until((await factory.Start("back")).Id, r => r.Status == RunStatus.Blocked, "the gate fails");
+        factory.Workflow("back", new { worktree = true, keepWorktree = true }, [Agent("lead", "Build.", "verify"), Gate("gate", "exit 3"), Wait("owner", "approve")],
+            ["start.next -> lead", "lead.verify -> gate", "gate.fail -> lead", "gate.pass -> owner", "owner.approve -> end"]);
+        var second = await Continue(factory, first.Id, "back", "", await Preview(factory, first.Id, "back"));
+        Assert.Equal(["lead"], second.Walk!.Passed.Select(p => p.Block));
+        await factory.Until(() => { lock (prompts) return prompts.Any(p => p.Run == second.Id && p.Block == "lead"); }, "the gate sends the work back to the lead");
+        Assert.True((await factory.Core.Engine.Get(second.Id, false)).Blocks.Single(b => b.Block == "lead").SentBack);
+        await factory.Core.Engine.Cancel(second.Id);
+
+        var preview = await Preview(factory, second.Id, "back");
+        Assert.Equal(["lead"], preview.Entries);
+        var third = await Continue(factory, second.Id, "back", "", preview);
+        Assert.Equal(["lead"], third.Walk!.SentBack);
+        await factory.Until(() => { lock (prompts) return prompts.Any(p => p.Run == third.Id && p.Block == "lead"); }, "the lead of the third run works");
+        var lead = PromptOf(prompts, third.Id, "lead");
+        Assert.Contains($"You run in round 1 because 'gate' chose 'fail' (carried over from run {second.Id}). What it found is your task now: ", lead);
+        Assert.Contains("\"fault\"", lead);
+        // The step says so too, as the agent was told it.
+        Assert.True((await factory.Core.Engine.Get(third.Id, false)).Blocks.Single(b => b.Block == "lead").SentBack);
+        await factory.Core.Engine.Cancel(third.Id);
+    }
+
+    // Continuing a run kept before rounds said what led to them: the round at the entry takes the cause the facts of the
+    // run before infer, as the round of the gate is carried, and its agent is told why it runs.
+    [Fact]
+    public async Task A_round_at_an_entry_of_a_run_kept_before_causes_takes_the_cause_its_facts_infer()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        // The lead the gate sends back works until its run is cancelled; the others answer.
+        var prompts = Prompts(factory, (block, asked) => asked == 2 ? null : Result("verify", "LEADMARK"));
+        factory.Workflow("legacy", new { worktree = true, keepWorktree = true }, [Agent("lead", "Build.", "verify"), Gate("gate", "exit 3"), Wait("owner", "approve")],
+            ["start.next -> lead", "lead.verify -> gate", "gate.fail -> lead", "gate.pass -> owner", "owner.approve -> end"]);
+        var run = (await factory.Start("legacy")).Id;
+        await factory.Until(() => { lock (prompts) return prompts.Count(p => p.Run == run && p.Block == "lead") == 2; }, "the gate sends the work back to the lead");
+        await factory.Core.Engine.Cancel(run);
+        await using (var db = factory.Core.Store.Open())
+            // As the rounds of that version: nothing says what led to them.
+            await db.Blocks.Where(b => b.RunId == run).ExecuteUpdateAsync(set => set.SetProperty(b => b.Cause, (string?)null));
+
+        var next = await Continue(factory, run, "legacy", "", await Preview(factory, run, "legacy"));
+        Assert.Equal(new BlockCause("gate", "fail", 0), next.Blocks.Single(b => b is { Block: "lead", CarriedFrom: null }).Cause);
+        Assert.Equal(["lead"], next.Walk!.SentBack);
+        await factory.Until(() => { lock (prompts) return prompts.Any(p => p.Run == next.Id && p.Block == "lead"); }, "the lead of the run that continues works");
+        Assert.Contains($"You run in round 2 because 'gate' chose 'fail' (carried over from run {run}). What it found is your task now: ", PromptOf(prompts, next.Id, "lead"));
+        await factory.Core.Engine.Cancel(next.Id);
+    }
+
+    // A round of a run kept before rounds said what led to them has one cause wherever it is asked: of two branches that
+    // lead to it, the one that ended last, for its prompt as for Insights, not the one whose row came last.
+    [Fact]
+    public async Task A_round_kept_before_causes_is_told_the_cause_Insights_count()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        var prompts = Prompts(factory, (block, asked) => asked == 1 ? null : Result("next"));
+        factory.Workflow("both", new { worktree = true, keepWorktree = true },
+            [Wait("a", "go"), Wait("b", "go"), new { id = "c", type = "agent", prompt = "Join.", ports = new[] { "next" }, join = "all", timeout = "1" }],
+            ["start.next -> a", "start.next -> b", "a.go -> c", "b.go -> c", "c.next -> end"]);
+        var run = await factory.Until((await factory.Start("both")).Id, r => r.Waiting.Length == 2, "both branches wait");
+        // The branch whose row came first is decided last.
+        var (early, late) = run.Blocks[0].Block == "a" ? ("a", "b") : ("b", "a");
+        await factory.Core.Engine.Decide(run.Id, late, "go", "ROWNOTE");
+        await factory.Core.Engine.Decide(run.Id, early, "go", "TIMENOTE");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the joined agent works past its time limit");
+        await using (var db = factory.Core.Store.Open())
+        {
+            // As a round of that version: nothing says what led to it.
+            var joined = await db.Blocks.SingleAsync(b => b.RunId == run.Id && b.BlockId == "c");
+            joined.Cause = null;
+            await db.SaveChangesAsync();
+        }
+        await factory.Core.Engine.Retry(run.Id, "c", fromStart: true);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the retried agent answers");
+        var prompt = PromptOf(prompts, run.Id, "c");
+        Assert.Contains($"at the block '{early}', which leads to you, and wrote: TIMENOTE", prompt);
+        Assert.DoesNotContain("ROWNOTE", prompt[..prompt.IndexOf("Results of the blocks so far", StringComparison.Ordinal)]);
+        Assert.Equal(new BlockCause(early, "go", 0), run.Blocks.Single(b => b.Block == "c").Cause);
+    }
+
     [Fact]
     public async Task A_run_that_began_before_this_version_is_shown_kept_and_continued_after_the_database_was_brought_up()
     {

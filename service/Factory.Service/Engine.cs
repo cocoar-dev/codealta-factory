@@ -1238,11 +1238,11 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     {
         // What led to each round the run ran, and whether work was sent back there, from one place: the facts of the run,
         // which are its own rounds by the order of their rows. They infer the cause of a round kept before causes were
-        // recorded, and say which rounds came back by the one rule of the limits and the counts (Stats.SentBack).
+        // recorded, and say which rounds came back as their prompts were told it (SentBackRounds).
         var fact = Facts.Of(run, blocks, events);
-        var back = Factory.Service.Stats.SentBack(fact).ToHashSet(ReferenceEqualityComparer.Instance);
+        var back = SentBackRounds(run, blocks, fact);
         var ran = blocks.Where(b => b.CarriedFrom == null).OrderBy(b => b.Id)
-            .Select((b, index) => (b.Id, Fact: fact.Blocks[index])).ToDictionary(x => x.Id, x => (Back: back.Contains(x.Fact),
+            .Select((b, index) => (b.Id, Fact: fact.Blocks[index])).ToDictionary(x => x.Id, x => (Back: back.Contains(x.Id),
                 Cause: x.Fact is { CauseBlock: { } block, CausePort: { } port, CauseRound: { } round } ? new BlockCause(block, port, round) : null));
         return Described(run, blocks, outputs, definition, repos, events, said, checkpoints, ran);
     }
@@ -1267,6 +1267,20 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         Events: events.Select(e => new RunEvent(e.At.ToString("O"), e.Kind, e.BlockId, e.Round,
             e.By == null ? null : JsonSerializer.Deserialize<RunOrigin>(e.By, WorkflowDefinition.Json), e.Detail)).ToArray(),
         Continues: run.Continues, ContinuedBy: run.ContinuedBy, Checkpoints: checkpoints?.Select(Describe).ToArray(), Walk: WalkOf(run));
+
+    // The rounds of a run that ran because work was sent back to them, by the id of their rows, as a prompt is told it:
+    // those of the one rule of the limits and Insights (Stats.SentBack), and the round at each entry whose open round in
+    // the run before had been, as that run said it when this one continued it (RunWalk.SentBack).
+    // fact: the facts of the run, of these rows.
+    internal static HashSet<long> SentBackRounds(RunRow run, List<BlockRow> rows, RunFact fact)
+    {
+        var own = rows.Where(r => r.CarriedFrom == null).OrderBy(r => r.Id).ToList();
+        var back = Service.Stats.SentBack(fact).ToHashSet(ReferenceEqualityComparer.Instance);
+        var ids = own.Where((_, index) => back.Contains(fact.Blocks[index])).Select(r => r.Id).ToHashSet();
+        foreach (var block in WalkOf(run)?.SentBack ?? [])
+            if (own.FirstOrDefault(r => r.BlockId == block) is { } entry) ids.Add(entry.Id);
+        return ids;
+    }
 
     internal static RunWalk? WalkOf(RunRow run) => run.Walk == null ? null : JsonSerializer.Deserialize<RunWalk>(run.Walk, WorkflowDefinition.Json);
 

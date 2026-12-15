@@ -558,6 +558,17 @@ public sealed partial class RunEngine
             at?.Invoke("checked");
 
             var rows = await db.Blocks.Where(b => b.RunId == old.Id).ToListAsync();
+            // Whether the open round an entry goes on with ran because work was sent back to it, as the run before says it:
+            // the round at the entry is told so too.
+            var facts = Facts.Of(old, rows, []);
+            var back = SentBackRounds(old, rows, facts);
+            // What led to a round of the run before, as its facts have it: the cause it recorded, or for a run kept before
+            // rounds said so the one they infer.
+            var own = rows.Where(r => r.CarriedFrom == null).OrderBy(r => r.Id).ToList();
+            string? CauseOf(BlockRow row) => own.IndexOf(row) is var at and >= 0 && facts.Blocks[at] is { CauseBlock: { } by, CausePort: { } port, CauseRound: { } round }
+                ? JsonSerializer.Serialize(new BlockCause(by, port, round), WorkflowDefinition.Json) : row.Cause;
+            var returned = walk == null ? [] : preview.Entries.Where(e => rows.Where(r => r.BlockId == e).MaxBy(r => r.Round) is { Status: not BlockStatus.Done } open
+                && back.Contains(open.Id)).ToArray();
             var kept = (await Take(db, old, "continue", null, request.Origin, at, default))!;
             var checkpoint = Describe(kept);
             if (kept.State == CheckpointState.Failed)
@@ -615,7 +626,8 @@ public sealed partial class RunEngine
             run.WorktreeBranch = old.WorktreeBranch;
             run.WorktreeOwner = "continues:" + old.Id;
             run.Handover = JsonSerializer.Serialize(handover, WorkflowDefinition.Json);
-            run.Walk = walk == null ? null : JsonSerializer.Serialize(new RunWalk(preview.Entries, walk.Passed, walk.Beside), WorkflowDefinition.Json);
+            run.Walk = walk == null ? null : JsonSerializer.Serialize(new RunWalk(preview.Entries, walk.Passed, walk.Beside, returned.Length == 0 ? null : returned),
+                WorkflowDefinition.Json);
             db.Runs.Add(run);
             // The further repositories the new workflow names come with their worktrees, and the earlier run says to which
             // run it handed them; one the new workflow no longer names stays the earlier run's, which may remove it.
@@ -650,7 +662,7 @@ public sealed partial class RunEngine
             // A round at an entry goes on with the open round of the run before: what led to that one led to it.
             if (walk != null)
                 foreach (var round in rounds.Where(r => r.CarriedFrom == null))
-                    if (rows.Where(r => r.BlockId == round.BlockId).MaxBy(r => r.Round) is { Status: not BlockStatus.Done, Cause: { } cause }) round.Cause = CauseIn(cause, carried!);
+                    if (rows.Where(r => r.BlockId == round.BlockId).MaxBy(r => r.Round) is { Status: not BlockStatus.Done } open) round.Cause = CauseIn(CauseOf(open), carried!);
             await db.SaveChangesAsync();
             await transaction.CommitAsync();
             at?.Invoke("switched");

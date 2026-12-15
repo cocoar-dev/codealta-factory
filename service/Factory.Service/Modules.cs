@@ -589,7 +589,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             return (german
                 ? $"'{came.Block}' ist gescheitert{carried}, und sein Fehlerweg {(leads ? "führt zu dir" : "führte damals hierher")}: {Shortened(came.Output)}"
                 : $"'{came.Block}' failed{carried}, and its error path {(leads ? "leads to you" : "led here then")}: {Shortened(came.Output)}", true);
-        if (!block.Again) return null;
+        if (!block.SentBack) return null;
         return (german
             ? $"Du läufst in Runde {block.Execution.Round + 1}, weil '{came.Block}' „{came.Port}“ gewählt hat{carried}. Was es gefunden hat, ist deine Aufgabe jetzt: {Shortened(came.Output)}"
             : $"You run in round {block.Execution.Round + 1} because '{came.Block}' chose '{came.Port}'{carried}. What it found is your task now: {Shortened(came.Output)}", true);

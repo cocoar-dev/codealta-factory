@@ -69,7 +69,7 @@ public static class Facts
         // A run that went on where another stood records every cause: one of its rounds without a cause has none.
         var walk = RunEngine.WalkOf(run);
         var blocks = rows.OrderBy(row => row.Id).Select(row => Of(row, definition?.Blocks.FirstOrDefault(b => b.Id == row.BlockId),
-            Cause(row) ?? (row.Round > 0 && walk == null ? Inferred(row, rows, definition) : null))).ToArray();
+            Cause(row) ?? (walk == null ? Inferred(row, rows, definition) : null))).ToArray();
         var given = run.Verdict == null ? null : JsonSerializer.Deserialize<RunVerdict>(run.Verdict, WorkflowDefinition.Json);
         var judged = blocks.LastOrDefault(b => b.Verdict != null);
         return new RunFact(run.Id, run.Project, run.Space, run.Workflow, definition == null ? "" : Fingerprint(definition), source?.Kind ?? "text", Hashed(run.SourceKey),
@@ -88,10 +88,13 @@ public static class Facts
         catch (JsonException) { return null; }
     }
 
-    // What led to a later round that was kept before rounds said so: the last result before it whose port leads to the
-    // block. Where branches ran side by side this is a guess, which is why a round now records it when it starts.
+    // What led to a round that was kept before rounds said so: the last result before it whose port leads to the block,
+    // by when it ended, of a round saved before it. The prompt of the round is told the same (BlockRunner), and a run that
+    // continues such a run takes it for the round at an entry. What such a run cannot tell: of two blocks that started
+    // together where one also leads to the other, the one that ended within the second before may be taken for the cause
+    // of the other's first round; a run that records causes knows. Where branches ran side by side this is a guess, which is why a round now records it when it starts.
     private static BlockCause? Inferred(BlockRow row, IReadOnlyList<BlockRow> rows, WorkflowDefinition? definition) =>
-        definition == null ? null : rows.Where(r => r.Status == BlockStatus.Done && r.Port != null && r.EndedAt != null && r.EndedAt <= row.StartedAt.AddSeconds(1)
+        definition == null ? null : rows.Where(r => r.Id < row.Id && r.Status == BlockStatus.Done && r.Port != null && r.EndedAt != null && r.EndedAt <= row.StartedAt.AddSeconds(1)
                 && definition.Connections.Any(c => c.From == r.BlockId && c.Port == r.Port && c.To == row.BlockId))
             .OrderBy(r => r.EndedAt).ThenBy(r => r.Id).Select(r => new BlockCause(r.BlockId, r.Port!, r.Round)).LastOrDefault();
 
