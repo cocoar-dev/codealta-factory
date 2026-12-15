@@ -15,7 +15,7 @@ a scene: it writes where the window is to the file it names and ends when that f
 """
 import argparse, base64, datetime, json, os, shutil, sqlite3, subprocess, sys, tempfile, time
 
-from factory_window import Instance, open_canvas
+from factory_window import PREVIEW_READ, Instance, drag, open_canvas
 
 # A picture is 1680x1050: the window at 1344x840 points, zoomed to 125% so that its texts read well in a page of the docs.
 WIDTH, HEIGHT, ZOOM = 1680, 1050, "125%"
@@ -554,11 +554,6 @@ def run_changed(window, runs):
     window.until("() => !!document.querySelector('.ff-notice-way')", "the notice of a changed workflow", 30)
 
 
-# The preview of continuing is read: its panel holds more than the rows that are there before it, and reads no more.
-PREVIEW_READ = ("() => { const panel = document.querySelector('.ff-continue-panel');"
-                " return !!panel && panel.getAttribute('aria-busy') === 'false' && panel.querySelectorAll('.ff-happens').length > 2; }")
-
-
 def run_continue(window, runs):
     run_changed(window, runs)
     click(window, ".ff-notices button", "Continue with the new workflow")
@@ -568,29 +563,6 @@ def run_continue(window, runs):
     window.until(PREVIEW_READ, "what continuing the run would do", 30)
     window.until("() => !!document.querySelector('.ff-change-tag')", "the new and changed blocks on the board", 20)
     time.sleep(1.2)
-
-
-# A drag of the board from one element onto another, with the pointer: pressed on the first, moved, and released over the
-# second. The page cannot capture a pointer it made up, so the board takes none for the drag.
-DRAG = """(from, to) => {
-    const board = document.querySelector('.ff-board'), a = document.querySelector(from), b = document.querySelector(to);
-    if (!board || !a || !b) return false;
-    const center = el => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
-    const [x0, y0] = center(a), [x1, y1] = center(b);
-    const send = (target, type, x, y) => target.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, button: 0,
-        buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y}));
-    board.setPointerCapture = () => {};
-    send(a, 'pointerdown', x0, y0);
-    send(board, 'pointermove', (x0 + x1) / 2, (y0 + y1) / 2);
-    send(board, 'pointermove', x1, y1);
-    send(board, 'pointerup', x1, y1);
-    delete board.setPointerCapture;
-    return true;
-}"""
-
-
-def drag(window, source, target, what):
-    window.until(f"() => ({DRAG})({json.dumps(source)}, {json.dumps(target)})", what, 20)
 
 
 def run_token_move(window, runs):

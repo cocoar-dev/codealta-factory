@@ -3,7 +3,7 @@
 
 Installs the plugin and the service of this checkout into a throwaway CodeAlta profile, starts CodeAlta Desktop on
 it beside the normal instance, and drives the canvas through the MCP server of that window: it opens the canvas,
-starts a run in the dialog, decides at its wait block, reads its report, creates an automation in the workflow settings,
+starts a run in the dialog, previews continuing it and moves its token there, decides at its wait block, reads its report, creates an automation in the workflow settings,
 and moves the canvas to a window of its own and back. Nothing of ~/.alta is used: the profile, the service folder and
 the ports are its own, and all of it is removed at the end (keep it with --keep).
 
@@ -15,7 +15,7 @@ Needs CodeAlta Desktop (alta on PATH, or --alta), the .NET SDK, git and python3.
 """
 import argparse, json, os, shutil, subprocess, sys, time
 
-from factory_window import CONNECTED, LOST, CanvasLost, Instance, open_canvas
+from factory_window import CONNECTED, LOST, PREVIEW_READ, CanvasLost, Instance, drag, open_canvas
 
 TASK = "Smoke test: approve the release"
 LOST_NOTE = "CodeAlta lost the canvas on the plugin's side {times} time(s), and the tab was moved again"
@@ -120,8 +120,9 @@ def prepare(base, agent):
     subprocess.run(["git", "init", "-q"], cwd=project, check=True)
     subprocess.run(["git", "-c", "user.name=smoke", "-c", "user.email=smoke@example.invalid", "commit", "-q", "--allow-empty", "-m", "init"],
                    cwd=project, check=True)
+    # In a worktree of its own: only a run that has one can be continued, and its preview is a step.
     workflow = {
-        "version": 2, "displayName": "Release check", "worktree": False,
+        "version": 2, "displayName": "Release check", "worktree": True,
         "layout": {"start": [0, 0], "changes": [300, 0], "approval": [600, 90], "end": [900, 90]},
         "blocks": [{"id": "changes", "type": "command", "command": "git log --oneline -1"},
                    {"id": "approval", "type": "wait", "ports": ["approve", "reject"], "prompt": "Approve the release of **these changes**?"}],
@@ -237,7 +238,7 @@ def run_steps(window, project, agent):
         choose = SELECT.replace(".ff-dialog select", ".ff-bar select")
         window.until(f"() => ({choose})('unsupported')", "select unsupported workflow")
         window.until("""() => document.querySelector('.ff-read-only pre')?.textContent.includes('futureField')
-            && document.querySelector('.ff-read-only').innerText.includes('format version 2')
+            && /format versions? \\d/.test(document.querySelector('.ff-read-only').innerText)
             && !document.querySelector('.ff-board, .ff-panel')
             && ![...document.querySelectorAll('.ff-bar button')].some(b => ['Save','Run'].includes(b.textContent.trim()))""",
             "source without editing actions")
@@ -487,6 +488,103 @@ def run_steps(window, project, agent):
         click(window, ".ff-dialog-foot button", "Start run")
         window.until("() => !document.querySelector('.ff-dialog')", "the dialog closes")
 
+    def previews_continuing():
+        # The preview of continuing the run that waits, before it is decided: the band and the token, the token moved by
+        # the pointer onto a point and back by the list "Go on at", a token added and taken away, and Escape gives the run
+        # back as it was, with the focus on the button that opened the preview. Any error in the console fails the step it
+        # came in: on 2026-12-15 the board threw a ReferenceError as soon as a token was moved, and nothing else renders it.
+        known = len(window.console_errors())
+
+        def sees(condition, what, seconds=30):
+            try:
+                window.until(condition, what, seconds)
+            except AssertionError as failure:
+                # What the run showed instead: its head, and the tokens and points of the board.
+                shown_then = window.eval("""() => [document.querySelector('.ff-detail-head')?.innerText.replace(/\\s+/g, ' '),
+                    [...document.querySelectorAll('.ff-board .ff-token, .ff-board .ff-token-node, .ff-point')].map(t => t.getAttribute('class') + (t.dataset.place ? '@' + t.dataset.place : '')).join(' / '),
+                    document.querySelector('.ff-preview-band .ff-preview-why')?.innerText, document.querySelector('.ff-entries')?.innerText]""")
+                raise AssertionError(f"{failure}; the canvas showed: {json.dumps(shown_then)[:600]}") from None
+            finally:
+                errors = window.console_errors()[known:]
+                if errors:
+                    raise AssertionError(f"the console holds an error at: {what}: " + " | ".join(errors)[:600])
+
+        entries = "[...document.querySelectorAll('.ff-entries .ff-entry-name')].map(e => e.textContent.trim()).sort().join(', ')"
+        def goes_on_at(*places):
+            return f"() => ({PREVIEW_READ})() && {entries} === {json.dumps(', '.join(sorted(places)))}"
+        sees("() => !!document.querySelector('[data-continue=\"head\"]') && !!document.querySelector('.ff-board .ff-token-waiting')",
+             "the run waits at approval, with Continue… in its head", 45)
+        # A click of a person gives the button the focus, which the preview gives back when it ends.
+        window.eval("() => { const b = document.querySelector('[data-continue=\"head\"]'); b.focus(); b.click(); return true; }")
+        sees(f"() => ({PREVIEW_READ})() && !!document.querySelector('.ff-preview-band h2') && !!document.querySelector('.ff-board-preview .ff-token-waiting')"
+             " && !!document.querySelector('.ff-entries-none')", "the band of the preview, and the token where the run stood")
+        click(window, ".ff-preview-band button", "Move token")
+        sees("() => document.querySelectorAll('.ff-point').length >= 3 && !!document.querySelector('[data-place=\"approval\"]')", "the points of the connections")
+        drag(window, '[data-place="approval"]', '.ff-point-end[data-point="changes"]', "the token dragged before changes")
+        sees(goes_on_at("before changes"), 'the list "Go on at" follows the token moved before changes')
+        window.until("""() => { const s = document.querySelector('.ff-entries select'); if (!s) return false;
+            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'approval');
+            s.dispatchEvent(new Event('change', {bubbles: true})); return true; }""", 'the list "Go on at" of the token', 20)
+        sees(goes_on_at("before approval"), 'the token moved back before approval by the list "Go on at"')
+        click(window, ".ff-preview-band button", "Add token")
+        sees(f"() => ({PREVIEW_READ})() && !!document.querySelector('.ff-board-adding .ff-point-end[data-point=\"changes\"]')", "the points take a token to add")
+        drag(window, '.ff-point-end[data-point="changes"]', None, "a click on the point before changes")
+        sees(f"() => ({goes_on_at('before approval', 'before changes')})() && !document.querySelector('.ff-board-adding')"
+             " && !!document.querySelector('.ff-board :is(.ff-token, .ff-token-node)[data-place=\"changes\"]')", "a token added before changes")
+        drag(window, '.ff-board :is(.ff-token, .ff-token-node)[data-place="changes"]', None, "a click on the token added")
+        sees(goes_on_at("before approval"), "the token added is taken away by a click")
+        window.eval("() => { document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); return true; }")
+        sees("() => !document.querySelector('.ff-preview-band, .ff-continue-panel, .ff-board-preview')"
+             " && document.activeElement?.dataset.continue === 'head'", "Escape ends the preview, and the focus is on Continue… again")
+
+    # Where the board of the waiting run is, and the board where it is still: read once it has held still for a second.
+    VIEW = "() => document.querySelector('.react-flow__viewport')?.style.transform"
+
+    def still_view():
+        view, deadline = window.eval(VIEW), time.time() + 10
+        while time.time() < deadline:
+            time.sleep(1)
+            now = window.eval(VIEW)
+            if now == view:
+                return view
+            view = now
+        raise AssertionError(f"the board does not hold still: {view}")
+
+    def previews_and_escapes(what):
+        """Opens the preview of the run from its head and ends it with Escape, once it is read; the board as it is then."""
+        window.eval("() => { const b = document.querySelector('[data-continue=\"head\"]'); b.focus(); b.click(); return true; }")
+        window.until(PREVIEW_READ, "the preview, " + what, 30)
+        window.eval("() => { document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); return true; }")
+        window.until("() => !document.querySelector('.ff-preview-band') && document.activeElement?.dataset.continue === 'head'", "Escape ends the preview, " + what, 10)
+
+    def comes_back_after_preview():
+        # A board that follows where the run stands fits there again when the preview ends; the preview fitted the whole
+        # workflow. Its fits animate, so the window has to draw.
+        window.drawing("the view of the board after the preview")
+        before = still_view()
+        previews_and_escapes("at a board that follows the run")
+        try:
+            window.until(f"() => ({VIEW})() === {json.dumps(before)}", "the board where the run stands again", 10)
+        except AssertionError as failure:
+            raise AssertionError(f"{failure}; before: {before}; now: {window.eval(VIEW)}") from None
+
+    def keeps_a_panned_board_after_preview():
+        # A board a person moved stays where they moved it, through a preview of the run.
+        window.drawing("the view of a board moved by hand after the preview")
+        standing = still_view()
+        window.eval("""() => { const pane = document.querySelector('.ff-board .react-flow__pane'), r = pane.getBoundingClientRect();
+            const x = r.left + r.width / 2, y = r.top + r.height - 30;
+            const send = (target, type, dx) => target.dispatchEvent(new MouseEvent(type, {view: window, bubbles: true, cancelable: true, button: 0,
+                buttons: type === 'mouseup' ? 0 : 1, clientX: x + dx, clientY: y}));
+            send(pane, 'mousedown', 0); send(window, 'mousemove', 40); send(window, 'mousemove', 90); send(window, 'mouseup', 90); return true; }""")
+        panned = still_view()
+        assert panned != standing, f"the drag did not move the board: {panned}"
+        previews_and_escapes("at a board moved by hand")
+        try:
+            window.until(f"() => ({VIEW})() === {json.dumps(panned)}", "the board where it was moved to", 10)
+        except AssertionError as failure:
+            raise AssertionError(f"{failure}; moved to: {panned}; now: {window.eval(VIEW)}") from None
+
     def decides():
         # A start opens the new run: back to the list of all runs.
         click(window, ".ff-app button", "All runs")
@@ -674,6 +772,9 @@ def run_steps(window, project, agent):
     check("A connected input rounds a corner and can redirect to a different block", moves_handles)
     check("A block resizes, saves, reloads and resets without changing its id", styles_block)
     check("A run starts from the dialog, which does not hold the window", starts_a_run)
+    check("The preview of continuing the waiting run moves, adds and takes away tokens, and Escape gives the run back", previews_continuing)
+    check("After the preview the board is where the run stands again", comes_back_after_preview)
+    check("After the preview a board moved by hand is where it was moved to", keeps_a_panned_board_after_preview)
     check("The row of a waiting run decides, and the run finishes", decides)
     check("The report of the finished run renders", reports)
     check("The output of a command reads as text, not JSON", shows_output_to_read)

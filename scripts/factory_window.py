@@ -67,6 +67,66 @@ class Window:
         image = next(b for b in self.result("take_screenshot").get("content", []) if b.get("type") == "image")
         return base64.b64decode(image["data"])
 
+    def frame(self):
+        """How many milliseconds the page took to draw its next frame, or None when none came within a second."""
+        return self.eval("""async () => { const t0 = performance.now(); return await Promise.race([
+            new Promise(r => requestAnimationFrame(() => r(Math.round(performance.now() - t0)))), new Promise(r => setTimeout(() => r(null), 1000))]); }""")
+
+    def bring_forward(self):
+        """Brings the window to the front of the current desktop, so that its page draws, and returns frame(). A page
+        that does not draw pauses requestAnimationFrame: nothing that animates moves, and React Flow carries out a fit
+        only at the next change of its nodes. CodeAlta says such a window is normal, focused and visible (2026-12-15:
+        on a second monitor, behind other windows), while its page says hidden. alta can bring it to the front and to
+        the current desktop; whether the page draws then is up to macOS."""
+        self.alta("window", "place", "main", "--desktop", "current")
+        self.alta("window", "focus", "main")
+        return self.frame()
+
+    def drawing(self, what):
+        """Makes sure the page draws before a step reads anything that animates, and fails the step `what` saying so
+        when it does not, instead of blaming what it would have read."""
+        if self.frame() is None and self.bring_forward() is None:
+            state = self.eval("() => ({visibility: document.visibilityState, focus: document.hasFocus()})")
+            raise AssertionError(f"the window does not draw ({json.dumps(state)}): {what} needs it in front")
+
+    def console_errors(self):
+        """The errors in the console of the page, a line each, the oldest first: those after the ones seen before a step
+        came during it."""
+        text = self.call("list_console_messages", {"types": ["error"]})
+        return [line.strip() for line in text.splitlines() if "error" in line.lower()]
+
+
+# A drag of the board from one element onto another, with the pointer: pressed on the first, moved, and released over the
+# second; without a second, released where it was pressed, as a click of the pointer. The page cannot capture a pointer
+# it made up, so the board takes none for the drag.
+DRAG = """(from, to) => {
+    const board = document.querySelector('.ff-board'), a = document.querySelector(from), b = to ? document.querySelector(to) : a;
+    if (!board || !a || !b) return false;
+    const center = el => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+    const [x0, y0] = center(a), [x1, y1] = center(b);
+    const send = (target, type, x, y) => target.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, button: 0,
+        buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y}));
+    board.setPointerCapture = () => {};
+    send(a, 'pointerdown', x0, y0);
+    if (to) {
+        send(board, 'pointermove', (x0 + x1) / 2, (y0 + y1) / 2);
+        send(board, 'pointermove', x1, y1);
+    }
+    send(board, 'pointerup', x1, y1);
+    delete board.setPointerCapture;
+    return true;
+}"""
+
+
+def drag(window, source, target, what):
+    """Drags the element `source` of the board onto `target` (see DRAG), once both are there; `target` None clicks it."""
+    window.until(f"() => ({DRAG})({json.dumps(source)}, {json.dumps(target)})", what, 20)
+
+
+# The preview of continuing is read: its panel holds more than the rows that are there before it, and reads no more.
+PREVIEW_READ = ("() => { const panel = document.querySelector('.ff-continue-panel');"
+                " return !!panel && panel.getAttribute('aria-busy') === 'false' && panel.querySelectorAll('.ff-happens').length > 2; }")
+
 
 CONNECTED = "() => (document.querySelector('.ff-app')?.innerText ?? '').split('\\n').includes('connected')"
 # What the canvas shows when CodeAlta lost it on the plugin's side (see canvas_lost).
@@ -123,7 +183,13 @@ class Instance:
         self.base = os.path.realpath(tempfile.mkdtemp(prefix="factory-window-"))
         self.profile, self.home = os.path.join(self.base, "profile"), os.path.join(self.base, "factory")
         self.mcp_port, self.service_port = free_port(), free_port()
-        self.env = {**os.environ, "FACTORY_HOME": self.home, "FACTORY_PORT": str(self.service_port), "FACTORY_AUTOSTART": "1"}
+        # The steps read English texts, and the window is set to English below, but the plugin and its service take their
+        # language from the culture of their process, which .NET reads from LC_ALL, LC_MESSAGES and LANG: with none of
+        # them, or C.UTF-8 (as jobs of CodeAlta have it), it takes the language of the system, German on a Mac set to it,
+        # and so do the prompts of the runs and the answers of their agents. An English culture makes the scripts speak
+        # English whatever the language of the Mac and of the shell they are started from.
+        self.env = {**os.environ, "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8",
+                    "FACTORY_HOME": self.home, "FACTORY_PORT": str(self.service_port), "FACTORY_AUTOSTART": "1"}
         self.window = Window(self.mcp_port)
         self.project = self.desktop = self.log = None
 
@@ -161,6 +227,10 @@ class Instance:
                     if time.time() > deadline:
                         raise
                     time.sleep(1)
+            # Its page has to draw for anything that animates to end (Window.bring_forward).
+            drawn = self.window.bring_forward()
+            print("The window of CodeAlta draws." if drawn is not None else
+                  "The window of CodeAlta does not draw: steps that read what animates will say so.", file=sys.stderr, flush=True)
             return self
         except BaseException:
             self.close()
