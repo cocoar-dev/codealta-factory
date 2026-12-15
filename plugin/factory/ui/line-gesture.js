@@ -54,10 +54,14 @@ function handleDrop(drag, event, point) {
     return port && ports.includes(port) ? d => reconnect(d, hit.key, id, port, edge.to) : null;
 }
 
-export function useLineGesture(board, scope, edit, setPending) {
+// The grab of a board, which the gestures of the editor and of a preview share: one pointer, held from its press to its
+// release on the element that took it, so that the board neither pans nor selects meanwhile; given up when the scope of
+// the board changes, the window loses the focus or the pointer is lost. dropped: what a gesture shows of the drag on
+// its way, cleared when it is given up.
+export function useGrab(scope, dropped) {
     const active = useRef(null);
-    const [grip, setGrip] = useState(null);
-    const [preview, setPreview] = useState(null);
+    const clear = useRef(dropped);
+    clear.current = dropped;
     function release() {
         const drag = active.current;
         active.current = null;
@@ -65,8 +69,7 @@ export function useLineGesture(board, scope, edit, setPending) {
     }
     function cancel() {
         release();
-        setPreview(null);
-        setGrip(null);
+        clear.current?.();
     }
     useEffect(() => {
         cancel();
@@ -76,6 +79,31 @@ export function useLineGesture(board, scope, edit, setPending) {
             release();
         };
     }, [scope]);
+    // Takes the pointer of a press for a drag: what is dragged, where the press was on the screen.
+    function hold(event, drag) {
+        event.stopPropagation();
+        event.preventDefault();
+        const element = event.currentTarget;
+        element.setPointerCapture(event.pointerId);
+        active.current = {...drag, element, id: event.pointerId, x: event.clientX, y: event.clientY};
+        return active.current;
+    }
+    // Whether a move is one of the drag and has gone far enough to be a drag, 3 pixels on the screen: a press released
+    // before is a click.
+    function moves(drag, event) {
+        if (!drag || event.pointerId !== drag.id) return false;
+        if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 3) return false;
+        drag.moved = true;
+        return true;
+    }
+    const lost = {onLostPointerCapture: e => { if (active.current?.id === e.pointerId) cancel(); }, onPointerCancel: cancel};
+    return {active, hold, moves, release, cancel, lost};
+}
+
+export function useLineGesture(board, scope, edit, setPending) {
+    const [grip, setGrip] = useState(null);
+    const [preview, setPreview] = useState(null);
+    const {active, hold, moves, cancel, lost} = useGrab(scope, () => { setPreview(null); setGrip(null); });
 
     function events(model) {
         if (!scope || !model) return {};
@@ -93,13 +121,8 @@ export function useLineGesture(board, scope, edit, setPending) {
             const hit = handle ? {...handle, zoom: board.current.getZoom()} : pick(event);
             if (!hit) return;
             if (handle) setPending(null);
-            event.stopPropagation();
-            event.preventDefault();
-            const element = event.currentTarget;
-            element.setPointerCapture(event.pointerId);
             const edge = drawn.connections.find(c => edgeKey(c) === hit.key);
-            active.current = {hit, element, drawn, id: event.pointerId, edge, route: routes.connections[hit.key],
-                start: pointer(board.current, event), rects: routes.rects};
+            hold(event, {hit, drawn, edge, route: routes.connections[hit.key], start: pointer(board.current, event), rects: routes.rects});
             setGrip(handle ? null : hit);
         }
         function move(event) {
@@ -113,11 +136,10 @@ export function useLineGesture(board, scope, edit, setPending) {
             }
             if (event.pointerId !== drag.id) return;
             event.stopPropagation();
+            if (!moves(drag, event)) return;
             const {start, hit, edge, route, rects} = drag;
             const mouse = pointer(board.current, event);
             const delta = mouse.map((v, k) => v - start[k]);
-            if (!drag.moved && Math.hypot(...delta) * hit.zoom < 3) return;
-            drag.moved = true;
             if (hit.kind === "handle") {
                 const apply = handleDrop(drag, event, mouse);
                 setPreview(apply ? {apply} : null);
@@ -192,8 +214,47 @@ export function useLineGesture(board, scope, edit, setPending) {
         }
         return {onPointerDownCapture: begin, onPointerMoveCapture: move, onPointerUpCapture: finish,
             onBlurCapture: e => { if (!active.current && edgeOf(e.target)) setGrip(null); },
-            onLostPointerCapture: e => { if (active.current?.id === e.pointerId) cancel(); },
-            onPointerCancel: cancel, onPointerLeave: () => { if (!active.current) setGrip(null); }, onKeyDownCapture: keydown};
+            ...lost, onPointerLeave: () => { if (!active.current) setGrip(null); }, onKeyDownCapture: keydown};
     }
     return {preview, grip, events, active, cancel};
+}
+
+// The gesture of moving a token in a preview of continuing a run, on the grab of the editor: a token the list stands for
+// (data-place) is pressed and dragged onto a point of a connection (data-point), and moves there when it is released over
+// one; released where it was pressed, it is taken away. While a token is to be added (adding), a click on a point puts it
+// there. Escape gives a drag up. While a token is dragged or one is to be added, the points take the pointer (styles).
+// drag: what is shown of the drag on its way, {place, x, y, over}, the point under the pointer (over) by its place; null
+// while nothing is dragged. act: {put(from, to, begun), take(place, begun), add(to), reads}, each what the list "Go on at"
+// does too; a drop and a click count for the preview the press began on (reads then, begun), which the edits check.
+export function useTokenGesture(scope, adding, act) {
+    const [drag, setDrag] = useState(null);
+    const {active, hold, moves, release, cancel, lost} = useGrab(scope, () => setDrag(null));
+    const pointAt = event => globalThis.document.elementFromPoint(event.clientX, event.clientY)?.closest?.("[data-point]")?.dataset.point ?? null;
+    if (!scope) return {drag: null, events: {}, active, cancel};
+    return {drag, active, cancel, events: {
+        onPointerDownCapture: event => {
+            if (event.button !== 0 || active.current || !event.isPrimary) return;
+            const point = event.target.closest?.("[data-point]")?.dataset.point;
+            if (adding && point) { event.stopPropagation(); event.preventDefault(); act.add(point); return; }
+            const place = event.target.closest?.("[data-place]")?.dataset.place;
+            if (place) hold(event, {place, begun: act.reads});
+        },
+        onPointerMoveCapture: event => {
+            const held = active.current;
+            if (!held || event.pointerId !== held.id) return;
+            event.stopPropagation();
+            if (moves(held, event)) setDrag({place: held.place, x: event.clientX, y: event.clientY, over: pointAt(event)});
+        },
+        onPointerUpCapture: event => {
+            const held = active.current;
+            if (!held || held.id !== event.pointerId) return;
+            event.stopPropagation();
+            const to = held.moved ? pointAt(event) : null;
+            release();
+            setDrag(null);
+            if (!held.moved) act.take(held.place, held.begun);
+            else if (to && to !== held.place) act.put(held.place, to, held.begun);
+        },
+        onKeyDownCapture: event => { if (active.current && event.key === "Escape") { event.stopPropagation(); cancel(); } },
+        ...lost}};
 }

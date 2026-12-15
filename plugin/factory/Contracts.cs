@@ -165,7 +165,8 @@ public sealed record DialogEntry(string Question, string? QuestionUrl, string As
 // Outcome: how a finished run ended, success, stopped or failed, as its end blocks say.
 // RestartOf: the run this one replaced. Verdict: how its result was judged afterwards. Events: what happened to it
 // besides the results of its blocks. Tokens: where the run stands, as the canvas draws it. Returns: for each connection
-// with a limit that can send work back (one on a loop of the workflow, or one that did), how often it did, counted
+// that counted, was crossed as the run began, has its port reset in the run, or has a limit and is a way back as the run
+// went (its target was visited before its source), how often it sent work back, counted
 // across the runs this one continues since the last that began at the start or the last reset of its port; for a
 // workflow of format 3 on.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
@@ -197,8 +198,11 @@ public sealed record CrossedLine(string From, string Port, string To, bool Back,
 // the run was cancelled) or held (the token lies on the connection From.Port into At, which waits for its other branches:
 // a join, or a block another branch is still on its way to; Round is the round At will run). A block that branches of
 // different lengths lead to can have two open rounds, a token each. A run that finished, or that another run continues,
-// has none.
-public sealed record RunToken(string At, int Round, string? From, string? Port, string State)
+// has none. Place: of a token of a preview of continuing (ContinuePreview.Tokens), the entry or exit of the request it
+// belongs to, as the request names it (<block>, or <block>.<port> for one that crossed that port), or for a preview that
+// goes on where the run stood, the block it stands at; null for one the service puts of its own, beside the way or held
+// for another branch, and for every token of a run.
+public sealed record RunToken(string At, int Round, string? From, string? Port, string State, string? Place = null)
 {
     public const string Working = "working", Waiting = "waiting", Stopped = "stopped", Held = "held";
 }
@@ -274,11 +278,18 @@ public sealed record OutwardEffect(string Block, string Type, string? Summary = 
 // each with its count; Entries then holds only the blocks named alone. SkippedGates: the Quality gates blocks the token
 // passes without a result of their own that took the port it takes: continuing asks for a word of its own for them
 // (AllowSkippedGates), which the session of an agent cannot give, and a merge of the new run does not check them.
+// Returns: the counters the new run would begin with, as its RunInfo.Returns says them: what the runs before counted,
+// the ports reset as asked and the connections crossed; null for a workflow before format 3, or one that cannot be
+// loaded. FaultsAt: those of EntryFaults that are about entries, exits or resets of the request, once for each of them
+// with its name as <block> or <block>.<port>, for the canvas to say them at that place of the graph.
 public sealed record ContinuePreview(string Run, string Workflow, string WorkflowFolder, Message[] Faults, Message? Refused, string? Worktree, string? Branch, string? Base,
     string CheckpointState, CheckpointRepo[] Checkpoint, ProjectDrift? Drift, OutwardEffect[] Done, OutwardEffect[] Possible, string[] Unclear, string[] UnclearRan,
     ContinueInput[] Inputs, string[] DroppedInputs, WorkflowChanges? Changes, bool NeedsEffects, bool Fresh, string[] Entries, string[] Beside, PassedBlock[] Passed, CarriedResult[] Carried,
     SkippedBlock[] Skipped, LeftResult[] Left, ContinueBlock[] Blocks, Message[] EntryFaults, BlockMap[] Map, Message[] MapFaults, MappedResult[] Mapped, string Handover, string Confirmation,
-    string? Definition, RunToken[] Tokens, CrossedLine[] Crossed, string[] SkippedGates);
+    string? Definition, RunToken[] Tokens, CrossedLine[] Crossed, string[] SkippedGates, LineCount[]? Returns = null, EntryFault[]? FaultsAt = null);
+
+// A fault of where a run that continues goes on, and the entry, exit or reset it is about, as the request named it.
+public sealed record EntryFault(string At, Message Why);
 
 // A result of the run before that the preview gives to the block it is now (From, To, as asked): Round, the round of its
 // result, or the round the run stood at it without one; Stood, the round the run stood at it; Targets, the blocks it may

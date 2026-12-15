@@ -418,7 +418,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     // which is what led to the rounds that start now; entry: for a run that continues another as it begins, what led to
     // the round at each block (EntryCauses).
     private static List<BlockExecution> Apply(FactoryDb db, RunRow run, WorkflowDefinition definition, FlowPosition position, List<BlockRow> rows, Ways ways, BlockCause? cause = null,
-        Func<string, BlockCause?>? entry = null)
+        Func<string, int, BlockCause?>? entry = null)
     {
         var started = new List<BlockExecution>();
         foreach (var waiting in position.Waiting.GroupBy(id => id))
@@ -426,7 +426,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             var open = rows.Count(r => r.BlockId == waiting.Key && r.Status != BlockStatus.Done);
             for (var i = open; i < waiting.Count(); i++)
             {
-                var row = Begin(run.Id, definition, rows, ways, waiting.Key, cause ?? entry?.Invoke(waiting.Key));
+                var row = Begin(run.Id, definition, rows, ways, waiting.Key, cause ?? entry?.Invoke(waiting.Key, i));
                 db.Blocks.Add(row);
                 rows.Add(row);
                 if (row.NotRun) Record(db, run.Id, "round-limit", row.BlockId, row.Round);

@@ -390,7 +390,10 @@ public sealed partial class RunEngine
     // the run before did not stand at the block. rows, facts: the rounds of the run before and its facts, of these rows.
     // At a block behind a connection the token was put on (lines), that crossing led to it: a cause of this run
     // (BlockCause.Crossed), with the round of the block it came from that the run carries when its result took that port.
-    private static Func<string, BlockCause?> EntryCauses(List<BlockRow> rows, RunFact facts, Mapped mapping, List<BlockRow> carried, (string From, string Port, string To)[] lines)
+    // Of the rounds a block begins with, the one at index takes the crossing of that index into the block, as the engine
+    // laid their tokens in the order of the connections crossed; a round beyond them came by another way, as a carried
+    // result leads there, and has the cause its open round had where the run stood.
+    private static Func<string, int, BlockCause?> EntryCauses(List<BlockRow> rows, RunFact facts, Mapped mapping, List<BlockRow> carried, (string From, string Port, string To)[] lines)
     {
         var own = rows.Where(r => r.CarriedFrom == null).OrderBy(r => r.Id).ToList();
         string? CauseOf(BlockRow row) => own.IndexOf(row) is var at and >= 0 && facts.Blocks[at] is { CauseBlock: { } by, CausePort: { } port, CauseRound: { } round }
@@ -398,7 +401,8 @@ public sealed partial class RunEngine
         // An open round a crossing led to keeps it: the token went on behind that block, whichever run it was. Known limit,
         // not built for: of an open round that took several crossings, or that a crossing led to at a join another branch
         // completed, only what led to the round is kept, and a crossing told there is told as placed when this run began.
-        return block => lines.FirstOrDefault(l => l.To == block) is { From: not null } line ? Crossing(line.From, line.Port, carried)
+        return (block, index) => lines.Where(l => l.To == block).ElementAtOrDefault(index) is { From: not null } line
+                ? Crossing(line.From, line.Port, carried)
             : OpenRound(rows, mapping.Was(block)) is not { } open ? null
             : Facts.Cause(open) is { Crossed: true } crossing ? Crossing(mapping.Ids.GetValueOrDefault(crossing.Block, crossing.Block), crossing.Port, carried)
             : Facts.Cause(new BlockRow { Cause = CauseIn(mapping.Cause(CauseOf(open)), carried) });
@@ -591,8 +595,15 @@ public sealed partial class RunEngine
         var otherValues = !Same(before, effective.ToDictionary(i => i.Name, i => i.Value));
         var named = (from ?? []).Select(f => f.Trim()).Where(f => f.Length > 0).Distinct().ToArray();
         var resets = (reset ?? []).Select(f => f.Trim()).Where(f => f.Length > 0).Distinct().ToArray();
-        // The faults found from here on are about where the new run goes on, which the canvas says in that row too.
+        // The faults found from here on are about where the new run goes on, which the canvas says in that row too; one about
+        // an entry, exit or reset of the request also at its place on the graph (at), by its name as asked.
         var placed = problems.Count;
+        var at = new List<EntryFault>();
+        void FaultAt(Message fault, params string[] names)
+        {
+            problems.Add(fault);
+            at.AddRange(names.Distinct().Select(name => new EntryFault(name, fault)));
+        }
         if (fresh && named.Length > 0)
             problems.Add(M("Entweder von vorn, ohne etwas zu übernehmen, oder an den genannten Bausteinen: beides zusammen geht nicht.",
                 "Either from the start, carrying nothing, or at the blocks named: not both."));
@@ -607,18 +618,19 @@ public sealed partial class RunEngine
             var port = definition == null ? null : PortOf(definition, name, out fault);
             var block = definition?.Blocks.Any(b => b.Id == name) != false;
             if (block && port != null)
-                problems.Add(M($"'{name}' ist ein Baustein und auch der Port '{port.Value.Port}' von '{port.Value.Block}'. Einen der beiden umbenennen, um ihn zu nennen.",
-                    $"'{name}' is a block, and also the port '{port.Value.Port}' of '{port.Value.Block}'. Rename one of them to name it."));
+                FaultAt(M($"'{name}' ist ein Baustein und auch der Port '{port.Value.Port}' von '{port.Value.Block}'. Einen der beiden umbenennen, um ihn zu nennen.",
+                    $"'{name}' is a block, and also the port '{port.Value.Port}' of '{port.Value.Block}'. Rename one of them to name it."), name);
             else if (block || port == null && !name.Contains('.')) blocksNamed.Add(name);
-            else if (port == null) problems.Add(fault!);
+            else if (port == null) FaultAt(fault!, name);
             else exits.Add(new Exit(port.Value.Block, port.Value.Port));
         }
+        string Named(Exit exit) => exit.Block + "." + exit.Port;
         foreach (var both in exits.Select(x => x.Block).Distinct().Where(blocksNamed.Contains))
-            problems.Add(M($"'{both}' ist als Einstieg und als Ausgang genannt: Der Token steht entweder vor dem Baustein oder hinter ihm.",
-                $"'{both}' is named as an entry and as an exit: the token stands either before the block or behind it."));
+            FaultAt(M($"'{both}' ist als Einstieg und als Ausgang genannt: Der Token steht entweder vor dem Baustein oder hinter ihm.",
+                $"'{both}' is named as an entry and as an exit: the token stands either before the block or behind it."), [both, .. exits.Where(x => x.Block == both).Select(Named)]);
         foreach (var twice in exits.GroupBy(x => x.Block).Where(g => g.Count() > 1))
-            problems.Add(M($"'{twice.Key}' ist mit mehreren Ports genannt ({string.Join(", ", twice.Select(x => x.Port))}): Ein Baustein wird über einen Port verlassen.",
-                $"'{twice.Key}' is named with more than one port ({string.Join(", ", twice.Select(x => x.Port))}): a block is left by one port."));
+            FaultAt(M($"'{twice.Key}' ist mit mehreren Ports genannt ({string.Join(", ", twice.Select(x => x.Port))}): Ein Baustein wird über einen Port verlassen.",
+                $"'{twice.Key}' is named with more than one port ({string.Join(", ", twice.Select(x => x.Port))}): a block is left by one port."), twice.Select(Named).ToArray());
         var wellNamed = problems.Count == misnamed;
         // A port whose connections count anew, as a person decides; never for the session of an agent, nor from the start,
         // where every connection counts from nothing.
@@ -627,7 +639,7 @@ public sealed partial class RunEngine
         {
             if (definition == null) break;
             if (PortOf(definition, name, out var fault) is { } port) anew.Add(new Exit(port.Block, port.Port));
-            else problems.Add(fault!);
+            else FaultAt(fault!, name);
         }
         if (resets.Length > 0 && definition is { LimitsReturns: false })
             problems.Add(M("Dieser Workflow zählt Runden (Format 2), keine Rückwege: Es gibt keinen Zähler zurückzusetzen.", "This workflow counts rounds (format 2), not ways back: there is no counter to reset."));
@@ -665,8 +677,8 @@ public sealed partial class RunEngine
         if (definition != null && !fresh)
         {
             foreach (var block in entries.Where(e => definition.Blocks.All(b => b.Id != e)))
-                problems.Add(named.Length > 0 ? M($"Der Workflow hat keinen Baustein '{block}'.", $"The workflow has no block '{block}'.")
-                    : old.Blocks.FirstOrDefault(b => b.Id == mapping.Was(block))?.Type == "end"
+                if (named.Length > 0) FaultAt(M($"Der Workflow hat keinen Baustein '{block}'.", $"The workflow has no block '{block}'."), block);
+                else problems.Add(old.Blocks.FirstOrDefault(b => b.Id == mapping.Was(block))?.Type == "end"
                     ? M($"Der Lauf stand beim End-Baustein '{block}', den der Workflow nicht mehr hat. Einen anderen Baustein zum Fortsetzen nennen, oder von vorn beginnen, ohne etwas zu übernehmen.",
                         $"The run stood at the end block '{block}', which the workflow no longer has. Name another block to go on at, or begin at the start and carry nothing.")
                     : M($"Der Lauf stand bei '{block}', den der Workflow nicht mehr hat. Ihn dem Baustein zuordnen, der er jetzt ist (--map {block}=<Baustein>), einen anderen Baustein zum Fortsetzen nennen, oder von vorn beginnen, ohne etwas zu übernehmen.",
@@ -676,10 +688,16 @@ public sealed partial class RunEngine
                 try
                 {
                     walk = await WalkTo(flow, walkId, definition, entries, carried.ToDictionary(r => r.BlockId, r => r.Port), exits);
+                    // The places of the request a fault is about: a block the walk does not reach is the entry named so, or the
+                    // exit of that block; a block that would hold more than one token, every place whose token comes there,
+                    // the entry and the exits whose connections lead to it.
+                    string[] Asked(string block) => named.Length == 0 ? [] : blocksNamed.Contains(block) ? [block] : exits.Where(x => x.Block == block).Select(Named).ToArray();
+                    string[] Arriving(string block) => named.Length == 0 ? [] : [.. blocksNamed.Where(b => b == block),
+                        .. exits.Where(x => walk.Lines.Any(l => l.From == x.Block && l.Port == x.Port && l.To == block)).Select(Named)];
                     foreach (var block in walk.Unreached)
-                        problems.Add(M($"Der Weg vom Start fand nicht zu '{block}': Er nimmt je Baustein einen Weg, passiert keinen Baustein zweimal und geht durch keinen anderen Einstieg; einen anderen sucht er nicht. An einem Baustein davor fortsetzen, die Einstiege einzeln nennen, oder von vorn beginnen.",
-                            $"The walk from the start found no way to '{block}': it takes one way at each block, passes no block twice and goes through no other entry, and tries no other. Go on at a block before it, name the entries one at a time, or begin at the start."));
-                    foreach (var block in walk.Twice) problems.Add(Twice(block));
+                        FaultAt(M($"Der Weg vom Start fand nicht zu '{block}': Er nimmt je Baustein einen Weg, passiert keinen Baustein zweimal und geht durch keinen anderen Einstieg; einen anderen sucht er nicht. An einem Baustein davor fortsetzen, die Einstiege einzeln nennen, oder von vorn beginnen.",
+                            $"The walk from the start found no way to '{block}': it takes one way at each block, passes no block twice and goes through no other entry, and tries no other. Go on at a block before it, name the entries one at a time, or begin at the start."), Asked(block));
+                    foreach (var block in walk.Twice) FaultAt(Twice(block), Arriving(block));
                     if (walk.Position.Incident is { } incident) problems.Add(Message.Same(incident));
                     // Passing a wait block decides there: the session of an agent does not, unless the block lets it.
                     if (walk.Passed.Select(p => definition.Block(p.Block)).FirstOrDefault(b => !Decides(b, by)) is { } person)
@@ -704,8 +722,12 @@ public sealed partial class RunEngine
             return new CrossedLine(line.From, line.Port, line.To, back, Counted(), Counted() == null ? null : definition!.ReturnLimit(line.From, line.Port, line.To));
         }).ToArray();
         foreach (var line in crossed.Where(c => c.Limit > 0 && c.Count > c.Limit))
-            problems.Add(M($"Die Verbindung '{line.From}' „{line.Port}“ → '{line.To}' hat die Arbeit schon {line.Count - 1}-mal zurückgeschickt, über fortgesetzte Läufe hinweg; ihr Limit ist {line.Limit}. Ihren Zähler zurücksetzen (--reset {line.From}.{line.Port}), oder am Ende der Verbindung fortsetzen, vor '{line.To}' (--from {line.To}), was nicht zählt.",
-                $"The connection '{line.From}' '{line.Port}' → '{line.To}' sent the work back {(line.Count - 1 == 1 ? "once" : line.Count - 1 + " times")} already, across continued runs; its limit is {line.Limit}. Reset its counter (--reset {line.From}.{line.Port}), or go on at the end of the connection, before '{line.To}' (--from {line.To}), which does not count."));
+            FaultAt(M($"Die Verbindung '{line.From}' „{line.Port}“ → '{line.To}' hat die Arbeit schon {line.Count - 1}-mal zurückgeschickt, über fortgesetzte Läufe hinweg; ihr Limit ist {line.Limit}. Ihren Zähler zurücksetzen (am Zähler der Verbindung im Canvas, oder --reset {line.From}.{line.Port}), oder am Ende der Verbindung fortsetzen, vor '{line.To}' (--from {line.To}), was nicht zählt.",
+                $"The connection '{line.From}' '{line.Port}' → '{line.To}' sent the work back {(line.Count - 1 == 1 ? "once" : line.Count - 1 + " times")} already, across continued runs; its limit is {line.Limit}. Reset its counter (at the counter of the connection in the canvas, or --reset {line.From}.{line.Port}), or go on at the end of the connection, before '{line.To}' (--from {line.To}), which does not count."),
+                line.From + "." + line.Port);
+        // The counters the new run begins with, with the ports reset and the connections crossed, as its RunInfo.Returns
+        // will say them; from the start, every connection counts from nothing.
+        var returns = definition is not { LimitsReturns: true } ? null : ReturnsOf(definition, [], fresh ? Ways.None : ways with { Crossed = crossed });
         // The Quality gates the token passes without a result of their own that took the port it takes: a merge would not
         // see that they did not pass. A person agrees to that by a word of their own; the session of an agent does not.
         var skippedGates = walk == null ? [] : walk.Passed.Where(p => definition!.Block(p.Block).Type == "checks" && carried.FirstOrDefault(r => r.BlockId == p.Block)?.Port != p.Port)
@@ -718,13 +740,13 @@ public sealed partial class RunEngine
         bool Unconfirmed(string block) => carried.FirstOrDefault(r => r.BlockId == block) is { } row && MadeOf(row, mapping.Rows, old, was: mapping.Was(row))?.Unconfirmed == true;
         if (!IsPerson(by) && walk?.Passed.FirstOrDefault(p => p.Rerouted || Unconfirmed(p.Block) || exits.Any(x => x.Block == p.Block) && carried.All(r => r.BlockId != p.Block)) is { } decided)
             refused ??= carried.FirstOrDefault(r => r.BlockId == decided.Block)?.Port is not { } took
-                ? M($"Der Weg verlässt '{decided.Block}' über „{decided.Port}“, ohne dass es ein Ergebnis hat: Das ist eine Entscheidung für den Baustein, und die trifft eine Person, mit `alta factory continue` in einem Terminal. Die Session eines Agenten setzt den Lauf nur auf Wegen fort, die die Ergebnisse nahmen.",
-                    $"The way leaves '{decided.Block}' by '{decided.Port}' without a result of it: that is a decision for the block, which a person makes, with `alta factory continue` in a terminal. The session of an agent continues a run only on the ways the results took.")
+                ? M($"Der Weg verlässt '{decided.Block}' über „{decided.Port}“, ohne dass es ein Ergebnis hat: Das ist eine Entscheidung für den Baustein, und die trifft eine Person, im Canvas der Factory oder mit `alta factory continue`. Die Session eines Agenten setzt den Lauf nur auf Wegen fort, die die Ergebnisse nahmen.",
+                    $"The way leaves '{decided.Block}' by '{decided.Port}' without a result of it: that is a decision for the block, which a person makes, in the Factory canvas or with `alta factory continue`. The session of an agent continues a run only on the ways the results took.")
                 : decided.Rerouted
-                ? M($"Der Weg verlässt '{decided.Block}' über „{decided.Port}“, sein Ergebnis nahm aber „{took}“: Das ist eine Entscheidung für den Baustein, und die trifft eine Person, mit `alta factory continue` in einem Terminal. Die Session eines Agenten setzt den Lauf nur auf Wegen fort, die die Ergebnisse nahmen.",
-                    $"The way leaves '{decided.Block}' by '{decided.Port}', while its result took '{took}': that is a decision for the block, which a person makes, with `alta factory continue` in a terminal. The session of an agent continues a run only on the ways the results took.")
-                : M($"Der Weg geht an '{decided.Block}' über „{took}“ vorbei, das Ergebnis einer Runde, die eine spätere nicht bestätigt hat: Der Lauf stand dort. Das entscheidet eine Person, mit `alta factory continue` in einem Terminal.",
-                    $"The way passes '{decided.Block}' by '{took}', the result of a round a later round did not confirm: the run stood there. A person decides that, with `alta factory continue` in a terminal.");
+                ? M($"Der Weg verlässt '{decided.Block}' über „{decided.Port}“, sein Ergebnis nahm aber „{took}“: Das ist eine Entscheidung für den Baustein, und die trifft eine Person, im Canvas der Factory oder mit `alta factory continue`. Die Session eines Agenten setzt den Lauf nur auf Wegen fort, die die Ergebnisse nahmen.",
+                    $"The way leaves '{decided.Block}' by '{decided.Port}', while its result took '{took}': that is a decision for the block, which a person makes, in the Factory canvas or with `alta factory continue`. The session of an agent continues a run only on the ways the results took.")
+                : M($"Der Weg geht an '{decided.Block}' über „{took}“ vorbei, das Ergebnis einer Runde, die eine spätere nicht bestätigt hat: Der Lauf stand dort. Das entscheidet eine Person, im Canvas der Factory oder mit `alta factory continue`.",
+                    $"The way passes '{decided.Block}' by '{took}', the result of a round a later round did not confirm: the run stood there. A person decides that, in the Factory canvas or with `alta factory continue`.");
         if (skippedGates.Length > 0 && !IsPerson(by))
             refused ??= M($"Der Token überspringt das Gate {string.Join(", ", skippedGates.Select(g => $"'{g}'"))}: Es hat kein eigenes Ergebnis, das den Port nahm, über den der Token es verlässt. Das bestätigt eine Person, nicht die Session eines Agenten. Im Canvas der Factory oder mit `alta factory continue --allow-skipped-gates` in einem Terminal.",
                 $"The token skips the gate {string.Join(", ", skippedGates.Select(g => $"'{g}'"))}: it has no result of its own that took the port the token leaves it by. A person agrees to that, not the session of an agent. In the Factory canvas, or with `alta factory continue --allow-skipped-gates` in a terminal.");
@@ -770,6 +792,14 @@ public sealed partial class RunEngine
         var position = walk?.Position ?? (definition != null && fresh ? await flow.Start(walkId, definition) : null);
         var tokens = position == null ? [] : TokensAfter(run, definition!, position, walk?.Kept(entries, null, crossed, skippedGates, counted), carried,
             walk == null ? null : EntryCauses(rows, Facts.Of(run, rows, []), mapping, carried, walk.Lines), ways);
+        // Each token of the preview with the place of the request it belongs to, for the canvas to draw it there: the exit
+        // whose crossing led to it, else the entry it stands at (one named, or where the run stood); none for one held on
+        // its connection for another branch, or put beside the way.
+        string? PlaceOf(RunToken token) =>
+            token.From != null && exits.Any(x => x.Block == token.From && x.Port == token.Port) && walk!.Lines.Any(l => l.From == token.From && l.Port == token.Port && l.To == token.At)
+                ? token.From + "." + token.Port
+            : token.State != RunToken.Held && entries.Contains(token.At) ? token.At : null;
+        tokens = tokens.Select(token => token with { Place = walk == null ? null : PlaceOf(token) }).ToArray();
 
         // Everything a person saw and agreed to: when one of them is another at the moment of continuing, the preview is of
         // the past. That is the workflow and the values it starts with, the files that are kept, where the run stands (its
@@ -793,7 +823,8 @@ public sealed partial class RunEngine
             done, possible, unclear, unclearRan, effective, dropped, changes, done.Length > 0 && possible.Length > 0, fresh, entries, walk?.Beside ?? [], walk?.Passed ?? [],
             shownCarried, skipped, left, definition?.Blocks.Select(b => new ContinueBlock(b.Id, b.Label, b.Type)).ToArray() ?? [], entryFaults, asked, mapFaults, mapped,
             Said(handover, null, run.Language == "de"),
-            Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seen))), definition == null ? null : Shown(definition), tokens, crossed, skippedGates), walk, counted);
+            Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seen))), definition == null ? null : Shown(definition), tokens, crossed, skippedGates, returns,
+            at.ToArray()), walk, counted);
     }
 
     // What a checkpoint holds, as far as two of them compare: the files, the commit they stand on, and what is left out.

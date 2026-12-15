@@ -446,7 +446,10 @@ details.ff-crun-out>summary {cursor:pointer}
 /* The blocks named to go on at, and the results left with the block each is now. */
 .ff-entries {display:flex;flex-direction:column;gap:4px;margin:0 0 6px;padding:0;list-style:none}
 .ff-entries li {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 2px 2px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel2)}
-.ff-entry-name {min-width:0;overflow-wrap:anywhere}
+.ff-entry-name {flex:1;min-width:0;overflow-wrap:anywhere}
+.ff-entries li:has(.ff-entry-fault) {flex-wrap:wrap;border-color:color-mix(in srgb,var(--red) 55%,var(--line))}
+.ff-entry-fault {flex-basis:100%;margin:0 0 4px;font-size:12px}
+.ff-entries li .bp6-html-select {flex:none;max-width:45%}
 .ff-app .ff-field>.ff-entries-none {margin:0 0 6px;color:var(--sub);font-size:12.5px}
 .ff-app .ff-field>.ff-hint {color:var(--sub);font-size:12px}
 .ff-happens-details .ff-left-result {margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
@@ -571,6 +574,47 @@ details.ff-crun-out>summary {cursor:pointer}
 @media (prefers-reduced-motion:reduce) {.ff-token-working .ff-token-halo,.ff-token-node.ff-token-working {animation:none}}
 /* In a preview of continuing nothing runs yet: no token pulses, whatever it would do. */
 .ff-board-preview .ff-token-working .ff-token-halo,.ff-board-preview .ff-token-node.ff-token-working {animation:none}
+/* While a preview is read again after a change, the tokens it showed stay, paler: they are of the request before. */
+.ff-board-reading .ff-token,.ff-board-reading .ff-token-node {opacity:.45;transition:opacity .2s}
+/* Its hint stands at the foot of the board: the ways back run along the top of most graphs. */
+.ff-pending.ff-pending-low {top:auto;bottom:12px;max-width:60%;text-align:center;pointer-events:none}
+/* Moving the token: a token of the list is grabbed, dragged as a dot of its own, and put on a point of a connection. */
+.ff-token-movable,.ff-token-movable circle {cursor:grab}
+.ff-token-dragged {opacity:.3}
+.ff-token-ghost {position:fixed;z-index:50;width:15px;height:15px;border-radius:50%;background:var(--blue);border:2.5px solid var(--sheet);box-shadow:0 2px 8px -2px #000;transform:translate(-50%,-50%);pointer-events:none}
+/* Where a token put behind a block arrives after crossing: a faint mark, never a token to grab. */
+.ff-token-faint {opacity:.6}
+.ff-token-faint circle {fill:none;stroke:var(--token);stroke-width:2;stroke-dasharray:3 2;pointer-events:none}
+.ff-token-faint .ff-token-halo {display:none}
+.ff-token-faulty circle {stroke:var(--red);stroke-width:3}
+.ff-token-node.ff-token-faulty {border-color:var(--red)}
+/* While a token is dragged or one is to be added, the points take the pointer, also under a token. */
+.ff-board-dragging .ff-token circle,.ff-board-dragging .ff-token-node,.ff-board-adding .ff-token circle,.ff-board-adding .ff-token-node {pointer-events:none}
+/* The points a token is put at: the end of a connection, a ring before its arrowhead, over every line; its beginning, a
+   diamond on the port of the block. Both lie over every line and counter. */
+.ff-token-port {left:0;top:0;z-index:9;pointer-events:all}
+.ff-point {position:absolute;left:0;top:0;z-index:8;display:grid;place-items:center;width:22px;height:22px;transform:translate(-50%,-50%);pointer-events:all}
+.ff-point i {box-sizing:border-box;width:12px;height:12px;border:2px dashed var(--accent);border-radius:50%;background:var(--sheet);transition:transform .12s}
+.ff-point-start i {width:11px;height:11px;border-radius:2px;transform:rotate(45deg)}
+.ff-point-asked i {border-style:solid;background:color-mix(in srgb,var(--accent) 30%,var(--sheet))}
+.ff-point-over i {border-style:solid;border-width:3px;background:color-mix(in srgb,var(--accent) 45%,var(--sheet));transform:scale(1.4)}
+.ff-point-start.ff-point-over i {transform:rotate(45deg) scale(1.4)}
+.ff-point-faulty i {border-style:solid;border-color:var(--red);background:color-mix(in srgb,var(--red) 30%,var(--sheet))}
+.ff-point-asked {cursor:grab}
+.ff-board-adding .ff-point {cursor:copy}
+/* The counter of a connection with a limit, at its middle, and what it opens. */
+.ff-counter-at {position:absolute;z-index:6;pointer-events:all}
+.ff-counter {display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:9px;border:1px solid color-mix(in srgb,var(--orange) 60%,transparent);background:var(--sheet);color:var(--orange);font:inherit;font-size:11px;font-weight:600;line-height:16px;white-space:nowrap;cursor:pointer}
+.ff-counter-full {background:color-mix(in srgb,var(--orange) 16%,var(--sheet))}
+.ff-counter-over {border-color:var(--red);color:var(--red);background:color-mix(in srgb,var(--red) 12%,var(--sheet))}
+.ff-counter-reset {border-style:dashed;border-color:var(--accent);color:var(--accent);background:var(--sheet)}
+.ff-counter.ff-open,.ff-counter:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+/* A counter in the panel of a preview: its connection and count, then its box on a line of its own. */
+.ff-counter-row {margin:0 0 6px}
+.ff-counter-row>.ff-hint {white-space:nowrap}
+.ff-counter-row>.ff-check {display:flex;margin:2px 0 0}
+.ff-popover.ff-counter-panel {left:50%;width:300px;transform:translateX(-50%);font-size:12.5px;line-height:1.4}
+.ff-counter-panel p {margin:0 0 6px}
 .ff-badge {position:absolute;top:-9px;height:20px;min-width:20px;border-radius:10px;background:var(--amber);color:var(--sheet);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 5px}
 .ff-ask {right:-9px;font-size:12px}
 .ff-app .ff-peek {position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:6px;border:1px solid var(--line);background:var(--sheet);color:var(--violet);display:grid;place-items:center;padding:0;cursor:pointer}

@@ -129,39 +129,23 @@ public sealed partial class RunEngine
         }
         if (cause == null || Returning(definition, rows, ways, block, cause) is not { } counted || counted.Limit <= 0 || counted.Count <= counted.Limit) return null;
         var returns = counted.Count - 1;
-        return M($"Limit des Rückwegs erreicht: '{cause.Block}' hat die Arbeit {returns}-mal über '{cause.Port}' an '{block}' zurückgeschickt, gezählt über fortgesetzte Läufe seit dem letzten Beginn von vorn oder dem Zurücksetzen. Ein neuer Versuch erlaubt ein weiteres Mal; `alta factory returns reset {runId} {cause.Block}.{cause.Port}` zählt neu.",
-            $"Limit of the way back reached: '{cause.Block}' sent the work back to '{block}' through '{cause.Port}' {(returns == 1 ? "once" : returns + " times")}, counted across continued runs since the last start at the beginning or reset. A retry allows one more; `alta factory returns reset {runId} {cause.Block}.{cause.Port}` counts anew.");
+        return M($"Limit des Rückwegs erreicht: '{cause.Block}' hat die Arbeit {returns}-mal über '{cause.Port}' an '{block}' zurückgeschickt, gezählt über fortgesetzte Läufe seit dem letzten Beginn von vorn oder dem Zurücksetzen. Ein neuer Versuch erlaubt ein weiteres Mal; neu zählt der Zähler der Verbindung, zurückgesetzt im Canvas der Factory oder mit `alta factory returns reset {runId} {cause.Block}.{cause.Port}`.",
+            $"Limit of the way back reached: '{cause.Block}' sent the work back to '{block}' through '{cause.Port}' {(returns == 1 ? "once" : returns + " times")}, counted across continued runs since the last start at the beginning or reset. A retry allows one more; the counter of the connection counts anew once reset, in the Factory canvas or with `alta factory returns reset {runId} {cause.Block}.{cause.Port}`.");
     }
 
-    // The counters of a run (RunInfo.Returns): every connection with a limit that closes a loop of the workflow, which
-    // can send work back, and every one that did. Null for a workflow before format 3, which limits rounds instead.
+    // The counters of a run (RunInfo.Returns, and ContinuePreview.Returns for the run a preview would begin): every
+    // connection that counted; one crossed as the run began; one whose port was reset in it, so that its zero stays; and
+    // one with a limit that is a way back as the run went, by the one rule that counts (Back by FirstVisit): its target
+    // was visited before its source, so that work sent along it goes back. A connection forward as the run went counts
+    // nothing, also where it lies on a loop. Null for a workflow before format 3, which limits rounds instead.
     private static LineCount[]? ReturnsOf(WorkflowDefinition definition, List<BlockRow> rows, Ways ways)
     {
         if (!definition.LimitsReturns) return null;
-        var loops = Closing(definition);
+        var first = ways.First(rows);
         return definition.Connections.Where(c => c.From != WorkflowDefinition.Start && c.To != WorkflowDefinition.End)
             .Select(c => new LineCount(c.From, c.Port, c.To, ways.Counted(rows, c.From, c.Port, c.To), definition.ReturnLimit(c.From, c.Port, c.To)))
-            .Where(l => l.Count > 0 || l.Limit > 0 && loops.Contains((l.From, l.Port, l.To))).ToArray();
-    }
-
-    // The connections that close a loop of a workflow: walked from its start, depth first in the order of its connections,
-    // those that lead back to a block on the way there, or to their own block. They are where work can go back.
-    private static HashSet<(string From, string Port, string To)> Closing(WorkflowDefinition definition)
-    {
-        var closing = new HashSet<(string, string, string)>();
-        var done = new HashSet<string>();
-        var way = new HashSet<string>();
-        void Visit(string block)
-        {
-            way.Add(block);
-            foreach (var c in definition.Connections.Where(c => c.From == block))
-                if (way.Contains(c.To)) closing.Add((c.From, c.Port, c.To));
-                else if (done.Add(c.To)) Visit(c.To);
-            way.Remove(block);
-        }
-        done.Add(WorkflowDefinition.Start);
-        Visit(WorkflowDefinition.Start);
-        return closing;
+            .Where(l => l.Count > 0 || ways.Crossed.Any(c => c.From == l.From && c.Port == l.Port && c.To == l.To) || ways.Reset.ContainsKey((l.From, l.Port))
+                || l.Limit > 0 && Back(l.To, l.From, first)).ToArray();
     }
 
     // How often each connection had sent work back in a run, under the ids of its workflow, across the runs before it
@@ -221,8 +205,8 @@ public sealed partial class RunEngine
     private static string[] Ports(WorkflowDefinition definition, BlockDefinition block) =>
         definition.PortsOf(block).Concat(definition.Connections.Where(c => c.From == block.Id).Select(c => c.Port)).Distinct().ToArray();
 
-    private static readonly Message ResetByPerson = M("Den Zähler eines Rückwegs setzt eine Person zurück, mit `alta factory returns reset` oder `alta factory continue --reset` in einem Terminal; die Session eines Agenten hebt kein Limit auf.",
-        "A person resets the counter of a way back, with `alta factory returns reset` or `alta factory continue --reset` in a terminal; the session of an agent lifts no limit.");
+    private static readonly Message ResetByPerson = M("Den Zähler eines Rückwegs setzt eine Person zurück, am Zähler der Verbindung im Canvas der Factory, mit `alta factory returns reset` oder `alta factory continue --reset`; die Session eines Agenten hebt kein Limit auf.",
+        "A person resets the counter of a way back, at the counter of the connection in the Factory canvas, with `alta factory returns reset` or `alta factory continue --reset`; the session of an agent lifts no limit.");
 
     // Counts the ways back of the connections of a port of a run anew from now on, as an event of the run with who did it.
     // The limit is the person's: a session of an agent that lifts its own limit would have none.
@@ -236,8 +220,8 @@ public sealed partial class RunEngine
             await using var db = store.Open();
             var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
             if (run.ContinuedBy != null || run.Status is not (RunStatus.Running or RunStatus.Blocked))
-                throw new FactoryException(M("Zurückgesetzt wird der Zähler eines Laufs, der läuft oder steht; bei einem beendeten beim Fortsetzen (--reset).",
-                    "The counter of a run that runs or stands is reset; of one that ended, when continuing it (--reset)."));
+                throw new FactoryException(M("Zurückgesetzt wird der Zähler eines Laufs, der läuft oder steht; bei einem beendeten beim Fortsetzen, in seiner Vorschau.",
+                    "The counter of a run that runs or stands is reset; of one that ended, when continuing it, in its preview."));
             var definition = Definition(run);
             if (!definition.LimitsReturns)
                 throw new FactoryException(M("Dieser Workflow zählt Runden (Format 2), keine Rückwege: Es gibt keinen Zähler einer Verbindung.", "This workflow counts rounds (format 2), not ways back: no connection has a counter."));

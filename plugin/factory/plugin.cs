@@ -1302,9 +1302,9 @@ public sealed partial class FactoryPlugin : PluginBase
         preview.Run, preview.Workflow, preview.WorkflowFolder, Faults = preview.Faults.Select(f => f.In(HostLanguage)).ToArray(), Refused = preview.Refused?.In(HostLanguage),
         preview.Worktree, preview.Branch, preview.Base, preview.CheckpointState, preview.Checkpoint, preview.Drift, preview.Done, preview.Possible, preview.Unclear, preview.UnclearRan,
         preview.Inputs, preview.DroppedInputs, preview.Changes, preview.NeedsEffects, preview.Fresh, preview.Entries, preview.Crossed, preview.Beside, preview.Passed, preview.Carried, preview.Skipped,
-        preview.SkippedGates,
+        preview.SkippedGates, preview.Returns,
         Left = preview.Left.Select(l => new { l.Block, l.Round, Why = l.Why.In(HostLanguage), l.Targets, l.Stood }).ToArray(), preview.Blocks, preview.Map,
-        EntryFaults = preview.EntryFaults.Select(f => f.In(HostLanguage)).ToArray(), MapFaults = preview.MapFaults.Select(f => f.In(HostLanguage)).ToArray(), preview.Mapped, preview.Tokens, preview.Handover, preview.Confirmation
+        EntryFaults = preview.EntryFaults.Select(f => f.In(HostLanguage)).ToArray(), FaultsAt = preview.FaultsAt?.Select(f => new { f.At, Why = f.Why.In(HostLanguage) }).ToArray(), MapFaults = preview.MapFaults.Select(f => f.In(HostLanguage)).ToArray(), preview.Mapped, preview.Tokens, preview.Handover, preview.Confirmation
     };
 
     private static object Shown(RunInfo run) => new

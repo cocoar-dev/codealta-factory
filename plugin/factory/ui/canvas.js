@@ -1,5 +1,5 @@
 import {language, said, t, watchLanguage} from "./i18n.js";
-import {onPath, useLineGesture} from "./line-gesture.js";
+import {onPath, useLineGesture, useTokenGesture} from "./line-gesture.js";
 import {changeDraft, travel} from "./history.js";
 import {setPath} from "./line-edit.js";
 import {cardSize, presentation, updateBlock, BLOCK, END, ERROR, START, addBlock, connect, copyOf, disconnect, withPresets, edgeKey, emptyWorkflow, extract, latestBlocks, layoutOf, openPorts, paste, placeAfter, problemsOf, removeBlock, routesOf, subflowState, viewOf, autoArrange, setSide, reposition, reconnect} from "./graph.js";
@@ -8,7 +8,7 @@ import {Callout, NonIdealState, Spinner, Tag} from "@blueprintjs/core";
 import {Background, ControlButton, Controls, MarkerType, ReactFlow} from "@xyflow/react";
 import {html, useAlta, useRpc, useVisible} from "codealta";
 import {styles} from "./styles.js";
-import {at, cleanupText, continuable, continuedTo, countsOf, flowOf, groupRuns, previewChange, previewRun, roundType} from "./runs.js";
+import {at, cleanupText, continuable, continuedTo, countersOf, countsOf, flowOf, groupRuns, placeOf, pointsOf, previewChange, previewRun, resetAnswered, roundType} from "./runs.js";
 import {gateResult} from "./outputs.js";
 import {Action, Field, Segmented, Select, Text, icon, rich} from "./controls.js";
 import {stops, workflowName, fitOptions, attempts, span} from "./catalog.js";
@@ -18,7 +18,7 @@ import {WorkflowSettings, ModelProfiles, SubflowMaker, EndsPanel, Inspector} fro
 import {Palette} from "./palette.js";
 import {RunsOverview, RunHead, StepView, RunPanel} from "./runview.js";
 import {StartDialog, CancelDialog, CleanupDialog} from "./dialogs.js";
-import {ContinuePanel, PreviewBand, useContinuePreview} from "./continue.js";
+import {ContinuePanel, PreviewBand, counterLine, counterText, placeName, useContinuePreview} from "./continue.js";
 import {Insights} from "./insights.js";
 
 // What the canvas lets the host open: a script of the workflow is a plain file name, a preset a Markdown file in a
@@ -373,6 +373,18 @@ export default function FactoryFlow() {
         return dim && {w: dim.width, h: dim.height};
     };
     const gesture = useLineGesture(board, visible && editing && !overlay ? scope : null, edit, setPending);
+    // Moving the token of a preview, once its switch is on: the places of the list, where the run stood until one is named,
+    // and the points of the connections to put a token at, as the preview read the workflow. A token stands for the place
+    // of the request the service says it belongs to (RunToken.place); one the service put of its own, beside the way,
+    // moves with them. A drop counts for the preview its drag began on (reads).
+    const moving = previewing != null && continuation.moving;
+    const placesNow = previewing ? continuation.places ?? [] : [];
+    const tokenGesture = useTokenGesture(visible && moving ? scope + "/" + previewing.key : null, continuation.adding,
+        {put: continuation.put, take: continuation.take, add: continuation.add, reads: continuation.held.reads});
+    // The counter of a connection opened on the board: {key, runId}, the board and the connection and the run (or preview)
+    // it is of, with the answer of a reset done at the run (done); a run or a preview shown since closes it.
+    const [counting, setCounting] = useState(null);
+    useEffect(() => { setCounting(null); }, [runId, previewing?.key]);
     const motion = useRef(null);
     const autoFit = useRef(true);
     // The view of the run when a preview of it opened, given back when it ends: {viewport, auto}, auto whether the board
@@ -482,6 +494,29 @@ export default function FactoryFlow() {
         setHover(null);
         edit(d => setSide(d, edge, field, side));
     };
+    // What the counter of a connection opens: in a preview, whether the new run counts it anew, which is part of what is
+    // asked; at a run that runs or stands, a reset of the port at once, after the click that says what it does, and then
+    // the blocks its limit had stopped, which go on once retried. A run that ended shows no counter (counterAt).
+    const counterPanel = (counter, line) => {
+        const port = counter.from + "." + counter.port;
+        const counts = html`<p>${counter.limit > 0 ? t("{line} sent the work back {count} of {limit} times, across continued runs.", {line, count: counter.count, limit: counter.limit})
+            : t("{line} sent the work back {count} times, across continued runs; it has no limit.", {line, count: counter.count})}</p>`;
+        // From the start every connection counts from nothing, and nothing is offered that the panel does not offer.
+        if (boardRun?.preview && !continuation.resetsOffered) return html`${counts}<p className="ff-hint">${t("From the start every connection counts from nothing.")}</p>`;
+        if (boardRun?.preview) return html`${counts}
+            <p className="ff-hint">${counter.reset ? t("The new run counts it anew, from nothing: Cancel leaves it as it is.") : t("The new run begins with this count.")}</p>
+            <div className="ff-actions"><${Action} autoFocus intent=${counter.reset ? "none" : "warning"} symbol=${counter.reset ? "undo-2" : "rotate-ccw"} iconSize=${12}
+                onClick=${() => continuation.reset(port, !counter.reset)} text=${counter.reset ? t("Count on") : t("Count anew in the new run")}/></div>`;
+        const done = counting?.done;
+        if (done) return html`${counts}<p role="status">${t("The connections of {port} count anew from now on.", {port})}</p>
+            ${done.retry.length > 0 && html`<p>${t("Its limit had stopped {blocks}: it goes on once retried.", {blocks: done.retry.join(", ")})}</p>
+                <div className="ff-actions">${done.retry.map(block => html`<${Action} key=${block} autoFocus symbol="rotate-cw" iconSize=${12} disabled=${busy}
+                    onClick=${async () => { if (await invoke("runs.retry", {runId: done.run.id, block})) setCounting(null); }} text=${t("Retry {block}", {block})}/>`)}</div>`}`;
+        return html`${counts}<p className="ff-hint">${t("Reset counts the connections of {port} anew from now on, so that the limit allows them again. The events of the run keep who did it.", {port})}</p>
+            <div className="ff-actions"><${Action} autoFocus intent="warning" symbol="rotate-ccw" iconSize=${12} disabled=${busy} text=${t("Reset the counter")}
+                onClick=${async () => { const asked = counting; const answer = await invoke("runs.returns.reset", {runId: asked.runId, port}); if (answer) setCounting(open => resetAnswered(open, asked, answer)); }}/>
+                <${Action} variant="minimal" onClick=${() => setCounting(null)} text=${t("Keep it")}/></div>`;
+    };
     // The blocks and connections of one board. editable: the blocks move, connect and go away there. marks: the tokens
     // drawn on it, as a run says them.
     const drawBoard = (ctx, editable, marks = []) => {
@@ -527,8 +562,55 @@ export default function FactoryFlow() {
             return {status: latestHere[id]?.status};
         };
         const focus = hover?.prefix === prefix && hover.name === name ? hover : null;
-        const places = tokenPlaces(marks, drawn, merged, prefix);
-        const tokensOf = where => places.filter(where).map(({token}) => ({key: tokenKey(token), state: token.state, text: tokenText(token, definition, boardRun?.preview), ride: rides.has(tokenKey(token))}));
+        // The connections of the workflow a connection drawn stands for, by their whole ids.
+        const originals = Object.fromEntries(base.connections.map(c => [edgeKey(c), c]));
+        const partsOf = key => (merged[key] ?? [key]).map(k => originals[k]).filter(Boolean).map(c => ({from: full(c.from), port: c.port, to: full(c.to)}));
+        // The blocks things are named by: of the workflow the preview read, or of the run's own.
+        const blocksRead = boardRun?.preview ? continuation.shown?.blocks : definition?.blocks;
+        // The points of each connection: its end, before the block it leads to, and its beginning, at the port it leaves.
+        const points = boardRun?.preview ? pointsOf(drawn.connections.map(c => ({key: edgeKey(c), parts: partsOf(edgeKey(c))})), blocksRead) : {};
+        // While the token is moved: the points of each connection, each with the place it stands for, whether a token goes
+        // on there as asked, is over it, or is to be added, and what keeps it from going on there, as the preview says it.
+        const pointOf = name => {
+            if (!name) return null;
+            const faults = (continuation.shown?.faultsAt ?? []).filter(fault => fault.at === name).map(fault => said(fault.why));
+            const asked = placesNow.includes(name);
+            return {name, asked, faulty: faults.length > 0, over: tokenGesture.drag?.over === name, armed: continuation.adding,
+                title: [placeName(name, blocksRead), ...faults, asked && faults.length === 0 ? t("A token goes on here.") : null,
+                    asked ? t("Drag it onto a point to move it, or click it to take it away.") : null].filter(Boolean).join("\n")};
+        };
+        // In a preview a token lies where the request put it. One behind a block lies at the port of that block, where that
+        // port is drawn (also in an open subflow when its connection leads outside), once for the port, and that block tells
+        // of it; where it arrives after crossing is a faint mark, wherever it arrives, and no token. One before a block lies
+        // where the service draws it.
+        const labelOf = id => blocksRead?.find(b => b.id === id)?.label?.trim() || id;
+        const exitOf = token => boardRun?.preview && token.place && placeOf(token.place, blocksRead)?.port != null ? token.place : null;
+        const refused = place => place != null && (continuation.shown?.faultsAt ?? []).some(fault => fault.at === place);
+        const grab = (place, text) => ({place: moving ? place : null, dragged: moving && place != null && tokenGesture.drag?.place === place,
+            text: moving && place != null ? text + " · " + t("Drag it onto a point to move it, or click it to take it away.") : text});
+        // The tokens at the ports of the blocks of this board, by the block and then by the connection drawn whose beginning
+        // is that port: {block: {key: token}}.
+        const atPorts = {};
+        for (const place of new Set(marks.map(exitOf).filter(Boolean))) {
+            const c = drawn.connections.find(c => points[edgeKey(c)]?.start === place);
+            if (!c) continue;
+            const exit = placeOf(place, blocksRead), mine = marks.filter(token => token.place === place);
+            (atPorts[c.from] ??= {})[edgeKey(c)] = {key: "port:" + place, state: mine[0].state, faulty: refused(place),
+                ...grab(place, t("The token lies behind {block}, at {port}; the new run crosses to {blocks}.", {block: labelOf(exit.block), port: exit.port,
+                    blocks: [...new Set(mine.map(token => labelOf(token.at)))].join(", ")}))};
+        }
+        const places = tokenPlaces(marks, drawn, merged, prefix).map(p => exitOf(p.token) ? {...p, faint: true} : p);
+        // While the token is moved, a port of a subflow shown as one block that stands for ports of several blocks in it
+        // has no point: the request could not say which block is left. The port says so, to the pointer and a screen reader.
+        const portHints = id => !moving ? {} : Object.fromEntries(drawn.connections.filter(c => c.from === id && !points[edgeKey(c)]?.start
+                && new Set(partsOf(edgeKey(c)).map(part => part.from + "." + part.port)).size > 1)
+            .map(c => [c.port, t("{port} of {block} stands for the ports of several of its blocks: open the subflow to put a token behind one of them.", {port: c.port, block: drawn.blocks.find(b => b.id === id)?.label?.trim() || id})]));
+        const tokensOf = where => places.filter(where).filter(p => !p.faint || p.edge != null).map(({token, faint}) => {
+            const exit = faint ? placeOf(token.place, blocksRead) : null;
+            const text = faint ? t("The token put behind {block}, at {port}, arrives here.", {block: labelOf(exit.block), port: exit.port}) : tokenText(token, definition, boardRun?.preview);
+            return {key: tokenKey(token), state: token.state, ride: rides.has(tokenKey(token)), faint, faulty: !faint && refused(token.place),
+                ...(faint ? {place: null, dragged: false, text} : grab(token.place ?? null, text))};
+        });
         const outputs = {};
         for (const c of drawn.connections) {
             const route = routes.connections[edgeKey(c)];
@@ -562,7 +644,10 @@ export default function FactoryFlow() {
                     menu: editable ? (e, h) => chooseSides(e, edgeAt(h), h.target ? "toSide" : "fromSide") : null,
                     outputs: [...(outputs[id] ?? [])], tier: block?.tier ?? (block?.model || block?.modelProfile ? null : block?.preset?.tier),
                     detail: detailOf(id, drawn, boardRun && block?.type === "checks" && latestHere[id] ? gateOutputs[gateKey(latestHere[id])] : null), join: block?.join === "all", status, run: stands,
-                    tokens: tokensOf(p => p.edge == null && p.node === id), told: tokensOf(p => p.node === id).map(token => token.text).join(". "),
+                    tokens: tokensOf(p => p.edge == null && p.node === id),
+                    told: [...Object.values(atPorts[id] ?? {}).map(token => token.text), ...tokensOf(p => p.node === id).map(token => token.text),
+                        ...Object.values(portHints(id))].join(". "),
+                    portHints: portHints(id),
                     open, tip: id === firstOpen, pending: pending?.from === id ? pending.port : undefined,
                     connectFrom: editable ? port => setPending({from: id, port}) : undefined,
                     peek: boardRun && subflowOf(id) ? () => { setLayers(current => [...current, id]); select(null); } : undefined,
@@ -574,13 +659,29 @@ export default function FactoryFlow() {
         });
         // In a run: every connection it took stands out, also one a token went along and lies on, before a block that has
         // not started for it; its tokens say where it stands now.
-        const originals = Object.fromEntries(base.connections.map(c => [edgeKey(c), c]));
         const typeOf = id => base.blocks.find(b => b.id === id)?.type;
         const reached = id => id === END ? ended : typeOf(id) === "exit" ? true
             : typeOf(id) === "flow" ? subflowOf(id) != null && (subflowState(subflowOf(id), latest) != null || subflowOf(id).blocks.some(passed))
             : latestHere[id] != null || passed(full(id));
         const lies = c => marks.some(token => tokenLine(token, prefix) === edgeKey(c));
         const takenOf = c => boardRun != null && ((c.from === START || took(full(c.from), c.port)) && reached(c.to) || lies(c));
+        // The counters of the connections with a limit: of the preview, what the new run would begin with, with the ports
+        // asked to count anew; of a run that runs or stands, how often each sent work back. A run that ended has none: its
+        // counters are reset when it is continued, in its preview.
+        const counted = boardRun?.preview ? continuation.shown?.returns
+            : boardRun && !boardRun.continuedBy && ["running", "blocked"].includes(boardRun.status) ? boardRun.returns : null;
+        // A port reset at the run is said to count anew while the answer of the reset is open at it.
+        const resetHere = counting?.done && counting.runId === boardRun?.id ? [counting.done.block + "." + counting.done.port] : [];
+        // Every counter of a connection drawn, each its own button: one drawn for several, as out of a subflow shown as one
+        // block, has the counters of all of them.
+        const countersAt = key => countersOf(counted, partsOf(key), boardRun?.preview ? continuation.where.reset ?? [] : resetHere).map(counter => {
+            const id = prefix + key + "|" + counter.from + "." + counter.port + ">" + counter.to;
+            const open = counting?.key === id && counting.runId === boardRun.id;
+            const line = counterLine(counter, blocksRead);
+            return {key: id, text: counterText(counter), reset: counter.reset, full: counter.limit > 0 && counter.count >= counter.limit, over: counter.limit > 0 && counter.count > counter.limit, open,
+                label: t("Counter of {line}: {count}", {line, count: counterText(counter)}) + (counter.reset ? " · " + t("counts anew") : ""),
+                toggle: () => setCounting(open ? null : {key: id, runId: boardRun.id}), panel: open ? counterPanel(counter, line) : null};
+        });
         const edges = drawn.connections.map(c => {
             const key = edgeKey(c);
             const route = routes.connections[key];
@@ -597,7 +698,8 @@ export default function FactoryFlow() {
                 grip = {...grip, ...onPath(route.points, Math.min(grip.index, 2 * route.points.length - 4))};
             const cursor = !grip ? undefined : grip.kind !== "segment" ? "move" : grip.axis ? "ns-resize" : "ew-resize";
             return {id: key, source: c.from, sourceHandle: c.port, target: c.to, targetHandle: route.target, type: "line", className: cursor ? "ff-drag-" + cursor : "",
-                data: {route, grip, tag: focus?.edge === key && !preview ? c.port : null, tokens: tokensOf(p => p.edge === key)},
+                data: {route, grip, tag: focus?.edge === key && !preview ? c.port : null, tokens: tokensOf(p => p.edge === key),
+                    points: moving ? {end: pointOf(points[key]?.end), start: pointOf(points[key]?.start)} : null, atPort: atPorts[c.from]?.[key] ?? null, counters: countersAt(key)},
                 deletable: editable, reconnectable: editable, markerEnd: {type: MarkerType.ArrowClosed, color, width: 15, height: 15},
                 style: {stroke: color, strokeWidth: highlight ? 3 : taken ? 2.4 : 1.9, strokeDasharray: error ? "8 3 2 3" : route.back ? "5 4" : undefined, opacity: boardRun && !taken ? .45 : undefined}};
         }).filter(Boolean);
@@ -705,10 +807,12 @@ export default function FactoryFlow() {
     // Leave clipboard and history shortcuts to the browser in editable fields.
     const keys = useRef(null);
     keys.current = e => {
-        if (gesture.active.current) {
-            if (e.key === "Escape") gesture.cancel();
+        if (gesture.active.current || tokenGesture.active.current) {
+            if (e.key === "Escape") { gesture.cancel(); tokenGesture.cancel(); }
             return;
         }
+        if (e.key === "Escape" && counting) { setCounting(null); return; }
+        if (e.key === "Escape" && previewing && continuation.adding) { continuation.setAdding(false); return; }
         if (e.key === "Escape" && popup?.edge) { setPopup(null); return; }
         if (e.key === "Escape" && pending) { setPending(null); return; }
         // A dialog over the canvas, such as a step read, takes Escape for itself first.
@@ -986,7 +1090,9 @@ export default function FactoryFlow() {
             ${editing && sides.palette && html`<${Palette} presets=${presets.data ?? []} add=${addAfterSelected} selected=${selected} problems=${problems}
                 outline=${[{id: START, type: START}, ...definition.blocks, {id: END, type: END}]}
                 choose=${id => { select(id); setManaging(false); board.current?.fitView({nodes: [{id}], maxZoom: 1, padding: .4, duration: 200}); }}/>`}
-            <main className=${"ff-board" + (boardRun?.preview ? " ff-board-preview" : "")} ref=${boardElement} ...${gesture.events(below)}
+            <main className=${"ff-board" + (boardRun?.preview ? " ff-board-preview" : "") + (moving ? " ff-board-moving" : "") + (continuation.adding && moving ? " ff-board-adding" : "")
+                    + (tokenGesture.drag ? " ff-board-dragging" : "")
+                    + (boardRun?.preview && continuation.held.reading ? " ff-board-reading" : "")} ref=${boardElement} ...${gesture.events(below)} ...${tokenGesture.events}
                 onDragOver=${e => { if (editing && e.dataTransfer.types.includes("application/x-factory-block")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
                 onDrop=${e => {
                     const raw = e.dataTransfer.getData("application/x-factory-block");
@@ -1037,6 +1143,9 @@ export default function FactoryFlow() {
                     <small>${t("Arrow keys move a segment. Use [ and ] to switch segments and bends. R resets the route.")}</small>
                 </section>`}
                 ${shown && html`<div className="ff-sr-only" aria-live="polite">${told}</div>`}
+                ${moving && html`<div className="ff-pending ff-pending-low" role="status">${continuation.adding ? t("Click a point to put another token there. Esc cancels.")
+                    : t("Drag a token onto a point: at the end of a connection it goes on before the block, at its beginning behind the block it leaves. A click on a token takes it away.")}</div>`}
+                ${tokenGesture.drag && html`<span className="ff-token-ghost" aria-hidden="true" style=${{left: tokenGesture.drag.x, top: tokenGesture.drag.y}}></span>`}
                 ${editing && pending && html`<div className="ff-pending" role="status">${rich("Click the block that {port} of {block} leads to. Esc cancels.",
                     {port: html`<code>${pending.port}</code>`, block: html`<b>${pending.from}</b>`})}</div>`}
                 ${above && html`<div className="ff-backdrop"></div>

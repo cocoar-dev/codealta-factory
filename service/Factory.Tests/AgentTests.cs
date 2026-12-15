@@ -870,7 +870,7 @@ public class AgentTests
         Assert.Equal(3, File.ReadAllLines(factory.File("rounds.txt")).Length);
         var stopped = run.Blocks.Last();
         Assert.Equal(("work", 3, BlockStatus.Failed), (stopped.Block, stopped.Round, stopped.Status));
-        Assert.Equal($"Limit of the way back reached: 'check' sent the work back to 'work' through 'fail' 2 times, counted across continued runs since the last start at the beginning or reset. A retry allows one more; `alta factory returns reset {run.Id} check.fail` counts anew.", stopped.Reason!.En);
+        Assert.Equal($"Limit of the way back reached: 'check' sent the work back to 'work' through 'fail' 2 times, counted across continued runs since the last start at the beginning or reset. A retry allows one more; the counter of the connection counts anew once reset, in the Factory canvas or with `alta factory returns reset {run.Id} check.fail`.", stopped.Reason!.En);
         Assert.StartsWith("Limit des Rückwegs erreicht: 'check' hat die Arbeit 2-mal über 'fail' an 'work' zurückgeschickt, gezählt über fortgesetzte Läufe", stopped.Reason.De);
 
         // One more, and the run stops at the same connection again: the checks that follow the work are not limited.

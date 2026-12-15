@@ -6,7 +6,7 @@ import {NodeResizer, BaseEdge, EdgeLabelRenderer, Handle, useUpdateNodeInternals
 import {html} from "codealta";
 import {icon} from "./controls.js";
 import {cardIcon, cardTone, colors, names, outcomes, StateTag} from "./catalog.js";
-import {pointBefore, rideOf} from "./tokens.js";
+import {pointAlong, pointBefore, rideOf} from "./tokens.js";
 
 const attachmentHint = () => t("Drag a line to reshape it. Right-click to reset.");
 
@@ -47,6 +47,7 @@ export function Block({id, data, selected}) {
     const updateNode = useUpdateNodeInternals();
     const handles = data.handles.map(handle => ({...handle, open: !handle.target && open.includes(handle.id)}));
     const handleTitle = handle => {
+        if (!handle.target && data.portHints?.[handle.id]) return data.portHints[handle.id];
         const label = handle.target ? t("Input") : handle.id;
         return data.menu && !handle.open && handle.id !== "in-left" ? label + "\n" + t("Drag this handle to another side or block.") : label;
     };
@@ -65,8 +66,8 @@ export function Block({id, data, selected}) {
             onClick=${e => { e.stopPropagation(); peek(); }}>${icon("search", 13)}</button>`}
         ${resume && html`<button type="button" className="ff-resume nodrag nopan" data-continue="block" title=${t("Go on in the worktree of this run from this block, as a new run. Shows first what that would do.")}
             onClick=${e => { e.stopPropagation(); resume(); }}>${icon("redo-2", 12)}${t("Continue from here…")}</button>`}
-        ${tokens.map((token, index) => html`<span key=${token.key} className=${"ff-token-node ff-token-" + token.state} aria-hidden="true" title=${token.text}
-            style=${tokenBeside(entry, index)}></span>`)}
+        ${tokens.map((token, index) => html`<span key=${token.key} className=${"ff-token-node ff-token-" + token.state + (token.place != null ? " ff-token-movable nodrag nopan" : "")
+            + (token.dragged ? " ff-token-dragged" : "")} aria-hidden="true" title=${token.text} data-place=${token.place ?? undefined} style=${tokenBeside(entry, index)}></span>`)}
         ${told && html`<span className="ff-sr-only">${told}</span>`}
         ${status === "asking" && html`<span className="ff-badge ff-ask" title=${t("The agent asks something in its session")}>?</span>`}
         <div className="ff-node-row"><span className="ff-symbol">${icon(cardIcon(data), 17)}</span>
@@ -105,7 +106,13 @@ const tokenBeside = (entry, index) => {
 export const types = {block: Block};
 // How far back from the end of its line a token sits, clear of the arrow, and how far the next one on the same line.
 const TOKEN_BACK = 27, TOKEN_GAP = 18;
-// A token on a line: when it is new there it rides once along the line to its place, unless motion is reduced.
+// A token a preview put behind a block, at the port of that block, where its connection begins, over every line and
+// counter; the block tells of it. Grabbed as the token it is.
+const PortToken = ({token, at: [x, y]}) => html`<span className=${"ff-token-node ff-token-port ff-token-" + token.state + (token.place != null ? " ff-token-movable" : "")
+    + (token.dragged ? " ff-token-dragged" : "") + (token.faulty ? " ff-token-faulty" : "")} aria-hidden="true" title=${token.text} data-place=${token.place ?? undefined}
+    style=${{transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`}}></span>`;
+// A token on a line: when it is new there it rides once along the line to its place, unless motion is reduced. Where a
+// token put behind a block arrives after crossing is a faint mark, a dashed ring that is no token (faint).
 function LineToken({token, points, back}) {
     const dot = useRef(null);
     const [x, y] = pointBefore(points, back);
@@ -113,11 +120,36 @@ function LineToken({token, points, back}) {
         if (!token.ride || !dot.current?.animate || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
         dot.current.animate(rideOf(points, back), {duration: 700, easing: "ease-in-out"});
     }, []);
-    return html`<g ref=${dot} className=${"ff-token ff-token-" + token.state} aria-hidden="true"><title>${token.text}</title>
+    return html`<g ref=${dot} className=${"ff-token ff-token-" + token.state + (token.place != null ? " ff-token-movable" : "") + (token.dragged ? " ff-token-dragged" : "") + (token.faint ? " ff-token-faint" : "") + (token.faulty ? " ff-token-faulty" : "")}
+        aria-hidden="true" data-place=${token.place ?? undefined}><title>${token.text}</title>
         <circle className="ff-token-halo" cx=${x} cy=${y} r="7.5"/><circle cx=${x} cy=${y} r="7.5"/></g>`;
 }
+// A point a token can be put at, while it is moved: {name, title, asked, faulty, over, armed}. The end of a line is a ring
+// before its arrowhead; its beginning a diamond on the port of the block it leaves, where the line begins, once for the
+// port. Both lie over every line and counter. A point a token is asked at stands for that place of the list as its token does, also where
+// the service draws no token, as at a place it refuses: it is dragged and taken away as the token. The keyboard and a
+// screen reader put tokens by the list "Go on at", which does the same: the point is for the pointer.
+function Point({point, start = false, at: [x, y]}) {
+    const classes = ["ff-point", start ? "ff-point-start" : "ff-point-end", "nodrag", "nopan", point.asked && "ff-point-asked", point.faulty && "ff-point-faulty",
+        point.over && "ff-point-over", point.armed && "ff-point-armed"];
+    return html`<span className=${classes.filter(Boolean).join(" ")} data-point=${point.name} data-place=${point.asked ? point.name : undefined} aria-hidden="true" title=${point.title}
+        style=${{transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`}}><i></i></span>`;
+}
+// The counter of a line, as the service counts it, a little before its middle from where it leaves, so that two lines
+// side by side the other way show theirs apart: a button that opens what can be done with it (counter.panel, made by the
+// canvas), which Escape closes again. index: its place among the counters of a line drawn for several.
+function Counter({counter, at: [x, y]}) {
+    const classes = ["ff-counter", counter.full && "ff-counter-full", counter.over && "ff-counter-over", counter.reset && "ff-counter-reset", counter.open && "ff-open"];
+    return html`<div className="ff-counter-at nodrag nopan" style=${{transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`}}>
+        <button type="button" className=${classes.filter(Boolean).join(" ")} aria-expanded=${counter.open} aria-label=${counter.label} title=${counter.label}
+            onClick=${e => { e.stopPropagation(); counter.toggle(); }}>${icon(counter.reset ? "rotate-ccw" : "undo-2", 10)}${counter.text}</button>
+        ${counter.panel && html`<div className="ff-popover ff-counter-panel" role="group" aria-label=${counter.label}
+            onKeyDown=${e => { if (e.key === "Escape") { e.stopPropagation(); counter.toggle(); } }}>${counter.panel}</div>`}</div>`;
+}
 // The block names its outputs; the line stays clear even on short connections.
-// tokens: those of the run that came by this line: {key, state, text, ride}.
+// tokens: those of the run that came by this line: {key, state, text, ride, place, dragged, faint, faulty}; points: its end
+// and its beginning while a token is moved, each null where it has none; atPort: the token a preview put behind the block
+// this line leaves, on the line that has the point of that port; counters: its counters, as the service counts them.
 export function Line({id, markerEnd, style, data}) {
     const {points} = data.route;
     const grip = data.grip;
@@ -133,6 +165,11 @@ export function Line({id, markerEnd, style, data}) {
             </g>
         </g>`}
         ${data.tokens?.map((token, index) => html`<${LineToken} key=${token.key} token=${token} points=${points} back=${TOKEN_BACK + index * TOKEN_GAP}/>`)}
+        ${(data.points?.end || data.points?.start || data.atPort || data.counters?.length > 0) && html`<${EdgeLabelRenderer}>
+            ${data.counters?.map((counter, index) => html`<${Counter} key=${counter.key} counter=${counter} at=${pointAlong(points, .4, index * 22)}/>`)}
+            ${data.points?.end && html`<${Point} point=${data.points.end} at=${pointBefore(points, TOKEN_BACK)}/>`}
+            ${data.points?.start && html`<${Point} point=${data.points.start} start=${true} at=${points[0]}/>`}
+            ${data.atPort && html`<${PortToken} token=${data.atPort} at=${points[0]}/>`}<//>`}
         ${data.tag && html`<${EdgeLabelRenderer}><span className=${"ff-ptag" + (data.tag === ERROR ? " ff-ptag-error" : data.route.back ? " ff-ptag-back" : "")}
             style=${{transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`, opacity: style?.opacity}}>${data.route.back && icon("undo-2", 11)}${data.tag}</span><//>`}`;
 }

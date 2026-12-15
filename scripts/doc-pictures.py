@@ -8,7 +8,8 @@ what a person decided) is written by this script, so a picture is the same each 
 is used.
 
 Usage: scripts/doc-pictures.py [--alta <path of alta>] [--only <name>,<name>] [--out <folder>] [--hold]
-Needs CodeAlta Desktop (alta on PATH, or --alta), the .NET SDK, git, python3 and cwebp (the WebP tools). The pictures are
+Needs CodeAlta Desktop (alta on PATH, or --alta), the .NET SDK, git, python3, cwebp (the WebP tools) and a screen of
+scale 1 whose work area holds a picture: the window goes there, and a capture of another size is refused. The pictures are
 listed in docs/operations.md, "The pictures of the docs". --hold keeps the window open after the pictures, to work on
 a scene: it writes where the window is to the file it names and ends when that file is removed.
 """
@@ -569,6 +570,44 @@ def run_continue(window, runs):
     time.sleep(1.2)
 
 
+# A drag of the board from one element onto another, with the pointer: pressed on the first, moved, and released over the
+# second. The page cannot capture a pointer it made up, so the board takes none for the drag.
+DRAG = """(from, to) => {
+    const board = document.querySelector('.ff-board'), a = document.querySelector(from), b = document.querySelector(to);
+    if (!board || !a || !b) return false;
+    const center = el => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+    const [x0, y0] = center(a), [x1, y1] = center(b);
+    const send = (target, type, x, y) => target.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, button: 0,
+        buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y}));
+    board.setPointerCapture = () => {};
+    send(a, 'pointerdown', x0, y0);
+    send(board, 'pointermove', (x0 + x1) / 2, (y0 + y1) / 2);
+    send(board, 'pointermove', x1, y1);
+    send(board, 'pointerup', x1, y1);
+    delete board.setPointerCapture;
+    return true;
+}"""
+
+
+def drag(window, source, target, what):
+    window.until(f"() => ({DRAG})({json.dumps(source)}, {json.dumps(target)})", what, 20)
+
+
+def run_token_move(window, runs):
+    """Moving the token in the preview of continuing the waiting run: with the switch on, the points of the connections
+    show, and the token where the run stood, before the approval, is put behind the review, on its way back to
+    implement, which the counter of that connection counts."""
+    open_run(window, runs["waiting"])
+    click(window, ".ff-detail-head button", "Continue…")
+    window.until(PREVIEW_READ, "what continuing the run would do", 30)
+    click(window, ".ff-preview-band button", "Move token")
+    window.until("() => document.querySelectorAll('.ff-point').length > 6", "the points of the connections", 20)
+    drag(window, '[data-place="approval"]', '.ff-point-start[data-point="review.rework"]', "the token dragged behind the review")
+    window.until("() => [...document.querySelectorAll('.ff-counter')].some(c => c.textContent.includes('1 of 2'))", "the counter of the way back", 30)
+    window.until(PREVIEW_READ, "the preview with the token behind the review", 30)
+    time.sleep(1.2)
+
+
 def run_continue_map(window, runs):
     """Continuing a run from a block of its graph, while a block of the workflow has another id: the review of the
     waiting run is code-review now, and its result, which the run would leave, is given to code-review in the preview."""
@@ -720,7 +759,7 @@ def start_dialog(window, runs):
 # The pictures, by the name of their files (factory-<name>-dark.webp and -light.webp), in the order they are taken.
 SCENES = {"editor": editor, "editor-sides": editor_sides, "editor-line": editor_line, "editor-limit": editor_limit, "editor-appearance": editor_appearance, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective, "editor-read-only": editor_read_only,
           "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-token": run_token, "run-asking": run_asking,
-          "run-waiting": run_waiting, "run-changed": run_changed, "run-continue": run_continue, "run-continue-map": run_continue_map, "run-carried": run_carried, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
+          "run-waiting": run_waiting, "run-changed": run_changed, "run-continue": run_continue, "run-token-move": run_token_move, "run-continue-map": run_continue_map, "run-carried": run_carried, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
           "clean-up": clean_up, "insights": insights, "insights-more": insights_more, "insights-run": insights_run, "settings": factory_settings}
 
 
@@ -766,10 +805,43 @@ def overview(window, parts, theme, path):
                     f" o.innerHTML = {json.dumps('<style>' + style + '</style>' + body)}; document.body.append(o); return true; }}")
         window.until("() => [...document.querySelectorAll('#doc-overview img')].every(i => i.complete && i.naturalWidth > 0)", "the pictures of the overview")
         time.sleep(0.5)
-        webp(window.picture(), path)
+        webp(captured(window, OVERVIEW_WIDTH, OVERVIEW_HEIGHT), path)
     finally:
         window.eval("() => { document.getElementById('doc-overview')?.remove(); return true; }")
         size(window, WIDTH, HEIGHT)
+
+
+def screen(window):
+    """The screen the window is on, as CodeAlta says it: (its name, its scale), and the scale the page reports."""
+    item = next((r for r in window.alta("window", "list") if r.get("type") == "alta.window.item" and r.get("main")), {})
+    monitor = item.get("monitor") or {}
+    scale = next((m.get("scale") for m in window.alta("window", "monitors") if m.get("type") == "alta.window.monitor" and m.get("id") == monitor.get("id")), None)
+    return monitor.get("name", "an unknown screen"), scale, window.eval("() => devicePixelRatio")
+
+
+def place(window):
+    """Puts the window on a screen of scale 1 whose work area holds a picture, before it is dressed: on a screen of
+    another scale a picture comes out of another size, as 3360 pixels wide on a Retina display."""
+    monitors = [m for m in window.alta("window", "monitors") if m.get("type") == "alta.window.monitor"]
+    fits = [m for m in monitors if m.get("scale") == 1 and m["workArea"]["width"] >= WIDTH and m["workArea"]["height"] >= HEIGHT]
+    if not fits:
+        raise SystemExit(f"No screen of scale 1 holds a picture of {WIDTH}x{HEIGHT}: "
+                         + "; ".join(f"{m['name']}, scale {m.get('scale')}, work area {m['workArea']['width']}x{m['workArea']['height']}" for m in monitors)
+                         + ". Connect one, or set a screen to scale 1, and take the pictures again.")
+    window.alta("window", "place", "main", "--monitor", str(fits[0]["number"]), "--state", "normal")
+    time.sleep(1)
+
+
+def captured(window, width, height):
+    """What the window shows now, as the bytes of a PNG of exactly width x height; anything else is refused before it is
+    written to docs/img, with the screen the window is on and its scale."""
+    png = window.picture()
+    got = int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")
+    if got != (width, height):
+        name, scale, ratio = screen(window)
+        raise SystemExit(f"A picture came out {got[0]}x{got[1]}, not {width}x{height}: the window is on {name}, of scale {scale} (the page reports {ratio}). "
+                         "Nothing of this take was written after it. Take the pictures on a screen of scale 1 whose work area holds the picture.")
+    return png
 
 
 def webp(png, path):
@@ -849,6 +921,7 @@ def take(window, project, runs, names, out):
             window.alta("settings", "set", "appearance.theme", theme)
             window.until(f"() => document.documentElement.dataset.theme === '{theme}'", f"the {theme} theme", 20)
             if theme == "dark":
+                place(window)
                 open_canvas(window, project)
                 dress(window)
             window.until(f"() => getComputedStyle(document.querySelector('.ff-app')).colorScheme === '{theme}'", f"the {theme} canvas", 20)
@@ -861,7 +934,7 @@ def take(window, project, runs, names, out):
                 try:
                     SCENES[name](window, runs)
                     settled(window)
-                    webp(window.picture(), path)
+                    webp(captured(window, WIDTH, HEIGHT), path)
                 finally:
                     while UNDO:
                         UNDO.pop()()

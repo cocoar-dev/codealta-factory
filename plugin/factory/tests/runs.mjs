@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import {actionOf, cancelNote, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, entryChoices, givenTo, mapRows, mappedTo, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
+import {actionOf, cancelNote, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, givenTo,
+    placeOf, placesNamed, placesEditable, putAt, addAt, takeAway, dropCounts, pointsOf, placeChoices, countersOf, resetsOffered, resetsShown, resetAnswered, resetAsked, mapRows, mappedTo, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
     worktreesOf} from "../ui/runs.js";
 import {announcement, arrivals, pointBefore, rideOf, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
 import {viewOf} from "../ui/graph.js";
@@ -139,6 +140,9 @@ assert.equal(inputsOf([version, channel], {}), null);
     assert.deepEqual(happenings(told).map(e => e.kind), ["start", "retry", "decide", "finish", "verdict"]);
     assert.deepEqual(happenings(told)[1].detail, {reason: "exit 1", fromStart: true});
     assert.deepEqual([happenings(told)[0].by.kind, happenings(told)[3].detail], ["canvas", "success"]);
+    // A counter reset says its port.
+    assert.deepEqual(happenings({...told, events: [{at: "2026-12-09T08:01:00", kind: "returns-reset", block: "owner", detail: "{\"port\":\"rework\",\"after\":4}"}]})[1].detail,
+        {port: "rework", after: 4});
     // A run cancelled before the events were kept still ends with its cancel; one with the event shows it once.
     const old = run("o", "cancelled", [block("hold", "cancelled")], {endedAt: "2026-12-09T08:01:00"});
     assert.deepEqual(happenings(old).map(e => e.kind), ["start", "cancel"]);
@@ -186,13 +190,9 @@ assert.equal(cleanupText({removed: [], kept: ["k"]}), "Removed 0 runs; kept 1: t
 console.log("PASS repositories of a start and of a run");
 
 // What continuing is asked with: a list only when it names something, and the same for the preview and the run.
-assert.deepEqual(continueAsked({fresh: false, entries: [], map: []}), {fresh: false, entries: null, map: null});
-assert.deepEqual(continueAsked({fresh: false, entries: ["lead", "gates.checks"], map: [{from: "implement", to: "build", label: "x"}]}),
-    {fresh: false, entries: ["lead", "gates.checks"], map: [{from: "implement", to: "build"}]});
-// The blocks to go on at: those of subflows by their dotted ids, no exit, none named twice.
-const read = [{id: "lead", type: "agent"}, {id: "gates.checks", type: "checks"}, {id: "gates.out", type: "exit"}, {id: "stop", type: "end"}];
-assert.deepEqual(entryChoices(read, ["lead"]).map(b => b.id), ["gates.checks", "stop"]);
-assert.deepEqual(entryChoices(null, []), []);
+assert.deepEqual(continueAsked({fresh: false, entries: [], map: []}), {fresh: false, entries: null, map: null, reset: null});
+assert.deepEqual(continueAsked({fresh: false, entries: ["lead", "gates.checks"], map: [{from: "implement", to: "build", label: "x"}], reset: ["owner.rework"]}),
+    {fresh: false, entries: ["lead", "gates.checks"], map: [{from: "implement", to: "build"}], reset: ["owner.rework"]});
 // A result goes to one block: another choice replaces the one before, none leaves it.
 assert.deepEqual(mappedTo([{from: "a", to: "x"}, {from: "b", to: "y"}], "a", "z"), [{from: "b", to: "y"}, {from: "a", to: "z"}]);
 assert.deepEqual(mappedTo([{from: "a", to: "x"}], "a", ""), []);
@@ -403,6 +403,104 @@ console.log("PASS where the tokens of a run are drawn, what they say and when th
     assert.deepEqual(freshChoice({...stood, entries: ["lead"]}, {fresh: true}), {checked: false, locked: false});
     assert.deepEqual(freshChoice({...stood, fresh: true}, {fresh: true}), {checked: true, locked: false});
 }
+
+// Moving the token: the graph and the list edit the places to go on at by the same rules. A place is a block (before it)
+// or <block>.<port> (behind it), the longest id of a block first, as the service reads it.
+{
+    const blocks = [{id: "lead", type: "agent"}, {id: "owner", type: "wait"}, {id: "gates", type: "flow"}, {id: "gates.lint", type: "checks"}, {id: "gates.out", type: "exit"},
+        {id: "docs", type: "agent"}];
+    assert.deepEqual(placeOf("lead", blocks), {name: "lead", block: "lead", port: null});
+    assert.deepEqual(placeOf("owner.rework", blocks), {name: "owner.rework", block: "owner", port: "rework"});
+    assert.deepEqual(placeOf("gates.lint.fail", blocks), {name: "gates.lint.fail", block: "gates.lint", port: "fail"});
+    assert.equal(placeOf("nowhere.x", blocks), null);
+    // With none named, the places are where the run stood, as the preview of exactly this request says it, and the first
+    // change names them: a drop replaces the place of the token dragged, a click takes it away, and with the last one gone
+    // it goes on where the run stood.
+    const stood = {fresh: false, entries: [], map: [], reset: []}, current = {fresh: false, entries: ["owner", "docs"]};
+    assert.deepEqual(placesNamed(stood, current), ["owner", "docs"]);
+    assert.deepEqual(placesNamed(stood, {fresh: true, entries: []}), []);
+    assert.deepEqual(putAt(stood, current, "owner", "owner.rework").entries, ["owner.rework", "docs"]);
+    assert.deepEqual(addAt({...stood, entries: ["lead"]}, current, "docs").entries, ["lead", "docs"]);
+    assert.deepEqual(putAt({...stood, entries: ["lead", "docs"]}, current, "lead", "docs").entries, ["docs"]);
+    assert.deepEqual(takeAway(stood, current, "owner").entries, ["docs"]);
+    assert.deepEqual(takeAway({...stood, entries: ["lead"]}, current, "lead").entries, []);
+    // While the preview of this request is read, where the run stood is not known: nothing is named from the preview of
+    // another request, as one read before the last place was taken away, from the start or with another mapping.
+    assert.equal(placesNamed(stood, null), null);
+    for (const edit of [putAt(stood, null, "owner", "lead"), addAt(stood, null, "lead"), takeAway(stood, null, "owner")]) assert.equal(edit, null);
+    // A token of a preview read for another request stands for a place no longer named: nothing moves; nor does a place
+    // named already get a second token, or a token put where it lies.
+    assert.equal(putAt({...stood, entries: ["lead"]}, current, "gone", "docs"), null);
+    assert.equal(putAt({...stood, entries: ["lead"]}, current, "lead", "lead"), null);
+    assert.equal(addAt({...stood, entries: ["lead"]}, current, "lead"), null);
+    assert.equal(takeAway({...stood, entries: ["lead"]}, current, "docs"), null);
+    // The list and the graph change the places under one rule: a workflow chosen and read, not from the start, nothing
+    // being sent, and the places known.
+    const can = more => placesEditable({where: stood, current, name: "make", blocks, sending: false, ...more});
+    assert.equal(can({}), true);
+    assert.equal(can({where: {...stood, fresh: true}}), false);
+    assert.equal(can({name: ""}), false);
+    assert.equal(can({blocks: null}), false);
+    assert.equal(can({sending: true}), false);
+    assert.equal(can({current: null}), false);
+    assert.equal(can({where: {...stood, entries: ["lead"]}, current: null}), true);
+    // A drop counts for the preview its drag began on, and not while the next is read.
+    assert.equal(dropCounts(3, {reads: 3, reading: false}), true);
+    assert.equal(dropCounts(3, {reads: 4, reading: false}), false);
+    assert.equal(dropCounts(3, {reads: 3, reading: true}), false);
+    // The points of each connection: its end before the block it leads to, and its beginning once per port; none at the
+    // start or end of the workflow, at an exit of a subflow, or where the connections a line stands for differ.
+    const lines = [
+        {key: "start|next|lead", parts: [{from: "start", port: "next", to: "lead"}]},
+        {key: "lead|pass|owner", parts: [{from: "lead", port: "pass", to: "owner"}]},
+        {key: "owner|rework|lead", parts: [{from: "owner", port: "rework", to: "lead"}]},
+        {key: "owner|rework|docs", parts: [{from: "owner", port: "rework", to: "docs"}]},
+        {key: "owner|approve|gates", parts: [{from: "owner", port: "approve", to: "gates.lint"}]},
+        {key: "gates|pass|end", parts: [{from: "gates.lint", port: "pass", to: "gates.out"}, {from: "gates.lint", port: "pass", to: "end"}]},
+        {key: "gates|fail|docs", parts: [{from: "gates.lint", port: "fail", to: "docs"}, {from: "gates.other", port: "fail", to: "docs"}]}];
+    assert.deepEqual(pointsOf(lines, blocks), {
+        "start|next|lead": {end: "lead", start: null}, "lead|pass|owner": {end: "owner", start: "lead.pass"},
+        "owner|rework|lead": {end: "lead", start: "owner.rework"}, "owner|rework|docs": {end: "docs", start: null},
+        "owner|approve|gates": {end: "gates.lint", start: "owner.approve"}, "gates|pass|end": {end: null, start: "gates.lint.pass"},
+        "gates|fail|docs": {end: "docs", start: null}});
+    // The list offers both kinds for every block a token can stand at, in the order of the blocks.
+    const definition = {connections: lines.flatMap(l => l.parts)};
+    assert.deepEqual(placeChoices(blocks, definition).map(c => c.name), ["lead", "lead.pass", "owner", "owner.rework", "owner.approve", "gates.lint", "gates.lint.pass", "gates.lint.fail", "docs"]);
+    assert.deepEqual(placeChoices(null, definition), []);
+    // A counter is shown at every connection the service counts, at nothing too, and says whether its port is to count anew.
+    const returns = [{from: "owner", port: "rework", to: "lead", count: 0, limit: 3}, {from: "lead", port: "pass", to: "owner", count: 1, limit: 0}];
+    assert.deepEqual(countersOf(returns, lines[2].parts), [{from: "owner", port: "rework", to: "lead", count: 0, limit: 3, reset: false}]);
+    assert.equal(countersOf(returns, lines[2].parts, ["owner.rework"])[0].reset, true);
+    assert.equal(countersOf(returns, lines[1].parts)[0].count, 1);
+    assert.deepEqual(countersOf(returns, lines[3].parts), []);
+    assert.deepEqual(countersOf(null, lines[2].parts), []);
+    // A connection drawn for two, out of a subflow shown as one block, has the counters of both, each with its reset.
+    const merged = [{from: "gates.lint", port: "fail", to: "docs", count: 1, limit: 2}, {from: "gates.other", port: "fail", to: "docs", count: 0, limit: 2}];
+    assert.deepEqual(countersOf(merged, lines[6].parts, ["gates.other.fail"]).map(c => [c.from, c.count, c.reset]), [["gates.lint", 1, false], ["gates.other", 0, true]]);
+    // From the start, asked or because the run had finished, no counter offers to count anew; whatever the request holds is
+    // shown all the same, with a way to take it back, as a port no counter stands for.
+    assert.equal(resetsOffered(stood, current), true);
+    assert.equal(resetsOffered({...stood, fresh: true}, current), false);
+    assert.equal(resetsOffered(stood, {fresh: true, entries: []}), false);
+    const asking = {...stood, reset: ["owner.rework", "gone.port"]};
+    assert.deepEqual(resetsShown(asking, returns, true), {lines: returns, loose: ["gone.port"]});
+    assert.deepEqual(resetsShown(asking, returns, false), {lines: [], loose: ["owner.rework", "gone.port"]});
+    assert.deepEqual(resetsShown(stood, null, true), {lines: [], loose: []});
+    // The answer of a reset at a run belongs to the counter and the run it was asked at: one that comes after another
+    // counter or run was opened is dropped.
+    const asked = {key: "owner|rework|lead", runId: "r1"}, answer = {block: "owner", port: "rework", retry: ["lead"], run: {id: "r1"}};
+    assert.deepEqual(resetAnswered(asked, asked, answer), {...asked, done: answer});
+    assert.deepEqual(resetAnswered({...asked, runId: "r2"}, asked, answer), {...asked, runId: "r2"});
+    assert.deepEqual(resetAnswered({...asked, key: "x"}, asked, answer), {...asked, key: "x"});
+    assert.equal(resetAnswered(null, asked, answer), null);
+    // A reset is part of what is asked, once each, and is taken back as it was asked.
+    assert.deepEqual(resetAsked(stood, "owner.rework", true).reset, ["owner.rework"]);
+    assert.deepEqual(resetAsked(resetAsked(stood, "owner.rework", true), "owner.rework", true).reset, ["owner.rework"]);
+    assert.deepEqual(resetAsked({...stood, reset: ["owner.rework", "lead.pass"]}, "owner.rework", false).reset, ["lead.pass"]);
+    assert.deepEqual(continueAsked(resetAsked(putAt(stood, current, "owner", "owner.rework"), "owner.rework", true)),
+        {fresh: false, entries: ["owner.rework", "docs"], map: null, reset: ["owner.rework"]});
+}
+console.log("PASS moving the token of a preview");
 
 // The answer to continuing opens the new run only while the preview it was sent from is open; else the person is told.
 assert.equal(continuedTo({key: 3}, 3), "open");

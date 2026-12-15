@@ -28,11 +28,13 @@ export const changedFiles = count => count === 1 ? t("1 file changed or new") : 
 // Whether it can right now (no block of it works) is what the preview says.
 export const continuable = run => !!run.worktree && !run.continuedBy && run.status !== "queued";
 
-// Where continuing goes on, as the dialog holds it: {fresh, entries, map}, entries the blocks named to go on at (none:
-// where the run stood), map the blocks of the run before whose id changed, each given to the block it is now ({from, to}).
+// Where continuing goes on, as the preview holds it: {fresh, entries, map, reset}, entries the places named to go on at
+// (none: where the run stood), each a block (the token before it) or <block>.<port> (the token behind it, on every
+// connection of that port); map the blocks of the run before whose id changed, each given to the block it is now
+// ({from, to}); reset the ports, as <block>.<port>, whose connections are to count their ways back anew.
 // What the preview is asked with, and continuing sends the same: a list only when it names something.
 export const continueAsked = where => ({fresh: where.fresh, entries: where.entries.length > 0 ? [...where.entries] : null,
-    map: where.map.length > 0 ? where.map.map(({from, to}) => ({from, to})) : null});
+    map: where.map.length > 0 ? where.map.map(({from, to}) => ({from, to})) : null, reset: where.reset?.length > 0 ? [...where.reset] : null});
 
 // The preview of continuing a run as the canvas holds it: the number of the request asked last, what it asked with,
 // whether it is being read, the preview shown (the latest that was read, with what it was asked with, kept while the
@@ -64,6 +66,104 @@ export const exitsOf = crossed => (crossed ?? []).reduce((exits, line) => {
     else exits.push({from: line.from, port: line.port, lines: [line]});
     return exits;
 }, []);
+
+// A place to go on at, by its name in the list: before a block (the block's id: the end of its connections) or behind
+// it (<block>.<port>: the beginning of the connections of that port), the longest id of a block of the workflow first,
+// as the service reads it. {name, block, port}, port null before a block; null for a name that is neither.
+// blocks: those of the workflow the preview read.
+export function placeOf(name, blocks) {
+    if ((blocks ?? []).some(b => b.id === name)) return {name, block: name, port: null};
+    const block = (blocks ?? []).filter(b => name.startsWith(b.id + ".") && name.length > b.id.length + 1).sort((a, b) => b.id.length - a.id.length)[0];
+    return block ? {name, block: block.id, port: name.slice(block.id.length + 1)} : null;
+}
+
+// The places a token goes on at, as the list "Go on at" holds them: those named, or with none named those where the run
+// stood, which the first change names (a run that stood nowhere has none). Where the run stood is what the preview of
+// exactly this request says (current, as previewCurrent gives it), never one asked with another request, as before a
+// place was taken away, from the start or with another mapping: while it is read, the places are not known (null), and
+// nothing is changed.
+export const placesNamed = (where, current) => where.entries.length > 0 ? where.entries : current ? (current.fresh ? [] : [...current.entries]) : null;
+
+// Whether the places to go on at can be changed now, by the list and on the graph alike: a workflow is chosen and read,
+// it does not begin from the start, nothing is being sent, and the places are known.
+export const placesEditable = ({where, current, name, blocks, sending}) => !!name && !!blocks && !where.fresh && !sending && placesNamed(where, current) != null;
+
+// The list after a token was put at a place (to), in the place of the one it stood for (from); after a token was added
+// (addAt) beside the others; after the token of a place was taken away (takeAway), and with the last one gone it goes on
+// where the run stood. Each names the places where the run stood first, when none were named. Null when nothing changes:
+// the places are not known yet, the place the token stood for is not one of them (a token of a preview read for another
+// request), or the place is named already. The graph and the list both edit by these.
+export function putAt(where, current, from, to) {
+    const places = placesNamed(where, current);
+    if (!places || !places.includes(from) || from === to) return null;
+    return {...where, fresh: false, entries: [...new Set(places.map(place => place === from ? to : place))]};
+}
+export function addAt(where, current, to) {
+    const places = placesNamed(where, current);
+    return !places || places.includes(to) ? null : {...where, fresh: false, entries: [...places, to]};
+}
+export function takeAway(where, current, place) {
+    const places = placesNamed(where, current);
+    return !places || !places.includes(place) ? null : {...where, fresh: false, entries: places.filter(p => p !== place)};
+}
+
+// Whether a token dropped on the graph is put there: only on the preview its drag began on (by the number of previews
+// read, held.reads, then); one read since may show the places otherwise, and nothing is done.
+export const dropCounts = (begun, held) => begun === held.reads && !held.reading;
+
+// A block a token can stand at: not an exit of a subflow, nor a subflow shown as one block.
+const holds = (id, blocks) => (blocks ?? []).some(b => b.id === id && b.type !== "exit" && b.type !== "flow");
+
+// The points the connections of a graph offer to put a token at, by the key of each connection drawn: its end, before the
+// block it leads to (the place <block>), and its beginning, the port it leaves (the place <block>.<port>), which a port
+// has once however many connections it has: on the first of them drawn. A connection drawn for several of the workflow,
+// as into or out of a subflow shown as one block, has the point they share, and none where they differ. Neither at the
+// start or the end of the workflow, nor where no token stands. lines: [{key, parts}], parts the connections of the
+// workflow it stands for by their whole ids; blocks: those of the workflow the preview read.
+export function pointsOf(lines, blocks) {
+    const begun = new Set();
+    return Object.fromEntries(lines.map(({key, parts}) => {
+        const ends = [...new Set(parts.map(c => c.to))], starts = [...new Set(parts.map(c => c.from + "." + c.port))];
+        const end = ends.length === 1 && holds(ends[0], blocks) ? ends[0] : null;
+        const start = starts.length === 1 && holds(parts[0].from, blocks) && !begun.has(starts[0]) ? starts[0] : null;
+        if (start) begun.add(start);
+        return [key, {end, start}];
+    }));
+}
+
+// Every place a person can go on at, for the list: before each block a token can stand at, and behind each of its ports
+// that has a connection, in the order of the blocks. definition: the workflow the preview read, for its connections.
+export const placeChoices = (blocks, definition) => (blocks ?? []).filter(b => holds(b.id, blocks)).flatMap(b => [{name: b.id, block: b.id, port: null},
+    ...[...new Set((definition?.connections ?? []).filter(c => c.from === b.id).map(c => c.port))].map(port => ({name: b.id + "." + port, block: b.id, port}))]);
+
+// The counters a connection of a graph shows, as the service lists them: {from, port, to, count, limit, reset} for every
+// connection the service counts, of a run (RunInfo.Returns: one that counted, was crossed or had its port reset, and one
+// with a limit that is a way back as the run went, at nothing too) or of a preview (ContinuePreview.Returns, what the new
+// run would begin with); none is hidden. A connection drawn for several, as out of a subflow shown as one block, has the
+// counters of all of them. reset: the ports asked to count anew.
+export const countersOf = (returns, parts, reset = []) => parts.map(c => (returns ?? []).find(l => l.from === c.from && l.port === c.port && l.to === c.to))
+    .filter(Boolean).map(line => ({...line, reset: reset.includes(line.from + "." + line.port)}));
+
+// Whether a preview offers to count a connection anew in the new run: not from the start, asked or because the run had
+// finished, where every connection counts from nothing and the service refuses a reset.
+export const resetsOffered = (where, current) => !where.fresh && !current?.fresh;
+
+// What the panel shows of the ports asked to count anew: the counters it offers them at (lines), and every port asked that
+// no counter offered stands for (loose), as one the workflow no longer has or one asked before the preview began from the
+// start, each to be taken back: whatever the request holds is shown.
+export function resetsShown(where, returns, offered) {
+    const lines = offered ? returns ?? [] : [];
+    return {lines, loose: (where.reset ?? []).filter(port => !lines.some(line => line.from + "." + line.port === port))};
+}
+
+// The counter of a run opened on its graph, with the answer of a reset there once it comes: the answer belongs to the
+// counter and the run it was asked for, and one that comes after the person opened another counter or run is dropped.
+// open: {key, runId}, the counter open now; asked: the one the reset was asked at; answer: ReturnsReset.
+export const resetAnswered = (open, asked, answer) =>
+    open && open.key === asked.key && open.runId === asked.runId && answer?.run?.id === asked.runId ? {...open, done: answer} : open;
+
+// The list after a person asked a port to count anew in the new run, or no longer: the reset is part of what is asked.
+export const resetAsked = (where, port, on) => ({...where, reset: on ? [...new Set([...(where.reset ?? []), port])] : (where.reset ?? []).filter(p => p !== port)});
 
 // What "From the start, carry nothing" shows: what is asked, unless the preview of exactly that request begins afresh
 // though nothing asked it, as for a run that had finished and stood nowhere; then it is locked so (until a block is named).
@@ -107,10 +207,6 @@ export function previewChange(id, changes, members = []) {
     const changed = new Set(changes.changed.map(c => c.block));
     return changed.has(id) || members.some(member => changes.added.includes(member) || changed.has(member)) ? "changed" : null;
 }
-
-// The blocks a person may add to go on at, of those the preview read (a block of a subflow by its dotted id): an exit
-// leaves a subflow and holds no token, and one named already is not named twice.
-export const entryChoices = (blocks, entries) => (blocks ?? []).filter(b => b.type !== "exit" && b.type !== "flow" && !entries.includes(b.id));
 
 // The block a result of the run before is given to: another one replaces the one before, none leaves the result.
 export const mappedTo = (map, from, to) => [...map.filter(m => m.from !== from), ...(to ? [{from, to}] : [])];
@@ -322,13 +418,14 @@ export function waitedOf(run, definition, now) {
 
 // What happened to a run besides the results of its blocks, in the order it happened, with its start and its end:
 // [{at, kind, block, round, by, detail}]. kind: start, the kinds of the events of the run (failed, round-limit, retry,
-// decide, cancel, restart, verdict), and finish. A retry has what it cleared as its detail: {reason, fromStart}.
+// decide, cancel, restart, verdict, returns-reset), and finish. A retry has what it cleared as its detail: {reason, fromStart}.
 export function happenings(run) {
     const events = (run.events ?? []).map(event => {
-        if (!["retry", "checkpoint", "continue"].includes(event.kind)) return event;
+        if (!["retry", "checkpoint", "continue", "returns-reset"].includes(event.kind)) return event;
         let detail = null;
         try { detail = JSON.parse(event.detail ?? "null"); } catch { detail = null; }
-        // A checkpoint says its number and whether it is complete; a continuation, the run it goes to or comes from.
+        // A checkpoint says its number and whether it is complete; a continuation, the run it goes to or comes from; a reset
+        // of the counters of a port, the port.
         return {...event, detail: event.kind === "retry" ? {reason: detail?.reason ?? null, fromStart: detail?.fromStart === true} : detail ?? {}};
     });
     const end = run.endedAt ?? run.createdAt;

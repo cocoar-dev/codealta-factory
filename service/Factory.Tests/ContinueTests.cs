@@ -2312,8 +2312,13 @@ public class ContinueTests
         var behind = await Preview(factory, first.Id, "loop", from: "owner.rework");
         Assert.Equal([new CrossedLine("owner", "rework", "work", true, 2, 1)], behind.Crossed);
         Assert.StartsWith("The connection 'owner' 'rework' → 'work' sent the work back once already", Assert.Single(behind.EntryFaults).En);
+        // The canvas says it at the exit it is about, and draws the counter the new run would begin with.
+        Assert.Equal(("owner.rework", behind.EntryFaults[0]), (Assert.Single(behind.FaultsAt!).At, behind.FaultsAt![0].Why));
+        Assert.Equal([new LineCount("owner", "rework", "work", 2, 1)], behind.Returns);
         var before = await Preview(factory, first.Id, "loop", from: "work");
         Assert.Equal((0, 0), (before.Faults.Length, before.Crossed.Length));
+        Assert.Equal([new LineCount("owner", "rework", "work", 1, 1)], before.Returns);
+        Assert.Equal(["work", "work.pass"], (await Preview(factory, first.Id, "loop", from: ["work", "work.pass"])).FaultsAt!.Select(f => f.At));
         // From the start nothing is counted to reset, and a port must be one of the block.
         Assert.Contains((await Preview(factory, first.Id, "loop", fresh: true, reset: ["owner.rework"])).Faults, f => f.En.StartsWith("From the start every connection counts from nothing"));
         Assert.Contains((await Preview(factory, first.Id, "loop", reset: ["owner.nothere"])).Faults, f => f.En.StartsWith("'owner' has no port 'nothere'"));
@@ -2321,6 +2326,8 @@ public class ContinueTests
         var counted = await Preview(factory, first.Id, "loop", reset: ["owner.rework"], from: "owner.rework");
         Assert.Empty(counted.Faults);
         Assert.Equal([new CrossedLine("owner", "rework", "work", true, 1, 1)], counted.Crossed);
+        Assert.Equal([new LineCount("owner", "rework", "work", 1, 1)], counted.Returns);
+        Assert.Equal([new LineCount("owner", "rework", "work", 0, 1)], (await Preview(factory, first.Id, "loop", reset: ["owner.rework"], from: "work")).Returns);
         // Without the reset, it goes past the limit; and the confirmation binds the reset as it was asked.
         Assert.Contains("--reset owner.rework", (await Assert.ThrowsAsync<WorkflowException>(() => Continue(factory, first.Id, "loop", "", counted, from: ["owner.rework"]))).Message);
         Assert.StartsWith("Something changed since the preview",
@@ -2484,10 +2491,47 @@ public class ContinueTests
         Assert.StartsWith("gate: the token passed it", Assert.Single(report.Sections, s => s.Heading.En == "Gates skipped when continuing").Lines.Single());
     }
 
-    // Two connections a person put tokens on that lead into one block: the engine holds two tokens there, and continuing
-    // does not choose which goes on where, so that the preview refuses it. Where one round took more than one crossing,
-    // as a join does, each connection counts once all the same: a crossing is a fact of the walk, not of the round that
-    // took its token (here the walk of the run is given a second crossing into the round of the first).
+    // A block one branch reaches by a port a person named and another by a carried result holds two tokens: only the round
+    // the crossing led to is of that exit; the other came the way the run went (here b failed back to the lead until its
+    // limit stopped the run there), has the cause its open round had, and belongs to no place of the request.
+    [Fact]
+    public async Task Of_two_tokens_at_one_block_only_the_one_a_crossing_led_to_belongs_to_its_exit()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        factory.Workflow("fork", new { worktree = true, keepWorktree = true, maxReturns = 1 },
+            [Command("lead", "exit 0"), Command("a", "exit 0"), Command("b", "exit 1"), Wait("owner", "approve")],
+            ["start.next -> lead", "lead.pass -> a", "lead.pass -> b", "a.pass -> owner", "a.fail -> lead", "b.fail -> lead", "b.pass -> owner", "owner.approve -> end"]);
+        var run = await factory.Until((await factory.Start("fork")).Id, r => r.Blocks.Any(b => b is { Block: "lead", NotRun: true }), "the limit stops the lead");
+        await factory.Core.Engine.Settled();
+        var preview = await Preview(factory, run.Id, "fork", from: "a.fail");
+        Assert.Equal([("a", "fail", "a.fail"), ("b", "fail", (string?)null)], preview.Tokens.Where(t => t is { At: "lead", State: not RunToken.Held })
+            .Select(t => (t.From, t.Port, t.Place)).OrderBy(t => t.From));
+    }
+
+    // The counters a run lists: a connection forward as the run went is not listed, though it lies on a loop; the way back
+    // is, at nothing before it was taken; one that counted is; and one whose port was reset stays, at nothing, also a
+    // forward one.
+    [Fact]
+    public async Task A_run_lists_its_ways_back_at_nothing_before_they_are_taken_and_a_port_reset_stays()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("loop", new { maxReturns = 2 }, [Command("work", "exit 0"), Wait("owner", "approve", "rework")],
+            ["start.next -> work", "work.pass -> owner", "owner.rework -> work", "owner.approve -> end"]);
+        var run = await Waits(factory, (await factory.Start("loop")).Id, "owner", "the run waits");
+        await factory.Core.Engine.Settled();
+        Assert.Equal([new LineCount("owner", "rework", "work", 0, 2)], run.Returns);
+        await factory.Core.Engine.Decide(run.Id, "owner", "rework", null, by: Person);
+        run = await factory.Until(run.Id, r => r.Blocks.Any(b => b is { Block: "owner", Round: 1, Status: BlockStatus.Waiting }), "the owner waits again");
+        await factory.Core.Engine.Settled();
+        Assert.Equal([new LineCount("owner", "rework", "work", 1, 2)], run.Returns);
+        await factory.Core.Engine.ResetReturns(run.Id, "owner.rework", new RunOrigin("alta"));
+        await factory.Core.Engine.ResetReturns(run.Id, "work.pass", new RunOrigin("alta"));
+        run = await factory.Core.Engine.Get(run.Id, false);
+        Assert.Equal([new LineCount("work", "pass", "owner", 0, 2), new LineCount("owner", "rework", "work", 0, 2)], run.Returns);
+    }
+
     [Fact]
     public async Task Each_connection_crossed_counts_once_whichever_round_took_its_token()
     {
@@ -2502,6 +2546,9 @@ public class ContinueTests
         var both = await Preview(factory, run.Id, "two", from: ["a.fail", "b.fail"]);
         Assert.StartsWith("'lead' would hold more than one token", Assert.Single(both.EntryFaults).En);
         Assert.Equal([new CrossedLine("a", "fail", "lead", true, 1, 1), new CrossedLine("b", "fail", "lead", true, 1, 1)], both.Crossed);
+        // The fault is about both exits, and each token at the lead belongs to the exit whose crossing led to it.
+        Assert.Equal(["a.fail", "b.fail"], both.FaultsAt!.Select(f => f.At));
+        Assert.Equal([("a", "a.fail"), ("b", "b.fail")], both.Tokens.Where(t => t is { At: "lead", State: not RunToken.Held }).Select(t => (t.From!, t.Place!)).Order());
 
         var next = await Continue(factory, run.Id, "two", "", await Preview(factory, run.Id, "two", from: "a.fail"), from: ["a.fail"]);
         next = await factory.Until(next.Id, r => r.Blocks.Any(b => b is { Block: "owner", CarriedFrom: null, Status: BlockStatus.Waiting }), "the lead ran once more, and the owner waits");

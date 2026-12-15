@@ -4,8 +4,8 @@ import {language, said, t} from "./i18n.js";
 import {Fragment, useEffect, useRef, useState} from "react";
 import {Callout, Spinner, Tag, TextArea} from "@blueprintjs/core";
 import {html} from "codealta";
-import {changedFiles, checkpointStates, continueAsked, continueRequest, displayOf, effectsAgreed, entryChoices, exitsOf, freshChoice, gatesAgreed, givenTo, mapRows, mappedTo, previewAsked,
-    previewCurrent, previewIdle, previewRead} from "./runs.js";
+import {addAt, changedFiles, checkpointStates, continueAsked, continueRequest, displayOf, dropCounts, effectsAgreed, exitsOf, freshChoice, gatesAgreed, givenTo, mapRows, mappedTo,
+    placeChoices, placeOf, placesEditable, placesNamed, previewAsked, previewCurrent, previewIdle, previewRead, putAt, resetAsked, resetsOffered, resetsShown, takeAway} from "./runs.js";
 import {Action, Field, Select, icon} from "./controls.js";
 import {nameOf} from "./stats.js";
 
@@ -52,6 +52,29 @@ const blockName = (id, blocks) => blocks?.find(b => b.id === id)?.label?.trim() 
 const count = (n, one, more) => n === 1 ? one : more;
 // A block left by one of its ports, as a person reads it: its name, then the port.
 const exitName = (exit, blocks) => blockName(exit.from, blocks) + " → " + exit.port;
+// A block as a choice or a place names it, so that two of the same label read apart: its label and its id, or its id.
+const blockNamed = (id, blocks) => {
+    const label = blocks?.find(b => b.id === id)?.label?.trim();
+    return label && label !== id ? label + " (" + id + ")" : id;
+};
+// A place to go on at as the list, the graph and a screen reader name it: before a block, or the block and the port it
+// is left by; a name that fits no block of the workflow, as it was asked.
+export const placeName = (name, blocks) => {
+    const place = placeOf(name, blocks);
+    return !place ? name : place.port == null ? t("before {block}", {block: blockNamed(place.block, blocks)}) : blockNamed(place.block, blocks) + " → " + place.port;
+};
+// The same in a sentence, as a screen reader is told where a token was put.
+export const placeSaid = (name, blocks) => {
+    const place = placeOf(name, blocks);
+    return !place ? name : place.port == null ? t("before {block}", {block: blockNamed(place.block, blocks)})
+        : t("behind {block} by {port}", {block: blockNamed(place.block, blocks), port: place.port});
+};
+// What the counter of a connection says: how often it sent work back, of its limit, or without one how often.
+export const counterText = counter => counter.limit > 0 ? t("{count} of {limit}", {count: counter.count, limit: counter.limit}) : String(counter.count);
+// The connection of a counter, as a person reads it.
+export const counterLine = (counter, blocks) => blockNamed(counter.from, blocks) + " → " + counter.port + " → " + blockNamed(counter.to, blocks);
+// The workflow a preview read, for the connections of its blocks; none before one, or when it cannot be read.
+const definitionOf = read => { try { return read?.definition ? JSON.parse(read.definition) : null; } catch { return null; } };
 // What a connection crossed counts, as the preview says it.
 const countLine = line => !line.back ? t("leads on, counts nothing") : line.count == null ? t("a way back")
     : line.limit > 0 ? t("counts: {count} of {limit}", {count: line.count, limit: line.limit}) : t("counts: {count}, no limit", {count: line.count});
@@ -75,48 +98,74 @@ const choiceOf = (id, blocks) => {
 };
 
 // Where continuing goes on, what it brings and what it passes, a row for each, as the service says it. The row of where
-// it goes on is there before any preview, with the choices that ask for another one: the blocks to go on at, none for
-// where the run stood, and from the start, carrying nothing. What the run goes on with is what the preview says, never a
-// rule of the canvas. where: what the preview is asked with, {fresh, entries, map}; blocks: the blocks of the workflow
+// it goes on is there before any preview, with the choices that ask for another one: the places to go on at, before or
+// behind a block, none for where the run stood, the counters to count anew, and from the start, carrying nothing. What the run goes on with is what the preview says, never a
+// rule of the canvas. where: what the preview is asked with, {fresh, entries, map, reset}; blocks: the blocks of the workflow
 // as the latest preview read it, null before one; they are the choices, so that a person chooses in the state of the
 // workflow the preview shows. faults: what keeps it from going on there, as the service says it. current: the preview of
 // exactly what is asked, null while it is read or could not be read: "From the start" shows what is asked but where it
 // says otherwise (freshChoice).
-// A choice keeps the focus while the next preview is read: the field that adds a block stays, and takes the focus when
-// a block is taken away or the blocks where the run stood are named.
-function WhereItGoesOn({read, current, name, where, setWhere, blocks, faults}) {
+// A choice keeps the focus while the next preview is read: a row keeps its place when its token is moved (by its place in
+// the list, not by where the token is), and the field that adds a token stays, and takes the focus when a token is taken
+// away. act: what moves, takes away and adds tokens and asks counters to count anew, as the graph does.
+// The places of the list are those named, or where the run stood until one is changed (placesNamed).
+function WhereItGoesOn({read, current, name, where, setWhere, act, blocks, faults}) {
     const adder = useRef(null);
     const entries = where.entries;
     // A run that had finished stood nowhere: the service begins it at the start unless a block is named.
     const {checked: fresh, locked: nowhere} = freshChoice(where, current);
     const label = id => blockName(id, blocks);
-    const stood = read && !read.fresh && entries.length === 0 ? read.entries : [];
-    const choices = entryChoices(blocks, entries);
+    // The places of the list: those named, or where the run stood, which the first change names, as on the graph; while
+    // where the run stood is read, none, and nothing can be changed (act.editable, the rule of the graph too).
+    const places = act.places ?? [];
+    const choices = placeChoices(blocks, definitionOf(read)).filter(choice => !places.includes(choice.name));
     const focusAdder = () => adder.current?.querySelector("select")?.focus();
-    // An entry named with a port is the exit the preview crossed, or at least a port of a block of the workflow.
-    const exit = id => exitsOf(read?.crossed).find(e => e.from + "." + e.port === id);
-    const named = id => exit(id) ? exitName(exit(id), blocks) : label(id) === id ? id : label(id) + " · " + id;
-    const gone = id => blocks && !blocks.some(b => b.id === id || id.startsWith(b.id + "."));
+    const named = id => placeName(id, blocks);
+    const gone = id => blocks && !placeOf(id, blocks);
+    // What keeps it from going on at a place, said with it, as the graph says it at its point.
+    const faultsAt = id => (read?.faultsAt ?? []).filter(fault => fault.at === id);
     const crossed = read?.crossed ?? [];
-    const set = next => { setWhere({...where, fresh: false, entries: next}); };
+    // The counters as the service lists them, where the preview offers to count anew, and every port asked to count anew
+    // that none of them stands for (one the workflow no longer has, or one asked before it began from the start), with
+    // what is said of it: each can be taken back here.
+    const resets = where.reset ?? [];
+    const {lines: counters, loose: unfit} = resetsShown(where, read?.returns, resetsOffered(where, current));
+    const off = !act.editable;
+    // A fault about one place is said with it in the list, the others above it.
+    const placed = fault => (read?.faultsAt ?? []).some(at => said(at.why, "en") === said(fault, "en"));
     return html`<${Happens} mark=${faults.length > 0 ? "blocking" : read || !name ? "fine" : "note"} name=${t("Where it goes on")} line=${whereLine(read, name, where, blocks, faults)}>
-        ${faults.map((fault, index) => html`<p key=${index} className="ff-reason">${said(fault)}</p>`)}
+        ${faults.filter(fault => !placed(fault)).map((fault, index) => html`<p key=${index} className="ff-reason">${said(fault)}</p>`)}
         <div className="ff-field" role="group" aria-label=${t("Go on at")}><span aria-hidden="true">${t("Go on at")}</span>
-            ${entries.length === 0 ? html`<p className="ff-entries-none">${t("Where the run stood")}${stood.length > 0 ? ": " + stood.map(label).join(", ") : ""}
-                    ${stood.length > 0 && html` <button type="button" className="ff-link" onClick=${() => { set([...stood]); focusAdder(); }}>${t("Name these, to change them")}</button>`}</p>`
-                : html`<ul className="ff-entries">${entries.map(id => html`<li key=${id}><span className="ff-entry-name">${named(id)}${gone(id)
-                        && html` <span className="ff-hint">· ${t("no longer in the workflow")}</span>`}</span>
-                    <${Action} variant="minimal" symbol="x" iconSize=${12} disabled=${!name} title=${t("Take {block} away", {block: named(id)})} aria-label=${t("Take {block} away", {block: named(id)})}
-                        onClick=${() => { set(entries.filter(entry => entry !== id)); focusAdder(); }}/></li>`)}</ul>`}
-            <div ref=${adder}><${Select} value="" disabled=${where.fresh || !name || !blocks} aria-label=${t("Add a block to go on at")} change=${id => { if (id) set([...entries, id]); }}
-                options=${[{value: "", label: entries.length === 0 ? t("Go on at another block…") : t("Add a block…")}, ...choices.map(b => ({value: b.id, label: choiceOf(b.id, blocks)}))]}/></div>
-            ${entries.length > 0 && html`<p className="ff-hint">${t("The blocks named replace where the run stood: name each block a token is to go on at, several where branches go on side by side.")}</p>`}
+            ${entries.length === 0 && html`<p className="ff-entries-none">${t("Where the run stood")}${places.length === 0 ? "" : ":"}</p>`}
+            ${places.length > 0 && html`<ul className="ff-entries">${places.map((id, index) => html`<li key=${index}>
+                <span className="ff-entry-name">${named(id)}${gone(id) && html` <span className="ff-hint">· ${t("no longer in the workflow")}</span>`}</span>
+                <${Select} value="" disabled=${off} aria-label=${t("Move the token {place} to", {place: named(id)})} change=${to => { if (to) act.put(id, to); }}
+                    options=${[{value: "", label: t("Move to…")}, ...choices.map(choice => ({value: choice.name, label: placeName(choice.name, blocks)}))]}/>
+                <${Action} variant="minimal" symbol="x" iconSize=${12} disabled=${!name} title=${t("Take {block} away", {block: named(id)})} aria-label=${t("Take {block} away", {block: named(id)})}
+                    onClick=${() => { act.take(id); focusAdder(); }}/>
+                ${faultsAt(id).map((fault, index) => html`<span key=${index} className="ff-reason ff-entry-fault">${said(fault.why)}</span>`)}</li>`)}</ul>`}
+            <div ref=${adder}><${Select} value="" disabled=${off} aria-label=${t("Add a token to go on at")} change=${to => { if (to) act.add(to); }}
+                options=${[{value: "", label: places.length === 0 ? t("Go on at another place…") : t("Add a token at…")}, ...choices.map(choice => ({value: choice.name, label: placeName(choice.name, blocks)}))]}/></div>
+            <p className="ff-hint">${entries.length > 0 ? t("The places named replace where the run stood: a token at each, several where branches go on side by side. Before a block, at the end of its connections, nothing counts; behind a block, the token goes on every connection of its port.")
+                : t("A change names the places where the run stood, to move one of them.")}</p>
         </div>
         ${crossed.length > 0 && html`<div className="ff-fact"><span>${t("Connections crossed")}</span><div>${crossed.map(line => html`<div key=${line.from + "." + line.port + ">" + line.to}>
                 <span className="ff-mono">${label(line.from)} → ${line.port} → ${label(line.to)}</span> <span className="ff-hint">· ${countLine(line)}</span></div>`)}
             <p className="ff-hint">${t("Behind a block named with a port, the token goes on every connection of that port. One that sends work back counts for its limit, across continued runs; before a block, at the end of a connection, nothing counts.")}</p></div></div>`}
+        ${(counters.length > 0 || unfit.length > 0) && html`<div className="ff-fact"><span>${t("Counters of the ways back")}</span><div>${counters.map(line => {
+                const port = line.from + "." + line.port, asked = resets.includes(port), connection = counterLine(line, blocks);
+                return html`<div key=${port + ">" + line.to} className="ff-counter-row"><span className="ff-mono">${connection}</span> <span className="ff-hint">· ${counterText(line)}</span>
+                    <label className="ff-check"><input type="checkbox" checked=${asked} disabled=${!name} aria-label=${t("Count {line} anew in the new run", {line: connection})}
+                        onChange=${e => act.reset(port, e.target.checked)}/>${t("Count anew in the new run")}</label>
+                    ${faultsAt(port).map((fault, index) => html`<div key=${index} className="ff-reason">${said(fault.why)}</div>`)}</div>`;
+            })}
+            ${unfit.map(port => html`<div key=${port} className="ff-counter-row"><span className="ff-mono">${port}</span> <span className="ff-hint">· ${t("asked to count anew; no counter of this preview offers it")}</span>
+                <label className="ff-check"><input type="checkbox" checked=${true} aria-label=${t("Count {line} anew in the new run", {line: port})}
+                    onChange=${e => act.reset(port, e.target.checked)}/>${t("Count anew in the new run")}</label>
+                ${faultsAt(port).map((fault, index) => html`<div key=${index} className="ff-reason">${said(fault.why)}</div>`)}</div>`)}
+            <p className="ff-hint">${t("A counter counts across continued runs, as the new run begins with it. Counting anew is part of what continuing does: Cancel leaves it as it is.")}</p></div></div>`}
         <label className="ff-check"><input type="checkbox" checked=${fresh} disabled=${!name || nowhere}
-            onChange=${e => setWhere({fresh: e.target.checked, entries: [], map: []})}/>${t("From the start, carry nothing")}</label>
+            onChange=${e => setWhere({fresh: e.target.checked, entries: [], map: [], reset: []})}/>${t("From the start, carry nothing")}</label>
         ${nowhere && html`<p className="ff-hint">${t("The run had finished and stood nowhere: it begins at the start. Choose a block to go on at, to carry its results.")}</p>`}
         ${read && !fresh ? html`<p className="ff-hint">${t("The new run begins at the start and walks its token to these blocks, and no block works on the way. There it goes on as any run: the results it carries are its own, and when the work goes back, the blocks before run again.")}</p>
             <${Listed} title=${t("On the way")} items=${read.passed.map(p => label(p.block) + " → " + p.port + (p.rerouted ? " · " + t("another port than its result") : ""))}/>`
@@ -213,7 +262,7 @@ function ResultsItLeaves({rows, shown, where, setWhere, blocks, faults}) {
 // skips. rows: the
 // results left, as mapRows makes them; entryFaults, mapFaults: what keeps it from going on there, and from mapping as
 // asked; faults: what keeps the workflow from continuing the run, the others.
-function WhatHappens({read, current, failed, own, name, setName, where, setWhere, rows, entryFaults, mapFaults, faults, workflows, allowed, canAllow, setAllowed, allowedGates,
+function WhatHappens({read, current, failed, own, name, setName, where, setWhere, act, rows, entryFaults, mapFaults, faults, workflows, allowed, canAllow, setAllowed, allowedGates,
     setAllowedGates}) {
     const blocks = read?.blocks ?? null;
     const repos = read?.checkpoint ?? [];
@@ -240,7 +289,7 @@ function WhatHappens({read, current, failed, own, name, setName, where, setWhere
     const recognised = read && read.done.length + read.possible.length > 0;
     const unclear = read && read.unclear.length + read.unclearRan.length > 0;
     return html`<div className="ff-happens-list">
-        <${WhereItGoesOn} read=${read} current=${current} name=${name} where=${where} setWhere=${setWhere} blocks=${blocks} faults=${entryFaults}/>
+        <${WhereItGoesOn} read=${read} current=${current} name=${name} where=${where} setWhere=${setWhere} act=${act} blocks=${blocks} faults=${entryFaults}/>
         <${WhatItCarries} read=${read} blocks=${blocks}/>
         ${read && read.skippedGates.length > 0 && html`<${Happens} mark="warning" name=${t("Gates it skips")}
             line=${t("{blocks}: passed without a result of their own that took the port", {blocks: read.skippedGates.map(id => blockName(id, blocks)).join(", ")})}
@@ -319,14 +368,18 @@ function WhatHappens({read, current, failed, own, name, setName, where, setWhere
 // failure as any; a failure of the latest is the preview's own, said in its panel with its reason. The word for what
 // acts outward belongs to the preview it was given at (effectsAgreed). Continuing sends what the preview shown was asked
 // with; while it is sent (sending), nothing of the preview changes.
+// Moving the token on the graph is switched on for it (moving), so that nothing moves by accident; a token to add waits for
+// the point it is put at (adding). The graph and the list move, take away and add tokens and ask for counters to count
+// anew by the same functions (put, take, add, reset), and each says where it was put (moved), which the band tells with
+// the preview read for it.
 // open: {key, entries} while the preview is open, a new key for each opening; null while it is not. run: the run.
 // read: asks the service for a preview, without the busy state and the alert of the canvas: resolves to the preview, or
 // rejects with what went wrong. invoke: what continuing goes through.
 export function useContinuePreview(open, run, workflows, read, invoke) {
     // The workflow of the run by its exact address: another of the same name, shared or of the project, is not it.
     const own = run ? nameOf(run.workflow) : "";
-    const begin = () => ({key: open?.key, name: workflows.some(w => w.name === own) ? own : "", where: {fresh: false, entries: open?.entries ?? [], map: []}, task: "",
-        agreedFor: null, gatesFor: null, sending: false});
+    const begin = () => ({key: open?.key, name: workflows.some(w => w.name === own) ? own : "", where: {fresh: false, entries: open?.entries ?? [], map: [], reset: []}, task: "",
+        agreedFor: null, gatesFor: null, sending: false, moving: false, adding: false, moved: null, told: 0});
     const [form, setForm] = useState(begin);
     const [held, setHeld] = useState(previewIdle);
     const [refreshed, setRefreshed] = useState(0);
@@ -337,10 +390,10 @@ export function useContinuePreview(open, run, workflows, read, invoke) {
         setHeld(previewIdle);
     }
     const set = patch => setForm(current => current.sending ? current : {...current, ...patch});
-    const {name, where, task, agreedFor, gatesFor, sending} = form;
-    // The blocks named and the results mapped are those of one workflow: another begins where the run stood again, and
-    // nothing of the preview of the one before is shown.
-    const setName = next => { if (sending) return; set({name: next, where: {...where, entries: [], map: []}}); setHeld(previewIdle); };
+    const {name, where, task, agreedFor, gatesFor, sending, adding, moved, told} = form;
+    // The places named, the results mapped and the counters reset are those of one workflow: another begins where the run
+    // stood again, and nothing of the preview of the one before is shown.
+    const setName = next => { if (sending) return; set({name: next, where: {...where, entries: [], map: [], reset: []}, moved: null, moving: false, adding: false}); setHeld(previewIdle); };
     const asking = open && run && name ? {name, ...continueAsked(where)} : null;
     const key = JSON.stringify(asking);
     useEffect(() => {
@@ -369,7 +422,33 @@ export function useContinuePreview(open, run, workflows, read, invoke) {
         : held.failed != null ? t("The preview could not be read.") : !current ? t("The preview is being updated…") : current.refused ? said(current.refused)
         : current.faults.length > 0 ? t("This workflow cannot continue the run") : current.fresh && !task.trim() ? t("Say what the new run is to do.")
         : !agreed ? t("Confirm first that it may act outward again.") : !gatesOk ? t("Confirm first that the token may skip the gates.") : null;
-    return {own, name, setName, where, setWhere: next => set({where: next}), task, setTask: next => set({task: next}), sending,
+    // The places of the list, where the run stood until one is changed, as the preview of exactly this request says it,
+    // and whether they can be changed: the list and the graph change them by the same functions, under the same rule
+    // (placesEditable), and what a screen reader is told of a change (moved) is said once more for each (told).
+    const blocks = shown?.blocks;
+    const places = placesNamed(where, current);
+    const editable = placesEditable({where, current, name, blocks, sending});
+    // The graph shows its points while the switch is on and a workflow is read that does not begin from the start.
+    const moving = form.moving && !!name && !!blocks && !where.fresh && !sending;
+    const tell = text => ({moved: text, told: told + 1});
+    const moveTo = (next, text) => set(next && editable ? {where: next, adding: false, ...tell(text)}
+        : tell(t("Nothing was changed: the preview is read again first.")));
+    // begun: for a drop on the graph, the preview its drag began on (held.reads then).
+    const put = (from, to, begun = null) => begun != null && !dropCounts(begun, held) ? set(tell(t("The preview changed while the token was dragged: nothing was moved.")))
+        : moveTo(putAt(where, current, from, to), t("Token put {place}.", {place: placeSaid(to, blocks)}));
+    const take = (place, begun = null) => {
+        if (begun != null && !dropCounts(begun, held)) { set(tell(t("The preview changed while the token was dragged: nothing was moved."))); return; }
+        const next = takeAway(where, current, place);
+        moveTo(next, t("Token {place} taken away.", {place: placeSaid(place, blocks)}) + (next?.entries.length === 0 ? " " + t("It goes on where the run stood.") : ""));
+    };
+    const add = to => places?.includes(to) ? set(tell(t("A token goes on there already.")))
+        : moveTo(addAt(where, current, to), t("Token added {place}.", {place: placeSaid(to, blocks)}));
+    const reset = (port, on) => { if (!sending) set({where: resetAsked(where, port, on), ...tell(on ? t("{port} is to count anew in the new run.", {port}) : t("{port} counts on.", {port}))}); };
+    // From the start nothing is moved on the graph: it disarms the switch and a token to add, as another workflow does.
+    return {own, name, setName, where, setWhere: next => set({where: next, moved: null, ...(next.fresh ? {moving: false, adding: false} : {})}), task, setTask: next => set({task: next}), sending,
+        places, editable, moving, setMoving: on => set({moving: on && !where.fresh, adding: false}), adding: moving && adding, setAdding: on => set({adding: on && moving}), moved, told,
+        resetsOffered: resetsOffered(where, current),
+        put, take, add, reset,
         // The box shows the word as given for the preview shown; it is given for the preview of what is asked, and only then.
         allowed: !!shown && shown.confirmation === agreedFor, canAllow: !!current && !sending,
         setAllowed: next => { if (current) set({agreedFor: next ? current.confirmation : null}); },
@@ -380,7 +459,8 @@ export function useContinuePreview(open, run, workflows, read, invoke) {
         go: async () => {
             if (why != null) return null;
             const sent = form.key;
-            setForm(state => ({...state, sending: true}));
+            // What was armed on the graph is for this preview, which ends with continuing, also when continuing fails.
+            setForm(state => ({...state, sending: true, moving: false, adding: false}));
             try { return await invoke("runs.continue", continueRequest(run, current, task, agreed && current.needsEffects, language(), gatesOk && current.skippedGates.length > 0)); }
             finally { setForm(state => state.key === sent ? {...state, sending: false} : state); }
         }};
@@ -388,12 +468,14 @@ export function useContinuePreview(open, run, workflows, read, invoke) {
 
 // What a screen reader is told of the preview: that it is read, shown or updated, where it goes on, and what keeps it.
 function previewSaid(preview) {
-    const {held, shown, name, where, entryFaults, mapFaults, faults} = preview;
+    const {held, shown, name, where, entryFaults, mapFaults, faults, moved} = preview;
     if (!name) return "";
-    if (held.reading) return shown ? t("The preview is being updated…") : t("Looking at the worktree…");
+    if (held.reading) return shown ? [moved, t("The preview is being updated…")].filter(Boolean).join(" ") : t("Looking at the worktree…");
     if (held.failed != null) return [t("The preview could not be read."), held.failed].filter(Boolean).join(" ");
     if (!shown) return "";
-    return [held.reads === 1 ? t("The preview is shown.") : t("The preview is updated."), whereLine(shown, name, where, shown.blocks, entryFaults),
+    const crossed = (shown.crossed ?? []).map(line => counterLine(line, shown.blocks) + " · " + countLine(line));
+    return [moved, held.reads === 1 ? t("The preview is shown.") : t("The preview is updated."), whereLine(shown, name, where, shown.blocks, entryFaults),
+        crossed.length > 0 ? t("Crosses {lines}.", {lines: crossed.join("; ")}) : null, ...entryFaults.map(fault => said(fault)),
         shown.refused ? said(shown.refused) : null, faults.length > 0 ? t("This workflow cannot continue the run") + ": " + faults.map(fault => said(fault)).join(" ") : null,
         mapFaults.length > 0 ? t("A result cannot be given to the block chosen.") : null, shown.fresh ? t("The new run needs a task of its own.") : null].filter(Boolean).join(" ");
 }
@@ -416,10 +498,15 @@ export function PreviewBand({run, preview, busy, close, go}) {
         <span className="ff-grow"></span>
         ${preview.why && !preview.held.reading && !sending && html`<span className="ff-reason ff-preview-why">${preview.why}</span>`}
         <span className="ff-preview-actions">
+            <${Action} variant="minimal" symbol="move" active=${preview.moving} aria-pressed=${preview.moving} disabled=${!preview.name || sending || !preview.shown?.definition || preview.where.fresh}
+                onClick=${() => preview.setMoving(!preview.moving)} text=${t("Move token")}
+                title=${t("Shows the points of the connections, to drag a token onto: its end goes on before the block, its beginning behind the block it leaves.")}/>
+            ${preview.moving && html`<${Action} variant="minimal" symbol="plus" active=${preview.adding} aria-pressed=${preview.adding} disabled=${sending}
+                onClick=${() => preview.setAdding(!preview.adding)} text=${t("Add token")} title=${t("Puts another token at the point clicked next, for a branch that goes on beside the others.")}/>`}
             <${Action} variant="minimal" symbol="refresh-cw" disabled=${!preview.name || sending} onClick=${preview.refresh} text=${t("Refresh the preview")}/>
             <${Action} variant="minimal" disabled=${sending} onClick=${close} text=${t("Cancel")}/>
             <${Action} intent="primary" symbol="play" iconSize=${12} disabled=${busy || preview.why != null} onClick=${go} text=${t("Continue")}/></span>
-        <span className="ff-sr-only" aria-live="polite"><span key=${preview.held.number + "/" + preview.held.reading + "/" + sending}>${sending ? t("Continuing…") : previewSaid(preview)}</span></span>
+        <span className="ff-sr-only" aria-live="polite"><span key=${preview.held.number + "/" + preview.held.reading + "/" + sending + "/" + preview.told}>${sending ? t("Continuing…") : previewSaid(preview)}</span></span>
     </section>`;
 }
 
@@ -439,7 +526,7 @@ export function ContinuePanel({preview, workflows}) {
         <${Field} label=${preview.fresh ? t("What should the new run do?") : t("What should the new run do? (optional)")}>
             <${TextArea} fill className="ff-prose" rows=${3} value=${preview.task} onChange=${e => preview.setTask(e.target.value)} aria-required=${preview.fresh}
                 placeholder=${preview.fresh ? t("The next step, or what to improve, in your words") : t("Empty: the new run keeps the task of this run")}/><//>
-        <${WhatHappens} read=${shown} current=${preview.current} failed=${held.failed} own=${preview.own} name=${preview.name} setName=${preview.setName} where=${preview.where} setWhere=${preview.setWhere}
+        <${WhatHappens} read=${shown} current=${preview.current} failed=${held.failed} own=${preview.own} name=${preview.name} setName=${preview.setName} where=${preview.where} setWhere=${preview.setWhere} act=${preview}
             rows=${preview.rows} entryFaults=${preview.entryFaults} mapFaults=${preview.mapFaults} faults=${faults} workflows=${workflows} allowed=${preview.allowed} canAllow=${preview.canAllow} setAllowed=${preview.setAllowed}
             allowedGates=${preview.allowedGates} setAllowedGates=${preview.setAllowedGates}/>
     </aside>`;

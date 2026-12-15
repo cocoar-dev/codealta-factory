@@ -420,7 +420,7 @@ const usageTitle = usage => t("Tokens read from the cache: {cached} · for reaso
 // The colour of something that happened to a run: what failed is red, what a person had to do amber.
 // When a checkpoint was taken, as its kind says it.
 const checkpointKinds = {manual: "kept by hand", wait: "when a person was asked", continue: "handed over"};
-const eventTone = event => event.kind === "failed" ? "bad" : event.kind === "round-limit" || event.kind === "retry" || event.kind === "cancel" ? "warn"
+const eventTone = event => event.kind === "failed" ? "bad" : event.kind === "round-limit" || event.kind === "retry" || event.kind === "cancel" || event.kind === "returns-reset" ? "warn"
     : event.kind === "verdict" ? {good: "ok", acceptable: "warn", bad: "bad"}[event.detail] ?? "ok"
     : event.kind === "finish" ? {failed: "bad", stopped: "warn"}[event.detail] ?? "ok" : event.kind === "decide" ? "ok" : "run";
 // Something that happened to a run, in a sentence.
@@ -441,6 +441,7 @@ function eventLine(event, run) {
         case "continue": return event.detail.to
             ? html`${rich("Continued by run {id}", {id: html`<span className="ff-mono">${event.detail.to}</span>`})}${by}`
             : rich("Continues run {id}", {id: html`<span className="ff-mono">${event.detail.from}</span>`});
+        case "returns-reset": return html`${rich("The ways back of {port} count anew", {port: html`<b>${event.block}.${event.detail.port}</b>`})}${by}`;
         case "finish": return html`${t("Finished")}${outcomes[event.detail] && " · " + t(outcomes[event.detail])}`;
         default: return event.kind;
     }

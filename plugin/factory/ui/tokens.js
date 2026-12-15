@@ -87,6 +87,12 @@ export function pointBefore(points, back) {
     return points[0];
 }
 
+// Where a share of a line lies from its start, by its length, and further along by more: where its counters stand.
+export const pointAlong = (points, share, more = 0) => {
+    const total = piecesOf(points).reduce((sum, p) => sum + p.length, 0);
+    return pointBefore(points, Math.max(0, total * (1 - share) - more));
+};
+
 // The ride of a token along a line to where it sits (pointBefore), as keyframes of a move that ends at its place:
 // one at the start of the line and at each corner on the way, timed by the length covered.
 export function rideOf(points, back) {
