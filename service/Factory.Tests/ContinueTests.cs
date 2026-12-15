@@ -570,6 +570,102 @@ public class ContinueTests
         Assert.Equal("editor", next.Inputs!["target"]);
     }
 
+    // A workflow that works in no worktree, or in a repository the run did not have, would run its commands elsewhere than
+    // in what is handed over: it continues nothing, whatever the confirmation, and the run stands as it stood.
+    [Fact]
+    public async Task A_workflow_without_a_worktree_or_with_a_repository_the_run_did_not_have_continues_nothing()
+    {
+        await using var factory = new TestFactory();
+        var (run, worktree) = await CheckpointTests.Waiting(factory);
+        Write(worktree, "src/new.txt", "the product\n");
+        int Rows()
+        {
+            using var db = factory.Core.Store.Open();
+            return db.Runs.Count() + db.Checkpoints.Count() + db.RunRepos.Count();
+        }
+        var (rows, refs) = (Rows(), RepoTests.Output(factory.Project, "for-each-ref", "--format=%(refname)"));
+        object[] blocks = [Command("work", "exit 0"), Wait("owner", "approve", "rework")];
+        string[] connections = ["start.next -> work", "work.pass -> owner", "owner.rework -> work", "owner.approve -> end"];
+
+        foreach (var (workflow, settings, said) in new (string, object, string)[]
+        {
+            ("here", new { keepWorktree = true }, "This workflow works in no worktree"),
+            ("off", new { worktree = false }, "This workflow works in no worktree"),
+            ("wider", new { worktree = true, repos = new object[] { new { name = "svc" } } }, "The workflow names the repository 'svc', which this run did not work in")
+        })
+        {
+            factory.Workflow(workflow, settings, blocks, connections);
+            var preview = await Preview(factory, run.Id, workflow);
+            Assert.Null(preview.Refused);
+            Assert.StartsWith(said, Assert.Single(preview.Faults).En);
+            var refused = await Assert.ThrowsAsync<WorkflowException>(() => Continue(factory, run.Id, workflow, "Go on.", preview));
+            Assert.StartsWith(said, refused.Errors.Single().En);
+            // Nor with the confirmation of a workflow that can continue it.
+            var other = (await Preview(factory, run.Id, "build")).Confirmation;
+            await Assert.ThrowsAsync<WorkflowException>(() => factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, Address(workflow), "Go on.", other),
+                factory.Load(workflow), Folder(factory, workflow), "alta-1", null));
+        }
+
+        // Nothing was kept and nothing handed over.
+        Assert.Equal((rows, refs), (Rows(), RepoTests.Output(factory.Project, "for-each-ref", "--format=%(refname)")));
+        var stands = await factory.Core.Engine.Get(run.Id, false);
+        Assert.Equal((RunStatus.Running, null, worktree, BlockStatus.Waiting), (stands.Status, stands.ContinuedBy, stands.Worktree, stands.Blocks.Last().Status));
+        Assert.Null((await Preview(factory, run.Id, "build")).Faults.FirstOrDefault());
+    }
+
+    // The commands and checks of a run that continues work in the worktree it took over, not in the folder of the project.
+    [Fact]
+    public async Task The_commands_of_a_run_that_continues_work_in_the_worktree_it_took_over()
+    {
+        await using var factory = new TestFactory();
+        var (run, worktree) = await CheckpointTests.Waiting(factory);
+        Write(worktree, "handed.txt", "the product\n");
+        factory.Workflow("build", new { worktree = true, keepWorktree = true },
+            [Command("needs", TestShell.Exists("handed.txt")), Command("work", TestShell.Of("echo continued > where.txt", "echo continued> where.txt")),
+                new { id = "gate", type = "checks", checks = new[] { new { name = "here", command = TestShell.Exists("where.txt") } } }, Wait("owner", "approve", "rework")],
+            ["start.next -> needs", "needs.pass -> work", "work.pass -> gate", "gate.pass -> owner", "owner.rework -> work", "owner.approve -> end"]);
+        var next = await Continue(factory, run.Id, "build", "Go on.", await Preview(factory, run.Id, "build"));
+        next = await factory.Until(next.Id, r => r.Blocks.Any(b => b.Block == "owner" && b.Status == BlockStatus.Waiting) || r.Status == RunStatus.Blocked, "the run that continues waits for its owner");
+        Assert.Equal(["needs:pass", "work:pass", "gate:pass", "owner:"], next.Blocks.Select(b => b.Block + ":" + b.Port));
+        Assert.Equal(worktree, next.Worktree);
+        Assert.Equal("continued", File.ReadAllText(Path.Combine(worktree, "where.txt")).Trim());
+        Assert.False(File.Exists(factory.File("where.txt")));
+    }
+
+    // A further repository whose worktree a clean-up removed before the run is continued is handed over without the claim
+    // of who made it: the first block of the new run that needs it makes a new one, and nothing waits for it.
+    [Fact]
+    public async Task A_repository_whose_worktree_was_removed_gets_a_new_one_in_the_run_that_continues()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        var svc = RepoTests.Repo(factory, "svc");
+        factory.Workflow("two", new { worktree = true, keepWorktree = true, repos = new object[] { new { name = "svc" } } },
+            [Command("work", "exit 0"), new { id = "there", type = "command", repo = "svc", command = TestShell.Of("echo here > made.txt", "echo here> made.txt") }, Wait("owner", "approve")],
+            ["start.next -> work", "work.pass -> there", "there.pass -> owner", "owner.approve -> end"]);
+        var run = await factory.Core.Engine.Start(factory.Load("two"), factory.Request("two") with { Repos = new() { ["svc"] = svc } }, "alta-1");
+        run = await factory.Until(run.Id, r => r.Blocks.Any(b => b.Block == "owner" && b.Status == BlockStatus.Waiting) && r.Checkpoints!.Length > 0, "the run waits");
+        await factory.Core.Engine.Settled();
+        var there = run.Repos!.Single().Worktree!;
+        Write(run.Worktree!, "src/new.txt", "the product\n");
+        File.Delete(Path.Combine(there, "made.txt"));
+
+        // The run ends; its own worktree has changes and stays, that of the repository is clean and goes.
+        await factory.Core.Engine.Cancel(run.Id);
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.CleanupWorktree(run.Id));
+        Assert.False(Directory.Exists(there));
+        await using (var db = factory.Core.Store.Open())
+            Assert.Equal((null, null), await db.RunRepos.Where(r => r.RunId == run.Id).Select(r => ValueTuple.Create(r.Worktree, r.WorktreeOwner)).SingleAsync());
+
+        var next = await Continue(factory, run.Id, "two", "Go on.", await Preview(factory, run.Id, "two"));
+        next = await factory.Until(next.Id, r => r.Blocks.Any(b => b.Block == "owner" && b.Status == BlockStatus.Waiting) || r.Status == RunStatus.Blocked, "the run that continues waits for its owner");
+        Assert.Equal(["work:pass", "there:pass", "owner:"], next.Blocks.Select(b => b.Block + ":" + b.Port));
+        var made = next.Repos!.Single().Worktree!;
+        Assert.Equal("here", File.ReadAllText(Path.Combine(made, "made.txt")).Trim());
+        Assert.Equal((run.Worktree, "the product"), (next.Worktree, File.ReadAllText(Path.Combine(run.Worktree!, "src/new.txt")).Trim()));
+    }
+
     [Fact]
     public async Task A_run_with_further_repositories_hands_all_its_worktrees_over_or_none()
     {

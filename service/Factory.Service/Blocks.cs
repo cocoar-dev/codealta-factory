@@ -146,6 +146,11 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
         }
     }
 
+    // The branch the worktree of a further repository is on: the one its row records for a worktree there when the block
+    // started, as one the run before handed over; factory/<run> for one this run makes.
+    public string RepoBranch(string name) =>
+        (repos ?? []).FirstOrDefault(r => r.Name == name) is { Worktree: not null, WorktreeBranch: { } branch } ? branch : "factory/" + execution.RunId;
+
     // The worktree of a further repository of the run, made by the first block that needs it: at the commit the run
     // pinned for that repository, on the branch factory/<run>, in the worktrees folder of the Factory. In the folder of
     // the repository only git worktree add runs.

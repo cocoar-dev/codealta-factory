@@ -179,7 +179,7 @@ function WhatHappens({preview, own, name, setName, workflows, allowed, setAllowe
     const cannot = read && (!changes || read.faults.length > 0);
     const flowMark = !name || preview === false || cannot ? "blocking" : read ? "fine" : "note";
     const flowLine = !name ? t("{workflow} no longer exists: choose the workflow to continue with", {workflow: own})
-        : [labelOf(name, workflows), preview === false ? t("The preview could not be read.") : cannot ? t("The workflow cannot start")
+        : [labelOf(name, workflows), preview === false ? t("The preview could not be read.") : cannot ? t("This workflow cannot continue the run")
             : read ? (counted.length === 0 ? t("Unchanged since this run started") : counted.join(", ")) : null].filter(Boolean).join(" · ");
     const drift = read?.drift;
     const compared = drift?.base != null;
@@ -291,7 +291,7 @@ export function ContinueDialog({run, workflows, invoke, busy, failure, started, 
                 <p><b>${headline(run)}</b> <span className="ff-mono ff-hint">${run.id}</span></p>
                 <p className="ff-hint">${t("A new run goes on in the worktree of this run.")} ${ends ? t("This run ends as continued and keeps its history.") : t("This run stays as it ended and hands its worktree over.")}</p>
                 ${preview?.refused && html`<${Callout} compact intent="danger" role="alert">${said(preview.refused)}<//>`}
-                ${preview?.faults?.length > 0 && html`<${Callout} compact intent="danger" role="alert" title=${t("The workflow cannot start")}>${preview.faults.map((fault, index) => html`<div key=${index}>${said(fault)}</div>`)}<//>`}
+                ${preview?.faults?.length > 0 && html`<${Callout} compact intent="danger" role="alert" title=${t("This workflow cannot continue the run")}>${preview.faults.map((fault, index) => html`<div key=${index}>${said(fault)}</div>`)}<//>`}
                 <${Field} label=${t("What should the new run do?")}>
                     <${TextArea} fill data-autofocus className="ff-prose" rows=${3} value=${task} onChange=${e => setTask(e.target.value)} aria-required=${true} placeholder=${t("The next step, or what to improve, in your words")}/><//>
                 <h3 className="ff-happens-head">${t("What happens")}</h3>

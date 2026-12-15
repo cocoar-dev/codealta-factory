@@ -126,6 +126,20 @@ public sealed partial class RunEngine
         return null;
     }
 
+    // What keeps a workflow from continuing a run in its worktree, though it could start a run of its own: one that works
+    // in no worktree runs its commands, checks and agents in the folder of the project (BlockContext.WorkDirectory), not
+    // in the worktree that is handed over; and a further repository is given where it lies when a run starts, so one
+    // the run did not work in has no folder.
+    private static IEnumerable<Message> Unfit(WorkflowDefinition definition, IReadOnlyCollection<string> repos)
+    {
+        if (definition.Worktree != true)
+            yield return M("Dieser Workflow arbeitet in keinem Worktree: Seine Befehle, Checks und Agenten würden im Ordner des Projekts laufen, nicht im Worktree, den der Lauf übergibt. In den Einstellungen des Workflows „Jeder Lauf arbeitet in einem eigenen Git-Worktree“ einschalten (worktree: true), oder einen neuen Lauf starten.",
+                "This workflow works in no worktree: its commands, checks and agents would run in the folder of the project, not in the worktree the run hands over. Turn on \"Each run works in a git worktree of its own\" in the settings of the workflow (worktree: true), or start a new run.");
+        foreach (var repo in (definition.Repos ?? []).Where(r => !repos.Contains(r.Name)))
+            yield return M($"Der Workflow nennt das Repository '{repo.Name}', in dem dieser Lauf nicht gearbeitet hat: Wo ein Repository liegt, wird beim Start eines Laufs angegeben. Einen neuen Lauf starten, oder mit einem Workflow fortsetzen, der dieses Repository nicht braucht.",
+                $"The workflow names the repository '{repo.Name}', which this run did not work in: where a repository lies is given when a run starts. Start a new run, or continue with a workflow that does not need it.");
+    }
+
     private static Handover HandoverOf(RunRow run, WorkflowDefinition definition, List<BlockRow> rows, int checkpoint, CheckpointRepo[] repos, string state, OutwardEffect[] done)
     {
         var own = repos.FirstOrDefault(r => r.Name == "");
@@ -200,6 +214,8 @@ public sealed partial class RunEngine
         var rows = await db.Blocks.AsNoTracking().Where(b => b.RunId == run.Id).ToListAsync(token);
         var refused = NotContinued(run, old, rows, by);
         var problems = faults.ToList();
+        if (definition != null && !string.IsNullOrEmpty(run.Worktree))
+            problems.AddRange(Unfit(definition, await db.RunRepos.AsNoTracking().Where(r => r.RunId == run.Id).Select(r => r.Name).ToListAsync(token)));
 
         var repos = new List<CheckpointRepo>();
         var state = CheckpointState.Failed;
@@ -365,13 +381,14 @@ public sealed partial class RunEngine
             run.Handover = JsonSerializer.Serialize(handover, WorkflowDefinition.Json);
             db.Runs.Add(run);
             // The further repositories the new workflow names come with their worktrees; one it no longer names stays with the earlier run, as history.
+            // One without a worktree, as one a clean-up removed, comes without who makes it: the first block of the new run that needs it does.
             var names = (definition.Repos ?? []).Select(r => r.Name).ToHashSet();
             foreach (var repo in await db.RunRepos.AsNoTracking().Where(r => r.RunId == old.Id).ToListAsync())
                 if (names.Contains(repo.Name))
                     db.RunRepos.Add(new RunRepoRow
                     {
-                        RunId = id, Name = repo.Name, Directory = repo.Directory, TargetBranch = repo.TargetBranch, TargetCommit = repo.TargetCommit,
-                        Worktree = repo.Worktree, WorktreeOwner = repo.WorktreeOwner, WorktreeBranch = repo.WorktreeBranch
+                        RunId = id, Name = repo.Name, Directory = repo.Directory, TargetBranch = repo.TargetBranch, TargetCommit = repo.TargetCommit, Worktree = repo.Worktree,
+                        WorktreeOwner = repo.Worktree == null ? null : repo.WorktreeOwner, WorktreeBranch = repo.Worktree == null ? null : repo.WorktreeBranch
                     });
             Record(db, id, "continue", by: request.Origin, detail: JsonSerializer.Serialize(new { from = old.Id, checkpoint = kept.Number, state = kept.State }, WorkflowDefinition.Json));
             db.States.Add(new RunStateRow { RunId = id, State = position.State });

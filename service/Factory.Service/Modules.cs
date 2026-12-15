@@ -550,11 +550,11 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         // An agent works in the repository of the run; the others it reaches by their worktrees, which a sandbox may keep it
         // from writing to. What goes into those repositories is the workflow's to commit and publish.
         text.Append('\n').Append(german
-            ? "Weitere Repositorys des Laufs (Name: Zielbranch bei Commit, Worktree auf dem Branch factory/" + block.Execution.RunId + "):\n"
-            : "Further repositories of the run (name: target branch at commit, worktree on the branch factory/" + block.Execution.RunId + "):\n");
+            ? "Weitere Repositorys des Laufs (Name: Zielbranch bei Commit, Worktree auf seinem Branch):\n"
+            : "Further repositories of the run (name: target branch at commit, worktree on its branch):\n");
         foreach (var repo in block.Repos)
             text.Append($"- {repo.Name}: {repo.TargetBranch} {(german ? "bei" : "at")} {repo.TargetCommit}, ")
-                .Append(repo.Worktree ?? (german ? "noch kein Worktree" : "no worktree yet")).Append('\n');
+                .Append(repo.Worktree == null ? (german ? "noch kein Worktree" : "no worktree yet") : $"{repo.Worktree} {(german ? "auf" : "on")} {block.RepoBranch(repo.Name)}").Append('\n');
         if (works) text.Append(german
             ? "Du kannst in diesen Worktrees arbeiten. Commits und Pull Requests dort macht der Workflow, nicht du.\n"
             : "You may work in these worktrees. Commits and pull requests there are the workflow's, not yours.\n");

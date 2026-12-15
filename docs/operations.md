@@ -99,7 +99,8 @@ Renaming or deleting a workflow does not touch its runs: each keeps the definiti
 
 A run keeps the workflow it started with. When a run shows that the workflow itself has to change, **Continue with the new workflow…** in the notice of the run, or **Continue…** in its head (`alta factory continue`), goes on with the work: a new run starts with the workflow as it is now, **in the worktree of the run**, and the run ends with the outcome `continued`. Nothing is approved by that, and nothing has to be committed first.
 
-- **When:** while no block of the run works: it stands at its wait blocks, stopped at a failed block, finished or was cancelled, and its worktree is still there. A run in the folder of the project has nothing to hand over; start that one again.
+- **When:** while no block of the run works: it stands at its wait blocks, stopped at a failed block, finished or was cancelled, and its worktree is still there. A run without a worktree of its own has nothing to hand over; start that one again.
+- **With which workflow:** one that works in a worktree (`worktree: true`, **Each run works in a git worktree of its own** in its settings): a workflow without would run its commands, checks and agents in the folder of the project, not in the worktree that is handed over. And one that names only further repositories the run worked in: where a repository lies is given when a run starts, so one the run did not have has no folder. The preview names either as a fault of the workflow, and continuing is refused; another workflow, or a new run, is the way on.
 - **Who:** a person, as at a wait block. The session of an agent is refused where the run waits for a person, also when the run stopped at a failed block of another branch meanwhile.
 - **First a preview** (`--dry-run`, and the dialog in the canvas), which changes nothing:
   - the **checkpoint** that would be kept, with what it leaves out;

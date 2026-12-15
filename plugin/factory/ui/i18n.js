@@ -829,7 +829,7 @@ export const german = {
     "a repository of its own": "ein eigenes Repository",
     "submodule with changes": "Submodul mit Änderungen",
     "Git LFS: only the pointer": "Git LFS: nur der Zeiger",
-    "The workflow cannot start": "Der Workflow kann nicht starten",
+    "This workflow cannot continue the run": "Mit diesem Workflow lässt sich der Lauf nicht fortsetzen",
     "The new run works here, and so do its commands. Nothing is moved or copied.": "Hier arbeitet der neue Lauf, und hier laufen seine Befehle. Nichts wird verschoben oder kopiert.",
     "Workflow from": "Workflow aus",
     "As it is on the disk now, committed or not.": "So, wie er jetzt auf der Platte liegt, committet oder nicht.",

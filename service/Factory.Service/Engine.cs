@@ -1041,7 +1041,8 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
                 try
                 {
                     await Git.RemoveWorktree(run.ProjectDirectory, run.Worktree, run.TargetBranch, run.WorktreeBranch);
-                    run.Worktree = null;
+                    // The claim of who makes a worktree goes with it, so that a run that has the row later makes a new one.
+                    (run.Worktree, run.WorktreeOwner) = (null, null);
                 }
                 // Without further repositories the reason is git's alone, as it always was.
                 catch (Exception error) when (error is not OperationCanceledException && repos.Count > 0)
@@ -1055,7 +1056,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
                 try
                 {
                     await Git.RemoveWorktree(repo.Directory, repo.Worktree!, repo.TargetBranch, repo.WorktreeBranch);
-                    repo.Worktree = null;
+                    (repo.Worktree, repo.WorktreeOwner) = (null, null);
                 }
                 catch (Exception error) when (error is not OperationCanceledException)
                 {

@@ -187,8 +187,9 @@ public sealed record ProjectDrift(string? ProjectHead, string? WorktreeHead, str
 // Something a block does outside the repository of the run: a push, a pull request, a merge, a comment, labels.
 public sealed record OutwardEffect(string Block, string Type, string? Summary = null);
 
-// What continuing a run would do, without doing it. Faults: why the workflow cannot start. Refused: why this run cannot
-// be continued now. Checkpoint: the files that would be kept, with what they leave out. Done: what the run did outward.
+// What continuing a run would do, without doing it. Faults: why the run cannot be continued with this workflow: it
+// cannot start, it works in no worktree, or it names a further repository the run did not work in. Refused: why this
+// run cannot be continued now. Checkpoint: the files that would be kept, with what they leave out. Done: what the run did outward.
 // Possible: the blocks of the workflow that act outward. Only blocks made for it are recognised: Unclear names the
 // agents, commands, checks and scripts of the workflow, and UnclearRan those that began in the run, finished or not, of which the Factory cannot
 // say whether they act outward. NeedsEffects: both Done and Possible hold something, so continuing asks for a word of
