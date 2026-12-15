@@ -390,11 +390,16 @@ export default function FactoryFlow() {
     // The view of the run when a preview of it opened, given back when it ends: {viewport, auto}, auto whether the board
     // still followed the run (autoFit) or the person had moved it.
     const viewBefore = useRef(null);
+    // Every fit of the board. React Flow carries out a fit at the next change of its nodes, with the options of the
+    // latest fit asked for, and animates it with frames: a page that is hidden draws none, so an animated fit asked
+    // for then never ends and the board stays where an earlier fit put it, as after a preview of a run in a window
+    // behind others. While the page is hidden, the board fits at once.
+    const fitBoard = options => board.current?.fitView(globalThis.document.visibilityState === "visible" ? options : {...options, duration: undefined});
     const fit = () => {
         autoFit.current = true;
         // React Flow queues this until nodes are measured. A delayed animation can
         // otherwise outlive Discard and move the board underneath the next drag.
-        board.current?.fitView(fitOptions);
+        fitBoard(fitOptions);
     };
     // A run that stands somewhere is shown there instead (standingFit); a preview fits as it opens (previewFit).
     useEffect(() => {
@@ -406,7 +411,7 @@ export default function FactoryFlow() {
     useEffect(() => {
         if ((!editing && !shown) || !boardElement.current) return;
         const observer = new ResizeObserver(() => {
-            if (autoFit.current && !gesture.active.current && !motion.current) board.current?.fitView(refit.current ?? fitOptions);
+            if (autoFit.current && !gesture.active.current && !motion.current) fitBoard(refit.current ?? fitOptions);
         });
         observer.observe(boardElement.current);
         return () => observer.disconnect();
@@ -437,13 +442,13 @@ export default function FactoryFlow() {
     useEffect(() => {
         // A run that no longer stands anywhere, as one that ended, shows its whole workflow.
         if (!standingFit) {
-            if (boardRun && stoodFor.current === boardRun.id && autoFit.current) board.current?.fitView({...fitOptions, duration: 300});
+            if (boardRun && stoodFor.current === boardRun.id && autoFit.current) fitBoard({...fitOptions, duration: 300});
             stoodFor.current = null;
             return;
         }
         stoodFor.current = boardRun.id;
         if (!autoFit.current) return;
-        const timer = setTimeout(() => { if (autoFit.current) board.current?.fitView({...standingFit, duration: 300}); }, 150);
+        const timer = setTimeout(() => { if (autoFit.current) fitBoard({...standingFit, duration: 300}); }, 150);
         return () => clearTimeout(timer);
     }, [boardRun?.id, standing]);
     // A preview shows the whole workflow, where a person looks for what is new and changed and chooses where it goes on:
@@ -451,7 +456,7 @@ export default function FactoryFlow() {
     // moved by hand.
     useEffect(() => {
         if (!boardRun?.preview) return;
-        const timer = setTimeout(() => { if (autoFit.current) board.current?.fitView({...fitOptions, duration: 300}); }, 150);
+        const timer = setTimeout(() => { if (autoFit.current) fitBoard({...fitOptions, duration: 300}); }, 150);
         return () => clearTimeout(timer);
     }, [previewing?.key, boardRun?.preview ? boardRun.definition : null]);
 
@@ -767,7 +772,7 @@ export default function FactoryFlow() {
     };
     const showBlock = id => {
         setPopup(null); setManaging(false); select(id);
-        if (id) board.current?.fitView({nodes: [{id}], maxZoom: 1, padding: .4, duration: 200});
+        if (id) fitBoard({nodes: [{id}], maxZoom: 1, padding: .4, duration: 200});
     };
     const markedBlocks = definition ? marked.filter(id => definition.blocks.some(b => b.id === id)) : [];
     const copy = () => {
@@ -1089,7 +1094,7 @@ export default function FactoryFlow() {
         <div className="ff-work">
             ${editing && sides.palette && html`<${Palette} presets=${presets.data ?? []} add=${addAfterSelected} selected=${selected} problems=${problems}
                 outline=${[{id: START, type: START}, ...definition.blocks, {id: END, type: END}]}
-                choose=${id => { select(id); setManaging(false); board.current?.fitView({nodes: [{id}], maxZoom: 1, padding: .4, duration: 200}); }}/>`}
+                choose=${id => { select(id); setManaging(false); fitBoard({nodes: [{id}], maxZoom: 1, padding: .4, duration: 200}); }}/>`}
             <main className=${"ff-board" + (boardRun?.preview ? " ff-board-preview" : "") + (moving ? " ff-board-moving" : "") + (continuation.adding && moving ? " ff-board-adding" : "")
                     + (tokenGesture.drag ? " ff-board-dragging" : "")
                     + (boardRun?.preview && continuation.held.reading ? " ff-board-reading" : "")} ref=${boardElement} ...${gesture.events(below)} ...${tokenGesture.events}
