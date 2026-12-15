@@ -52,6 +52,9 @@ public sealed class RunRow
     public string? ContinuedBy { get; set; }
     // What the run it continues hands over to its agents: a Handover as JSON.
     public string? Handover { get; set; }
+    // Where it began when it went on where the run it continues stood: a RunWalk as JSON. The blocks its token passed
+    // there count as visited first, for what a way back is.
+    public string? Walk { get; set; }
 }
 
 // The files of a run at one moment, kept in git under refs/factory/<run>/<number> of each of its repositories.
@@ -89,6 +92,8 @@ public sealed class RunRepoRow
     public string? Worktree { get; set; }
     public string? WorktreeOwner { get; set; }
     public string? WorktreeBranch { get; set; }
+    // The run that took the worktree of this row over when it continued this run: the worktree is that run's from then on.
+    public string? HandedTo { get; set; }
 }
 
 public sealed class RunStateRow
@@ -125,6 +130,11 @@ public sealed class BlockRow
     public string? Usage { get; set; }
     // The row marks a round limit: the block was to start once more and did not run.
     public bool NotRun { get; set; }
+    // The run whose round this is: a run that continues another brings the latest result of each of its blocks as a
+    // round of its own, which no limit, cost or count of this run takes for one it ran. MadeBy: what the block that gave
+    // it was then, a CarriedMade as JSON, kept however often the round is carried on.
+    public string? CarriedFrom { get; set; }
+    public string? MadeBy { get; set; }
 }
 
 // Something that happened to a run besides the results of its blocks: a failure, a retry, a decision, a cancel, a
@@ -293,6 +303,16 @@ public sealed class FactoryStore
             "ALTER TABLE runs ADD COLUMN Continues TEXT NULL", "ALTER TABLE runs ADD COLUMN ContinuedBy TEXT NULL", "ALTER TABLE runs ADD COLUMN Handover TEXT NULL",
             "CREATE TABLE checkpoints (Id INTEGER NOT NULL CONSTRAINT PK_checkpoints PRIMARY KEY AUTOINCREMENT, RunId TEXT NOT NULL, Number INTEGER NOT NULL, At TEXT NOT NULL, Kind TEXT NOT NULL, State TEXT NOT NULL, Label TEXT NULL, AfterBlock TEXT NULL, AfterRound INTEGER NULL, Repos TEXT NOT NULL, \"By\" TEXT NULL, Evidence TEXT NULL, Problem TEXT NULL)",
             "CREATE UNIQUE INDEX IX_checkpoints_RunId_Number ON checkpoints (RunId, Number)"
+        ],
+        // A run that continues another goes on where it stood, with the results of its blocks, and its further repositories
+        // say who took their worktrees over. A run continued before handed over each repository the run that continued it
+        // has a row for; where that run is gone, nobody can tell, and the worktree counts as handed over.
+        [
+            "ALTER TABLE outputs ADD COLUMN CarriedFrom TEXT NULL", "ALTER TABLE outputs ADD COLUMN MadeBy TEXT NULL", "ALTER TABLE runs ADD COLUMN Walk TEXT NULL",
+            "ALTER TABLE run_repos ADD COLUMN HandedTo TEXT NULL",
+            "UPDATE run_repos SET HandedTo = (SELECT ContinuedBy FROM runs WHERE runs.Id = run_repos.RunId) WHERE RunId IN (SELECT Id FROM runs WHERE ContinuedBy IS NOT NULL) "
+                + "AND (EXISTS (SELECT 1 FROM run_repos AS next WHERE next.RunId = (SELECT ContinuedBy FROM runs WHERE runs.Id = run_repos.RunId) AND next.Name = run_repos.Name) "
+                + "OR NOT EXISTS (SELECT 1 FROM runs AS next WHERE next.Id = (SELECT ContinuedBy FROM runs WHERE runs.Id = run_repos.RunId)))"
         ]
     ];
 

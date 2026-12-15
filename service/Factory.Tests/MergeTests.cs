@@ -8,7 +8,7 @@ namespace Factory.Tests;
 // answered here instead of by GitHub.
 public class MergeTests
 {
-    private sealed class Gh
+    internal sealed class Gh
     {
         public readonly List<string> Calls = [];
         public readonly Queue<CliResult> Checks = new();
@@ -109,6 +109,26 @@ public class MergeTests
         Assert.Empty(gh.Calls);
         var otherRepo = definition with { Blocks = definition.Blocks.Select(b => b.Id == "merge" ? b with { Repo = "svc" } : b).ToArray() };
         Assert.Null(await MergeModule.Verify(factory.Project, head, otherRepo, merge, history, default));
+    }
+
+    // Rounds whose causes go round, however they came to be, end the path where it meets a round it has.
+    [Fact]
+    public async Task The_path_of_a_merge_ends_where_the_causes_of_its_rounds_go_round()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("round", [new { id = "gate", type = "checks", checks = new[] { new { name = "test", command = "exit 0" } } }, TestFactory.Wait("owner", "ok"),
+                TestFactory.Command("x", "exit 0"), new { id = "merge", type = "merge", pullRequest = "42", head = "unused" }],
+            ["start.next -> gate", "gate.pass -> owner", "owner.ok -> x", "x.pass -> merge", "merge.merged -> end"]);
+        RepoTests.Git(factory.Project, "init", "--quiet");
+        RepoTests.Commit(factory.Project, "base");
+        string Led(string block, string port) => JsonSerializer.Serialize(new BlockCause(block, port, 0), WorkflowDefinition.Json);
+        List<BlockRow> history = [new() { BlockId = "gate", Status = BlockStatus.Done, Port = "pass", Output = "{}" }, new() { BlockId = "owner", Status = BlockStatus.Done, Port = "ok", Cause = Led("x", "pass") },
+            new() { BlockId = "x", Status = BlockStatus.Done, Port = "pass", Cause = Led("owner", "ok") }, new() { BlockId = "merge", Cause = Led("x", "pass") }];
+        // On a thread of its own: a path that went round for ever would never give the wait a task to time out.
+        var head = RepoTests.Output(factory.Project, "rev-parse", "HEAD");
+        var definition = factory.Load("round");
+        var proof = await Task.Run(() => MergeModule.Verify(factory.Project, head, definition, new BlockExecution("run", "merge", 0), history, default)).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(["owner:ok", "x:pass"], proof!.Path.Select(p => $"{p.Block}:{p.Port}"));
     }
 
     [Fact]

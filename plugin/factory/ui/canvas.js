@@ -8,7 +8,8 @@ import {Callout, NonIdealState, Spinner, Tag} from "@blueprintjs/core";
 import {Background, ControlButton, Controls, MarkerType, ReactFlow} from "@xyflow/react";
 import {html, useAlta, useRpc, useVisible} from "codealta";
 import {styles} from "./styles.js";
-import {at, cleanupText, countsOf, flowOf, groupRuns} from "./runs.js";
+import {at, cleanupText, countsOf, flowOf, groupRuns, roundType} from "./runs.js";
+import {gateResult} from "./outputs.js";
 import {Action, Field, Segmented, Select, Text, icon, rich} from "./controls.js";
 import {stops, workflowName, fitOptions, attempts, live, span} from "./catalog.js";
 import {types, lines, Legend, detailOf} from "./board.js";
@@ -310,15 +311,13 @@ export default function FactoryFlow() {
     // What the Quality gates blocks of the run shown found, read once for each round: their marks on the board.
     const [gateOutputs, setGateOutputs] = useState({});
     const gateKeys = shown && ran ? Object.values(latest).filter(b => (b.status === "done" || b.status === "failed")
-        && ran.blocks.some(d => d.id === b.block && d.type === "checks")).map(b => b.block + "#" + b.round) : [];
+        && roundType(b, ran) === "checks").map(b => b.block + "#" + b.round) : [];
     useEffect(() => {
         for (const key of gateKeys) {
             if (gateOutputs[shown.id + "/" + key] !== undefined) continue;
             const [blockId, round] = key.split("#");
             invoke("runs.output", {runId: shown.id, block: blockId, round: Number(round)}, false).then(result => {
-                let parsed = null;
-                try { parsed = result?.text ? JSON.parse(result.text) : null; } catch { parsed = null; }
-                setGateOutputs(current => ({...current, [shown.id + "/" + key]: parsed}));
+                setGateOutputs(current => ({...current, [shown.id + "/" + key]: gateResult(result?.text)}));
             });
         }
     }, [shown?.id, gateKeys.join(",")]);
@@ -408,6 +407,18 @@ export default function FactoryFlow() {
         const sizes = measured(prefix);
         const full = id => id === START || id === END ? id : prefix + id;
         const subflowOf = id => ranSubflows.find(s => s.id === full(id));
+        // The ports the run's token took: those its walk passed blocks by, when it continued another run, and those of the
+        // rounds it ran. A carried round's port is what the run before took, which the walk may not have taken.
+        const walked = shown?.walk?.passed ?? [];
+        const took = (id, port) => walked.some(p => p.block === id && p.port === port)
+            || shown.blocks.some(b => b.block === id && !b.carriedFrom && b.status === "done" && b.port === port);
+        const passed = id => walked.some(p => p.block === id);
+        // The port a block was left by last: that of its latest round here, none while that round has not ended as done;
+        // without one, that of the walk. A carried result's port is none of the run's.
+        const lastPort = id => {
+            const here = [...shown.blocks].reverse().find(b => b.block === id && !b.carriedFrom);
+            return here ? (here.status === "done" ? here.port : null) : walked.find(p => p.block === id)?.port ?? null;
+        };
         const layout = layoutOf(ctx.drawn, sizeFor(prefix));
         const routes = routesOf(drawn, layout, sizeFor(prefix));
         // How to connect is said beside the first port that leads nowhere.
@@ -416,8 +427,7 @@ export default function FactoryFlow() {
         const ending = !drawn.blocks.some(b => b.type === "exit") || drawn.connections.some(c => c.to === END) ? [END] : [];
         const ids = [START, ...drawn.blocks.map(b => b.id), ...ending];
         // The end of the workflow is reached when a run finished there, not at an end block of its own.
-        const ended = shown?.status === "finished" && base.connections.some(c => c.to === END
-            && (c.from === START || latestHere[c.from]?.status === "done" && latestHere[c.from]?.port === c.port));
+        const ended = shown?.status === "finished" && base.connections.some(c => c.to === END && (c.from === START || lastPort(full(c.from)) === c.port));
         const stateOf = (id, block) => {
             if (!shown) return {};
             if (id === START) return {status: "done"};
@@ -429,7 +439,7 @@ export default function FactoryFlow() {
                 return {status: inner?.status, inner, named: inner && inner.status !== "done" ? inner.block.slice(sub.id.length + 1) : undefined};
             }
             // An exit is reached when a connection into it was taken.
-            if (block?.type === "exit") return {status: base.connections.some(c => c.to === id && latestHere[c.from]?.status === "done" && latestHere[c.from]?.port === c.port) ? "done" : undefined};
+            if (block?.type === "exit") return {status: base.connections.some(c => c.to === id && took(full(c.from), c.port)) ? "done" : undefined};
             return {status: latestHere[id]?.status};
         };
         const focus = hover?.prefix === prefix && hover.name === name ? hover : null;
@@ -444,8 +454,14 @@ export default function FactoryFlow() {
             const block = drawn.blocks.find(b => b.id === id);
             const {status, inner, named} = stateOf(id, block);
             const edgeAt = h => drawn.connections.find(c => h.target ? "in-" + edgeKey(c) === h.id : c.from === id && c.port === h.id);
-            const stands = !shown ? undefined : block?.type === "flow" ? {reached: inner != null, round: 0, block: named, since: null}
-                : {reached: status != null, port: block?.type === "end" ? undefined : latestHere[id]?.port, round: latestHere[id]?.round ?? 0, since: latestHere[id]?.status === "running" ? span(at(latestHere[id].startedAt), now) : null};
+            // A subflow whose rounds were all carried over shows as carried, as a block of its own would; a block the walk
+            // passed without a result was reached, and did not run.
+            const rounds = subflowOf(id)?.blocks.map(b => latest[b]).filter(Boolean) ?? [];
+            const stands = !shown ? undefined : block?.type === "flow" ? {reached: inner != null || subflowOf(id)?.blocks.some(passed), round: 0, block: named, since: null,
+                    carried: rounds.length > 0 && rounds.every(b => b.carriedFrom)}
+                : {reached: status != null || passed(full(id)), passed: status == null && passed(full(id)),
+                    port: block?.type === "end" ? undefined : latestHere[id]?.port, round: latestHere[id]?.round ?? 0,
+                    since: latestHere[id]?.status === "running" ? span(at(latestHere[id].startedAt), now) : null, carried: latestHere[id]?.carriedFrom != null};
             const open = editable ? openPorts(drawn, id) : [];
             const wrong = editable ? problems.filter(problem => problem.block === id).length : 0;
             // React Flow is told where the handles are: it does not measure a port that is added to a block it has measured.
@@ -468,9 +484,10 @@ export default function FactoryFlow() {
         const originals = Object.fromEntries(base.connections.map(c => [edgeKey(c), c]));
         const typeOf = id => base.blocks.find(b => b.id === id)?.type;
         const reached = id => id === END ? ended : typeOf(id) === "exit" ? true
-            : typeOf(id) === "flow" ? subflowOf(id) != null && subflowState(subflowOf(id), latest) != null : latestHere[id] != null;
-        const takenOf = c => shown != null && (c.from === START || shown.blocks.some(b => b.block === full(c.from) && b.status === "done" && b.port === c.port)) && reached(c.to);
-        const currentOf = c => takenOf(c) && live.includes(latestHere[c.to]?.status) && (c.from === START || latestHere[c.from]?.status === "done" && latestHere[c.from]?.port === c.port);
+            : typeOf(id) === "flow" ? subflowOf(id) != null && (subflowState(subflowOf(id), latest) != null || subflowOf(id).blocks.some(passed))
+            : latestHere[id] != null || passed(full(id));
+        const takenOf = c => shown != null && (c.from === START || took(full(c.from), c.port)) && reached(c.to);
+        const currentOf = c => takenOf(c) && live.includes(latestHere[c.to]?.status) && (c.from === START || lastPort(full(c.from)) === c.port);
         const edges = drawn.connections.map(c => {
             const key = edgeKey(c);
             const route = routes.connections[key];
@@ -890,7 +907,7 @@ export default function FactoryFlow() {
                     </section>`}
             </main>
             ${shown ? html`<${RunPanel} run=${shown} definition=${definition} workflows=${workflows} highlight=${selected} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} view=${block => setViewing({id: shown.id, block: block.block, round: block.round})}
-                reading=${step ? step.block + "#" + step.round : null} now=${now} openSession=${openSession}/>`
+                reading=${step ? step.block + "#" + step.round : null} now=${now} openSession=${openSession} open=${openRun}/>`
                 : !editing || !sides.panel ? null
                 : managing === "models" ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
                     changed=${() => { models.reload(); state.reload(); document.reload(); }}/>`
@@ -914,7 +931,7 @@ export default function FactoryFlow() {
         </div>`}
         ${step && html`<${StepView} run=${viewed} block=${step} definition=${viewed === shown ? definition : plans[viewed.id]} invoke=${invoke} busy=${busy} failure=${failure}
             close=${() => setViewing(null)} go=${b => setViewing({id: viewed.id, block: b.block, round: b.round})}
-            openSession=${openSession} openLink=${url => alta.host.openLink(url)}/>`}
+            openSession=${openSession} openLink=${url => alta.host.openLink(url)} open=${id => { setViewing(null); openRun(id); }}/>`}
         ${starting && (editing || view === "runs") && html`<${StartDialog} workflows=${workflows} runs=${runs.data ?? []} name=${view === "editor" ? name : shown ? flowOf(shown, workflows) : listing.workflow || name}
             fixed=${view === "editor"} readyOf=${readyOf} keyOf=${keyOf} invoke=${invoke} busy=${busy}
             failure=${failure} started=${started => { setStarting(false); runs.reload(); openRun(started.id); }} close=${() => setStarting(false)}/>`}

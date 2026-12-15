@@ -33,11 +33,19 @@ function fields(object) {
 const isObject = value => value != null && typeof value === "object" && !Array.isArray(value);
 const hasOnly = (object, keys) => Object.keys(object).every(key => keys.includes(key));
 
+// What the checks of a Quality gates block found, when the text is of that shape: an object with a list of checks,
+// each an object. null for anything else, such as the output of an agent of a block that has that id now.
+export function gateResult(text) {
+    let value;
+    try { value = JSON.parse(text ?? ""); } catch { return null; }
+    return isObject(value) && Array.isArray(value.checks) && value.checks.every(isObject) ? value : null;
+}
+
 export function sectionsOf(text, type) {
     if (text == null || text === "") return [];
     let value;
     try { value = JSON.parse(text); } catch { return [code(text, null, "text")]; }
-    if (type === "merge" && isObject(value) && value.verification) {
+    if (type === "merge" && isObject(value) && isObject(value.verification) && Array.isArray(value.verification.path) && Array.isArray(value.verification.gates)) {
         const {verification, ...rest} = value;
         const {head, tree, gates, path, matches} = verification;
         const steps = path.map(s => `\`${s.block}\` (${t("Round {round}", {round: s.round + 1})}) → \`${s.port}\``);

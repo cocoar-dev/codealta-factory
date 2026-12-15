@@ -39,7 +39,9 @@ public static class CompletionReport
         {
             if (lines.Length > 0) sections.Add(new(heading, lines));
         }
-        Message At(Message heading, string block) => new($"{heading.De} · {block}", $"{heading.En} · {block}");
+        // A result the run carried over from the run it continues says so.
+        Message At(Message heading, BlockRow row) => row.CarriedFrom == null ? new($"{heading.De} · {row.BlockId}", $"{heading.En} · {row.BlockId}")
+            : new($"{heading.De} · {row.BlockId} (übernommen aus Lauf {row.CarriedFrom})", $"{heading.En} · {row.BlockId} (carried over from run {row.CarriedFrom})");
 
         Add(M("Workflow", "Workflow"), definition.DisplayName ?? run.Workflow);
         if (source is { Kind: not "text" }) Add(M("Quelle", "Source"), source.Url == null ? $"{source.Id} · {source.Title}" : $"{source.Title} ({source.Url})");
@@ -53,23 +55,26 @@ public static class CompletionReport
         foreach (var row in rows)
         {
             var block = definition.Block(row.BlockId);
+            // A carried result is what its block was when it gave it; of a block that changed since, the command of today is not its.
+            var made = RunEngine.MadeOf(row);
+            var type = made?.Type ?? block.Type;
             using var output = JsonDocument.Parse(row.Output ?? "null");
             var result = output.RootElement;
-            if (block.Type is "command" or "git" or "github")
+            if (type is "command" or "git" or "github")
             {
                 var code = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("exitCode", out var exit) ? exit.GetRawText() : "?";
-                var line = block.Type == "command" ? block.Command : (block.Type == "git" ? "git " : "gh ") + block.Args;
-                Add(M("Kommando", "Command") is var heading ? At(heading, row.BlockId) : null!, $"{line} → Exit {code}");
+                var line = made?.Changed == true ? null : type == "command" ? block.Command : (type == "git" ? "git " : "gh ") + block.Args;
+                Add(At(M("Kommando", "Command"), row), line == null ? $"→ Exit {code}" : $"{line} → Exit {code}");
                 continue;
             }
-            if (block.Type == "checks" && result.ValueKind == JsonValueKind.Object && result.TryGetProperty("checks", out var ran))
+            if (type == "checks" && result.ValueKind == JsonValueKind.Object && result.TryGetProperty("checks", out var ran))
             {
                 if (CheckedRevision.From(result) is { } code)
                 {
-                    Add(At(code.Changed ? M("Git-Stand bei den Prüfungen geändert", "Git changed during checks") : M("Geprüfter Git-Baum", "Checked tree"), row.BlockId),
+                    Add(At(code.Changed ? M("Git-Stand bei den Prüfungen geändert", "Git changed during checks") : M("Geprüfter Git-Baum", "Checked tree"), row),
                         $"{code.Tree} · HEAD {code.Head ?? "—"}");
                 }
-                Add(At(M("Prüfungen", "Checks"), row.BlockId), ran.EnumerateArray().Select(check =>
+                Add(At(M("Prüfungen", "Checks"), row), ran.EnumerateArray().Select(check =>
                 {
                     var status = check.GetProperty("status").GetString();
                     return check.GetProperty("name").GetString() + (status == "pass" ? " ✓" : status == "fail" ? " ✗" : " –");
@@ -77,13 +82,13 @@ public static class CompletionReport
                 continue;
             }
             // What the run ended as is said above.
-            if (block.Type == "end") continue;
-            if (block.Type == "exit")
+            if (type == "end") continue;
+            if (type == "exit")
             {
                 Add(M("Ausgang", "Exit"), [row.BlockId]);
                 continue;
             }
-            if (block.Type == "wait")
+            if (type == "wait")
             {
                 var note = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("note", out var said) && said.ValueKind == JsonValueKind.String ? said.GetString() : null;
                 // Who decided, as the decision recorded it: in the canvas, from a terminal or a script (alta), or the session of an agent.
@@ -96,11 +101,11 @@ public static class CompletionReport
                     "agent" => M($"{row.Port} (von der Session eines Agenten)", $"{row.Port} (by the session of an agent)"),
                     _ => Message.Same(row.Port!)
                 }).In(run.Language);
-                Add(At(M("Entscheidung", "Decision"), row.BlockId), string.IsNullOrWhiteSpace(note) ? chosen : $"{chosen}: {note}");
+                Add(At(M("Entscheidung", "Decision"), row), string.IsNullOrWhiteSpace(note) ? chosen : $"{chosen}: {note}");
                 continue;
             }
             if (result.ValueKind != JsonValueKind.Object) continue;
-            if (block.Type == "merge" && result.TryGetProperty("verification", out var verification))
+            if (type == "merge" && result.TryGetProperty("verification", out var verification))
             {
                 var proof = verification.Deserialize<MergeModule.Verification>(WorkflowDefinition.Json)!;
                 var heading = proof.Matches ? M("PR entspricht dem geprüften Git-Baum", "PR matches the checked tree")
@@ -111,16 +116,16 @@ public static class CompletionReport
                 if (steps.Length > 0) lines.Add(steps);
                 lines.Add($"PR HEAD {proof.Head ?? "—"} · {proof.Tree ?? "—"}");
                 if (merged != null) lines.Add($"Merge commit {merged}");
-                Add(At(heading, row.BlockId), lines.ToArray());
+                Add(At(heading, row), lines.ToArray());
             }
-            if (result.TryGetProperty("summary", out var summary)) Add(At(M("Ergebnis", "Result"), row.BlockId), [.. Lines(summary), .. row.Port is null or "next" ? Array.Empty<string>() : [$"→ {row.Port}"]]);
+            if (result.TryGetProperty("summary", out var summary)) Add(At(M("Ergebnis", "Result"), row), [.. Lines(summary), .. row.Port is null or "next" ? Array.Empty<string>() : [$"→ {row.Port}"]]);
             foreach (var (field, heading) in Facts)
-                if (result.TryGetProperty(field, out var fact)) Add(At(heading, row.BlockId), Lines(fact));
+                if (result.TryGetProperty(field, out var fact)) Add(At(heading, row), Lines(fact));
             var git = new[] { ("committed", "Commit"), ("pushed", "Push") }
                 .Where(f => result.TryGetProperty(f.Item1, out var known) && known.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 .Select(f => (f.Item2, Yes: result.GetProperty(f.Item1).GetBoolean())).ToArray();
             if (git.Length > 0)
-                sections.Add(new(At(M("Git-Stand laut Agent", "Git status the agent reports"), row.BlockId),
+                sections.Add(new(At(M("Git-Stand laut Agent", "Git status the agent reports"), row),
                     git.Select(g => $"{g.Item1}: {(g.Yes ? "✓" : "✗")}").ToArray()));
         }
         var title = source is { Kind: not "text", Title: { } named } ? (source.Kind == "issue" ? $"#{source.Id} · {named}" : $"{source.Id} · {named}") : run.Task.Split('\n', 2)[0].Trim();

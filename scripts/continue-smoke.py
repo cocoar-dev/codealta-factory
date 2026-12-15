@@ -5,9 +5,14 @@ A small product stands in for a real one: a lead agent builds it in the worktree
 gate (a command) checks it and leaves evidence git ignores, with an id of its own, a reviewer who reads only the gate
 reviews it, a recorder writes the record, and the run waits for its owner. Then the project moves on: the workflow gets
 a stricter reviewer and one more, in the format after, a tool changes, and the project adds a file the worktree has too.
-The run is continued, first as a preview that must change nothing, then for real, with a small task: change one label,
-keep everything else. The new run must go on in the same worktree, on the same product, with the gate and every review
-anew, with reviewers who are told no earlier verdict and judge by the evidence of this run, up to its own owner.
+The run is continued from the start (--fresh), first as a preview that must change nothing, then for real, with a small
+task: change one label, keep everything else. The new run must go on in the same worktree, on the same product, with the
+gate and every review anew, with reviewers who are told no earlier verdict and judge by the evidence of this run, up to
+its own owner.
+
+Then the recorder is told more, and that run is continued where it stood: at its owner, with the results of its blocks
+carried over and its task kept. The owner sends the work back with a note. The lead must be told the carried results
+and the note, and the reviewers that follow only the gate they read.
 
 Installs the plugin and the service of this checkout into the throwaway profile (scripts/factory_window.py) and starts
 CodeAlta Desktop on it beside the one in use. Nothing of ~/.alta is used. The agents are Claude Code, through the
@@ -145,13 +150,30 @@ def steps(window, project, home, model):
             time.sleep(5)
         raise AssertionError(f"waited in vain: the run {run} reaches its owner")
 
-    # Everything a session was told and said is in its file of the profile.
+    # Everything a session was told and said is in its file of the profile: of the latest round the run ran itself, not
+    # of one it carried over.
     def session(run, block):
-        id = next(b["session"] for b in run["blocks"] if b["block"] == block)
+        id = [b["session"] for b in run["blocks"] if b["block"] == block and not b.get("carriedFrom")][-1]
         return open(glob.glob(os.path.join(os.path.dirname(home), "profile", "sessions", "**", id + ".jsonl"), recursive=True)[0]).read()
 
     # The latest result of a block of a run.
     said = lambda run, block: next((b.get("output") or "" for b in reversed(run["blocks"]) if b["block"] == block), "")
+
+    # The blocks a prompt names among the results of the blocks so far, as the session file keeps the prompt: a string of
+    # JSON, its line breaks written as \n. Empty when the section is not there, or the file keeps it otherwise.
+    def results_told(text):
+        named = []
+        for part in text.split("Results of the blocks so far (the latest of each, the newest last):")[1:]:
+            # The section ends at an empty line, or where the string of the prompt ends: at a quote that is not escaped.
+            section = re.split(r'(?<!\\)"', part.split("\\n\\n")[0])[0]
+            named += re.findall(r"\\n- ([A-Za-z0-9_.-]+) \(", section)
+        return named
+
+    # Whether a prompt gave the result of the gate that wrote this evidence: among the results, or as the reason the block
+    # runs. Not the evidence anywhere in the session, which an agent may have read in the worktree itself. The file may
+    # write an apostrophe as \u0027, as .NET does.
+    def gate_told(text, gate):
+        return any(gate in part.split("\\n")[0] for part in re.split(r"\\n- unity \(|because (?:'|\\u0027)unity(?:'|\\u0027) chose", text)[1:])
 
     # What marks the result of an agent wherever it is written, also inside the text of a file of JSON: the longest run
     # of plain characters of its summary.
@@ -198,7 +220,7 @@ def steps(window, project, home, model):
         return (git(project, "for-each-ref", "--format=%(refname) %(objectname)"), git(worktree, "status", "--porcelain"), git(worktree, "rev-parse", "HEAD", "--abbrev-ref", "HEAD"),
                 open(git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "index"), "rb").read(), factory("show", first)["status"])
     seen = state()
-    preview = factory("continue", first, "--dry-run")
+    preview = factory("continue", first, "--dry-run", "--fresh")
     drift = preview.get("drift") or {}
     check("The preview can continue the run and says where the workflow comes from and where the new run works",
           preview.get("refused") is None and not preview.get("faults") and preview.get("worktree") == worktree and preview.get("workflowFolder", "").startswith(os.path.realpath(project)), json.dumps(preview)[:400])
@@ -210,13 +232,13 @@ def steps(window, project, home, model):
           json.dumps({k: preview.get(k) for k in ("possible", "unclear", "unclearRan")}))
     check("The preview changed nothing: not the references, not the worktree, not its index, not the run", state() == seen)
     task = "HUD: work on what is there. Change only the label in Game/hud.txt from Score to Points. Keep every other change and every new file as it is. Do not commit, act outward or approve anything."
-    stale = factory("continue", first, "--confirm", "0" * 64, "--stdin", stdin=task)
+    stale = factory("continue", first, "--confirm", "0" * 64, "--fresh", "--stdin", stdin=task)
     check("A confirmation that is not of this preview continues nothing", isinstance(stale, str) and "changed since the preview" in stale and factory("show", first)["status"] == "running", str(stale)[:200])
-    aimed = factory("continue", first, "--confirm", preview["confirmation"], "--input", "target=editor", "--stdin", stdin=task)
+    aimed = factory("continue", first, "--confirm", preview["confirmation"], "--fresh", "--input", "target=editor", "--stdin", stdin=task)
     check("Nor does the confirmation of this preview with another value of an input", isinstance(aimed, str) and "changed since the preview" in aimed and factory("show", first)["status"] == "running", str(aimed)[:200])
 
     # Continued: a new run with the workflow as it is now, in the same worktree.
-    next_run = factory("continue", first, "--confirm", preview["confirmation"], "--stdin", stdin=task)
+    next_run = factory("continue", first, "--confirm", preview["confirmation"], "--fresh", "--stdin", stdin=task)
     check("Continuing gives a new run that continues the first, in its worktree, with its value of the input",
           isinstance(next_run, dict) and next_run.get("continues") == first and next_run.get("worktree") == worktree and (next_run.get("inputs") or {}).get("target") == "game", str(next_run)[:300])
     ended = factory("show", first)
@@ -253,6 +275,49 @@ def steps(window, project, home, model):
     reference = (ended.get("checkpoints") or [{}])[-1].get("repos", [{}])[0].get("ref", "")
     check("What the first run handed over is kept in git, in no branch", reference.startswith(f"refs/factory/{first}/") and git(project, "rev-parse", "--verify", reference) != ""
           and git(project, "branch", "--all", "--contains", reference) == "", reference)
+
+    # Where it stood: the recorder is told more, and the run that waits for its owner goes on there, with what its blocks gave.
+    second = next_run["id"]
+    path = os.path.join(project, ".alta", "factory", "workflows", "develop", "workflow.json")
+    changed_flow = json.load(open(path))
+    next(b for b in changed_flow["blocks"] if b["id"] == "record")["prompt"] += " Name the label of the HUD in that line."
+    with open(path, "w") as f:
+        json.dump(changed_flow, f, indent=2)
+    stood = factory("continue", second, "--dry-run")
+    carried = {c["block"]: c for c in stood.get("carried") or []}
+    check("The preview goes on where the run stood, at its owner, and carries the result of every block before it, the changed recorder named so",
+          not stood.get("fresh") and stood.get("entries") == ["owner"] and set(carried) == {"lead", "unity", "visual", "play", "record"}
+          and carried["record"].get("changed") and not any(c.get("changed") for b, c in carried.items() if b != "record") and not stood.get("faults"),
+          json.dumps({k: stood.get(k) for k in ("fresh", "entries", "carried", "faults", "refused")})[:600])
+    third = factory("continue", second, "--confirm", stood["confirmation"])
+    check("Continuing without a task gives a run that keeps the task, stands at the owner and carries the results",
+          isinstance(third, dict) and third.get("continues") == second and third.get("task") == after.get("task")
+          and {b["block"] for b in third["blocks"] if b.get("carriedFrom") == second} == set(carried), str(third)[:400])
+    third = at_owner(third["id"], 3)
+    note = "NOTE-4712: the HUD label must read Points everywhere, also in README.md."
+    factory("decide", third["id"], "--block", "owner", "--port", "rework", "--note", note)
+    deadline = time.time() + 120
+    while not any(b["block"] == "lead" and not b.get("carriedFrom") for b in factory("show", third["id"])["blocks"]):
+        assert time.time() < deadline, "the owner sends the work back to the lead"
+        time.sleep(3)
+    reworked = at_owner(third["id"], 15)
+    gave = [mark(after, block) for block in ("lead", "visual", "play", "record")]
+    lead = session(reworked, "lead")
+    check("The lead was told why it runs, the note of the owner, and the results its run carried over, named so",
+          note in lead and f"carried over from run {second}" in lead and all(said in lead for said in gave), json.dumps(gave))
+    # Each reviewer was told, among the results, nothing but the gate (the block that led here is said as why it runs, and
+    # left out of them), and the gate of now: the evidence the latest gate wrote. Nothing of the lead, the recorder or the
+    # other reviewer, of this run or the one before, nor the owner's note.
+    latest = open(inside("Evidence", "current.txt")).read()
+    fresh = {block: mark(reworked, block) for block in ("lead", "visual", "play", "record")}
+    for reviewer, other in (("visual", "play"), ("play", "visual")):
+        told = session(reworked, reviewer)
+        kept_apart = [said for said in gave + [fresh["lead"], fresh[other]] if said and said in told]
+        check(f"The reviewer {reviewer} was told the latest gate and its evidence, and no result of the lead, the recorder or the other reviewer, carried or new",
+              set(results_told(told)) <= {"unity"} and gate_told(told, latest) and not kept_apart and note not in told,
+              json.dumps({"results": results_told(told), "latest": latest, "found": kept_apart}))
+    ran = [b["block"] for b in reworked["blocks"] if not b.get("carriedFrom")]
+    check("The run ran from the owner's way back on, and stands at its owner again", ran[0] == "owner" and ran[1] == "lead" and ran[-1] == "owner", json.dumps(ran))
 
 
 if __name__ == "__main__":

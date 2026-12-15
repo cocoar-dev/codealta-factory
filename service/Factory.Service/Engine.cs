@@ -414,14 +414,16 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     private static List<BlockExecution> Apply(FactoryDb db, RunRow run, WorkflowDefinition definition, FlowPosition position, List<BlockRow> rows, BlockCause? cause = null)
     {
         var started = new List<BlockExecution>();
+        var walked = WalkOf(run)?.Passed.Select(p => p.Block).ToArray() ?? [];
         foreach (var waiting in position.Waiting.GroupBy(id => id))
         {
             var open = rows.Count(r => r.BlockId == waiting.Key && r.Status != BlockStatus.Done);
             for (var i = open; i < waiting.Count(); i++)
             {
-                var round = rows.Count(r => r.BlockId == waiting.Key);
+                // After the highest round the block has: a run that continues another carries rounds it did not run.
+                var round = rows.Where(r => r.BlockId == waiting.Key).Select(r => r.Round + 1).DefaultIfEmpty(0).Max();
                 // A loop that does not end by itself stops here; a retry of the block lets it go round once more.
-                var limit = Limit(definition, rows, waiting.Key, round, cause);
+                var limit = Limit(definition, rows, walked, waiting.Key, cause);
                 var over = limit != null;
                 var row = new BlockRow
                 {
@@ -441,25 +443,37 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         return started;
     }
 
+    // When a run first visited a block, for what a way back is, in the limits, in the prompt and in the counts of Insights
+    // alike: the blocks its token passed when it continued another run, in that order, come first, then the rounds it ran
+    // by the order of their rows (a retry gives a row a new start time, not a new place); a round it carried is no visit.
+    // firstRow: the place of the first round the run ran of the block, null for none.
+    internal static (int, long) FirstVisit(string[] walked, string block, long? firstRow) =>
+        Array.IndexOf(walked, block) is var at and >= 0 ? (0, at) : firstRow is { } row ? (1, row) : (2, 0);
+
     // Why a block that is to start does not: the limit of its workflow is reached. Null when it may run.
     // Format 2 counts how often the block ran, whatever led to it. From format 3 the connection that leads to it
     // counts for itself, and only when it sends work back: to a block that ran before the block it comes from, or to
     // that block itself. The blocks that follow in the loop, such as the checks after the reworked work, are not limited.
-    // rows: the rounds of the run so far; those without an id yet begin now.
-    private static Message? Limit(WorkflowDefinition definition, List<BlockRow> rows, string block, int round, BlockCause? cause)
+    // Neither counts a round carried over from the run before: the limits count what happens after a person continued.
+    // Which block came first is decided by this run alone: the blocks its token passed when it began, in that order, then
+    // the rounds it ran; a round it carried is no visit, and one that a carried round led to no way back of this run.
+    // rows: the rounds of the run so far; those without an id yet begin now. walked: the blocks its token passed.
+    private static Message? Limit(WorkflowDefinition definition, List<BlockRow> rows, string[] walked, string block, BlockCause? cause)
     {
         if (!definition.LimitsReturns)
-            return definition.RoundLimit > 0 && round >= definition.RoundLimit
-                ? M($"Rundenlimit erreicht: Der Baustein ist in diesem Lauf {round}-mal gelaufen. Ein neuer Versuch erlaubt eine weitere Runde.",
-                    $"Round limit reached: the block ran {round} times in this run. A retry allows one more round.")
+        {
+            var ran = rows.Count(r => r.BlockId == block && r.CarriedFrom == null);
+            return definition.RoundLimit > 0 && ran >= definition.RoundLimit
+                ? M($"Rundenlimit erreicht: Der Baustein ist in diesem Lauf {ran}-mal gelaufen. Ein neuer Versuch erlaubt eine weitere Runde.",
+                    $"Round limit reached: the block ran {ran} times in this run. A retry allows one more round.")
                 : null;
-        if (cause == null || round == 0) return null;
-        // The order the blocks first ran in is that of the ids of their rows; a retry gives a row a new start time.
-        long First(string id) => rows.Where(r => r.BlockId == id).Select(r => r.Id == 0 ? long.MaxValue : r.Id).DefaultIfEmpty(long.MaxValue).Min();
-        if (cause.Block != block && First(cause.Block) <= First(block)) return null;
+        }
+        if (cause == null) return null;
+        (int, long) First(string id) => FirstVisit(walked, id, rows.Where(r => r.BlockId == id && r.CarriedFrom == null).Select(r => (long?)(r.Id == 0 ? long.MaxValue : r.Id)).Min());
+        if (cause.Block != block && First(cause.Block).CompareTo(First(block)) <= 0) return null;
         var most = definition.ReturnLimit(cause.Block, cause.Port, block);
-        var returns = rows.Count(r => r.BlockId == block && !r.NotRun && r.Cause != null
-            && JsonSerializer.Deserialize<BlockCause>(r.Cause, WorkflowDefinition.Json) is { } led && led.Block == cause.Block && led.Port == cause.Port);
+        var returns = rows.Count(r => r.BlockId == block && !r.NotRun && r.CarriedFrom == null && Facts.Cause(r) is { } led && led.Block == cause.Block && led.Port == cause.Port
+            && rows.Any(c => c.BlockId == led.Block && c.Round == led.Round && c.CarriedFrom == null));
         return most > 0 && returns >= most
             ? M($"Limit des Rückwegs erreicht: '{cause.Block}' hat die Arbeit in diesem Lauf {returns}-mal über '{cause.Port}' an '{block}' zurückgeschickt. Ein neuer Versuch erlaubt ein weiteres Mal.",
                 $"Limit of the way back reached: '{cause.Block}' sent the work back to '{block}' through '{cause.Port}' {(returns == 1 ? "once" : returns + " times")} in this run. A retry allows one more.")
@@ -467,10 +481,10 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     }
 
     // How a finished run ended: as its end blocks say, the worst of them when parallel branches reached several; success
-    // for the end of the workflow.
+    // for the end of the workflow. Only what this run reached counts.
     private static string OutcomeOf(WorkflowDefinition definition, List<BlockRow> rows)
     {
-        var reached = rows.Where(r => r.Status == BlockStatus.Done).Select(r => definition.Blocks.FirstOrDefault(b => b.Id == r.BlockId))
+        var reached = rows.Where(r => r.Status == BlockStatus.Done && r.CarriedFrom == null).Select(r => definition.Blocks.FirstOrDefault(b => b.Id == r.BlockId))
             .Where(b => b?.Type == "end").Select(b => b!.Outcome ?? "success").ToList();
         return reached.Contains("failed") ? "failed" : reached.Contains("stopped") ? "stopped" : "success";
     }
@@ -1008,19 +1022,20 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         return await Get(runId, true);
     }
 
-    // Whether a run has a worktree: its own, or one of its further repositories.
+    // Whether a run has a worktree of its own: its own, or one of its further repositories. A run that was continued
+    // has only those of its further repositories it did not hand over: the others are the worktrees of the run that
+    // took them over, as their rows say, whichever of the runs is still there.
     public async Task<bool> HasWorktree(RunRow run)
     {
-        // A run that was continued names worktrees that are another run's now.
-        if (run.ContinuedBy != null) return false;
-        if (!string.IsNullOrEmpty(run.Worktree)) return true;
+        if (Owns(run)) return true;
         await using var db = store.Open();
-        return await db.RunRepos.AnyAsync(r => r.RunId == run.Id && r.Worktree != null);
+        return await db.RunRepos.AnyAsync(r => r.RunId == run.Id && r.Worktree != null && r.HandedTo == null);
     }
 
     // Removes the git worktrees of a finished or cancelled run, its own and those of its further repositories, each only
     // when clean, with the branch recorded for it, and clears the recorded paths of those that went. One that git keeps
     // does not keep the others: what went is saved, and the message names each repository that kept its worktree.
+    // A worktree the run handed over to the run that continued it is never removed (HasWorktree).
     public async Task<RunInfo> CleanupWorktree(string runId)
     {
         var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
@@ -1032,15 +1047,14 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
             if (run.Status is not (RunStatus.Finished or RunStatus.Cancelled))
                 throw new FactoryException(M("Der Worktree kann erst nach Abschluss oder Abbruch entfernt werden.", "The worktree can only be removed once the run has finished or been cancelled."));
-            if (run.ContinuedBy != null) throw NotOwner(run);
-            var repos = await db.RunRepos.Where(r => r.RunId == runId && r.Worktree != null).OrderBy(r => r.Name).ToListAsync();
-            if (string.IsNullOrEmpty(run.Worktree) && repos.Count == 0)
-                throw new FactoryException(M("Dieser Lauf hat keinen Worktree.", "This run has no worktree."));
-            if (!string.IsNullOrEmpty(run.Worktree))
+            var repos = await db.RunRepos.Where(r => r.RunId == runId && r.Worktree != null && r.HandedTo == null).OrderBy(r => r.Name).ToListAsync();
+            if (!Owns(run) && repos.Count == 0)
+                throw run.ContinuedBy != null ? NotOwner(run) : new FactoryException(M("Dieser Lauf hat keinen Worktree.", "This run has no worktree."));
+            if (Owns(run))
             {
                 try
                 {
-                    await Git.RemoveWorktree(run.ProjectDirectory, run.Worktree, run.TargetBranch, run.WorktreeBranch);
+                    await Git.RemoveWorktree(run.ProjectDirectory, run.Worktree!, run.TargetBranch, run.WorktreeBranch);
                     // The claim of who makes a worktree goes with it, so that a run that has the row later makes a new one.
                     (run.Worktree, run.WorktreeOwner) = (null, null);
                 }
@@ -1216,27 +1230,45 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     }
 
     internal static RunRepo[] RunReposOf(IEnumerable<RunRepoRow> rows) =>
-        rows.OrderBy(r => r.Name, StringComparer.Ordinal).Select(r => new RunRepo(r.Name, r.Directory, r.TargetBranch, r.TargetCommit, r.Worktree)).ToArray();
+        rows.OrderBy(r => r.Name, StringComparer.Ordinal).Select(r => new RunRepo(r.Name, r.Directory, r.TargetBranch, r.TargetCommit, r.Worktree, r.HandedTo)).ToArray();
 
     // said: with what the blocks said was wrong, read from their outputs.
     private static RunInfo Describe(RunRow run, List<BlockRow> blocks, bool outputs, string? definition, List<RunRepoRow> repos, List<EventRow> events, bool said = false,
-        List<CheckpointRow>? checkpoints = null) => new(run.Id, run.Workflow, run.Project, run.Status,
+        List<CheckpointRow>? checkpoints = null)
+    {
+        // What led to each round the run ran, and whether work was sent back there, from one place: the facts of the run,
+        // which are its own rounds by the order of their rows. They infer the cause of a round kept before causes were
+        // recorded, and say which rounds came back by the one rule of the limits and the counts (Stats.SentBack).
+        var fact = Facts.Of(run, blocks, events);
+        var back = Factory.Service.Stats.SentBack(fact).ToHashSet(ReferenceEqualityComparer.Instance);
+        var ran = blocks.Where(b => b.CarriedFrom == null).OrderBy(b => b.Id)
+            .Select((b, index) => (b.Id, Fact: fact.Blocks[index])).ToDictionary(x => x.Id, x => (Back: back.Contains(x.Fact),
+                Cause: x.Fact is { CauseBlock: { } block, CausePort: { } port, CauseRound: { } round } ? new BlockCause(block, port, round) : null));
+        return Described(run, blocks, outputs, definition, repos, events, said, checkpoints, ran);
+    }
+
+    private static RunInfo Described(RunRow run, List<BlockRow> blocks, bool outputs, string? definition, List<RunRepoRow> repos, List<EventRow> events, bool said,
+        List<CheckpointRow>? checkpoints, Dictionary<long, (bool Back, BlockCause? Cause)> ran) => new(run.Id, run.Workflow, run.Project, run.Status,
         run.Error == null ? null : Message.FromWire(run.Error),
         blocks.Where(b => b.Status != BlockStatus.Done).Select(b => b.BlockId).Distinct().Order().ToArray(),
         blocks.OrderBy(b => b.Id).Select(b =>
         {
             var (problem, fault) = said ? Facts.Said(b.Output) : default;
+            var made = b.CarriedFrom == null ? null : MadeOf(b);
             return new BlockInfo(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
                 b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
-                b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief, Facts.Cause(b),
-                b.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(b.Usage, WorkflowDefinition.Json), b.NotRun, problem, fault);
+                b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief, ran.TryGetValue(b.Id, out var here) ? here.Cause : Facts.Cause(b),
+                b.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(b.Usage, WorkflowDefinition.Json), b.NotRun, problem, fault, b.CarriedFrom,
+                made?.Changed == true, made?.Unconfirmed == true, made?.Type, here.Back);
         }).ToArray(),
         run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"), run.ConcurrencyKey, run.QuestionTag,
         run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json), run.Outcome, InputsOf(run), Repos: RunReposOf(repos),
         RestartOf: run.RestartOf, Verdict: run.Verdict == null ? null : JsonSerializer.Deserialize<RunVerdict>(run.Verdict, WorkflowDefinition.Json),
         Events: events.Select(e => new RunEvent(e.At.ToString("O"), e.Kind, e.BlockId, e.Round,
             e.By == null ? null : JsonSerializer.Deserialize<RunOrigin>(e.By, WorkflowDefinition.Json), e.Detail)).ToArray(),
-        Continues: run.Continues, ContinuedBy: run.ContinuedBy, Checkpoints: checkpoints?.Select(Describe).ToArray());
+        Continues: run.Continues, ContinuedBy: run.ContinuedBy, Checkpoints: checkpoints?.Select(Describe).ToArray(), Walk: WalkOf(run));
+
+    internal static RunWalk? WalkOf(RunRow run) => run.Walk == null ? null : JsonSerializer.Deserialize<RunWalk>(run.Walk, WorkflowDefinition.Json);
 
     internal static Dictionary<string, string> InputsOf(RunRow run) =>
         run.Inputs == null ? [] : JsonSerializer.Deserialize<Dictionary<string, string>>(run.Inputs, WorkflowDefinition.Json) ?? [];

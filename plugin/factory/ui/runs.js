@@ -69,9 +69,17 @@ export function lastRepos(runs, flow, workflows) {
 }
 
 // The worktrees of a run that are there and its own: its own (repo null), and those of its further repositories. A run
-// that was continued names where it worked; those worktrees are the next run's.
-export const worktreesOf = run => run.continuedBy ? [] : [...(run.worktree ? [{repo: null, path: run.worktree}] : []),
-    ...(run.repos ?? []).filter(repo => repo.worktree).map(repo => ({repo: repo.name, path: repo.worktree}))];
+// that was continued names where it worked: its own worktree and those it handed over are the next run's, and only those
+// of repositories the next run did not take over are still its own.
+export const worktreesOf = run => [...(run.worktree && !run.continuedBy ? [{repo: null, path: run.worktree}] : []),
+    ...(run.repos ?? []).filter(repo => repo.worktree && !repo.handedTo).map(repo => ({repo: repo.name, path: repo.worktree}))];
+
+// The type of the block that made a round, which its output is of: for a round carried over, what made it then, whatever
+// the block of that id is now.
+export const roundType = (round, definition) => round.carriedType ?? definition?.blocks.find(b => b.id === round.block)?.type;
+
+// The rounds a run ran itself: a round carried over from the run it continues counts for no cost, time or count of it.
+export const ranHere = blocks => blocks.filter(b => !b.carriedFrom);
 
 // What a person reads of a clean-up of runs: how many went, and for each run that stayed, why.
 export function cleanupText(outcome) {
@@ -170,7 +178,7 @@ export function actionOf(run, definition) {
 // What the agents of a run cost together, over the rounds of its blocks: {turns, models, inputTokens, outputTokens,
 // cost, costUnit}; null when no round has usage. A cost only where every round that reports one names the same unit.
 export function usageOf(blocks) {
-    const used = blocks.map(b => b.usage).filter(Boolean);
+    const used = ranHere(blocks).map(b => b.usage).filter(Boolean);
     if (used.length === 0) return null;
     const sum = key => used.reduce((total, usage) => total + (usage[key] ?? 0), 0);
     const priced = used.filter(usage => usage.cost != null);
@@ -179,14 +187,10 @@ export function usageOf(blocks) {
         cost: priced.length > 0 && units.size === 1 ? priced.reduce((total, usage) => total + usage.cost, 0) : null, costUnit: priced[0]?.costUnit ?? null};
 }
 
-// The later rounds of the blocks of a run that began because work was sent back, as the counts of the runs name them:
-// by a block that first ran after the one it sent the work to, or by the block itself. The rounds that follow in the
-// loop, such as the review after the reworked work, are not ways back.
-export function sentBack(run) {
-    const first = {};
-    run.blocks.forEach((b, index) => { if (!b.notRun && !(b.block in first)) first[b.block] = index; });
-    return run.blocks.filter(b => !b.notRun && b.round > 0 && b.cause && (b.cause.block === b.block || first[b.cause.block] > first[b.block]));
-}
+// The rounds of a run that began because work was sent back, as the service says it by the rule of its limits and the
+// counts of Insights: a block's round after a later block sent the work to it, or after the block itself did. The rounds
+// that follow in the loop, such as the review after the reworked work, are not ways back, and neither is a carried round.
+export const sentBack = run => run.blocks.filter(b => b.sentBack);
 
 // The decision of a round of a wait block, as the events of its run keep it; undefined when none was made.
 export const decisionOf = (run, block) => run.events?.findLast(e => e.kind === "decide" && e.block === block.block && e.round === block.round);
@@ -196,7 +200,7 @@ export const decisionOf = (run, block) => run.events?.findLast(e => e.kind === "
 // until now, or until its run ended.
 export function waitedOf(run, definition, now) {
     const span = (from, to) => from ? Math.max(0, (to ?? run.endedAt ? at(to ?? run.endedAt) : now) - at(from)) : 0;
-    return run.blocks.reduce((total, b) => {
+    return ranHere(run.blocks).reduce((total, b) => {
         const waits = definition?.blocks.find(d => d.id === b.block)?.type === "wait" || b.status === "waiting" || decisionOf(run, b);
         return total + (waits ? span(b.startedAt, b.endedAt) : (b.dialog ?? []).reduce((asked, entry) => asked + span(entry.askedAt, entry.answeredAt ?? b.endedAt), 0));
     }, 0);

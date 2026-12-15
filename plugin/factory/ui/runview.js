@@ -4,8 +4,8 @@ import {END, START, depthsOf, latestBlocks, limitsReturns, portsOf, returnLimit,
 import {useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, NonIdealState, Spinner, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
-import {sectionsOf} from "./outputs.js";
-import {actionOf, at, cancelNote, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, flowOf, groupRuns, happenings, headline, kindOfSource, outcomeOf, runState, sentBack, usageOf, waitedOf, worktreesOf} from "./runs.js";
+import {gateResult, sectionsOf} from "./outputs.js";
+import {actionOf, at, cancelNote, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, flowOf, groupRuns, happenings, headline, kindOfSource, outcomeOf, ranHere, roundType, runState, sentBack, usageOf, waitedOf, worktreesOf} from "./runs.js";
 import {faultName, spent, tokens} from "./stats.js";
 import {Action, Chip, Field, Segmented, Select, Text, arrowTo, icon, rich, useDialog} from "./controls.js";
 import {intents, outcomeIntents, outcomes, StateTag, live, span} from "./catalog.js";
@@ -67,7 +67,7 @@ export function Standing({run, marks}) {
     const verbs = {running: t("works"), asking: t("asks you"), waiting: t("waits for your decision"), failed: t("failed")};
     const back = sentBack(run).length;
     const note = cancelNote(run);
-    return html`<div className="ff-stands" title=${note ?? undefined}>${run.status === "finished" ? html`${t("Finished")} · <b>${t("{count} steps", {count: run.blocks.length})}</b>${back > 0
+    return html`<div className="ff-stands" title=${note ?? undefined}>${run.status === "finished" ? html`${t("Finished")} · <b>${t("{count} steps", {count: ranHere(run.blocks).length})}</b>${back > 0
             && html` · <span className="ff-back">${back === 1 ? t("sent back once") : t("sent back {count} times", {count: back})}</span>`}`
         : run.status === "cancelled" ? html`${t("Cancelled at")} <b>${run.blocks[run.blocks.length - 1]?.block ?? "—"}</b>${note && " · “" + note + "”"}`
         : last ? html`<b>${last.block}</b> ${verbs[last.status]}${last.round > 0 ? " · " + t("round {round}", {round: last.round + 1}) : ""}` : ""}</div>
@@ -264,6 +264,18 @@ export function Dialog({run, block, source, invoke, busy, sent}) {
         </div>`}
     </div>`;
 }
+// What a round carried over from the run before is, wherever it is shown: carried, the run that made it when that is
+// not the run this one continues (after two continues), and what the preview said of it when it was carried.
+// open: goes to a run; without it the run is named.
+export function CarriedMarks({run, block, open}) {
+    if (!block.carriedFrom) return null;
+    const made = block.carriedFrom;
+    return html`<p className="ff-carried-marks"><${Chip} symbol="redo-2" title=${t("Carried over from run {id}: a result of that run, as this run's own.", {id: made})}>${t("carried")}<//>
+        ${made !== run.continues && html`<span className="ff-hint">${rich("made in run {id}", {id: open
+            ? html`<button type="button" className="ff-link ff-mono" title=${made} onClick=${() => open(made)}>${made.slice(0, 6)}</button>` : html`<span className="ff-mono">${made.slice(0, 6)}</span>`})}</span>`}
+        ${block.carriedChanged && html`<span className="ff-hint">${t("its block was changed since, or is given other values")}</span>`}
+        ${block.carriedUnconfirmed && html`<span className="ff-hint">${t("a later round of its block did not end as done; a merge does not take it as a passed check")}</span>`}</p>`;
+}
 // What a person decides at a wait block: its text, the outputs of the blocks that lead to it as the basis, a note for
 // the blocks that follow, and its ports.
 export function Decision({run, block, definition, invoke, busy, decided}) {
@@ -292,6 +304,7 @@ export function Decision({run, block, definition, invoke, busy, decided}) {
         ${summing && rows.length > 0 && html`<${Action} variant="minimal" symbol=${showBasis ? "chevron-down" : "chevron-right"} iconSize=${12} onClick=${() => setShowBasis(!showBasis)}
             text=${t("The outputs it is based on: {blocks}", {blocks: rows.map(row => row.block).join(", ")})}/>`}
         ${!folded && rows.map(row => html`<div key=${row.block} className="ff-basis"><span className="ff-label">${t("From {block}", {block: row.block})}</span>
+            <${CarriedMarks} run=${run} block=${row}/>
             ${basis[row.block] ? html`<${Output} text=${basis[row.block].text} shortened=${basis[row.block].shortened}/>` : html`<${Spinner} size=${16}/>`}</div>`)}
         <div className="ff-foot"><${Field} label=${t("Note for the blocks that follow")}><${Text} value=${note} change=${setNote}/><//>
             <div className="ff-actions">${ports.map((port, index) => html`<${Action} key=${port} intent=${index === 0 ? "primary" : "none"} disabled=${busy}
@@ -305,9 +318,9 @@ export function Decision({run, block, definition, invoke, busy, decided}) {
 // What the checks of a Quality gates block found in a run: each with ✓, ✗ or not run and how long it took, the end of
 // the output of one that failed, the last lines of one that passed on request, and where the run goes on with it.
 export function ChecksResult({text, run, block, definition}) {
-    let result;
-    try { result = JSON.parse(text); } catch { return html`<${Output} text=${text}/>`; }
-    const checks = result.checks ?? [];
+    const result = gateResult(text);
+    if (!result) return html`<${Output} text=${text}/>`;
+    const checks = result.checks;
     // Where fail leads to a block, that block runs again with the output; to the end, the run simply ends.
     const back = definition?.connections.find(c => c.from === block.block && c.port === "fail");
     const to = back?.to;
@@ -334,16 +347,18 @@ export function ChecksResult({text, run, block, definition}) {
             ${limitsReturns(definition) && returnLimit(definition, back) > 0 && " " + t("The run pauses when these checks have sent the work back {limit} times.", {limit: returnLimit(definition, back)})}</span></div>`}
     </div>`;
 }
-export function StepView({run, block, definition, invoke, busy, failure, close, go, openSession, openLink}) {
+export function StepView({run, block, definition, invoke, busy, failure, close, go, openSession, openLink, open}) {
     const box = useRef(null);
     useDialog(box);
     const [output, setOutput] = useState(null);
     const spec = definition?.blocks.find(b => b.id === block.block);
+    // What the output is of: the block that made the round, which for one carried over may be another type than now.
+    const type = roundType(block, definition);
     // A Quality gates block keeps what its checks found also when its fail leads nowhere and it failed.
-    const gates = spec?.type === "checks";
+    const gates = type === "checks";
     useEffect(() => {
         setOutput(null);
-        if (block.status === "done" || (gates || spec?.type === "merge") && block.status === "failed")
+        if (block.status === "done" || (gates || type === "merge") && block.status === "failed")
             invoke("runs.output", {runId: run.id, block: block.block, round: block.round}, false).then(result => setOutput(result));
     }, [run.id, block.block, block.round, block.status]);
     const source = run.source && run.source.kind !== "text" ? run.source : null;
@@ -354,7 +369,7 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
     return html`<div className="ff-backdrop" onClick=${close}></div>
         <section ref=${box} className="ff-dialog ff-stepview" role="dialog" aria-label=${block.block} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
         <header className="ff-stepview-head">
-            <div className="ff-stepview-title"><h2>${block.block}</h2><${StateTag} status=${block.status}>${block.port && spec?.type !== "end" ? " → " + block.port : ""}<//>
+            <div className="ff-stepview-title"><h2>${block.block}</h2><${StateTag} status=${block.status}>${block.port && type !== "end" ? " → " + block.port : ""}<//>
                 ${spec?.use && html`<${Chip} symbol="bot" title=${t("The version of the preset this run started with")}>${t("Preset {name}", {name: spec.use})}${spec.useVersion ? " · " + spec.useVersion : ""}<//>`}
                 <span className="ff-hint">${headline(run)}${block.round > 0 ? " · " + t("Round {round}", {round: block.round + 1}) : ""}</span></div>
             <div className="ff-actions">
@@ -367,6 +382,7 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
                 <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></div>
         </header>
         <div className="ff-stepview-body"><div className="ff-reading">
+            <${CarriedMarks} run=${run} block=${block} open=${open}/>
             ${block.reason && html`<p className="ff-reason">${said(block.reason)}</p>`}
             <${Dialog} key=${"q/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy} sent=${close}/>
             ${block.status === "waiting" && (definition
@@ -374,7 +390,7 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
                 : html`<p className="ff-hint ff-inline"><${Spinner} size=${12}/>${t("The decision is being read…")}</p>`)}
             ${failure && html`<${Callout} compact intent="danger" role="alert" style=${{marginTop: 12}}>${failure}<//>`}
             ${gates && (block.status === "done" || block.status === "failed") && output?.text ? html`<${ChecksResult} text=${output.text} run=${run} block=${block} definition=${definition}/>`
-                : (block.status === "done" || spec?.type === "merge" && block.status === "failed") && (output ? html`<${Output} text=${output.text} shortened=${output.shortened} type=${spec?.type}/>` : html`<${Spinner} size=${20}/>`)}
+                : (block.status === "done" || type === "merge" && block.status === "failed") && (output ? html`<${Output} text=${output.text} shortened=${output.shortened} type=${type}/>` : html`<${Spinner} size=${20}/>`)}
             ${block.status === "failed" && html`<div className="ff-foot"><div className="ff-actions"><${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
                 title=${t("Goes on from the failure: what the block did before, such as a comment it posted, is not done again.")}
                 onClick=${async () => { if (await invoke("runs.retry", {runId: run.id, block: block.block})) close(); }} text=${t("Retry")}/>
@@ -427,7 +443,7 @@ function eventLine(event, run) {
     }
 }
 // The run beside its board: its steps as a timeline, its details, what happened to it, and the completion report.
-export function RunPanel({run, definition, workflows, invoke, busy, back, view, reading, now, highlight, openSession}) {
+export function RunPanel({run, definition, workflows, invoke, busy, back, view, reading, now, highlight, openSession, open}) {
     const [tab, setTab] = useState("steps");
     const [report, setReport] = useState(null);
     const [deleting, setDeleting] = useState(false);
@@ -438,7 +454,6 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
         if (tab === "report" && run.status === "finished" && !report) invoke("runs.report", {runId: run.id}, false).then(result => setReport(result));
     }, [tab, run.id, run.status]);
     useEffect(() => { list.current?.querySelector(".ff-hl")?.scrollIntoView({block: "nearest"}); }, [highlight, tab]);
-    const typeOf = id => definition?.blocks.find(b => b.id === id)?.type;
     const source = run.source && run.source.kind !== "text" ? run.source : null;
     const state = runState(run);
     const outcome = outcomeOf(run);
@@ -446,6 +461,37 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
     const pointed = highlight ? [...run.blocks].reverse().find(b => b.block === highlight || b.block.startsWith(highlight + ".")) : null;
     const flow = flowOf(run, workflows);
     const ways = sentBack(run);
+
+    // A step of the timeline; one carried over from the run this one continues says so, and when the preview said its
+    // block was changed since or a later round of it failed.
+    const stepCard = block => {
+        const key = block.block + "#" + block.round;
+        const {line, action, symbol, primary} = stepLine(block, roundType(block, definition));
+        const time = block.status === "cancelled" ? "" : block.endedAt ? t("took {time}", {time: span(at(block.startedAt), at(block.endedAt))}) : block.status === "failed" ? "" : t("for {time}", {time: span(at(block.startedAt), now)});
+        return html`<div key=${key} className=${"ff-tl ff-" + block.status + (block === pointed ? " ff-hl" : "") + (key === reading ? " ff-reading-now" : "")}>
+            <section className="alta-card bp6-card ff-step">
+            <header><strong title=${block.block}>${block.block}</strong><${StateTag} status=${block.status}>${block.port && roundType(block, definition) !== "end" ? " → " + block.port : ""}<//></header>
+            <${CarriedMarks} run=${run} block=${block} open=${open}/>
+            <p className="ff-hint">${[block.round > 0 ? t("Round {round}", {round: block.round + 1}) : "", time,
+                decisionOf(run, block) && t("decided {where}", {where: who(decisionOf(run, block).by) || t("somewhere else")})].filter(Boolean).join(" · ")}</p>
+            ${block.usage && html`<p className="ff-hint" title=${usageTitle(block.usage)}><b className="ff-cost">${spent(block.usage)}</b> · ${usageLine(block.usage)}</p>`}
+            ${ways.includes(block) && block.cause && html`<p className="ff-hint ff-inline ff-back">${icon("undo-2", 12)}<span>${rich("Came back from {block} · {port}",
+                {block: html`<b>${block.cause.block}</b>`, port: block.cause.port})}</span></p>`}
+            ${(block.problem || block.fault) && html`<p className="ff-said">${block.problem && html`<b>${t("Problem:")}</b> ${block.problem} `}${block.fault
+                && html`<span className=${"ff-chip ff-fault-" + block.fault} title=${t("Where the fault lay, as the block said it")}>${t("Fault: {where}", {where: faultName(block.fault)})}</span>`}</p>`}
+            ${line && html`<p className="ff-step-line">${line}</p>`}
+            ${block.reason && html`<p className="ff-reason ff-step-line">${said(block.reason)}</p>`}
+            ${(action || block.status === "failed" || block.session) && html`<div className="ff-actions" style=${{marginTop: 8}}>
+                ${action && html`<${Action} intent=${primary ? "primary" : "none"} variant=${primary ? undefined : "minimal"} symbol=${symbol} iconSize=${13}
+                    onClick=${() => view(block)} text=${action}/>`}
+                ${block.session && html`<${Action} variant="minimal" symbol="message-square" iconSize=${13} title=${t("The whole conversation of the agent")}
+                    onClick=${() => openSession(block.session)} text=${t("Open session")}/>`}
+                ${block.status === "failed" && html`<${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
+                    onClick=${() => invoke("runs.retry", {runId: run.id, block: block.block})} text=${t("Retry")}/>`}
+            </div>`}
+            </section></div>`;
+    };
+    const carried = run.blocks.filter(b => b.carriedFrom);
 
     const steps = html`
         ${run.error && html`<p className="ff-reason" style=${{marginBottom: 8}}>${said(run.error)}</p>`}
@@ -459,32 +505,11 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
                 ${block.round > 0 ? " · " + t("round {round}", {round: block.round + 1}) : ""}</p>`)}
         <//>
         <h3>${t("Steps, the newest first")}</h3>
-        <div className="ff-timeline" ref=${list}>${[...run.blocks].reverse().map(block => {
-            const key = block.block + "#" + block.round;
-            const {line, action, symbol, primary} = stepLine(block, typeOf(block.block));
-            const time = block.status === "cancelled" ? "" : block.endedAt ? t("took {time}", {time: span(at(block.startedAt), at(block.endedAt))}) : block.status === "failed" ? "" : t("for {time}", {time: span(at(block.startedAt), now)});
-            return html`<div key=${key} className=${"ff-tl ff-" + block.status + (block === pointed ? " ff-hl" : "") + (key === reading ? " ff-reading-now" : "")}>
-                <section className="alta-card bp6-card ff-step">
-                <header><strong title=${block.block}>${block.block}</strong><${StateTag} status=${block.status}>${block.port && typeOf(block.block) !== "end" ? " → " + block.port : ""}<//></header>
-                <p className="ff-hint">${[block.round > 0 ? t("Round {round}", {round: block.round + 1}) : "", time,
-                    decisionOf(run, block) && t("decided {where}", {where: who(decisionOf(run, block).by) || t("somewhere else")})].filter(Boolean).join(" · ")}</p>
-                ${block.usage && html`<p className="ff-hint" title=${usageTitle(block.usage)}><b className="ff-cost">${spent(block.usage)}</b> · ${usageLine(block.usage)}</p>`}
-                ${ways.includes(block) && html`<p className="ff-hint ff-inline ff-back">${icon("undo-2", 12)}<span>${rich("Came back from {block} · {port}",
-                    {block: html`<b>${block.cause.block}</b>`, port: block.cause.port})}</span></p>`}
-                ${(block.problem || block.fault) && html`<p className="ff-said">${block.problem && html`<b>${t("Problem:")}</b> ${block.problem} `}${block.fault
-                    && html`<span className=${"ff-chip ff-fault-" + block.fault} title=${t("Where the fault lay, as the block said it")}>${t("Fault: {where}", {where: faultName(block.fault)})}</span>`}</p>`}
-                ${line && html`<p className="ff-step-line">${line}</p>`}
-                ${block.reason && html`<p className="ff-reason ff-step-line">${said(block.reason)}</p>`}
-                ${(action || block.status === "failed" || block.session) && html`<div className="ff-actions" style=${{marginTop: 8}}>
-                    ${action && html`<${Action} intent=${primary ? "primary" : "none"} variant=${primary ? undefined : "minimal"} symbol=${symbol} iconSize=${13}
-                        onClick=${() => view(block)} text=${action}/>`}
-                    ${block.session && html`<${Action} variant="minimal" symbol="message-square" iconSize=${13} title=${t("The whole conversation of the agent")}
-                        onClick=${() => openSession(block.session)} text=${t("Open session")}/>`}
-                    ${block.status === "failed" && html`<${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
-                        onClick=${() => invoke("runs.retry", {runId: run.id, block: block.block})} text=${t("Retry")}/>`}
-                </div>`}
-                </section></div>`;
-        })}</div>`;
+        <div className="ff-timeline" ref=${list}>${[...ranHere(run.blocks)].reverse().map(stepCard)}
+            ${carried.length > 0 && html`<p className="ff-carried-divider">${rich("Carried over from run {id}", {id: html`<button type="button"
+                className="ff-link ff-mono" onClick=${() => open(run.continues)} title=${run.continues}>${run.continues?.slice(0, 6)}</button>`})}</p>`}
+            ${[...carried].reverse().map(stepCard)}</div>`;
+
 
     const fact = (label, value) => value && html`<div className="ff-fact"><span>${label}</span><div>${value}</div></div>`;
     const details = html`

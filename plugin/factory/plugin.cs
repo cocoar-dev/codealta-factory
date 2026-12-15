@@ -990,15 +990,18 @@ public sealed partial class FactoryPlugin : PluginBase
         root.Add(checkpoint);
 
         string? continued = null, continueWorkflow = null, confirmed = null;
-        var dryRun = false; var allowEffects = false;
+        var dryRun = false; var allowEffects = false; var fresh = false;
         var continueInputs = new Dictionary<string, string>();
-        var go = new AltaCommand("continue", "Continue a run in its worktree with the workflow as it is now, as a new run: the run ends as continued and the new one begins at the start of the workflow, with every check and review anew. --dry-run shows what would happen and gives the confirmation; --confirm with it and --stdin continues.") { new CommandUsage(), new HelpOption() };
+        var continueFrom = new List<string>();
+        var go = new AltaCommand("continue", "Continue a run in its worktree with the workflow as it is now, as a new run: the run ends as continued, and the new one goes on at the blocks where it stood, with the latest result of each of its blocks carried over; one that had finished begins at the start. --from names other blocks to go on at; --fresh begins at the start and carries nothing, every check and review anew. --dry-run shows what would happen and gives the confirmation; --confirm with it continues, and --stdin gives the new run a task of its own.") { new CommandUsage(), new HelpOption() };
         go.Add("<run-id>", "The id of the run to continue.", value => continued = value);
         go.Add("workflow=", "The workflow to go on with: projects/<project>/<name>, shared/<name>, or only <name>. Defaults to the workflow of the run, as it is now.", value => continueWorkflow = value);
         go.Add("dry-run", "Show what would happen, and change nothing: the files that would be kept, what lies between the project and the worktree, what acts outward.", _ => dryRun = true);
         go.Add("confirm=", "The confirmation of the preview. Continuing is refused when anything it showed has changed since.", value => confirmed = value);
         go.Add("allow-effects", "Continue although the run acted outward already and the workflow has blocks that can do so again.", _ => allowEffects = true);
-        go.Add("stdin", "Read what the new run is to do from standard input.", _ => { });
+        go.Add("from=", "A block to go on at instead of where the run stood; once per block. Give the same as with --dry-run.", value => continueFrom.Add(value ?? ""));
+        go.Add("fresh", "Begin at the start of the workflow and carry nothing over: every check and review runs anew, and the results of the run are history in the prompts. Give the same as with --dry-run.", _ => fresh = true);
+        go.Add("stdin", "Read what the new run is to do from standard input; without it the new run keeps the task of the run, unless it begins at the start.", _ => { });
         go.Add("input=", "A value of an input of the workflow, as name=value, instead of the one the run had; once per input.", value =>
         {
             var equals = value?.IndexOf('=') ?? -1;
@@ -1011,9 +1014,11 @@ public sealed partial class FactoryPlugin : PluginBase
             var run = await factory.GetRun(Required(continued, "the id of the run"), false);
             var address = continueWorkflow == null ? run.Workflow : await WorkflowAddress(run.Project, continueWorkflow, token);
             var inputs = continueInputs.Count > 0 ? continueInputs : null;
-            if (dryRun) return Shown(await factory.PreviewContinue(run.Id, address, inputs, Caller(context)));
+            string[]? from = continueFrom.Count > 0 ? continueFrom.ToArray() : null;
+            if (dryRun) return Shown(await factory.PreviewContinue(run.Id, address, inputs, Caller(context), from, fresh));
             var (_, origin) = await MayStart(context, run.Project, token);
-            return Shown(await factory.ContinueRun(new ContinueRunRequest(run.Id, address, await context.Stdin.ReadToEndAsync(token), confirmed!, allowEffects, inputs, origin, HostLanguage)));
+            return Shown(await factory.ContinueRun(new ContinueRunRequest(run.Id, address, await context.Stdin.ReadToEndAsync(token), confirmed!, allowEffects, inputs, origin, HostLanguage,
+                from, fresh)));
         }, needsProject: false));
         root.Add(go);
 
@@ -1263,17 +1268,19 @@ public sealed partial class FactoryPlugin : PluginBase
     {
         preview.Run, preview.Workflow, preview.WorkflowFolder, Faults = preview.Faults.Select(f => f.In(HostLanguage)).ToArray(), Refused = preview.Refused?.In(HostLanguage),
         preview.Worktree, preview.Branch, preview.Base, preview.CheckpointState, preview.Checkpoint, preview.Drift, preview.Done, preview.Possible, preview.Unclear, preview.UnclearRan,
-        preview.Inputs, preview.DroppedInputs, preview.Changes, preview.NeedsEffects, preview.Handover, preview.Confirmation
+        preview.Inputs, preview.DroppedInputs, preview.Changes, preview.NeedsEffects, preview.Fresh, preview.Entries, preview.Beside, preview.Passed, preview.Carried, preview.Skipped,
+        Left = preview.Left.Select(l => new { l.Block, l.Round, Why = l.Why.In(HostLanguage) }).ToArray(), preview.Blocks,
+        EntryFaults = preview.EntryFaults.Select(f => f.In(HostLanguage)).ToArray(), preview.Handover, preview.Confirmation
     };
 
     private static object Shown(RunInfo run) => new
     {
         run.Id, run.Workflow, run.Project, run.Status, run.Outcome, Error = run.Error?.In(HostLanguage), run.WorkflowChanged, run.Waiting, run.Task, run.Inputs, run.CreatedAt, run.EndedAt, run.ConcurrencyKey, run.Origin,
-        run.RestartOf, run.Verdict, run.Events, run.Continues, run.ContinuedBy,
+        run.RestartOf, run.Verdict, run.Events, run.Continues, run.ContinuedBy, run.Walk,
         Checkpoints = run.Checkpoints?.Select(Shown).ToArray(),
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree, run.Repos,
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief,
-            b.StartedAt, b.EndedAt, b.Cause, b.Usage, b.NotRun, b.Problem, b.Fault })
+            b.StartedAt, b.EndedAt, b.Cause, b.Usage, b.NotRun, b.Problem, b.Fault, b.CarriedFrom, b.CarriedChanged, b.CarriedUnconfirmed, b.CarriedType, b.SentBack })
     };
 
     // The project of a command is the one --project names, else the one of the calling session. A command that needs

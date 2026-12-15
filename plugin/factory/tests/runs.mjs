@@ -95,7 +95,7 @@ assert.equal(inputsOf([version, channel], {}), null);
         block("implement", "done", {port: "next", usage: usage(0.4), startedAt: "2026-12-09T08:00:00", endedAt: "2026-12-09T08:03:00"}),
         block("gates", "done", {port: "pass", cause: {block: "implement", port: "next", round: 0}}),
         block("review", "done", {port: "rework", usage: usage(0.1, {models: ["opus"]}), cause: {block: "gates", port: "pass", round: 0}}),
-        block("implement", "done", {round: 1, port: "next", usage: usage(0.2), cause: {block: "review", port: "rework", round: 0},
+        block("implement", "done", {round: 1, port: "next", usage: usage(0.2), cause: {block: "review", port: "rework", round: 0}, sentBack: true,
             dialog: [{question: "Which?", askedAt: "2026-12-09T08:05:00", answer: "This.", answeredAt: "2026-12-09T08:07:00"}]}),
         // The rounds that follow in the loop are not ways back, and a round the limit refused did not run.
         block("gates", "done", {round: 1, port: "pass", cause: {block: "implement", port: "next", round: 1}}),
@@ -116,7 +116,6 @@ assert.equal(inputsOf([version, channel], {}), null);
     assert.equal(usageOf([{usage: usage(null)}, {usage: usage(0.5)}]).cost, 0.5);
 
     assert.deepEqual(sentBack(told).map(b => b.block + "#" + b.round), ["implement#1"]);
-    assert.deepEqual(sentBack(run("s", "running", [block("fix", "done"), block("fix", "running", {round: 1, cause: {block: "fix", port: "again", round: 0}})])).length, 1);
 
     assert.equal(decisionOf(told, told.blocks.at(-1)).detail, "approve");
     assert.equal(decisionOf(told, told.blocks[0]), undefined);
@@ -126,6 +125,13 @@ assert.equal(inputsOf([version, channel], {}), null);
     assert.equal(waitedOf(open, null, Date.parse("2026-12-09T08:02:00Z")), 0);
     assert.equal(waitedOf(open, {blocks: [{id: "hold", type: "wait"}]}, Date.parse("2026-12-09T08:02:00Z")), 2 * 60000);
     assert.equal(waitedOf({...open, endedAt: "2026-12-09T08:01:00"}, {blocks: [{id: "hold", type: "wait"}]}, Date.parse("2026-12-09T09:00:00Z")), 60000);
+
+    // A round carried over from the run before counts for no cost, wait or way back of this run.
+    const carried = {...told, blocks: [...told.blocks.map(b => ({...b, carriedFrom: "a1b2c3d4e5f6", sentBack: false})), block("approval", "waiting", {round: 1, startedAt: "2026-12-09T09:00:00"})],
+        endedAt: "2026-12-09T09:01:00"};
+    assert.equal(usageOf(carried.blocks), null);
+    assert.deepEqual(sentBack(carried), []);
+    assert.equal(waitedOf(carried, null, 0), 60000);
 
     // The end of the run stands where it happened: after the decision that led to it, before the verdict on it.
     assert.deepEqual(happenings(told).map(e => e.kind), ["start", "retry", "decide", "finish", "verdict"]);
@@ -167,6 +173,9 @@ assert.deepEqual(lastRepos([], "release", workflows), {});
 assert.deepEqual(worktreesOf({worktree: "/w/run", repos: [{name: "svc", worktree: "/w/svc"}, {name: "lib", worktree: null}]}),
     [{repo: null, path: "/w/run"}, {repo: "svc", path: "/w/svc"}]);
 assert.deepEqual(worktreesOf({worktree: null}), []);
+// A run that was continued has only the worktrees of repositories the run that continues it did not take over.
+assert.deepEqual(worktreesOf({worktree: "/w/run", continuedBy: "b", repos: [{name: "svc", worktree: "/w/svc", handedTo: "b"}, {name: "lib", worktree: "/w/lib"}]}),
+    [{repo: "lib", path: "/w/lib"}]);
 // What a clean-up of runs says: how many went, and why each that stayed stayed, as the service gives the reason.
 assert.equal(cleanupText({removed: ["a", "b"], kept: []}), "Removed 2 runs.");
 assert.equal(cleanupText({removed: ["a"], kept: ["k"], reasons: {k: {en: "The worktree of the repository 'svc' stays: dirty.", de: "x"}}}),

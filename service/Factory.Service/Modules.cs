@@ -495,8 +495,8 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
     // How much the results of the blocks so far may take of a prompt, as text: about 6,000 tokens.
     internal const int ResultsRoom = 24 * 1024;
 
-    // The latest result of each block the block reads (all when it names none), each with its round and port, the newest
-    // last. What does not fit into ResultsRoom is left out from the oldest on, and named. shown: the block whose output
+    // The latest result of each block the block reads (all when it names none), each with its round and port and, when
+    // the run carried it over from the run it continues, that run; the newest last. What does not fit into ResultsRoom is left out from the oldest on, and named. shown: the block whose output
     // the reason why this block runs holds already.
     static void Results(BlockContext block, StringBuilder text, bool german, string? shown)
     {
@@ -509,7 +509,8 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         var room = ResultsRoom;
         foreach (var result in Enumerable.Reverse(chosen))
         {
-            var line = $"- {result.Block} ({(german ? "Runde" : "round")} {result.Round + 1}{(result.Port == null ? "" : ", " + result.Port)}): {Shortened(result.Output)}";
+            var carried = result.CarriedFrom == null ? "" : german ? $", übernommen aus Lauf {result.CarriedFrom}" : $", carried over from run {result.CarriedFrom}";
+            var line = $"- {result.Block} ({(german ? "Runde" : "round")} {result.Round + 1}{(result.Port == null ? "" : ", " + result.Port)}{carried}): {Shortened(result.Output)}";
             if (line.Length > room && lines.Count > 0) { left.Insert(0, result.Block); continue; }
             lines.Insert(0, line);
             room -= line.Length;
@@ -568,23 +569,30 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
     static (string Text, bool HasOutput)? Why(BlockContext block, bool german)
     {
         if (block.Trigger is not { } came) return null;
-        if (block.Definition.Blocks.FirstOrDefault(b => b.Id == came.Block)?.Type == "wait")
+        var carried = came.CarriedFrom == null ? "" : german ? $" (übernommen aus Lauf {came.CarriedFrom})" : $" (carried over from run {came.CarriedFrom})";
+        // A transition of the run before that the workflow no longer has is said as what it was then.
+        var leads = block.Definition.Connections.Any(c => c.From == came.Block && c.Port == came.Port && c.To == block.Execution.BlockId);
+        if ((came.Type ?? block.Definition.Blocks.FirstOrDefault(b => b.Id == came.Block)?.Type) == "wait")
         {
             using var decision = JsonDocument.Parse(came.Output);
             var note = decision.RootElement.ValueKind == JsonValueKind.Object && decision.RootElement.TryGetProperty("note", out var said)
                 && said.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(said.GetString()) ? said.GetString()!.Trim() : null;
-            return note == null ? null : (german
-                ? $"Eine Person hat am Baustein '{came.Block}' „{came.Port}“ gewählt, das zu dir führt, und dazu geschrieben: {note}"
-                : $"A person chose '{came.Port}' at the block '{came.Block}', which leads to you, and wrote: {note}", false);
+            if (note == null) return null;
+            // Who decided, as the decision recorded it: the session of an agent where a block let one, else a person.
+            var agent = decision.RootElement.TryGetProperty("by", out var by) && by.ValueKind == JsonValueKind.Object && by.TryGetProperty("kind", out var kind)
+                && kind.ValueKind == JsonValueKind.String && kind.GetString() == "agent";
+            return (german
+                ? $"{(agent ? "Die Session eines Agenten" : "Eine Person")} hat am Baustein '{came.Block}' „{came.Port}“ gewählt, {(leads ? "das zu dir führt" : "das damals hierher führte")}, und dazu geschrieben{carried}: {note}"
+                : $"{(agent ? "The session of an agent" : "A person")} chose '{came.Port}' at the block '{came.Block}', {(leads ? "which leads to you" : "which led here then")}, and wrote{carried}: {note}", false);
         }
         if (came.Port == WorkflowDefinition.ErrorPort)
             return (german
-                ? $"'{came.Block}' ist gescheitert, und sein Fehlerweg führt zu dir: {Shortened(came.Output)}"
-                : $"'{came.Block}' failed, and its error path leads to you: {Shortened(came.Output)}", true);
-        if (block.Execution.Round == 0) return null;
+                ? $"'{came.Block}' ist gescheitert{carried}, und sein Fehlerweg {(leads ? "führt zu dir" : "führte damals hierher")}: {Shortened(came.Output)}"
+                : $"'{came.Block}' failed{carried}, and its error path {(leads ? "leads to you" : "led here then")}: {Shortened(came.Output)}", true);
+        if (!block.Again) return null;
         return (german
-            ? $"Du läufst in Runde {block.Execution.Round + 1}, weil '{came.Block}' „{came.Port}“ gewählt hat. Was es gefunden hat, ist deine Aufgabe jetzt: {Shortened(came.Output)}"
-            : $"You run in round {block.Execution.Round + 1} because '{came.Block}' chose '{came.Port}'. What it found is your task now: {Shortened(came.Output)}", true);
+            ? $"Du läufst in Runde {block.Execution.Round + 1}, weil '{came.Block}' „{came.Port}“ gewählt hat{carried}. Was es gefunden hat, ist deine Aufgabe jetzt: {Shortened(came.Output)}"
+            : $"You run in round {block.Execution.Round + 1} because '{came.Block}' chose '{came.Port}'{carried}. What it found is your task now: {Shortened(came.Output)}", true);
     }
 }
 

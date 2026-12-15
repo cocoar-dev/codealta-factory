@@ -25,10 +25,11 @@ public sealed record EventFact(DateTime At, string Kind, string? Block, int? Rou
 // Labels: the labels of the source that read as names. Groups: what runs can be compared by besides their workflow:
 // the values of the inputs that have fixed choices.
 // Verdict: how the result was judged, by a person afterwards (VerdictBy: canvas, agent or alta) or else by the last
-// block that gave one (VerdictBy: block).
+// block that gave one (VerdictBy: block). Walked: the blocks the token of a run that continues another passed when it
+// began, in order, which count as visited before any round it ran.
 public sealed record RunFact(string Id, string Project, string? Space, string Workflow, string Fingerprint, string SourceKind, string? SourceKey, string[] Labels,
     Dictionary<string, string> Groups, string? Origin, string Status, string? Outcome, DateTime CreatedAt, DateTime? EndedAt, string? RestartOf, string? Verdict,
-    string? VerdictBy, BlockFact[] Blocks, EventFact[] Events, string? Continues = null, string? ContinuedBy = null);
+    string? VerdictBy, BlockFact[] Blocks, EventFact[] Events, string? Continues = null, string? ContinuedBy = null, string[]? Walked = null);
 
 public static class Facts
 {
@@ -54,8 +55,10 @@ public static class Facts
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(behaviour, WorkflowDefinition.Json))))[..12].ToLowerInvariant();
     }
 
-    public static RunFact Of(RunRow run, IReadOnlyList<BlockRow> rows, IReadOnlyList<EventRow> events)
+    // A round a run carried over from the run it continues is a fact of that run, not of this one.
+    public static RunFact Of(RunRow run, IReadOnlyList<BlockRow> all, IReadOnlyList<EventRow> events)
     {
+        var rows = all.Where(row => row.CarriedFrom == null).ToList();
         WorkflowDefinition? definition = null;
         try { definition = JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json); }
         catch (JsonException) { }
@@ -63,15 +66,18 @@ public static class Facts
         var inputs = RunEngine.InputsOf(run);
         var groups = (definition?.Inputs ?? []).Where(input => input.Choices is { Length: > 0 } && inputs.TryGetValue(input.Name, out var value) && value.Length > 0)
             .ToDictionary(input => input.Name, input => inputs[input.Name]);
+        // A run that went on where another stood records every cause: one of its rounds without a cause has none.
+        var walk = RunEngine.WalkOf(run);
         var blocks = rows.OrderBy(row => row.Id).Select(row => Of(row, definition?.Blocks.FirstOrDefault(b => b.Id == row.BlockId),
-            Cause(row) ?? (row.Round > 0 ? Inferred(row, rows, definition) : null))).ToArray();
+            Cause(row) ?? (row.Round > 0 && walk == null ? Inferred(row, rows, definition) : null))).ToArray();
         var given = run.Verdict == null ? null : JsonSerializer.Deserialize<RunVerdict>(run.Verdict, WorkflowDefinition.Json);
         var judged = blocks.LastOrDefault(b => b.Verdict != null);
         return new RunFact(run.Id, run.Project, run.Space, run.Workflow, definition == null ? "" : Fingerprint(definition), source?.Kind ?? "text", Hashed(run.SourceKey),
             (source?.Labels ?? []).Where(label => IsName(label, LabelLength)).Distinct().Take(LabelsLimit).ToArray(), groups, OriginKind(run.Origin), run.Status, run.Outcome,
             run.CreatedAt, run.EndedAt, run.RestartOf,
             given?.Value ?? judged?.Verdict, given != null ? given.By?.Kind ?? "person" : judged != null ? "block" : null, blocks,
-            events.OrderBy(e => e.Id).Select(e => new EventFact(e.At, e.Kind, e.BlockId, e.Round, OriginKind(e.By))).ToArray(), run.Continues, run.ContinuedBy);
+            events.OrderBy(e => e.Id).Select(e => new EventFact(e.At, e.Kind, e.BlockId, e.Round, OriginKind(e.By))).ToArray(), run.Continues, run.ContinuedBy,
+            walk?.Passed.Select(p => p.Block).ToArray());
     }
 
     private static string? OriginKind(string? origin)
@@ -204,15 +210,22 @@ public static class Stats
         };
     }
 
-    // The later rounds of the blocks of a run that began because work was sent back: by a block that first ran after
-    // the one it sent the work to, or by the block itself. The rounds that follow in the loop, such as the review after
-    // the reworked work, are not ways back.
-    private static IEnumerable<BlockFact> SentBack(RunFact run)
+    // The rounds of the blocks of a run that began because work was sent back: by a block that was visited after the one
+    // it sent the work to, or by the block itself. The rounds that follow in the loop, such as the review after the
+    // reworked work, are not ways back. Which block was visited first is decided as for the limits (RunEngine.FirstVisit),
+    // by the order of the rounds, which is that of their rows; a round that a round of the run before led to is no way
+    // back of this run.
+    internal static IEnumerable<BlockFact> SentBack(RunFact run)
     {
-        var firstRan = run.Blocks.Where(b => !b.NotRun).GroupBy(b => b.Block).ToDictionary(g => g.Key, g => g.Min(b => b.StartedAt));
-        return run.Blocks.Where(b => !b.NotRun && b.Round > 0 && b.CauseBlock != null
-            && (b.CauseBlock == b.Block || firstRan.TryGetValue(b.CauseBlock, out var from) && firstRan[b.Block] < from));
+        var walked = run.Walked ?? [];
+        var ran = run.Blocks.Where(b => !b.NotRun).ToList();
+        (int, long) First(string block) => RunEngine.FirstVisit(walked, block, ran.FindIndex(b => b.Block == block) is var at and >= 0 ? at : null);
+        return ran.Where(b => b.CauseBlock != null && (b.CauseRound == null || ran.Any(c => c.Block == b.CauseBlock && c.Round == b.CauseRound))
+            && (b.CauseBlock == b.Block || First(b.Block).CompareTo(First(b.CauseBlock)) < 0));
     }
+
+    // Whether a round is the first a block ran in its run.
+    private static bool FirstRound(RunFact run, BlockFact block) => ReferenceEquals(run.Blocks.FirstOrDefault(b => b.Block == block.Block && !b.NotRun), block);
 
     private static object Summary(IReadOnlyList<RunFact> runs)
     {
@@ -315,11 +328,11 @@ public static class Stats
                         }).Where(p => p.Text != null).Take(ProblemsShown).Select(p => new { run = p.Id, round = p.Round + 1, saidBy = p.By, problem = p.Text }).ToArray()
                         is { Length: > 0 } problems ? problems : null
                 }).OrderByDescending(b => b.rounds).ToList();
-            var checks = rounds.Where(x => x.Block.Checks != null).SelectMany(x => x.Block.Checks!.Select(check => (x.Block, Check: check)))
+            var checks = rounds.Where(x => x.Block.Checks != null).SelectMany(x => x.Block.Checks!.Select(check => (x.Run, x.Block, Check: check)))
                 .GroupBy(x => (x.Block.Block, x.Check.Name)).Select(check => new
                 {
                     block = check.Key.Block, check = check.Key.Name, ran = check.Count(x => x.Check.Status is "pass" or "fail"),
-                    failed = check.Count(x => x.Check.Status == "fail"), failedInFirstRound = check.Count(x => x.Check.Status == "fail" && x.Block.Round == 0),
+                    failed = check.Count(x => x.Check.Status == "fail"), failedInFirstRound = check.Count(x => x.Check.Status == "fail" && FirstRound(x.Run, x.Block)),
                     skipped = check.Count(x => x.Check.Status == "skip"), medianSeconds = Median(check.Where(x => x.Check.Seconds != null).Select(x => x.Check.Seconds!.Value))
                 }).ToList();
             var decisions = rounds.Where(x => x.Block.Type == "wait" && x.Block.Status == BlockStatus.Done).GroupBy(x => x.Block.Block).Select(at =>

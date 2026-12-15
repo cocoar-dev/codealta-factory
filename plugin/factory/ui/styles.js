@@ -20,6 +20,8 @@ export const styles = `
 .ff-app p {margin:0}
 .ff-app code {font-size:12px}
 .ff-hint {color:var(--sub);font-size:12px}
+/* Read by a screen reader, not shown. */
+.ff-sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .ff-grow {flex:1}
 
 /* The bar of the canvas, as the bar of an artifact. */
@@ -179,6 +181,9 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-app .ff-field .bp6-html-select,.ff-app .ff-field .bp6-input-group {width:100%}
 .ff-app textarea.bp6-input {min-height:72px;resize:vertical}
 .ff-app textarea.bp6-input.ff-prose {font-family:inherit;font-size:13px}
+/* The text of a field wraps, also a long word: it never scrolls sideways. WebKit sizes the placeholder of a text area as if
+   the window were not zoomed, and in a zoomed window that alone overflows the field and shows a scrollbar under it. */
+.ff-app textarea.bp6-input {overflow-x:hidden;overflow-wrap:anywhere}
 .ff-app textarea.bp6-input.tall {min-height:170px}
 .ff-app textarea.bp6-input.ff-four {min-height:92px}
 .ff-app textarea.bp6-input.ff-body {min-height:112px}
@@ -387,6 +392,12 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-tl::before {content:"";position:absolute;left:-23px;top:12px;width:12px;height:12px;border-radius:50%;background:var(--sheet);border:2px solid var(--status,var(--line-strong))}
 .ff-app .ff-tl .ff-step {margin-top:0}
 .ff-tl.ff-hl .ff-step {border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+/* The rounds a run carried over from the run it continues, under a line of their own. */
+.ff-carried-divider {position:relative;margin:4px 0 12px;padding-top:8px;border-top:1px dashed var(--line-strong);color:var(--sub);font-size:12px}
+.ff-carried-divider .ff-link {font-size:12px}
+.ff-carried-marks {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:4px}
+.ff-tl:has(.ff-carried-marks)::before {border-style:dashed}
+.ff-carried-result {margin-top:6px}
 /* What a block said was wrong, and what happened to a run besides the results of its blocks. */
 .ff-said {margin-top:6px;font-size:12.5px;overflow-wrap:anywhere}
 .ff-events {display:flex;flex-direction:column;gap:8px;margin-top:10px}
@@ -515,6 +526,9 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-round {color:var(--sub);font-size:11px}
 .ff-node.ff-stack {box-shadow:5px 5px 0 -1px var(--sheet),5px 5px 0 0 var(--line),0 6px 18px -12px #000}
 .ff-node.ff-idle {opacity:.72;box-shadow:none}
+/* A block whose result was carried over from the run this one continues: done, but not run here. */
+.ff-node.ff-carried {border-style:dashed}
+.ff-carried-tag {color:var(--sub);font-size:11px;font-style:italic}
 .ff-running {--status:var(--blue)}.ff-waiting,.ff-asking {--status:var(--amber)}.ff-failed,.ff-blocked {--status:var(--red)}.ff-done,.ff-finished {--status:var(--green)}.ff-cancelled {--status:var(--sub)}
 .ff-node.ff-running,.ff-node.ff-waiting,.ff-node.ff-asking,.ff-node.ff-failed {border-color:var(--status);box-shadow:0 0 0 3px color-mix(in srgb,var(--status) 28%,transparent),0 6px 18px -12px #000}
 .ff-node .react-flow__handle {width:9px;height:9px}

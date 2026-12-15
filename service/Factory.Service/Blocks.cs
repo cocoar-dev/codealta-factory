@@ -20,16 +20,22 @@ public sealed record Call(string Key, string Id);
 
 // What a block works with: its run, the outputs so far, and the record of the calls its modules make.
 // The block whose port led here last, with what it gave: why a block runs, and in a later round why it runs again.
-public sealed record BlockTrigger(string Block, string Port, int Round, string Output);
+// CarriedFrom: the run it was given in, when the run carried it over from the run it continues. Type: what the block
+// was when it gave it.
+public sealed record BlockTrigger(string Block, string Port, int Round, string Output, string? CarriedFrom = null, string? Type = null);
 
 // The latest result of a block that is done, as an agent reads it: who gave it, in which round, by which port.
-public sealed record BlockResult(string Block, int Round, string? Port, string Output);
+// CarriedFrom: the run it was given in, when the run carried it over from the run it continues.
+public sealed record BlockResult(string Block, int Round, string? Port, string Output, string? CarriedFrom = null);
 
 public sealed partial class BlockContext(FactoryStore store, AgentGateway agents, IBlockResults results, ModelProfiles models, FactoryOptions options,
     BlockExecution execution, RunRow run, WorkflowDefinition definition, IReadOnlyDictionary<string, string> outputs, CancellationToken cancellation,
-    BlockTrigger? trigger = null, IReadOnlyList<BlockResult>? done = null, IReadOnlyList<RunRepoRow>? repos = null)
+    BlockTrigger? trigger = null, IReadOnlyList<BlockResult>? done = null, IReadOnlyList<RunRepoRow>? repos = null, bool? again = null)
 {
     public BlockTrigger? Trigger => trigger;
+    // The block runs again in this run, or goes on with a round of the run it continues that had come back: not so for
+    // its first round in a run that carried earlier ones over.
+    public bool Again => again ?? execution.Round > 0;
     // The latest result of every block that is done, in the order they ended.
     public IReadOnlyList<BlockResult> Done => done ?? outputs.Select(o => new BlockResult(o.Key, 0, null, o.Value)).ToList();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -405,6 +411,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         List<BlockResult> latest;
         WorkflowDefinition definition;
         BlockTrigger? trigger;
+        bool again;
         List<RunRepoRow> repos;
         List<BlockRow> history;
         await using (var db = store.Open())
@@ -419,13 +426,27 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             var done = history.Where(b => b.Status == BlockStatus.Done && b.Output != null).ToList();
             outputs = done.GroupBy(b => b.BlockId).ToDictionary(g => g.Key, g => g.Last().Output!);
             latest = done.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.EndedAt ?? b.StartedAt).ThenBy(b => b.Id)
-                .Select(b => new BlockResult(b.BlockId, b.Round, b.Port, b.Output!)).ToList();
+                .Select(b => new BlockResult(b.BlockId, b.Round, b.Port, b.Output!, b.CarriedFrom)).ToList();
             repos = await db.RunRepos.AsNoTracking().Where(r => r.RunId == execution.RunId).ToListAsync();
-            trigger = done.LastOrDefault(b => definition.Connections.Any(c => c.From == b.BlockId && c.Port == b.Port && c.To == execution.BlockId)) is { } last
-                ? new BlockTrigger(last.BlockId, last.Port!, last.Round, last.Output!) : null;
+            // Why the round runs is the round its cause names, as the run recorded it. A round of a run kept before rounds
+            // said so has no cause: the last result whose port leads here is taken for it, as then; a run that went on
+            // where another stood records every cause, and a round of it without one has none.
+            var walk = RunEngine.WalkOf(run);
+            var came = Facts.Cause(row!) is { } led ? done.SingleOrDefault(b => b.BlockId == led.Block && b.Round == led.Round)
+                : walk == null ? done.LastOrDefault(b => definition.Connections.Any(c => c.From == b.BlockId && c.Port == b.Port && c.To == execution.BlockId)) : null;
+            // A carried one is told only to a block that may read its block, as what its block was when it gave it.
+            var reads = definition.Blocks.FirstOrDefault(b => b.Id == execution.BlockId && b.Type is "agent" or "wait")?.Reads;
+            if (came?.CarriedFrom != null && reads != null && !reads.Any(read => came.BlockId == read || came.BlockId.StartsWith(read + ".", StringComparison.Ordinal))) came = null;
+            trigger = came == null ? null : new BlockTrigger(came.BlockId, came.Port!, came.Round, came.Output!, came.CarriedFrom,
+                RunEngine.MadeOf(came)?.Type ?? definition.Blocks.FirstOrDefault(b => b.Id == came.BlockId)?.Type);
+            // The block was visited before this round, as the limits and Insights decide it, or the round goes on with one
+            // of the run before that had come back.
+            var first = history.Where(b => b.BlockId == execution.BlockId && b.CarriedFrom == null).Select(b => (long?)b.Id).Min();
+            again = RunEngine.FirstVisit(walk?.Passed.Select(p => p.Block).ToArray() ?? [], execution.BlockId, first).CompareTo((1, row!.Id)) < 0
+                || execution.Round > 0 && came?.CarriedFrom != null;
         }
         var block = definition.Block(execution.BlockId);
-        var context = new BlockContext(store, agents, results, models, options, execution, run, definition, outputs, cancellation, trigger, latest, repos);
+        var context = new BlockContext(store, agents, results, models, options, execution, run, definition, outputs, cancellation, trigger, latest, repos, again);
         var held = block.Lock is { } name ? await Lock(run.Project, name, execution, cancellation) : null;
         try
         {

@@ -27,11 +27,18 @@ public static class MergeModule
     {
         var repo = definition.Block(merge.BlockId).Repo;
         var ids = definition.Blocks.Where(b => b.Type == "checks" && b.Repo == repo).Select(b => b.Id).ToHashSet();
-        // Include parallel gates too. A new round that hasn't passed yet supersedes an earlier green one.
+        // Include parallel gates too. A new round that hasn't passed yet supersedes an earlier green one. A round carried
+        // from the run before counts only when it was a Quality gates block of the same repository that has not changed
+        // since, and no later round of it failed or stopped.
         var gates = new List<Gate>();
         foreach (var group in history.Where(b => ids.Contains(b.BlockId)).GroupBy(b => b.BlockId))
         {
             var row = group.MaxBy(b => b.Round)!;
+            if (row.CarriedFrom != null && !(RunEngine.MadeOf(row) is { Type: "checks", Changed: false, Unconfirmed: false } made && made.Repo == repo))
+            {
+                gates.Add(new(row.BlockId, row.Round, null, false));
+                continue;
+            }
             using var output = JsonDocument.Parse(row.Output ?? "{}");
             var revision = CheckedRevision.From(output.RootElement);
             var passed = row.Status == BlockStatus.Done && row.Port == "pass";
@@ -43,10 +50,12 @@ public static class MergeModule
         if (gates.Count == 0) return null;
 
         // Follow recorded transitions, not block names or the newest review of an unrelated branch.
+        // A round is visited once: no history of causes, however it came to be, makes the path go round.
         var rounds = history.ToDictionary(b => (b.BlockId, b.Round));
         var path = new List<BlockCause>();
         var step = rounds[(merge.BlockId, merge.Round)];
-        while (Facts.Cause(step) is { } cause && rounds.TryGetValue((cause.Block, cause.Round), out var prior))
+        var visited = new HashSet<(string, int)> { (merge.BlockId, merge.Round) };
+        while (Facts.Cause(step) is { } cause && rounds.TryGetValue((cause.Block, cause.Round), out var prior) && visited.Add((cause.Block, cause.Round)))
         {
             path.Add(cause);
             if (ids.Contains(cause.Block)) break;

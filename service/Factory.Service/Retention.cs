@@ -39,7 +39,7 @@ public sealed class Retention(FactoryStore store, RunEngine engine, IClientTrans
     {
         string[] sessions;
         await using (var db = store.Open())
-            sessions = await db.Blocks.Where(b => b.RunId == run.Id && b.Session != null).Select(b => b.Session!).Distinct().ToArrayAsync();
+            sessions = await db.Blocks.Where(b => b.RunId == run.Id && b.Session != null && b.CarriedFrom == null).Select(b => b.Session!).Distinct().ToArrayAsync();
         return sessions.Length == 0 || await transport.ArchiveSessions(run.Connection, run.Project, sessions);
     }
 

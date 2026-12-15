@@ -28,7 +28,9 @@ export function Detail({detail}) {
     return html`<small className=${"ff-detail" + (detail.mono ? " ff-mono" : "") + (detail.missing ? " ff-missing" : "")} title=${detail.text}>${detail.text}</small>`;
 }
 export function Block({id, data, selected}) {
-    // run: where the block stands in the run that is shown: {reached, port, round, since}; absent in the editor.
+    // run: where the block stands in the run that is shown: {reached, port, round, since, carried, passed}; absent in the editor.
+    // carried: its latest round was carried over from the run this one continues, not run here; passed: the token of a
+    // run that continues passed it on its way, without a result.
     // handles: the inputs and ports with their side and place, as the routes have them; open: the ports that lead nowhere.
     // tip: how to connect, beside the first port that leads nowhere; connectFrom: starts a connection by a click.
     // peek: opens a subflow of a run over the board.
@@ -47,9 +49,9 @@ export function Block({id, data, selected}) {
     useEffect(() => { updateNode(id); }, [id, geometry, updateNode]);
     const classes = ["ff-node", "ff-" + cardTone(data), fixed && "ff-sized", fixed && run && fixed.height < 116 && "ff-short-run",
         Object.hasOwn(colors, appearance?.color) && "ff-tinted", terminal && "ff-terminal", type === "flow" && "ff-stack",
-        selected && "selected", faulty && "faulty", status && "ff-" + status, run && !run.reached && "ff-idle"];
+        selected && "selected", faulty && "faulty", status && "ff-" + status, run && !run.reached && "ff-idle", run?.carried && "ff-carried"];
     return html`<div className=${classes.filter(Boolean).join(" ")}
-        title=${[run && !run.reached && t("Not reached yet"), description, compact && t(names[type])].filter(Boolean).join("\n") || undefined}>
+        title=${[run && !run.reached && t("Not reached yet"), run?.carried && t("Carried over from the run this one continues"), description, compact && t(names[type])].filter(Boolean).join("\n") || undefined}>
         ${!terminal && selected && data.menu && html`<${NodeResizer} minWidth=${MIN_CARD.width} minHeight=${MIN_CARD.height} color="var(--tone)"/>`}
         ${faulty && html`<span className="ff-fault" title=${faulty}>!</span>`}
         ${peek && html`<button type="button" className="ff-peek nodrag nopan" title=${t("Show the subflow")} aria-label=${t("Show the subflow")}
@@ -62,8 +64,10 @@ export function Block({id, data, selected}) {
         ${!compact && (description?.trim() ? html`<small className="ff-description" style=${{WebkitLineClamp: lines}}>${description}</small>` : html`<${Detail} detail=${detail}/>`)}
         ${!terminal && !run && (!fixed || fixed.height >= 108) && outputs.length > 0 && html`<div className="ff-outputs">
             ${outputs.map(([port, kind]) => html`<span key=${port} className=${"ff-output-" + kind} title=${port}>${port}</span>`)}</div>`}
-        ${(status || run?.round > 0) && html`<div className="ff-node-state">
+        ${(status || run?.round > 0 || run?.passed) && html`<div className="ff-node-state">
             ${status && html`<${StateTag} status=${status}>${run?.port ? " → " + run.port : ""}${run?.block ? " · " + run.block : ""}${run?.since ? " · " + run.since : ""}<//>`}
+            ${run?.carried && html`<span className="ff-carried-tag">${t("carried")}</span>`}
+            ${run?.passed && html`<span className="ff-carried-tag">${t("passed without a result")}</span>`}
             ${run?.round > 0 && html`<span className="ff-round">${t("Round {round}", {round: run.round + 1})}</span>`}</div>`}
         ${handles.map(handle => html`<${Handle} key=${handle.id} id=${handle.id} type=${handle.target ? "target" : "source"} position=${handle.side}
             onContextMenu=${e => data.menu?.(e, handle)}
