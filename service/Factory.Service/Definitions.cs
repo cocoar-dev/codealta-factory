@@ -283,11 +283,17 @@ public sealed partial record WorkflowDefinition
         foreach (var name in Placeholders.Names(text).Where(n => n.Contains('.')).Distinct())
         {
             var parts = name.Split('.');
-            if (Blocks.FirstOrDefault(b => b.Id == parts[0]) is not { } source || Placeholders.FieldsOf(source) is not { } fields || fields.Contains(parts[1])) continue;
+            var source = Blocks.FirstOrDefault(b => b.Id == parts[0]);
+            if (source?.Type == "exit") { yield return ExitRead(block, "{" + name + "}", source.Id); continue; }
+            if (source == null || Placeholders.FieldsOf(source) is not { } fields || fields.Contains(parts[1])) continue;
             yield return M($"{block.Id}: {{{name}}}: Das Ergebnis von '{source.Id}' hat kein Feld '{parts[1]}' (es hat {string.Join(", ", fields)}).",
                 $"{block.Id}: {{{name}}}: the result of '{source.Id}' has no field '{parts[1]}' (it has {string.Join(", ", fields)}).");
         }
     }
+
+    // An exit is a port of the subflow: where it runs as one, the exit is no block, so nothing of it can be read.
+    private static Message ExitRead(BlockDefinition block, string where, string exit) =>
+        M($"{block.Id}: {where}: Vom Ausgang '{exit}' gibt es nichts zu lesen.", $"{block.Id}: {where}: there is nothing to read of the exit '{exit}'.");
 
     public static readonly string[] MergePorts = ["merged", "checks-failed", "refused"];
 
@@ -639,8 +645,10 @@ public sealed partial record WorkflowDefinition
                     $"{block.Id}: 'source' and 'reads' are for agents and the summary of a wait block."));
             if (block.Source != null && !BlockDefinition.SourceViews.Contains(block.Source))
                 errors.Add(M($"{block.Id}: 'source' ist full oder summary.", $"{block.Id}: 'source' is full or summary."));
-            foreach (var read in (block.Reads ?? []).Where(read => !Blocks.Any(b => b.Id == read)))
-                errors.Add(M($"{block.Id}: 'reads' nennt '{read}', den es nicht gibt.", $"{block.Id}: 'reads' names '{read}', which there is not."));
+            foreach (var read in block.Reads ?? [])
+                if (Blocks.FirstOrDefault(b => b.Id == read) is not { } named)
+                    errors.Add(M($"{block.Id}: 'reads' nennt '{read}', den es nicht gibt.", $"{block.Id}: 'reads' names '{read}', which there is not."));
+                else if (named.Type == "exit") errors.Add(ExitRead(block, "'reads'", read));
             if (block.Outcome != null && block.Type != "end")
                 errors.Add(M($"{block.Id}: 'outcome' gibt es nur für einen End-Baustein.", $"{block.Id}: 'outcome' is only for an end block."));
             if (block.Join is not (null or "all")) errors.Add(M($"{block.Id}: 'join' kann nur \"all\" sein.", $"{block.Id}: 'join' can only be \"all\"."));

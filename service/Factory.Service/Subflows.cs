@@ -111,12 +111,16 @@ public static class Subflows
         foreach (var flow in FlowBlocks(definition).ToList())
         {
             var (folder, _) = Resolve(root, sharedRoot, flow.Flow!);
-            definition = Insert(definition, flow, Insert(root, sharedRoot, WorkflowFiles.ReadFolder(folder, presets: Presets.Roots(folder, root, sharedRoot)).Definition), flow.Flow!);
+            var written = WorkflowFiles.ReadFolder(folder, presets: Presets.Roots(folder, root, sharedRoot)).Definition;
+            definition = Insert(definition, flow, Insert(root, sharedRoot, written), flow.Flow!, written.Blocks.Select(b => b.Id).ToArray());
         }
         return definition;
     }
 
-    private static WorkflowDefinition Insert(WorkflowDefinition outer, BlockDefinition flow, WorkflowDefinition inner, string name)
+    // own: the ids of the blocks the subflow was written with, its flow blocks and exits included. A name of a block in
+    // a placeholder or in reads that is one of them, or a block inside one of its flow blocks, is the subflow's own and
+    // gets the prefix, even where the enclosing workflow has a block of the same name; its own check refuses any other.
+    private static WorkflowDefinition Insert(WorkflowDefinition outer, BlockDefinition flow, WorkflowDefinition inner, string name, string[] own)
     {
         var prefix = flow.Id + ".";
         var exits = ExitsOf(inner).ToHashSet();
@@ -150,15 +154,16 @@ public static class Subflows
             connections.AddRange(inner.Blocks.Where(b => WorkflowDefinition.CanFail(b) && !inner.Connects(b.Id, WorkflowDefinition.ErrorPort))
                 .Select(b => error with { From = prefix + b.Id }));
 
-        var ids = inner.Blocks.Where(b => b.Type != "exit").Select(b => b.Id).ToArray();
+        string Read(string read) => own.Any(id => read == id || read.StartsWith(id + ".", StringComparison.Ordinal)) ? prefix + read : read;
         var blocks = inner.Blocks.Where(b => b.Type != "exit").Select(b => b with
         {
             Id = prefix + b.Id,
             // References to local outputs follow the block ids into the enclosing workflow.
-            Body = b.Body == null ? null : Placeholders.Rebase(b.Body, prefix, ids),
-            Args = b.Args == null ? null : Placeholders.Rebase(b.Args, prefix, ids),
-            PullRequest = b.PullRequest == null ? null : Placeholders.Rebase(b.PullRequest, prefix, ids),
-            Head = b.Head == null ? null : Placeholders.Rebase(b.Head, prefix, ids),
+            Reads = b.Reads?.Select(Read).ToArray(),
+            Body = b.Body == null ? null : Placeholders.Rebase(b.Body, prefix, own),
+            Args = b.Args == null ? null : Placeholders.Rebase(b.Args, prefix, own),
+            PullRequest = b.PullRequest == null ? null : Placeholders.Rebase(b.PullRequest, prefix, own),
+            Head = b.Head == null ? null : Placeholders.Rebase(b.Head, prefix, own),
             // What the subflow tells its agents, and the model it gives them, stay with its agents.
             Prompt = b.Type == "agent" && !string.IsNullOrWhiteSpace(inner.Context) ? inner.Context + "\n\n" + b.Prompt : b.Prompt,
             ModelProfile = b.Type == "agent" && b.ModelProfile == null && b.Model == null && b.Tier == null ? inner.DefaultModelProfile : b.ModelProfile,

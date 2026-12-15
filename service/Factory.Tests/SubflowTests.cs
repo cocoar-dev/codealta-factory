@@ -228,4 +228,81 @@ public class SubflowTests
         var report = await factory.Core.Engine.Report(run.Id);
         Assert.Contains(report.Sections, s => s.Heading.En == "Exit" && s.Lines.SequenceEqual(["pass"]));
     }
+
+    private static object Reader(string id, params string[] reads) => new { id, type = "agent", prompt = "Review.", reads };
+
+    [Fact]
+    public async Task A_block_of_a_subflow_reads_the_blocks_of_its_subflow_before_an_outer_one_of_the_same_name()
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Answer = _ => Result("next");
+        factory.Workflow("quality", [Command("gate", "echo gate-inside"), Reader("review", "gate"), Exit("pass")],
+            ["start.next -> gate", "gate.pass -> review", "review.next -> pass"]);
+        factory.Workflow("outer", [Command("gate", "echo gate-outside"), Flow("quality", "quality", "pass")],
+            ["start.next -> gate", "gate.pass -> quality", "quality.pass -> end"]);
+        Assert.Equal(["quality.gate"], factory.Load("outer").Blocks.Single(b => b.Id == "quality.review").Reads);
+
+        var run = await factory.Start("outer");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        var prompt = factory.Alta.Sent.Select(s => s.Request).First(r => r.Title.Contains(" · quality.review · ")).Prompt;
+        Assert.Contains("- quality.gate (round 1, pass): ", prompt);
+        Assert.Contains("gate-inside", prompt);
+        Assert.DoesNotContain("gate-outside", prompt);
+    }
+
+    [Fact]
+    public async Task A_block_of_a_subflow_cannot_read_a_block_outside_it()
+    {
+        await using var factory = new TestFactory();
+        // The subflow is checked as a workflow of its own, where the outer block is not.
+        factory.Workflow("quality", [Reader("review", "build"), Exit("pass")], ["start.next -> review", "review.next -> pass"]);
+        factory.Workflow("outer", [Command("build", "echo built"), Flow("quality", "quality", "pass")],
+            ["start.next -> build", "build.pass -> quality", "quality.pass -> end"]);
+
+        Assert.Contains("review: 'reads' names 'build', which there is not.", Assert.Throws<WorkflowException>(() => factory.Load("quality")).Message);
+        Assert.Contains("quality: the subflow 'quality' has faults.", Assert.Throws<WorkflowException>(() => factory.Load("outer")).Message);
+    }
+
+    [Fact]
+    public async Task A_subflow_in_a_subflow_reads_its_own_blocks_at_every_level()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("inner", [Command("gate", "echo inner"), Reader("review", "gate"), Exit("pass")],
+            ["start.next -> gate", "gate.pass -> review", "review.next -> pass"]);
+        // The middle one reads its own gate, and the subflow it puts in whole by the name of its block.
+        factory.Workflow("middle", [Command("gate", "echo middle"), Flow("sub", "inner", "pass"), Reader("check", "sub", "gate"), Exit("pass")],
+            ["start.next -> gate", "gate.pass -> sub", "sub.pass -> check", "check.next -> pass"]);
+        factory.Workflow("outer", [Command("gate", "echo outer"), Flow("q", "middle", "pass"), Reader("last", "gate", "q")],
+            ["start.next -> gate", "gate.pass -> q", "q.pass -> last", "last.next -> end"]);
+
+        var blocks = factory.Load("outer").Blocks;
+        Assert.Equal(["q.sub.gate"], blocks.Single(b => b.Id == "q.sub.review").Reads);
+        Assert.Equal(["q.sub", "q.gate"], blocks.Single(b => b.Id == "q.check").Reads);
+        Assert.Equal(["gate", "q"], blocks.Single(b => b.Id == "last").Reads);
+    }
+
+    [Fact]
+    public async Task A_subflow_inside_a_subflow_that_leaves_no_block_is_still_its_own()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("empty", [Exit("out")], ["start.next -> out"]);
+        factory.Workflow("quality", [Flow("skip", "empty", "out"), Reader("review", "skip"), Exit("pass")],
+            ["start.next -> skip", "skip.out -> review", "review.next -> pass"]);
+        factory.Workflow("outer", [Command("skip", "echo outside"), Flow("quality", "quality", "pass")],
+            ["start.next -> skip", "skip.pass -> quality", "quality.pass -> end"]);
+
+        Assert.Equal(["quality.skip"], factory.Load("outer").Blocks.Single(b => b.Id == "quality.review").Reads);
+    }
+
+    [Fact]
+    public async Task Nothing_can_be_read_of_an_exit()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("quality", [Command("pass", "echo inside"), Reader("review", "out"), new { id = "log", type = "git", args = "log {out.exit}" }, Exit("out")],
+            ["start.next -> pass", "pass.pass -> review", "review.next -> log", "log.pass -> out"]);
+
+        var errors = Assert.Throws<WorkflowException>(() => factory.Load("quality")).Message;
+        Assert.Contains("review: 'reads': there is nothing to read of the exit 'out'.", errors);
+        Assert.Contains("log: {out.exit}: there is nothing to read of the exit 'out'.", errors);
+    }
 }
