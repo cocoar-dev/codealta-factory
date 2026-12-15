@@ -239,10 +239,16 @@ public sealed record OutwardEffect(string Block, string Type, string? Summary = 
 // and then nothing is mapped and the confirmation continues nothing. MapFaults: those of EntryFaults that are about the
 // mapping, for the canvas to say them where the person maps. Mapped: the mapping as the preview took it, none when it
 // refuses the mapping or cannot load the workflow, each with what it could be given to instead.
+// Definition: the workflow the preview read, without the texts of its scripts, as RunInfo.Definition gives that of a run;
+// null when it cannot be loaded. Tokens: where the new run would stand as it begins, as its RunInfo.Tokens would say it: at
+// the blocks the walk to the entries leaves waiting, or at the start for one that begins afresh, each waiting or working as
+// that block would be, with the connection that led there as continuing gives it; also when the preview has faults, as far
+// as the walk came. None when the workflow cannot be loaded.
 public sealed record ContinuePreview(string Run, string Workflow, string WorkflowFolder, Message[] Faults, Message? Refused, string? Worktree, string? Branch, string? Base,
     string CheckpointState, CheckpointRepo[] Checkpoint, ProjectDrift? Drift, OutwardEffect[] Done, OutwardEffect[] Possible, string[] Unclear, string[] UnclearRan,
     ContinueInput[] Inputs, string[] DroppedInputs, WorkflowChanges? Changes, bool NeedsEffects, bool Fresh, string[] Entries, string[] Beside, PassedBlock[] Passed, CarriedResult[] Carried,
-    SkippedBlock[] Skipped, LeftResult[] Left, ContinueBlock[] Blocks, Message[] EntryFaults, BlockMap[] Map, Message[] MapFaults, MappedResult[] Mapped, string Handover, string Confirmation);
+    SkippedBlock[] Skipped, LeftResult[] Left, ContinueBlock[] Blocks, Message[] EntryFaults, BlockMap[] Map, Message[] MapFaults, MappedResult[] Mapped, string Handover, string Confirmation,
+    string? Definition, RunToken[] Tokens);
 
 // A result of the run before that the preview gives to the block it is now (From, To, as asked): Round, the round of its
 // result, or the round the run stood at it without one; Stood, the round the run stood at it; Targets, the blocks it may
@@ -259,8 +265,9 @@ public sealed record ContinueBlock(string Id, string? Label, string Type);
 // the workflow changed that block since the result was made, or gives it other values of the inputs, in this continue or
 // one before. From: the run that made it. Unconfirmed: a later round of that block in a run before did not end as done,
 // so that nothing confirmed the result again; a merge does not take such a gate. Was: the id of the block that made it,
-// when it was another one; Changed then compares that block with this one, the id left out.
-public sealed record CarriedResult(string Block, int Round, string? Port, bool Changed, string From, bool Unconfirmed = false, string? Was = null);
+// when it was another one; Changed then compares that block with this one, the id left out. Type: the type of the block
+// that made it, which its output is of, whatever type the block of that id has now (BlockInfo.CarriedType once carried).
+public sealed record CarriedResult(string Block, int Round, string? Port, bool Changed, string From, bool Unconfirmed = false, string? Was = null, string? Type = null);
 
 // A block the token passes on its way to the entries without a result of the run before: it does not run, and
 // ReadBy, the blocks that read it (by reads or a placeholder), find nothing of it.

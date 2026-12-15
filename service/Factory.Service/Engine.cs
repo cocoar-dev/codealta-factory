@@ -138,6 +138,10 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     private static WorkflowDefinition Definition(RunRow run) =>
         JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
 
+    // A workflow as the canvas is given it, for a run and for a preview of continuing one: without the texts of its scripts.
+    private static string Shown(WorkflowDefinition definition) =>
+        JsonSerializer.Serialize(definition with { Blocks = definition.Blocks.Select(b => b with { Script = null }).ToArray() }, WorkflowDefinition.Json);
+
     private FactoryException NoRun(string runId) => new(M($"Den Lauf '{runId}' gibt es nicht.", $"There is no run '{runId}'."));
 
     public async Task<RunInfo> Start(WorkflowDefinition definition, StartRunRequest request, string connection)
@@ -420,27 +424,32 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             var open = rows.Count(r => r.BlockId == waiting.Key && r.Status != BlockStatus.Done);
             for (var i = open; i < waiting.Count(); i++)
             {
-                // After the highest round the block has: a run that continues another carries rounds it did not run.
-                var round = rows.Where(r => r.BlockId == waiting.Key).Select(r => r.Round + 1).DefaultIfEmpty(0).Max();
-                // A loop that does not end by itself stops here; a retry of the block lets it go round once more.
-                var limit = Limit(definition, rows, walked, waiting.Key, cause);
-                var over = limit != null;
-                var row = new BlockRow
-                {
-                    RunId = run.Id, BlockId = waiting.Key, Round = round, StartedAt = DateTime.UtcNow,
-                    Status = over ? BlockStatus.Failed : Idle(definition, waiting.Key),
-                    Cause = cause == null ? null : JsonSerializer.Serialize(cause, WorkflowDefinition.Json), NotRun = over,
-                    Reason = limit?.ToWire()
-                };
+                var row = Begin(run.Id, definition, rows, walked, waiting.Key, cause);
                 db.Blocks.Add(row);
                 rows.Add(row);
-                if (over) Record(db, run.Id, "round-limit", row.BlockId, row.Round);
+                if (row.NotRun) Record(db, run.Id, "round-limit", row.BlockId, row.Round);
                 else started.Add(new BlockExecution(run.Id, row.BlockId, row.Round));
             }
         }
         SetStatus(run, rows, position.Finished, position.Incident);
         if (position.Finished) run.Outcome = OutcomeOf(definition, rows);
         return started;
+    }
+
+    // The round a block the engine left waiting begins with: after the highest round the block has, as a run that
+    // continues another carries rounds it did not run; failed without running when the limit of its workflow is reached,
+    // as a loop that does not end by itself stops there (a retry of the block lets it go round once more). Its id is 0
+    // until it is saved. rows: the rounds of the run so far; walked: the blocks its token passed; cause: what led to it.
+    private static BlockRow Begin(string runId, WorkflowDefinition definition, List<BlockRow> rows, string[] walked, string block, BlockCause? cause)
+    {
+        var limit = Limit(definition, rows, walked, block, cause);
+        return new BlockRow
+        {
+            RunId = runId, BlockId = block, Round = rows.Where(r => r.BlockId == block).Select(r => r.Round + 1).DefaultIfEmpty(0).Max(), StartedAt = DateTime.UtcNow,
+            Status = limit != null ? BlockStatus.Failed : Idle(definition, block),
+            Cause = cause == null ? null : JsonSerializer.Serialize(cause, WorkflowDefinition.Json), NotRun = limit != null,
+            Reason = limit?.ToWire()
+        };
     }
 
     // When a run first visited a block, for what a way back is, in the limits, in the prompt and in the counts of Insights
@@ -1195,9 +1204,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         // The run, its blocks and its events as they are at one moment: an event never shows without the round it belongs to.
         await using var snapshot = await db.Database.BeginTransactionAsync();
         var run = await db.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == runId) ?? throw NoRun(runId);
-        var definition = Definition(run);
-        var shown = JsonSerializer.Serialize(definition with { Blocks = definition.Blocks.Select(b => b with { Script = null }).ToArray() }, WorkflowDefinition.Json);
-        return Describe(run, await db.Blocks.AsNoTracking().Where(b => b.RunId == runId).ToListAsync(), includeOutputs, shown,
+        return Describe(run, await db.Blocks.AsNoTracking().Where(b => b.RunId == runId).ToListAsync(), includeOutputs, Shown(Definition(run)),
             await db.RunRepos.AsNoTracking().Where(r => r.RunId == runId).ToListAsync(),
             await db.Events.AsNoTracking().Where(e => e.RunId == runId).OrderBy(e => e.Id).ToListAsync(), said: true,
             checkpoints: await db.Checkpoints.AsNoTracking().Where(c => c.RunId == runId).OrderBy(c => c.Number).ToListAsync(),

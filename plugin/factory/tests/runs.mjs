@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {actionOf, cancelNote, cleanupText, continueAsked, countsOf, entryChoices, givenTo, mapRows, mappedTo, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
+import {actionOf, cancelNote, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, entryChoices, givenTo, mapRows, mappedTo, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
     worktreesOf} from "../ui/runs.js";
 import {announcement, arrivals, pointBefore, rideOf, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
 import {viewOf} from "../ui/graph.js";
@@ -224,6 +224,7 @@ assert.equal(givenTo(preview([], [{from: "owner", to: "judge", round: 0, stood: 
 assert.equal(givenTo(preview([], [{from: "owner", to: "judge", round: 0, stood: 0, targets: ["judge"]}], {entries: ["judge"]}), "owner"), "judge");
 console.log("PASS where a run that continues goes on, and the results it gives to blocks of another id");
 
+
 // The tokens of a run on a board: on the connection shown they came by, else beside the input of their block.
 const forked = {blocks: [{id: "lead", type: "wait"}, {id: "a", type: "agent", label: "Security"}, {id: "b", type: "agent"}, {id: "j", type: "wait", join: "all", label: "Approval"},
     {id: "gates.look", type: "wait"}, {id: "gates.fix", type: "agent"}],
@@ -271,6 +272,10 @@ assert.equal(tokenText(token("a", "lead", "next", "waiting"), forked), "Security
 assert.equal(tokenText(token("b", "lead", "next", "working"), forked), "b works");
 assert.equal(tokenText(token("j", "a", "pass", "held"), forked), "Came from Security: waits at Approval for the other branches");
 assert.equal(tokenText(token("b", "lead", "next", "stopped"), forked), "The run stands still at b");
+// In a preview nothing runs yet: a token says what the new run would do there.
+assert.equal(tokenText(token("b", "lead", "next", "working"), forked, true), "The new run would go on at b: it would work");
+assert.equal(tokenText(token("j", null, null, "waiting", 1), forked, true), "The new run would go on at Approval: it would wait for you · Round 2");
+assert.equal(tokenText(token("j", "a", "pass", "held"), forked, true), "Came from Security: would wait at Approval for the other branches");
 
 // A token rides when it is new: at another block, round or connection than the board showed for the run before; never
 // when the board shows the run first.
@@ -300,3 +305,91 @@ assert.deepEqual(rideOf(bent, 24), [{transform: "translate(-100px, -26px)", offs
     {transform: "translate(0px, 0px)", offset: 1}]);
 assert.deepEqual(rideOf(bent, 80).map(f => f.offset), [0, 1]);
 console.log("PASS where the tokens of a run are drawn, what they say and when they ride");
+
+// The preview shown is the latest that was read, with what it was asked with; it stays while the next is read, and an
+// answer to a request asked before another is dropped.
+{
+    const ask = (state, number, asking) => previewAsked(state, number, asking);
+    const one = {name: "make", fresh: false, entries: null, map: null}, other = {...one, entries: ["check"]};
+    let state = ask(previewIdle, 1, one);
+    assert.equal(state.reading, true);
+    state = previewRead(state, 1, {confirmation: "c1", fresh: false});
+    assert.deepEqual([state.reading, state.reads, state.shown.confirmation, state.shown.asking], [false, 1, "c1", one]);
+    state = ask(state, 2, other);
+    assert.equal(state.shown.confirmation, "c1");
+    // The answer to the first request comes late: it is not shown.
+    assert.equal(previewRead(state, 1, {confirmation: "late"}), state);
+    state = previewRead(state, 2, {confirmation: "c2", fresh: false});
+    assert.deepEqual([state.shown.confirmation, state.shown.asking, state.reads], ["c2", other, 2]);
+    // One that could not be read keeps the one before, said as failed with its reason; a late failure of an older request
+    // is no failure of the preview.
+    const failed = previewRead(ask(state, 3, one), 3, null, "The service is away.");
+    assert.deepEqual([failed.failed, failed.reading, failed.shown.confirmation], ["The service is away.", false, "c2"]);
+    assert.equal(previewRead(ask(state, 4, one), 3, null, "late").failed, null);
+    // Asking anew clears the failure of the read before: it is not shown while the next is read.
+    assert.deepEqual([ask(failed, 5, other).failed, ask(failed, 5, other).reading, ask(failed, 5, other).shown.confirmation], [null, true, "c2"]);
+    // The preview of what is asked now: none while it is read, after a failure, or for another request.
+    assert.equal(previewCurrent(state, other).confirmation, "c2");
+    assert.equal(previewCurrent(state, one), null);
+    assert.equal(previewCurrent(ask(state, 4, other), other), null);
+    assert.equal(previewCurrent(failed, one), null);
+    // Continuing sends what the preview shown was asked with, its workflow too, and its confirmation.
+    assert.deepEqual(continueRequest({id: "r1"}, state.shown, "Go on.", true, "de"),
+        {runId: "r1", name: "make", fresh: false, entries: ["check"], map: null, task: "Go on.", confirmation: "c2", allowEffects: true, language: "de"});
+}
+
+// The graph of a preview: the workflow it read, the results it carries at their blocks as the run that continues will have
+// them, read in the run before under the id they had there, the way its token passes, and its tokens; nothing of the
+// rounds of the run before.
+{
+    const ran = run("r1", "blocked", [block("work", "done", {port: "pass"}), block("gate", "failed")], {definition: "{\"blocks\":[]}", tokens: [token("gate", "work", "pass", "stopped")]});
+    const shown = {definition: "{\"blocks\":[{\"id\":\"build\"}]}", entries: ["gate"], beside: [], passed: [{block: "build", port: "pass", rerouted: false}],
+        carried: [{block: "build", round: 0, port: "pass", changed: true, from: "r0", unconfirmed: false, was: "work", type: "checks"}],
+        map: [{from: "work", to: "build"}, {from: "gone", to: "gate"}], mapped: [{from: "work", to: "build"}],
+        tokens: [token("gate", "build", "pass", "working")], changes: {added: ["gates.lint"], changed: [{block: "gate", what: ["checks"]}], removed: ["work"]}};
+    const board = previewRun(ran, shown);
+    assert.deepEqual([board.id, board.preview, board.status, board.definition], ["preview:r1", true, "running", shown.definition]);
+    assert.deepEqual(board.blocks, [{block: "build", round: 0, status: "done", port: "pass", carriedFrom: "r0", carriedChanged: true, carriedUnconfirmed: false, carriedWas: "work",
+        carriedType: "checks", outputOf: {run: "r1", block: "work"}}]);
+    assert.deepEqual([board.tokens, board.walk.passed], [shown.tokens, shown.passed]);
+    // A mapping asked that the preview did not take sends no output to another block.
+    assert.equal(previewRun(ran, {...shown, carried: [{...shown.carried[0], block: "gate"}]}).blocks[0].outputOf.block, "gate");
+    // Without a workflow to show, the workflow of the run with nothing on it: no token, round or way of the run beneath.
+    for (const without of [null, {...shown, definition: null}]) {
+        const still = previewRun(ran, without);
+        assert.deepEqual([still.id, still.preview, still.definition, still.tokens, still.blocks, still.walk], ["preview:r1", true, ran.definition, [], [], null]);
+    }
+    // New and changed blocks; a subflow shown as one block is changed when a block in it is.
+    assert.equal(previewChange("gates.lint", shown.changes), "new");
+    assert.equal(previewChange("gate", shown.changes), "changed");
+    assert.equal(previewChange("gates", shown.changes, ["gates.lint", "gates.test"]), "changed");
+    assert.equal(previewChange("build", shown.changes), null);
+    assert.equal(previewChange("gate", null), null);
+}
+// The word for what acts outward belongs to the preview it was given at: a preview read since, with other outward
+// actions, has another confirmation, and is not agreed to; one that asks for no word needs none.
+{
+    const asks = {needsEffects: true, confirmation: "c1"}, next = {needsEffects: true, confirmation: "c2"};
+    assert.equal(effectsAgreed(asks, "c1"), true);
+    assert.equal(effectsAgreed(next, "c1"), false);
+    assert.equal(effectsAgreed(asks, null), false);
+    assert.equal(effectsAgreed({needsEffects: false, confirmation: "c3"}, null), true);
+    assert.equal(effectsAgreed(null, "c1"), false);
+}
+
+// From the start shows what is asked; only the preview of exactly that request begins afresh where nothing asked it, for a
+// run that stood nowhere, and then it stays so until a block is named. A failed read shows what is asked.
+{
+    const stood = {fresh: false, entries: [], map: []};
+    assert.deepEqual(freshChoice({...stood, fresh: true}, null), {checked: true, locked: false});
+    assert.deepEqual(freshChoice(stood, null), {checked: false, locked: false});
+    assert.deepEqual(freshChoice(stood, {fresh: true}), {checked: true, locked: true});
+    assert.deepEqual(freshChoice({...stood, entries: ["lead"]}, {fresh: true}), {checked: false, locked: false});
+    assert.deepEqual(freshChoice({...stood, fresh: true}, {fresh: true}), {checked: true, locked: false});
+}
+
+// The answer to continuing opens the new run only while the preview it was sent from is open; else the person is told.
+assert.equal(continuedTo({key: 3}, 3), "open");
+assert.equal(continuedTo({key: 4}, 3), "tell");
+assert.equal(continuedTo(null, 3), "tell");
+console.log("PASS the preview of continuing a run on its graph");

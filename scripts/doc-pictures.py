@@ -553,33 +553,41 @@ def run_changed(window, runs):
     window.until("() => !!document.querySelector('.ff-notice-way')", "the notice of a changed workflow", 30)
 
 
+# The preview of continuing is read: its panel holds more than the rows that are there before it, and reads no more.
+PREVIEW_READ = ("() => { const panel = document.querySelector('.ff-continue-panel');"
+                " return !!panel && panel.getAttribute('aria-busy') === 'false' && panel.querySelectorAll('.ff-happens').length > 2; }")
+
+
 def run_continue(window, runs):
     run_changed(window, runs)
     click(window, ".ff-notices button", "Continue with the new workflow")
-    # The rows of where it goes on and of the workflow are there before the preview; the others come with it. The task
-    # stays empty: where the results are carried, the new run keeps the task of the run.
-    window.until("() => document.querySelectorAll('.ff-happens').length > 2", "what continuing the run would do", 30)
-    time.sleep(0.8)
+    # The rows of where it goes on and of the workflow are there before the preview; the others come with it, and the
+    # board shows the workflow it read. The task stays empty: where the results are carried, the new run keeps the task
+    # of the run. The board fits where the tokens of the preview stand.
+    window.until(PREVIEW_READ, "what continuing the run would do", 30)
+    window.until("() => !!document.querySelector('.ff-change-tag')", "the new and changed blocks on the board", 20)
+    time.sleep(1.2)
 
 
 def run_continue_map(window, runs):
     """Continuing a run from a block of its graph, while a block of the workflow has another id: the review of the
-    waiting run is code-review now, and its result, which the run would leave, is given to code-review in the dialog."""
+    waiting run is code-review now, and its result, which the run would leave, is given to code-review in the preview."""
     rename_block(runs["project"], "review", "code-review")
     open_run(window, runs["waiting"])
     window.until("() => { const node = document.querySelector('.react-flow__node[data-id=\"publish\"]'); if (!node) return false; node.click(); return true; }", "the block publish", 20)
     click(window, ".ff-resume", "Continue from here", "Continue from here at publish")
+    window.until(PREVIEW_READ, "what continuing the run would do", 30)
     window.until("() => !!document.querySelector('.ff-left-result select')", "a result to give to the block it is now", 30)
     window.eval("() => { const s = document.querySelector('.ff-left-result select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'code-review');"
                 " s.dispatchEvent(new Event('change', {bubbles: true})); return true; }")
-    window.until("() => (document.querySelector('.ff-dialog')?.innerText ?? '').includes('given to the block it is now')", "the result given to code-review", 30)
-    # The rows of where it goes on and of the results left open, and the body of the dialog, not the dialog, scrolled to
-    # the heading of what happens.
+    window.until("() => (document.querySelector('.ff-continue-panel')?.innerText ?? '').includes('given to the block it is now')", "the result given to code-review", 30)
+    window.until(PREVIEW_READ, "the preview with the result given to code-review", 30)
+    # The rows of where it goes on and of the results left open, and the panel scrolled to the rows.
     window.eval("() => { for (const row of document.querySelectorAll('.ff-happens')) { const name = row.querySelector('summary b')?.textContent;"
                 " if (name === 'Where it goes on' || name === 'Results it leaves') row.querySelector('details').open = true; }"
-                " const body = document.querySelector('.ff-dialog-body'), head = document.querySelector('.ff-happens-head');"
-                " body.scrollTop += head.getBoundingClientRect().top - body.getBoundingClientRect().top - 8; return true; }")
-    time.sleep(0.8)
+                " const panel = document.querySelector('.ff-continue-panel'), list = panel.querySelector('.ff-happens-list');"
+                " panel.scrollTop += list.getBoundingClientRect().top - panel.getBoundingClientRect().top - 8; return true; }")
+    time.sleep(1.2)
 
 
 def run_carried(window, runs):

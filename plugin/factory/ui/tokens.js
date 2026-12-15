@@ -49,10 +49,18 @@ export function announcement(before, now, definition) {
 }
 
 // What a token says, as its tooltip and its name for a screen reader, with its round after the first. definition: the
-// workflow of the run, whose labels name the blocks.
-export function tokenText(token, definition) {
+// workflow of the run, whose labels name the blocks; preview: the token is one of a preview of continuing a run, where
+// nothing runs yet, and says what the new run would do there.
+export function tokenText(token, definition, preview = false) {
     const name = id => definition?.blocks.find(b => b.id === id)?.label?.trim() || id;
     const block = name(token.at);
+    if (preview) {
+        const would = token.state === "working" ? t("The new run would go on at {block}: it would work", {block})
+            : token.state === "waiting" ? t("The new run would go on at {block}: it would wait for you", {block})
+            : token.state === "held" ? t("Came from {from}: would wait at {block} for the other branches", {from: name(token.from), block})
+            : t("The new run would stand still at {block}", {block});
+        return token.round > 0 ? would + " · " + t("Round {round}", {round: token.round + 1}) : would;
+    }
     const said = token.state === "working" ? t("{block} works", {block})
         : token.state === "waiting" ? definition?.blocks.find(b => b.id === token.at)?.type === "wait"
             ? t("{block} waits for your decision", {block}) : t("{block} asks and waits for your answer", {block})

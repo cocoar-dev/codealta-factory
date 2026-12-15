@@ -34,6 +34,67 @@ export const continuable = run => !!run.worktree && !run.continuedBy && run.stat
 export const continueAsked = where => ({fresh: where.fresh, entries: where.entries.length > 0 ? [...where.entries] : null,
     map: where.map.length > 0 ? where.map.map(({from, to}) => ({from, to})) : null});
 
+// The preview of continuing a run as the canvas holds it: the number of the request asked last, what it asked with,
+// whether it is being read, the preview shown (the latest that was read, with what it was asked with, kept while the
+// next is read), why the latest read failed (null when it did not), and how many were read. An answer to a request
+// asked before another is dropped, a failure as an answer; asking anew clears the failure of the read before.
+export const previewIdle = {number: 0, asking: null, reading: false, shown: null, failed: null, reads: 0};
+export const previewAsked = (state, number, asking) => ({...state, number, asking, reading: true, failed: null});
+export const previewRead = (state, number, result, failure = null) => number !== state.number ? state
+    : result ? {...state, reading: false, failed: null, shown: {...result, asking: state.asking}, reads: state.reads + 1}
+    : {...state, reading: false, failed: failure ?? ""};
+
+// The preview of exactly what is asked now: none while it is read, when it could not be read, or for another request.
+export const previewCurrent = (state, asking) =>
+    state.shown && !state.reading && state.failed == null && JSON.stringify(state.shown.asking) === JSON.stringify(asking) ? state.shown : null;
+
+// Whether a person agreed that the run may act outward again, as a preview asks it: the word is given for the preview it
+// was ticked at, by its confirmation (agreedFor), and counts only while that is the preview of what is asked.
+export const effectsAgreed = (current, agreedFor) => !!current && (!current.needsEffects || current.confirmation === agreedFor);
+
+// What "From the start, carry nothing" shows: what is asked, unless the preview of exactly that request begins afresh
+// though nothing asked it, as for a run that had finished and stood nowhere; then it is locked so (until a block is named).
+export const freshChoice = (where, current) => {
+    const nowhere = !!current?.fresh && !where.fresh && where.entries.length === 0;
+    return {checked: where.fresh || nowhere, locked: nowhere};
+};
+
+// What continuing sends: exactly what the preview shown was asked with, the workflow included, with its confirmation.
+export const continueRequest = (run, preview, task, allowEffects, language) =>
+    ({runId: run.id, ...preview.asking, task, confirmation: preview.confirmation, allowEffects, language});
+
+// What becomes of the answer to continuing: the new run opens when the preview it was sent from is still the one open
+// (open: the preview open now, sent: the key of the one it was sent from); else the person is told, and nothing shown
+// is taken away.
+export const continuedTo = (open, sent) => open?.key === sent ? "open" : "tell";
+
+// What the graph of a preview shows, as a run the board draws: the workflow the preview read, the results it carries at
+// their blocks as the run that continues will have them, of the type of the block that made them, the blocks its token
+// passes on its way, and its tokens; no round of the run before. Until the preview has a workflow to show (while the
+// first is read, or when the workflow cannot be loaded), the workflow of the run with nothing on it: never a token of
+// the run, which goes on beneath. Its id is not the run's, so that no token rides when the run is shown again. The output
+// of a carried round is read in the run before, under the id its block had there, as the preview took the mapping
+// (outputOf).
+export function previewRun(run, preview) {
+    const still = {...run, id: "preview:" + run.id, preview: true, status: "running", tokens: [], blocks: [], walk: null, changes: null};
+    if (!preview?.definition) return still;
+    const was = block => preview.mapped?.find(m => m.to === block)?.from ?? block;
+    return {...still, definition: preview.definition, tokens: preview.tokens ?? [],
+        walk: {entries: preview.entries, passed: preview.passed, beside: preview.beside},
+        blocks: preview.carried.map(c => ({block: c.block, round: c.round, status: "done", port: c.port, carriedFrom: c.from, carriedChanged: c.changed,
+            carriedUnconfirmed: c.unconfirmed, carriedWas: c.was ?? null, carriedType: c.type ?? null, outputOf: {run: run.id, block: was(c.block)}})),
+        changes: preview.changes};
+}
+
+// How a block of the workflow of a preview differs from the one the run ran with: new, changed or neither (null). A
+// subflow shown as one block is changed when a block in it is new or changed. members: the blocks of that subflow.
+export function previewChange(id, changes, members = []) {
+    if (!changes) return null;
+    if (changes.added.includes(id)) return "new";
+    const changed = new Set(changes.changed.map(c => c.block));
+    return changed.has(id) || members.some(member => changes.added.includes(member) || changed.has(member)) ? "changed" : null;
+}
+
 // The blocks a person may add to go on at, of those the preview read (a block of a subflow by its dotted id): an exit
 // leaves a subflow and holds no token, and one named already is not named twice.
 export const entryChoices = (blocks, entries) => (blocks ?? []).filter(b => b.type !== "exit" && b.type !== "flow" && !entries.includes(b.id));

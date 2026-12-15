@@ -411,26 +411,37 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-fact>div {color:var(--ink);font-size:13px;overflow-wrap:anywhere}
 .ff-checkpoint {margin-bottom:8px}
 .ff-chip-link {padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
-.ff-app .ff-dialog.ff-dialog-wide {width:min(720px,calc(100% - 32px))}
-.ff-happens-head {margin:16px 0 0;font-size:13px}
-.ff-happens-list {margin:6px 0 4px;border:1px solid var(--line);border-radius:8px;background:var(--sheet)}
+/* The preview of continuing a run: its band over the board, and what continuing would do in the panel beside it. */
+.ff-preview-band {display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex:none;padding:6px 12px;border-bottom:1px solid var(--line);
+    background:color-mix(in srgb,var(--blue) 10%,var(--sheet));box-shadow:inset 3px 0 0 var(--blue)}
+.ff-app .ff-preview-band h2 {font-size:13.5px}
+.ff-preview-band h2:focus-visible {outline:2px solid var(--blue);outline-offset:2px;border-radius:3px}
+.ff-preview-mark {display:inline-flex;color:var(--blue)}
+.ff-preview-says {min-width:0;font-size:12.5px}
+.ff-preview-why {max-width:340px;font-size:12.5px}
+.ff-preview-actions {display:flex;align-items:center;gap:6px}
+.ff-continue-panel>h3 {margin:12px 0 8px}
+.ff-continue-panel>.bp6-callout {margin-bottom:10px}
+.ff-continue-panel[aria-busy=true] .ff-happens-list {opacity:.7}
+.ff-happens-list {margin:10px 0 4px;border:1px solid var(--line);border-radius:8px;background:var(--sheet)}
 .ff-happens+.ff-happens {border-top:1px solid var(--line)}
-.ff-happens>details>summary {display:flex;align-items:baseline;gap:8px;padding:8px 12px;cursor:pointer;list-style:none}
+.ff-happens>details>summary {display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;padding:8px 10px;cursor:pointer;list-style:none}
 .ff-happens>details>summary::-webkit-details-marker {display:none}
 /* The marker follows the row as it opens and closes, by the toggle of its details. */
 .ff-happens-chevron {margin-left:auto;padding-left:8px;color:var(--sub);transition:transform .15s}
 .ff-happens-chevron.ff-open {transform:rotate(90deg)}
-.ff-happens summary b {flex:none;width:150px}
+.ff-happens summary b {flex:1 1 auto;min-width:0}
 .ff-happens-mark {flex:none;align-self:center;display:inline-flex}
 .ff-happens-fine .ff-happens-mark {color:var(--green)}
 .ff-happens-note .ff-happens-mark {color:var(--blue)}
 .ff-happens-warning .ff-happens-mark {color:var(--amber)}
 .ff-happens-blocking .ff-happens-mark {color:var(--red)}
-.ff-happens-line {min-width:0;color:var(--sub);font-size:12.5px;overflow-wrap:anywhere}
-.ff-happens-details {padding:0 12px 12px 35px;font-size:13px}
+/* One sentence under the name of a row, as wide as the panel lets it. */
+.ff-happens-line {order:3;flex:1 0 100%;min-width:0;padding-left:23px;color:var(--sub);font-size:12.5px;overflow-wrap:anywhere}
+.ff-happens-details {padding:0 10px 12px 33px;font-size:13px}
 .ff-happens-details>:first-child {margin-top:0}
 .ff-happens-details p,.ff-happens-details>div {margin:8px 0 0}
-.ff-happens>.ff-check {margin:0;padding:0 12px 12px 35px}
+.ff-happens>.ff-check {margin:0;padding:0 10px 12px 33px}
 .ff-continue-gaps {margin-top:6px}
 /* The blocks named to go on at, and the results left with the block each is now. */
 .ff-entries {display:flex;flex-direction:column;gap:4px;margin:0 0 6px;padding:0;list-style:none}
@@ -539,6 +550,12 @@ details.ff-crun-out>summary {cursor:pointer}
 /* A block whose result was carried over from the run this one continues: done, but not run here. */
 .ff-node.ff-carried {border-style:dashed}
 .ff-carried-tag {color:var(--sub);font-size:11px;font-style:italic}
+/* A block of a preview that is new or changed in the workflow it continues with. */
+.ff-change-tag {padding:0 6px;border-radius:9px;font-size:11px;font-weight:600}
+.ff-change-tag-new {background:color-mix(in srgb,var(--green) 18%,transparent);color:color-mix(in srgb,var(--green) 70%,var(--ink))}
+.ff-change-tag-changed {background:color-mix(in srgb,var(--amber) 20%,transparent);color:color-mix(in srgb,var(--amber) 60%,var(--ink))}
+.ff-node.ff-change-new {outline:2px solid color-mix(in srgb,var(--green) 55%,transparent);outline-offset:3px}
+.ff-node.ff-change-changed {outline:2px dashed color-mix(in srgb,var(--amber) 65%,transparent);outline-offset:3px}
 .ff-running {--status:var(--blue)}.ff-waiting,.ff-asking {--status:var(--amber)}.ff-failed,.ff-blocked {--status:var(--red)}.ff-done,.ff-finished {--status:var(--green)}.ff-cancelled {--status:var(--sub)}
 .ff-node.ff-running,.ff-node.ff-waiting,.ff-node.ff-asking,.ff-node.ff-failed {border-color:var(--status);box-shadow:0 0 0 3px color-mix(in srgb,var(--status) 28%,transparent),0 6px 18px -12px #000}
 .ff-node .react-flow__handle {width:9px;height:9px}
@@ -552,6 +569,8 @@ details.ff-crun-out>summary {cursor:pointer}
 @keyframes ff-token-pulse {from {opacity:.6;transform:scale(1)} to {opacity:0;transform:scale(2.4)}}
 @keyframes ff-token-ring {from {box-shadow:0 0 0 0 color-mix(in srgb,var(--token) 60%,transparent)} to {box-shadow:0 0 0 9px color-mix(in srgb,var(--token) 0%,transparent)}}
 @media (prefers-reduced-motion:reduce) {.ff-token-working .ff-token-halo,.ff-token-node.ff-token-working {animation:none}}
+/* In a preview of continuing nothing runs yet: no token pulses, whatever it would do. */
+.ff-board-preview .ff-token-working .ff-token-halo,.ff-board-preview .ff-token-node.ff-token-working {animation:none}
 .ff-badge {position:absolute;top:-9px;height:20px;min-width:20px;border-radius:10px;background:var(--amber);color:var(--sheet);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 5px}
 .ff-ask {right:-9px;font-size:12px}
 .ff-app .ff-peek {position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:6px;border:1px solid var(--line);background:var(--sheet);color:var(--violet);display:grid;place-items:center;padding:0;cursor:pointer}

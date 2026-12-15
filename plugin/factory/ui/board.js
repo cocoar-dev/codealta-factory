@@ -38,7 +38,8 @@ export function Block({id, data, selected}) {
     // peek: opens a subflow of a run over the board. tokens: those of the run at its input side, which came by none of
     // the connections of the board: {key, state, text}; a screen reader hears them from the block (told).
     // told: what the tokens at the block say, those on its lines too, for a screen reader, which reads the block.
-    const {type, label, detail, outputs, tier, join, status, faulty, run, open = [], tip, connectFrom, pending, peek, tokens = [], told} = data;
+    // change: in a preview of continuing a run, new or changed in the workflow it continues with, as the preview says it.
+    const {type, label, detail, outputs, tier, join, status, faulty, run, open = [], tip, connectFrom, pending, peek, tokens = [], told, change} = data;
     const {fixed, appearance, description, resume} = data;
     const compact = fixed && fixed.height < 84;
     const lines = fixed ? Math.max(1, Math.floor((fixed.height - (run || outputs.length ? 92 : 66)) / 16)) : 1;
@@ -54,15 +55,15 @@ export function Block({id, data, selected}) {
     useEffect(() => { updateNode(id); }, [id, geometry, updateNode]);
     const classes = ["ff-node", "ff-" + cardTone(data), fixed && "ff-sized", fixed && run && fixed.height < 116 && "ff-short-run",
         Object.hasOwn(colors, appearance?.color) && "ff-tinted", terminal && "ff-terminal", type === "flow" && "ff-stack",
-        selected && "selected", faulty && "faulty", status && "ff-" + status, run && !run.reached && "ff-idle", run?.carried && "ff-carried"];
+        selected && "selected", faulty && "faulty", status && "ff-" + status, run && !run.reached && "ff-idle", run?.carried && "ff-carried", change && "ff-change-" + change];
     return html`<div className=${classes.filter(Boolean).join(" ")}
-        title=${[run && !run.reached && t("Not reached yet"), run?.carried && t("Carried over from the run this one continues"),
+        title=${[changes[change] && t(changes[change]), run && !run.reached && t("Not reached yet"), run?.carried && t("Carried over from the run this one continues"),
             run?.was && t("Made by the block {block}, whose id changed since: the result was given to this block when the run was continued.", {block: run.was}), description, compact && t(names[type])].filter(Boolean).join("\n") || undefined}>
         ${!terminal && selected && data.menu && html`<${NodeResizer} minWidth=${MIN_CARD.width} minHeight=${MIN_CARD.height} color="var(--tone)"/>`}
         ${faulty && html`<span className="ff-fault" title=${faulty}>!</span>`}
         ${peek && html`<button type="button" className="ff-peek nodrag nopan" title=${t("Show the subflow")} aria-label=${t("Show the subflow")}
             onClick=${e => { e.stopPropagation(); peek(); }}>${icon("search", 13)}</button>`}
-        ${resume && html`<button type="button" className="ff-resume nodrag nopan" title=${t("Go on in the worktree of this run from this block, as a new run. Shows first what that would do.")}
+        ${resume && html`<button type="button" className="ff-resume nodrag nopan" data-continue="block" title=${t("Go on in the worktree of this run from this block, as a new run. Shows first what that would do.")}
             onClick=${e => { e.stopPropagation(); resume(); }}>${icon("redo-2", 12)}${t("Continue from here…")}</button>`}
         ${tokens.map((token, index) => html`<span key=${token.key} className=${"ff-token-node ff-token-" + token.state} aria-hidden="true" title=${token.text}
             style=${tokenBeside(entry, index)}></span>`)}
@@ -75,7 +76,8 @@ export function Block({id, data, selected}) {
         ${!compact && (description?.trim() ? html`<small className="ff-description" style=${{WebkitLineClamp: lines}}>${description}</small>` : html`<${Detail} detail=${detail}/>`)}
         ${!terminal && !run && (!fixed || fixed.height >= 108) && outputs.length > 0 && html`<div className="ff-outputs">
             ${outputs.map(([port, kind]) => html`<span key=${port} className=${"ff-output-" + kind} title=${port}>${port}</span>`)}</div>`}
-        ${(status || run?.round > 0 || run?.passed) && html`<div className="ff-node-state">
+        ${(status || run?.round > 0 || run?.passed || change) && html`<div className="ff-node-state">
+            ${change && html`<span className=${"ff-change-tag ff-change-tag-" + change}>${t(change === "new" ? "new" : "changed")}</span>`}
             ${status && html`<${StateTag} status=${status}>${run?.port ? " → " + run.port : ""}${run?.block ? " · " + run.block : ""}${run?.since ? " · " + run.since : ""}<//>`}
             ${run?.carried && html`<span className="ff-carried-tag">${t("carried")}</span>`}
             ${run?.was && html`<span className="ff-carried-tag">${t("was {block}", {block: run.was})}</span>`}
@@ -92,6 +94,8 @@ export function Block({id, data, selected}) {
                 ${tip && index === 0 && html`<span className="ff-tip" role="note">${t("Drag from a port onto a block, or click the port and then the block. The inspector connects it too.")}</span>`}</button></span>`)}
     </div>`;
 }
+// What a block of a preview is in the workflow it continues with, said in its title.
+const changes = {new: "New in the workflow it continues with", changed: "Changed in the workflow it continues with"};
 // Where a token sits beside the input of a block, one after the other along its side.
 const tokenBeside = (entry, index) => {
     const along = entry.offset == null ? `calc(50% + ${index * 18}px)` : entry.offset + index * 18;

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Factory.Contracts;
 
 namespace Factory.Service;
@@ -29,6 +30,30 @@ public sealed partial class RunEngine
         BlockCause? Led(BlockRow row) => CauseOf(row) is { } led && own.Any(o => o.BlockId == led.Block && o.Round == led.Round) ? led : null;
         return [.. tokens, .. Held(engine ?? [], stood, Led, WalkOf(run)?.Took).Select(h => new RunToken(h.To,
             rows.Where(r => r.BlockId == h.To).Select(r => r.Round + 1).DefaultIfEmpty(0).Max(), h.From, h.Port, cancelled ? RunToken.Stopped : RunToken.Held))];
+    }
+
+    // Where the tokens of a run that continues another would lie as it begins, as that run would say them (TokensOf): with
+    // the rounds it carries, a round at each block the engine is left waiting at, begun as Apply begins it, and what led to
+    // each as continuing gives it. Nothing is kept. old: the run before; position: where the walk to the entries, or the
+    // start for a run that begins afresh, left the engine; walk: what the new run keeps of the walk, null for one that
+    // begins afresh; carried: the rounds it carries, under the ids of the workflow; causes: what led to the round at a
+    // block (EntryCauses), null for none.
+    private RunToken[] TokensAfter(RunRow old, WorkflowDefinition definition, FlowPosition position, RunWalk? walk, List<BlockRow> carried, Func<string, string?>? causes)
+    {
+        var run = new RunRow
+        {
+            Id = "preview", Status = RunStatus.Running, Continues = old.Id, Definition = JsonSerializer.Serialize(definition, WorkflowDefinition.Json),
+            Walk = walk == null ? null : JsonSerializer.Serialize(walk, WorkflowDefinition.Json)
+        };
+        var rows = carried.Select(r => new BlockRow { RunId = run.Id, BlockId = r.BlockId, Round = r.Round, Status = BlockStatus.Done, Port = r.Port, CarriedFrom = r.CarriedFrom ?? old.Id })
+            .ToList();
+        var walked = walk?.Passed.Select(p => p.Block).ToArray() ?? [];
+        foreach (var waiting in position.Waiting.GroupBy(id => id))
+            for (var i = 0; i < waiting.Count(); i++) rows.Add(Begin(run.Id, definition, rows, walked, waiting.Key, null));
+        foreach (var row in rows.Where(r => r.CarriedFrom == null)) row.Cause = causes?.Invoke(row.BlockId);
+        // As they would be saved, in this order.
+        for (var i = 0; i < rows.Count; i++) rows[i].Id = i + 1;
+        return TokensOf(run, rows, new Dictionary<long, BlockCause?>(), flow.Tokens(position.State));
     }
 
     private static string StateOf(BlockRow row) => row.Status switch

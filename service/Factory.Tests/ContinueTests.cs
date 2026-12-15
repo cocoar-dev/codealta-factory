@@ -22,12 +22,37 @@ public class ContinueTests
         return await factory.Core.Engine.ContinuePreview(run, Address(workflow), Folder(factory, workflow), definition, faults, inputs, by, from, fresh, map);
     }
 
-    // As the preview it confirms: at the same entries, afresh, and with the same mapping, unless map gives another.
-    private static Task<RunInfo> Continue(TestFactory factory, string run, string workflow, string task, ContinuePreview preview, bool allowEffects = false, RunOrigin? by = null,
-        Action<string>? at = null, Dictionary<string, string>? inputs = null, string[]? from = null, BlockMap[]? map = null) =>
-        factory.Core.Engine.Continue(new ContinueRunRequest(run, Address(workflow), task, preview.Confirmation, allowEffects, inputs, by, From: from, Fresh: preview.Fresh,
-                Map: map ?? (preview.Map.Length > 0 ? preview.Map : null)),
-            factory.Load(workflow), Folder(factory, workflow), "alta-1", at);
+    // As the preview it confirms: at the same entries, afresh, and with the same mapping, unless map gives another. The
+    // blocks of the new run are held until it was read once: it stands where the preview said, as it begins, whatever its
+    // blocks do then.
+    private static async Task<RunInfo> Continue(TestFactory factory, string run, string workflow, string task, ContinuePreview preview, bool allowEffects = false, RunOrigin? by = null,
+        Action<string>? at = null, Dictionary<string, string>? inputs = null, string[]? from = null, BlockMap[]? map = null)
+    {
+        var engine = factory.Core.Engine;
+        var runner = engine.Runner;
+        var held = new HeldRunner(runner);
+        engine.Runner = held;
+        RunInfo next;
+        try
+        {
+            next = await engine.Continue(new ContinueRunRequest(run, Address(workflow), task, preview.Confirmation, allowEffects, inputs, by, From: from, Fresh: preview.Fresh,
+                    Map: map ?? (preview.Map.Length > 0 ? preview.Map : null)),
+                factory.Load(workflow), Folder(factory, workflow), "alta-1", at);
+        }
+        finally { engine.Runner = runner; }
+        Assert.Equal(Shown(preview.Tokens), Shown(next.Tokens!));
+        foreach (var execution in held.Started) runner.Start(execution);
+        return next;
+    }
+
+    // Holds the blocks a run starts; stops what the runner it stands for runs.
+    private sealed class HeldRunner(IBlockRunner runner) : IBlockRunner
+    {
+        public List<BlockExecution> Started { get; } = [];
+        public void Start(BlockExecution execution) { lock (Started) Started.Add(execution); }
+        public Task Stop(string runId) => runner.Stop(runId);
+        public void Stop(BlockExecution execution) => runner.Stop(execution);
+    }
 
     private static string[] Lines(string text) => text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
@@ -747,7 +772,7 @@ public class ContinueTests
         Assert.Empty(preview.Faults);
         Assert.Equal((false, "owner"), (preview.Fresh, Assert.Single(preview.Entries)));
         Assert.Empty(preview.Beside);
-        Assert.Equal([new CarriedResult("work", 0, "pass", true, run.Id), new CarriedResult("check", 0, "pass", false, run.Id)], preview.Carried);
+        Assert.Equal([new CarriedResult("work", 0, "pass", true, run.Id, Type: "command"), new CarriedResult("check", 0, "pass", false, run.Id, Type: "command")], preview.Carried);
         var skipped = Assert.Single(preview.Skipped);
         Assert.Equal("brief", skipped.Block);
         Assert.Equal(["review", "tell"], skipped.ReadBy);
@@ -856,6 +881,60 @@ public class ContinueTests
         var next = await Continue(factory, run.Id, "fork", "", preview);
         next = await Waits(factory, next.Id, "owner", "both branches came to the join");
         Assert.Equal(["a#0:done:carried", "b#0:done", "begin#0:done:carried", "c#0:done", "j#0:done", "owner#0:waiting"], Rounds(next).Order(StringComparer.Ordinal));
+    }
+
+    private static string[] Shown(RunToken[] tokens) =>
+        tokens.Select(t => $"{(t.From == null ? "" : t.From + "." + t.Port + " -> ")}{t.At}#{t.Round}:{t.State}").Order(StringComparer.Ordinal).ToArray();
+
+    // The preview gives the canvas the workflow it read, without the texts of its scripts, and the tokens of the new run
+    // as that run says them once it began: at the entry with the connection that led to its open round, beside it without
+    // one, and held on the connection into the join a carried branch delivered to. Afresh they stand at the start; a
+    // workflow that cannot be loaded gives neither.
+    [Fact]
+    public async Task The_preview_shows_the_workflow_it_read_and_the_tokens_of_the_new_run_as_that_run_says_them()
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "base");
+        Prompts(factory, (_, _) => null);
+        factory.Workflow("fork", new { worktree = true, keepWorktree = true },
+            [Command("begin", "exit 0"), Command("a", "exit 0"), Command("b", "exit 3"), Command("j", "exit 0", join: "all"), Wait("owner", "approve")],
+            ["start.next -> begin", "begin.pass -> a", "begin.pass -> b", "a.pass -> j", "b.pass -> j", "j.pass -> owner", "owner.approve -> end"]);
+        var run = await factory.Start("fork");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked && r.Blocks.Any(b => b is { Block: "a", Status: BlockStatus.Done }), "b fails beside a");
+
+        // b becomes an agent, and c a branch of its own; both work until the run is cancelled. a becomes an agent too.
+        factory.Workflow("fork", new { worktree = true, keepWorktree = true },
+            [Command("begin", "exit 0"), Agent("a", "Look.", "pass"), Agent("b", "Build.", "pass"), Agent("c", "Test.", "pass"), Command("j", "exit 0", join: "all"), Script("note"),
+                Wait("owner", "approve")],
+            ["start.next -> begin", "begin.pass -> a", "begin.pass -> b", "begin.pass -> c", "a.pass -> j", "b.pass -> j", "c.pass -> j", "j.pass -> note", "note.next -> owner",
+                "owner.approve -> end"],
+            ("note.ts", "export const result = { port: 'next' };"));
+        var preview = await Preview(factory, run.Id, "fork");
+        Assert.Empty(preview.Faults);
+        var read = System.Text.Json.JsonSerializer.Deserialize<WorkflowDefinition>(preview.Definition!, WorkflowDefinition.Json)!;
+        Assert.Equal(["begin", "a", "b", "c", "j", "note", "owner"], read.Blocks.Select(b => b.Id));
+        Assert.Null(read.Block("note").Script);
+        Assert.NotNull(factory.Load("fork").Block("note").Script);
+        Assert.Equal(["a.pass -> j#0:held", "begin.pass -> b#0:working", "c#0:working"], Shown(preview.Tokens));
+        // The result of a is of the command that made it, which the canvas reads it as, not of the agent a is now.
+        Assert.Equal("command", preview.Carried.Single(c => c.Block == "a").Type);
+
+        // The run that continues stands where the preview said (Continue compares them).
+        var next = await Continue(factory, run.Id, "fork", "", preview);
+        await factory.Core.Engine.Cancel(next.Id);
+
+        // Afresh the tokens stand where a run of the workflow begins; at a wait block the token waits.
+        var fresh = await Preview(factory, next.Id, "fork", fresh: true);
+        Assert.Equal(["begin#0:working"], Shown(fresh.Tokens));
+        var atOwner = await Preview(factory, next.Id, "fork", from: ["owner"]);
+        Assert.Equal(["owner#0:waiting"], Shown(atOwner.Tokens));
+
+        // A workflow that cannot be loaded is no workflow to show.
+        File.WriteAllText(Path.Combine(Folder(factory, "fork"), "workflow.json"), "{");
+        var broken = await Preview(factory, next.Id, "fork");
+        Assert.NotEmpty(broken.Faults);
+        Assert.Equal((null, 0), (broken.Definition, broken.Tokens.Length));
     }
 
     // What a block after the token is told: a placeholder and a reads find a carried result as one of this run, named as
@@ -1473,7 +1552,7 @@ public class ContinueTests
 
         // The workflow did not change between the second run and the third: the results are still those of changed blocks.
         var preview = await Preview(factory, second.Id, "twice");
-        Assert.Equal([new CarriedResult("work", 0, "pass", true, first.Id), new CarriedResult("note", 0, "next", true, first.Id)], preview.Carried);
+        Assert.Equal([new CarriedResult("work", 0, "pass", true, first.Id, Type: "command"), new CarriedResult("note", 0, "next", true, first.Id, Type: "agent")], preview.Carried);
         Assert.Empty(preview.Done);
         Assert.False(preview.NeedsEffects);
         var third = await Continue(factory, second.Id, "twice", "", preview);
@@ -1860,7 +1939,7 @@ public class ContinueTests
         var preview = await Preview(factory, run.Id, "named", map: Map("implement=lead"));
         Assert.Empty(preview.Faults);
         Assert.Equal(Map("implement=lead"), preview.Map);
-        Assert.Equal([new CarriedResult("lead", 0, "verify", false, run.Id, false, "implement"), new CarriedResult("gate", 0, "pass", false, run.Id)], preview.Carried);
+        Assert.Equal([new CarriedResult("lead", 0, "verify", false, run.Id, false, "implement", "agent"), new CarriedResult("gate", 0, "pass", false, run.Id, Type: "checks")], preview.Carried);
         Assert.Empty(preview.Left);
         Assert.Empty(preview.Skipped);
         // The mapping as it was taken keeps what the result could be given to instead.
@@ -1877,7 +1956,7 @@ public class ContinueTests
         await factory.Core.Engine.Settled();
         // A second continue carries it on as any result of the block it is now, with what it was.
         var again = await Preview(factory, next.Id, "named");
-        Assert.Equal(new CarriedResult("lead", 0, "verify", false, run.Id, false, "implement"), again.Carried[0]);
+        Assert.Equal(new CarriedResult("lead", 0, "verify", false, run.Id, false, "implement", "agent"), again.Carried[0]);
         var third = await Continue(factory, next.Id, "named", "", again);
         await factory.Core.Engine.Decide(third.Id, "owner", "approve", null);
         third = await factory.Until(third.Id, r => r.Status == RunStatus.Finished, "the run finishes");
@@ -1998,7 +2077,7 @@ public class ContinueTests
         await factory.Core.Engine.Settled();
         Version("make");
         var preview = await Preview(factory, second.Id, "twice", map: Map("build=make"));
-        Assert.Equal([new CarriedResult("make", 0, "pass", false, first.Id, false, "work")], preview.Carried);
+        Assert.Equal([new CarriedResult("make", 0, "pass", false, first.Id, false, "work", "command")], preview.Carried);
         var third = await Continue(factory, second.Id, "twice", "", preview);
         Assert.Equal(("work", first.Id), (third.Blocks.Single(b => b.Block == "make").CarriedWas, third.Blocks.Single(b => b.Block == "make").CarriedFrom));
     }
@@ -2103,7 +2182,7 @@ public class ContinueTests
         factory.Workflow("gates", [Command("style", "exit 0"), new { id = "ok", type = "exit" }], ["start.next -> style", "style.pass -> ok"]);
         var preview = await Preview(factory, run.Id, "outer", map: Map("gates.lint=gates.style"));
         Assert.Empty(preview.Faults);
-        Assert.Contains(new CarriedResult("gates.style", 0, "pass", false, run.Id, false, "gates.lint"), preview.Carried);
+        Assert.Contains(new CarriedResult("gates.style", 0, "pass", false, run.Id, false, "gates.lint", "command"), preview.Carried);
         var next = await Continue(factory, run.Id, "outer", "", preview);
         Assert.Equal("gates.lint", next.Blocks.Single(b => b.Block == "gates.style").CarriedWas);
     }

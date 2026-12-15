@@ -363,7 +363,24 @@ public sealed partial class RunEngine
     // blocks that hold more than one token.
     // Took: for each block that holds a token at the end, how many tokens of the engine lay on the connections into it
     // when it began to wait (RunWalk.Took).
-    internal sealed record Walk(FlowPosition Position, PassedBlock[] Passed, string[] Beside, string[] Unreached, string[] Twice, Dictionary<string, int> Took);
+    internal sealed record Walk(FlowPosition Position, PassedBlock[] Passed, string[] Beside, string[] Unreached, string[] Twice, Dictionary<string, int> Took)
+    {
+        // What the run that begins with the walk keeps of it: its entries, the blocks passed and beside, the entries whose
+        // open round was sent back (sentBack), and the tokens taken by each block that holds one at the end.
+        public RunWalk Kept(string[] entries, string[]? sentBack) => new(entries, Passed, Beside, sentBack, Took.Where(t => Position.Waiting.Contains(t.Key)).ToDictionary());
+    }
+
+    // What led to the round a run that continues another begins at a block with, by the block: what led to the open round
+    // of that block in the run before, as its facts have it (the cause it recorded, or for a run kept before rounds said so
+    // the one they infer), under the ids of the workflow, and only when it names a round the new run carries; null where
+    // the run before did not stand at the block. rows, facts: the rounds of the run before and its facts, of these rows.
+    private static Func<string, string?> EntryCauses(List<BlockRow> rows, RunFact facts, Mapped mapping, List<BlockRow> carried)
+    {
+        var own = rows.Where(r => r.CarriedFrom == null).OrderBy(r => r.Id).ToList();
+        string? CauseOf(BlockRow row) => own.IndexOf(row) is var at and >= 0 && facts.Blocks[at] is { CauseBlock: { } by, CausePort: { } port, CauseRound: { } round }
+            ? JsonSerializer.Serialize(new BlockCause(by, port, round), WorkflowDefinition.Json) : row.Cause;
+        return block => OpenRound(rows, mapping.Was(block)) is { } open ? CauseIn(mapping.Cause(CauseOf(open)), carried) : null;
+    }
 
     // The token is walked forward on the real graph, and no block works on the way: Elsa takes what is forward from the
     // start of a flowchart, so that a join (join: all) of one started at the entries waits for the wrong branches in a
@@ -593,7 +610,7 @@ public sealed partial class RunEngine
         var entryFaults = problems.Skip(placed).ToArray();
         CarriedMade? Made(BlockRow row) => MadeOf(row, mapping.Rows, old, definition, otherValues, mapping.Was(row));
         var shownCarried = carried.Select(r => (Row: r, Made: Made(r)))
-            .Select(c => new CarriedResult(c.Row.BlockId, c.Row.Round, c.Row.Port, c.Made?.Changed == true, c.Row.CarriedFrom ?? run.Id, c.Made?.Unconfirmed == true, c.Made?.Was)).ToArray();
+            .Select(c => new CarriedResult(c.Row.BlockId, c.Row.Round, c.Row.Port, c.Made?.Changed == true, c.Row.CarriedFrom ?? run.Id, c.Made?.Unconfirmed == true, c.Made?.Was, c.Made?.Type)).ToArray();
         var skipped = walk == null ? [] : walk.Passed.Where(p => carried.All(r => r.BlockId != p.Block)).Select(p => new SkippedBlock(p.Block, ReadBy(definition!, p.Block))).ToArray();
         // What is left, and for a block whose id the workflow no longer has, the blocks that could take it: those of the
         // workflow with no round in the run before, which nothing is mapped to yet.
@@ -628,6 +645,10 @@ public sealed partial class RunEngine
         var drift = Owns(run) ? await Git.Drift(run.ProjectDirectory, run.Worktree!) : null;
         var number = ((await db.Checkpoints.AsNoTracking().Where(c => c.RunId == run.Id).MaxAsync(c => (int?)c.Number, token)) ?? 0) + 1;
         var handover = HandoverOf(run, mapping.Rows, number, repos.ToArray(), state, done, fresh ? null : carried, named.Length > 0 ? named : null);
+        // Where the new run would stand as it begins: where the walk left the engine, or at the start for one that begins afresh.
+        var position = walk?.Position ?? (definition != null && fresh ? await flow.Start(walkId, definition) : null);
+        var tokens = position == null ? [] : TokensAfter(run, definition!, position, walk?.Kept(entries, null), carried,
+            walk == null ? null : EntryCauses(rows, Facts.Of(run, rows, []), mapping, carried));
 
         // Everything a person saw and agreed to: when one of them is another at the moment of continuing, the preview is of
         // the past. That is the workflow and the values it starts with, the files that are kept, where the run stands (its
@@ -651,7 +672,7 @@ public sealed partial class RunEngine
             done, possible, unclear, unclearRan, effective, dropped, changes, done.Length > 0 && possible.Length > 0, fresh, entries, walk?.Beside ?? [], walk?.Passed ?? [],
             shownCarried, skipped, left, definition?.Blocks.Select(b => new ContinueBlock(b.Id, b.Label, b.Type)).ToArray() ?? [], entryFaults, asked, mapFaults, mapped,
             Said(handover, null, run.Language == "de"),
-            Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seen)))), walk);
+            Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seen))), definition == null ? null : Shown(definition), tokens), walk);
     }
 
     // What a checkpoint holds, as far as two of them compare: the files, the commit they stand on, and what is left out.
@@ -707,11 +728,6 @@ public sealed partial class RunEngine
             var back = SentBackRounds(old, rows, facts);
             // The rounds of the run before under the ids of the workflow, as the preview mapped them.
             var mapping = new Mapped(Pairs(preview.Map), rows);
-            // What led to a round of the run before, as its facts have it: the cause it recorded, or for a run kept before
-            // rounds said so the one they infer.
-            var own = rows.Where(r => r.CarriedFrom == null).OrderBy(r => r.Id).ToList();
-            string? CauseOf(BlockRow row) => own.IndexOf(row) is var at and >= 0 && facts.Blocks[at] is { CauseBlock: { } by, CausePort: { } port, CauseRound: { } round }
-                ? JsonSerializer.Serialize(new BlockCause(by, port, round), WorkflowDefinition.Json) : row.Cause;
             var returned = walk == null ? [] : preview.Entries.Where(e => OpenRound(rows, mapping.Was(e)) is { } open
                 && back.Contains(open.Id)).ToArray();
             var kept = (await Take(db, old, "continue", null, request.Origin, at, default))!;
@@ -735,6 +751,7 @@ public sealed partial class RunEngine
             var done = preview.Done;
             var before = Definition(old);
             var carried = preview.Fresh ? null : CarriedOf(mapping, before, definition);
+            var causes = carried == null ? null : EntryCauses(rows, facts, mapping, carried);
             var named = request.From?.Select(f => f.Trim()).Where(f => f.Length > 0).Distinct().ToArray() is { Length: > 0 } chosen && !preview.Fresh ? chosen : null;
             var handover = HandoverOf(old, mapping.Rows, kept.Number, checkpoint.Repos, kept.State, done, carried, named);
             var position = walk?.Position ?? await flow.Start(id, definition);
@@ -771,9 +788,7 @@ public sealed partial class RunEngine
             run.WorktreeBranch = old.WorktreeBranch;
             run.WorktreeOwner = "continues:" + old.Id;
             run.Handover = JsonSerializer.Serialize(handover, WorkflowDefinition.Json);
-            run.Walk = walk == null ? null : JsonSerializer.Serialize(new RunWalk(preview.Entries, walk.Passed, walk.Beside, returned.Length == 0 ? null : returned,
-                    walk.Took.Where(t => walk.Position.Waiting.Contains(t.Key)).ToDictionary()),
-                WorkflowDefinition.Json);
+            run.Walk = walk == null ? null : JsonSerializer.Serialize(walk.Kept(preview.Entries, returned.Length == 0 ? null : returned), WorkflowDefinition.Json);
             db.Runs.Add(run);
             // The further repositories the new workflow names come with their worktrees, and the earlier run says to which
             // run it handed them; one the new workflow no longer names stays the earlier run's, which may remove it.
@@ -807,8 +822,7 @@ public sealed partial class RunEngine
             // A round at an entry goes on with the open round of the run before: what led to that one led to it.
             if (walk != null)
                 foreach (var round in rounds.Where(r => r.CarriedFrom == null))
-                    if (OpenRound(rows, mapping.Was(round.BlockId)) is { } open)
-                        round.Cause = CauseIn(mapping.Cause(CauseOf(open)), carried!);
+                    if (causes!(round.BlockId) is { } cause) round.Cause = cause;
             await db.SaveChangesAsync();
             await transaction.CommitAsync();
             at?.Invoke("switched");

@@ -174,12 +174,13 @@ function RunSummary({run, definition, invoke, busy, now}) {
             && ", " + t("{time} of it waiting for you", {time: span(0, waited)})}</span>
     </div>`;
 }
-export function RunHead({run, definition, workflows, position, count, step, back, toEditor, openLink, invoke, busy, now, restart, cancel, resume, open}) {
+// previewing: the run is previewed as continued: the band of the preview stands in the place of the ways on, which it is.
+export function RunHead({run, definition, previewing, workflows, position, count, step, back, toEditor, openLink, invoke, busy, now, restart, cancel, resume, open}) {
     const [restarting, setRestarting] = useState(false);
     useEffect(() => setRestarting(false), [run.id]);
     const active = run.status === "running" || run.status === "blocked" || run.status === "queued";
     // While the notice of a changed workflow is shown, it holds both ways on, each with what follows from it.
-    const changed = run.workflowChanged && active;
+    const changed = run.workflowChanged && active && !previewing;
     const flow = flowOf(run, workflows);
     const kind = kindOfSource(run);
     return html`<div className="ff-detail-head">
@@ -194,7 +195,7 @@ export function RunHead({run, definition, workflows, position, count, step, back
                 text=${kind === "pr" ? t("PR #{number}", {number: run.source.id}) : kind === "issue" ? t("Issue #{number}", {number: run.source.id}) : t("Open source")}/>`}
             <${Action} symbol="pencil" disabled=${!workflows.some(w => w.name === flow)} title=${workflows.some(w => w.name === flow) ? "" : t("The workflow of this run no longer exists.")}
                 onClick=${() => toEditor(flow)} text=${t("Open in editor")}/>
-            ${continuable(run) && !changed && html`<${Action} symbol="redo-2" iconSize=${13} onClick=${() => resume(run)} text=${t("Continue…")}
+            ${continuable(run) && !changed && !previewing && html`<${Action} symbol="redo-2" iconSize=${13} data-continue="head" onClick=${() => resume(run)} text=${t("Continue…")}
                 title=${t("Go on in the worktree of this run with the workflow as it is now, as a new run. Shows first what that would do.")}/>`}
             ${active && html`<${Action} symbol="square" iconSize=${12} onClick=${() => cancel(run)} text=${t("Cancel the run…")}/>`}
         </div>
@@ -219,7 +220,7 @@ export function RunHead({run, definition, workflows, position, count, step, back
             ${t("Waits in line: the project runs one run at a time, and this one starts when the one on its way ends. Settings of a workflow, Runs.")}<//></div>`}
         ${changed && html`<div className="ff-notices"><${Callout} compact intent="warning">
             <p>${t("The workflow has changed since this run started. This run, and a retry in it, go on with what it started with.")}</p>
-            ${continuable(run) ? html`<div className="ff-notice-way"><${Action} intent="primary" symbol="redo-2" iconSize=${13} onClick=${() => resume(run)} text=${t("Continue with the new workflow…")}/>
+            ${continuable(run) ? html`<div className="ff-notice-way"><${Action} intent="primary" symbol="redo-2" iconSize=${13} data-continue="notice" onClick=${() => resume(run)} text=${t("Continue with the new workflow…")}/>
                     <span className="ff-hint">${t("keeps the work in the worktree")}</span></div>`
                 : html`<p className="ff-hint">${t("This run has no worktree of its own to continue in. So it can only start again.")}</p>`}
             <div className="ff-notice-way">${restarting

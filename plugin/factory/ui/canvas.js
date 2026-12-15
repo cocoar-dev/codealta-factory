@@ -8,7 +8,7 @@ import {Callout, NonIdealState, Spinner, Tag} from "@blueprintjs/core";
 import {Background, ControlButton, Controls, MarkerType, ReactFlow} from "@xyflow/react";
 import {html, useAlta, useRpc, useVisible} from "codealta";
 import {styles} from "./styles.js";
-import {at, cleanupText, continuable, countsOf, flowOf, groupRuns, roundType} from "./runs.js";
+import {at, cleanupText, continuable, continuedTo, countsOf, flowOf, groupRuns, previewChange, previewRun, roundType} from "./runs.js";
 import {gateResult} from "./outputs.js";
 import {Action, Field, Segmented, Select, Text, icon, rich} from "./controls.js";
 import {stops, workflowName, fitOptions, attempts, span} from "./catalog.js";
@@ -17,7 +17,8 @@ import {announcement, arrivals, tokenKey, tokenLine, tokenPlaces, tokenText} fro
 import {WorkflowSettings, ModelProfiles, SubflowMaker, EndsPanel, Inspector} from "./inspector.js";
 import {Palette} from "./palette.js";
 import {RunsOverview, RunHead, StepView, RunPanel} from "./runview.js";
-import {StartDialog, CancelDialog, CleanupDialog, ContinueDialog} from "./dialogs.js";
+import {StartDialog, CancelDialog, CleanupDialog} from "./dialogs.js";
+import {ContinuePanel, PreviewBand, useContinuePreview} from "./continue.js";
 import {Insights} from "./insights.js";
 
 // What the canvas lets the host open: a script of the workflow is a plain file name, a preset a Markdown file in a
@@ -142,7 +143,10 @@ export default function FactoryFlow() {
     const [starting, setStarting] = useState(false);
     const [cleaning, setCleaning] = useState(false);
     const [cancelling, setCancelling] = useState(null);    // the run a person is about to cancel
-    const [continuing, setContinuing] = useState(null);    // {run, entries}: the run a person is about to continue with the workflow as it is now, and the blocks named to go on at
+    // The preview of continuing the run shown, while it is open: {runId, entries, key, back, way}, the blocks named to go on
+    // at (a block of the run, for "Continue from here…"), a new key for each opening, what had the focus before, and the
+    // way it was opened by (data-continue of its button: head, notice or block).
+    const [continuing, setContinuing] = useState(null);
     // The step read over the board of its run: {id, block, round}; round null for the newest of the block.
     const [viewing, setViewing] = useState(null);
     // The definitions of the runs the overview shows that are not over, read once each: a run keeps its definition.
@@ -213,23 +217,26 @@ export default function FactoryFlow() {
         return () => { clearInterval(clock); clearInterval(timer); };
     }, [visible, active]);
 
+    // A call of the plugin. The window drops the connection at times, as when the plugin is reloaded, and the next call
+    // connects again: the call is sent again under the same id, so the plugin answers it once however often it arrives.
+    const call = async (method, input) => {
+        const request = {...input, requestId: Date.now() + "-" + Math.random().toString(36).slice(2)};
+        for (let attempt = 1; ; attempt++) {
+            try { return await alta.rpc.invoke(method, request, {signal: alta.closed}); }
+            catch (error) {
+                if (error.code !== "connection_closed" || attempt === attempts) throw error;
+                await new Promise(resolve => setTimeout(resolve, 150 * attempt));
+            }
+        }
+    };
+    // An action of the canvas: busy while it is sent, and what went wrong said over the canvas.
     const invoke = async (method, input, refresh = true) => {
         setBusy(true);
         setFailure(null);
-        // The window drops the connection at times, as when the plugin is reloaded, and the next call connects again.
-        // The call is sent again under the same id, so the plugin answers it once however often it arrives.
-        const request = {...input, requestId: Date.now() + "-" + Math.random().toString(36).slice(2)};
         try {
-            for (let attempt = 1; ; attempt++) {
-                try {
-                    const result = await alta.rpc.invoke(method, request, {signal: alta.closed});
-                    if (refresh) reload.current();
-                    return result;
-                } catch (error) {
-                    if (error.code !== "connection_closed" || attempt === attempts) throw error;
-                    await new Promise(resolve => setTimeout(resolve, 150 * attempt));
-                }
-            }
+            const result = await call(method, input);
+            if (refresh) reload.current();
+            return result;
         } catch (error) {
             const lost = error.code === "connection_closed";
             setFailure(lost ? t("The connection was interrupted. Repeat the action if it did not happen.") : said(error.message));
@@ -300,7 +307,14 @@ export default function FactoryFlow() {
     };
 
     const shown = view === "runs" && runId && run.data?.id === runId ? run.data : null;
-    const ran = useMemo(() => shown ? parse(shown.definition) : null, [shown?.definition]);
+    // While the run shown is previewed, its board shows the preview (boardRun): the workflow it read, the results it
+    // carries and where its tokens would stand. Its head, its steps and a step read are the run's, with its own workflow.
+    const previewing = shown && continuing?.runId === shown.id ? continuing : null;
+    // A preview is read beside the actions of the canvas: what goes wrong with it is the preview's (useContinuePreview).
+    const continuation = useContinuePreview(previewing, shown, workflows, input => call("runs.continue.preview", input), invoke);
+    const boardRun = useMemo(() => previewing ? previewRun(shown, continuation.shown) : shown, [previewing, shown, continuation.shown]);
+    const own = useMemo(() => shown ? parse(shown.definition) : null, [shown?.definition]);
+    const ran = useMemo(() => !boardRun ? null : boardRun === shown ? own : parse(boardRun.definition), [boardRun?.definition, own]);
     const readOnly = view === "editor" && draft?.name === name && draft?.source != null;
     // In the editor, blocks that use a preset show its ports and carry it for the inspector; edits go to the draft itself.
     const definition = useMemo(() => ran ?? (view === "editor" && draft?.name === name && draft?.definition ? withPresets(draft.definition, presets.data ?? []) : null),
@@ -308,21 +322,26 @@ export default function FactoryFlow() {
     const editing = !shown && definition != null;
     const errors = editing ? draft.errors ?? [] : [];
     const problems = useMemo(() => editing ? problemsOf(definition, errors) : [], [editing, definition, errors]);
-    const latest = shown ? latestBlocks(shown) : {};
-    // What the Quality gates blocks of the run shown found, read once for each round: their marks on the board.
+    const latest = boardRun ? latestBlocks(boardRun) : {};
+    // What the Quality gates blocks of the run shown found, read once for each round: their marks on the board. A round
+    // a preview carries is read in the run before, under the id its block has there (outputOf).
     const [gateOutputs, setGateOutputs] = useState({});
-    const gateKeys = shown && ran ? Object.values(latest).filter(b => (b.status === "done" || b.status === "failed")
-        && roundType(b, ran) === "checks").map(b => b.block + "#" + b.round) : [];
+    const gateOf = round => ({runId: round.outputOf?.run ?? boardRun.id, block: round.outputOf?.block ?? round.block, round: round.round});
+    const gateKey = round => { const {runId, block, round: number} = gateOf(round); return runId + "/" + block + "#" + number; };
+    const gateRounds = boardRun && ran ? Object.values(latest).filter(b => (b.status === "done" || b.status === "failed") && roundType(b, ran) === "checks") : [];
     useEffect(() => {
-        for (const key of gateKeys) {
-            if (gateOutputs[shown.id + "/" + key] !== undefined) continue;
-            const [blockId, round] = key.split("#");
-            invoke("runs.output", {runId: shown.id, block: blockId, round: Number(round)}, false).then(result => {
-                setGateOutputs(current => ({...current, [shown.id + "/" + key]: gateResult(result?.text)}));
-            });
+        for (const round of gateRounds) {
+            const key = gateKey(round);
+            if (gateOutputs[key] !== undefined) continue;
+            // A mark of the board: read quietly, as no action of the person; one that cannot be read shows no mark.
+            call("runs.output", gateOf(round)).then(result => gateResult(result?.text), () => null)
+                .then(mark => setGateOutputs(current => ({...current, [key]: mark})));
         }
-    }, [shown?.id, gateKeys.join(",")]);
+    }, [boardRun?.id, gateRounds.map(gateKey).join(",")]);
+    // A subflow opened over the board closes with another workflow or run, and in a preview when it shows another
+    // workflow, chosen or changed; opening and ending a preview close and give back the layers themselves.
     useEffect(() => { setLayers([]); }, [name, runId]);
+    useEffect(() => { if (previewing) setLayers([]); }, [previewing ? continuation.name : null, previewing ? boardRun?.definition : null]);
     const ranSubflows = ran?.subflows ?? [];
     const latestUnder = prefix => Object.fromEntries(Object.entries(latest).filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k.slice(prefix.length), v]));
     // What a board shows: the workflow, in a run with every subflow as one block, and over it, one above the other, the
@@ -339,7 +358,7 @@ export default function FactoryFlow() {
             list.push({base: sub.definition, drawn: view.definition, merged: view.merged, prefix: sub.id + ".", latestHere: latestUnder(sub.id + "."), label: sub.displayLabel || sub.label || sub.flow});
         }
         return list;
-    }, [definition, layers, shown]);
+    }, [definition, layers, boardRun]);
     const overlay = contexts.length > 1 ? contexts[contexts.length - 1] : null;
     const closed = contexts[0] ? contexts[0].drawn.blocks.filter(b => b.members) : [];
     const shownAs = id => closed.find(s => s.members.includes(id))?.id ?? id;
@@ -356,16 +375,19 @@ export default function FactoryFlow() {
     const gesture = useLineGesture(board, visible && editing && !overlay ? scope : null, edit, setPending);
     const motion = useRef(null);
     const autoFit = useRef(true);
+    // The view of the run when a preview of it opened, given back when it ends: {viewport, auto}, auto whether the board
+    // still followed the run (autoFit) or the person had moved it.
+    const viewBefore = useRef(null);
     const fit = () => {
         autoFit.current = true;
         // React Flow queues this until nodes are measured. A delayed animation can
         // otherwise outlive Discard and move the board underneath the next drag.
         board.current?.fitView(fitOptions);
     };
-    // A run that stands somewhere is shown there instead (standingFit).
+    // A run that stands somewhere is shown there instead (standingFit); a preview fits as it opens (previewFit).
     useEffect(() => {
-        if (definition && !shown?.tokens?.length) fit();
-    }, [name, shown?.id, definition == null]);
+        if (definition && !boardRun?.preview && !boardRun?.tokens?.length && !viewBefore.current) fit();
+    }, [name, boardRun?.id, definition == null]);
     // The board fits again when it gets another size, as when a notice comes above a run, until it is moved by hand:
     // the workflow, or a run where it stands (standingFit, which this reads as it is then).
     const refit = useRef(null);
@@ -381,31 +403,45 @@ export default function FactoryFlow() {
     // A long workflow is small when all of it is in view: a run is shown where it stands, where its tokens are, with
     // the blocks two columns to either side. The button of the board brings the whole back.
     // It is also the fit the board makes when it mounts, as a run opens: two fits would end wherever the later one stops.
-    const standing = shown ? [...new Set((shown.tokens ?? []).map(token => token.at))].join("|") : "";
+    const standing = boardRun ? [...new Set((boardRun.tokens ?? []).map(token => token.at))].join("|") : "";
     const standingFit = useMemo(() => {
-        if (!shown || !standing || !contexts[0]) return null;
+        if (!boardRun || boardRun.preview || !standing || !contexts[0]) return null;
         const places = layoutOf(contexts[0].drawn);
         const centers = standing.split("|").map(id => places[shownAs(id)]).filter(Boolean);
         const near = Object.keys(places).filter(id => centers.some(center => Math.abs(places[id][0] - center[0]) <= 540 && Math.abs(places[id][1] - center[1]) <= 420));
         return {nodes: near.map(id => ({id})), minZoom: fitOptions.minZoom, maxZoom: 1, padding: .15};
-    }, [shown?.id, standing, contexts[0]?.drawn]);
+    }, [boardRun?.id, standing, contexts[0]?.drawn]);
     // Each run that opens is fitted anew; once a person moved or zoomed the board, it stays as they left it (autoFit)
     // until they fit it with the button of the board or open another run, also when the run goes on meanwhile.
-    useEffect(() => { autoFit.current = true; }, [shown?.id]);
+    // A run shown again after its preview is as the person had it.
+    useEffect(() => {
+        const back = !boardRun?.preview ? viewBefore.current : null;
+        viewBefore.current = null;
+        autoFit.current = back ? back.auto : true;
+        if (back && !back.auto) board.current?.setViewport(back.viewport);
+    }, [boardRun?.id]);
     refit.current = standingFit;
     const stoodFor = useRef(null);
     useEffect(() => {
         // A run that no longer stands anywhere, as one that ended, shows its whole workflow.
         if (!standingFit) {
-            if (shown && stoodFor.current === shown.id && autoFit.current) board.current?.fitView({...fitOptions, duration: 300});
+            if (boardRun && stoodFor.current === boardRun.id && autoFit.current) board.current?.fitView({...fitOptions, duration: 300});
             stoodFor.current = null;
             return;
         }
-        stoodFor.current = shown.id;
+        stoodFor.current = boardRun.id;
         if (!autoFit.current) return;
         const timer = setTimeout(() => { if (autoFit.current) board.current?.fitView({...standingFit, duration: 300}); }, 150);
         return () => clearTimeout(timer);
-    }, [shown?.id, standing]);
+    }, [boardRun?.id, standing]);
+    // A preview shows the whole workflow, where a person looks for what is new and changed and chooses where it goes on:
+    // as it opens, and when it shows another workflow; not again when it is only read again, and not once the board was
+    // moved by hand.
+    useEffect(() => {
+        if (!boardRun?.preview) return;
+        const timer = setTimeout(() => { if (autoFit.current) board.current?.fitView({...fitOptions, duration: 300}); }, 150);
+        return () => clearTimeout(timer);
+    }, [previewing?.key, boardRun?.preview ? boardRun.definition : null]);
 
     const chooseSides = (event, edge, field) => {
         if (!editing || !edge) return;
@@ -417,28 +453,29 @@ export default function FactoryFlow() {
             y: Math.max(0, Math.min(event.clientY - r.top, r.height - 255))});
     };
     // The tokens of the run shown, where it says they are; those new since the board last showed this run ride there.
-    // Opening a run, or another one, rides nothing.
-    // Where one comes to rest where a person is needed, or where the run stands still, a screen reader is told.
-    const tokens = shown?.tokens ?? [];
+    // Opening a run, or another one, rides nothing, and in a preview nothing moves: its tokens stand where the new run
+    // would stand. Where one comes to rest where a person is needed, or where the run stands still, a screen reader is
+    // told; of a preview, its band tells.
+    const tokens = boardRun?.tokens ?? [];
     const tokensSeen = useRef({run: null, tokens: null});
-    const before = shown && tokensSeen.current.run === shown.id ? tokensSeen.current.tokens : null;
-    const rides = shown ? arrivals(before?.map(tokenKey) ?? null, tokens) : new Set();
+    const before = boardRun && tokensSeen.current.run === boardRun.id ? tokensSeen.current.tokens : null;
+    const rides = boardRun && !boardRun.preview ? arrivals(before?.map(tokenKey) ?? null, tokens) : new Set();
     const [told, setTold] = useState("");
-    // What was to be said of a run is not said once another is shown.
+    // What was to be said of a run is not said once another is shown, nor once a preview of it opens or ends.
     const toldTimer = useRef(null);
     useEffect(() => {
         setTold("");
         return () => clearTimeout(toldTimer.current);
-    }, [shown?.id]);
+    }, [shown?.id, previewing?.key]);
     useEffect(() => {
-        const said = shown ? announcement(before, tokens, definition) : "";
+        const said = boardRun && !boardRun.preview ? announcement(before, tokens, definition) : "";
         // A live region set to the text it has says nothing: it is emptied first, so that the same words are heard again.
         if (said) {
             clearTimeout(toldTimer.current);
             setTold("");
             toldTimer.current = setTimeout(() => setTold(said), 120);
         }
-        tokensSeen.current = shown ? {run: shown.id, tokens} : {run: null, tokens: null};
+        tokensSeen.current = boardRun ? {run: boardRun.id, tokens} : {run: null, tokens: null};
     });
     const changeSide = (edge, field, side) => {
         setPopup(null);
@@ -456,14 +493,14 @@ export default function FactoryFlow() {
         const subflowOf = id => ranSubflows.find(s => s.id === full(id));
         // The ports the run's token took: those its walk passed blocks by, when it continued another run, and those of the
         // rounds it ran. A carried round's port is what the run before took, which the walk may not have taken.
-        const walked = shown?.walk?.passed ?? [];
+        const walked = boardRun?.walk?.passed ?? [];
         const took = (id, port) => walked.some(p => p.block === id && p.port === port)
-            || shown.blocks.some(b => b.block === id && !b.carriedFrom && b.status === "done" && b.port === port);
+            || boardRun.blocks.some(b => b.block === id && !b.carriedFrom && b.status === "done" && b.port === port);
         const passed = id => walked.some(p => p.block === id);
         // The port a block was left by last: that of its latest round here, none while that round has not ended as done;
         // without one, that of the walk. A carried result's port is none of the run's.
         const lastPort = id => {
-            const here = [...shown.blocks].reverse().find(b => b.block === id && !b.carriedFrom);
+            const here = [...boardRun.blocks].reverse().find(b => b.block === id && !b.carriedFrom);
             return here ? (here.status === "done" ? here.port : null) : walked.find(p => p.block === id)?.port ?? null;
         };
         const layout = layoutOf(ctx.drawn, sizeFor(prefix));
@@ -474,9 +511,9 @@ export default function FactoryFlow() {
         const ending = !drawn.blocks.some(b => b.type === "exit") || drawn.connections.some(c => c.to === END) ? [END] : [];
         const ids = [START, ...drawn.blocks.map(b => b.id), ...ending];
         // The end of the workflow is reached when a run finished there, not at an end block of its own.
-        const ended = shown?.status === "finished" && base.connections.some(c => c.to === END && (c.from === START || lastPort(full(c.from)) === c.port));
+        const ended = boardRun?.status === "finished" && base.connections.some(c => c.to === END && (c.from === START || lastPort(full(c.from)) === c.port));
         const stateOf = (id, block) => {
-            if (!shown) return {};
+            if (!boardRun) return {};
             if (id === START) return {status: "done"};
             if (id === END) return {status: ended ? "done" : undefined};
             if (block?.type === "flow") {
@@ -491,7 +528,7 @@ export default function FactoryFlow() {
         };
         const focus = hover?.prefix === prefix && hover.name === name ? hover : null;
         const places = tokenPlaces(marks, drawn, merged, prefix);
-        const tokensOf = where => places.filter(where).map(({token}) => ({key: tokenKey(token), state: token.state, text: tokenText(token, definition), ride: rides.has(tokenKey(token))}));
+        const tokensOf = where => places.filter(where).map(({token}) => ({key: tokenKey(token), state: token.state, text: tokenText(token, definition, boardRun?.preview), ride: rides.has(tokenKey(token))}));
         const outputs = {};
         for (const c of drawn.connections) {
             const route = routes.connections[edgeKey(c)];
@@ -506,7 +543,7 @@ export default function FactoryFlow() {
             // A subflow whose rounds were all carried over shows as carried, as a block of its own would; a block the walk
             // passed without a result was reached, and did not run.
             const rounds = subflowOf(id)?.blocks.map(b => latest[b]).filter(Boolean) ?? [];
-            const stands = !shown ? undefined : block?.type === "flow" ? {reached: inner != null || subflowOf(id)?.blocks.some(passed), round: 0, block: named, since: null,
+            const stands = !boardRun ? undefined : block?.type === "flow" ? {reached: inner != null || subflowOf(id)?.blocks.some(passed), round: 0, block: named, since: null,
                     carried: rounds.length > 0 && rounds.every(b => b.carriedFrom)}
                 : {reached: status != null || passed(full(id)), passed: status == null && passed(full(id)),
                     port: block?.type === "end" ? undefined : latestHere[id]?.port, round: latestHere[id]?.round ?? 0,
@@ -524,15 +561,16 @@ export default function FactoryFlow() {
                 data: {type: block?.type ?? id, label: block?.label, description: block?.description, appearance: block?.appearance, fixed, handles: routes.handles(id),
                     menu: editable ? (e, h) => chooseSides(e, edgeAt(h), h.target ? "toSide" : "fromSide") : null,
                     outputs: [...(outputs[id] ?? [])], tier: block?.tier ?? (block?.model || block?.modelProfile ? null : block?.preset?.tier),
-                    detail: detailOf(id, drawn, shown && block?.type === "checks" && latestHere[id] ? gateOutputs[shown.id + "/" + full(id) + "#" + latestHere[id].round] : null), join: block?.join === "all", status, run: stands,
+                    detail: detailOf(id, drawn, boardRun && block?.type === "checks" && latestHere[id] ? gateOutputs[gateKey(latestHere[id])] : null), join: block?.join === "all", status, run: stands,
                     tokens: tokensOf(p => p.edge == null && p.node === id), told: tokensOf(p => p.node === id).map(token => token.text).join(". "),
                     open, tip: id === firstOpen, pending: pending?.from === id ? pending.port : undefined,
                     connectFrom: editable ? port => setPending({from: id, port}) : undefined,
-                    peek: shown && subflowOf(id) ? () => { setLayers(current => [...current, id]); select(null); } : undefined,
+                    peek: boardRun && subflowOf(id) ? () => { setLayers(current => [...current, id]); select(null); } : undefined,
                     // The block selected in a run that can be continued goes on from there; a subflow from a block of its own.
-                    resume: shown && prefix + id === selected && block && !["flow", "exit"].includes(block.type) && continuable(shown)
-                        ? () => { setFailure(null); setContinuing({run: shown, entries: [full(id)]}); } : undefined,
-                    faulty: wrong === 0 ? undefined : wrong === 1 ? t("1 problem") : t("{count} problems", {count: wrong})}};
+                    resume: shown && !previewing && prefix + id === selected && block && !["flow", "exit"].includes(block.type) && continuable(shown)
+                        ? () => openPreview(shown, [full(id)]) : undefined,
+                    faulty: wrong === 0 ? undefined : wrong === 1 ? t("1 problem") : t("{count} problems", {count: wrong}),
+                    change: boardRun?.preview ? previewChange(full(id), boardRun.changes, subflowOf(id)?.blocks) : null}};
         });
         // In a run: every connection it took stands out, also one a token went along and lies on, before a block that has
         // not started for it; its tokens say where it stands now.
@@ -542,7 +580,7 @@ export default function FactoryFlow() {
             : typeOf(id) === "flow" ? subflowOf(id) != null && (subflowState(subflowOf(id), latest) != null || subflowOf(id).blocks.some(passed))
             : latestHere[id] != null || passed(full(id));
         const lies = c => marks.some(token => tokenLine(token, prefix) === edgeKey(c));
-        const takenOf = c => shown != null && ((c.from === START || took(full(c.from), c.port)) && reached(c.to) || lies(c));
+        const takenOf = c => boardRun != null && ((c.from === START || took(full(c.from), c.port)) && reached(c.to) || lies(c));
         const edges = drawn.connections.map(c => {
             const key = edgeKey(c);
             const route = routes.connections[key];
@@ -561,7 +599,7 @@ export default function FactoryFlow() {
             return {id: key, source: c.from, sourceHandle: c.port, target: c.to, targetHandle: route.target, type: "line", className: cursor ? "ff-drag-" + cursor : "",
                 data: {route, grip, tag: focus?.edge === key && !preview ? c.port : null, tokens: tokensOf(p => p.edge === key)},
                 deletable: editable, reconnectable: editable, markerEnd: {type: MarkerType.ArrowClosed, color, width: 15, height: 15},
-                style: {stroke: color, strokeWidth: highlight ? 3 : taken ? 2.4 : 1.9, strokeDasharray: error ? "8 3 2 3" : route.back ? "5 4" : undefined, opacity: shown && !taken ? .45 : undefined}};
+                style: {stroke: color, strokeWidth: highlight ? 3 : taken ? 2.4 : 1.9, strokeDasharray: error ? "8 3 2 3" : route.back ? "5 4" : undefined, opacity: boardRun && !taken ? .45 : undefined}};
         }).filter(Boolean);
         return {nodes, edges, routes, drawn};
     };
@@ -673,6 +711,12 @@ export default function FactoryFlow() {
         }
         if (e.key === "Escape" && popup?.edge) { setPopup(null); return; }
         if (e.key === "Escape" && pending) { setPending(null); return; }
+        // A dialog over the canvas, such as a step read, takes Escape for itself first.
+        if (e.key === "Escape" && previewing && !app.current?.hasAttribute("data-dialog")) {
+            if (layers.length) setLayers(current => current.slice(0, -1));
+            else if (!continuation.sending) endPreview();
+            return;
+        }
         if (!editing || !(e.metaKey || e.ctrlKey) || e.altKey || e.target.closest?.("input, textarea, select, [contenteditable=true]")) return;
         if (!app.current || !(app.current.contains(e.target) || e.target.contains?.(app.current))) return;
         // A dialog over the canvas keeps the keys of the graph to itself.
@@ -781,6 +825,52 @@ export default function FactoryFlow() {
     const keyOf = flow => flow === name && draft?.name === name ? draft.definition?.concurrencyKey ?? null : undefined;
     const startRun = () => { setFailure(null); setStarting(true); };
     const cancelRun = run => { setFailure(null); setCancelling(run); };
+    // The preview of continuing a run opens in its view, at the blocks named or where the run stood. It ends without a
+    // trace when it is cancelled, by Escape, or when another run or view is shown; the focus goes back to where it was,
+    // or, as the ways that open it are not shown while it is open, to the button of the way it was opened by.
+    const openings = useRef(0);
+    // The preview shown now, as the board of the last render shows it: a run or view the person went to since is shown.
+    const openNow = useRef(null);
+    openNow.current = previewing;
+    const openPreview = (run, entries) => {
+        setFailure(null);
+        const back = globalThis.document.activeElement;
+        // What the run showed, given back when the preview ends; the preview begins with no subflow open.
+        const was = {selected, marked, layers};
+        viewBefore.current = null;
+        const viewport = board.current?.getViewport();
+        setContinuing({runId: run.id, entries, key: ++openings.current, back, way: back?.closest?.("[data-continue]")?.dataset.continue, was,
+            view: viewport ? {viewport, auto: autoFit.current} : null});
+        setLayers([]);
+    };
+    // The run is shown as it was when the preview opened: the block selected and those marked, the subflows open, and the
+    // board where the person had it; then the focus goes back, to a button that may be in a subflow over the board.
+    const endPreview = () => {
+        if (continuation.sending || !continuing) return;
+        const {back, way, was, view: viewport} = continuing;
+        viewBefore.current = viewport;
+        setContinuing(null);
+        select(was.selected);
+        setMarked(was.marked);
+        setLayers(was.layers);
+        let tries = 0;
+        const focus = () => {
+            const target = back?.isConnected ? back : app.current?.querySelector(`[data-continue="${way}"]`);
+            if (target) target.focus();
+            else if (++tries < 20) setTimeout(focus, 50);
+        };
+        setTimeout(focus, 0);
+    };
+    // Continuing cannot be taken back once it is sent. Its answer opens the new run while this preview is still the one
+    // open; when the person went elsewhere meanwhile, they are told, and nothing shown is taken away (continuedTo).
+    const continuePreview = async () => {
+        const sent = continuing.key, from = continuing.runId;
+        const next = await continuation.go();
+        if (!next) return;
+        if (continuedTo(openNow.current, sent) === "open") { setContinuing(null); openRun(next.id); }
+        else alta.host.notify(t("Run {id} was continued as run {next}.", {id: from, next: next.id}), {tone: "success"});
+    };
+    useEffect(() => { if (continuing && !previewing) setContinuing(null); }, [view, runId]);
 
     const notices = [
         !connected && state.data && html`<${Callout} key="service" compact intent="warning"><div className="ff-notice-row">${t("The Factory service is not running.")}
@@ -887,15 +977,16 @@ export default function FactoryFlow() {
         : readOnly ? html`<main className="ff-work ff-read-only">
             <${Callout} intent="warning" role="alert" title=${t("Read-only workflow")}>${draft.errors.map(error => said(error)).join("\n")}<//>
             <pre>${draft.source}</pre></main>`
-        : html`${shown && html`<${RunHead} run=${shown} definition=${definition} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
+        : html`${shown && html`<${RunHead} run=${shown} definition=${own} previewing=${previewing != null} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
             back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now} cancel=${cancelRun}
-            open=${openRun} resume=${run => { setFailure(null); setContinuing({run, entries: []}); }}
+            open=${openRun} resume=${run => openPreview(run, [])}
             restart=${async () => { const next = await invoke("runs.restart", {runId: shown.id, language: language()}); if (next) openRun(next.id); }}/>`}
+        ${previewing && html`<${PreviewBand} key=${previewing.key} run=${shown} preview=${continuation} busy=${busy} close=${endPreview} go=${continuePreview}/>`}
         <div className="ff-work">
             ${editing && sides.palette && html`<${Palette} presets=${presets.data ?? []} add=${addAfterSelected} selected=${selected} problems=${problems}
                 outline=${[{id: START, type: START}, ...definition.blocks, {id: END, type: END}]}
                 choose=${id => { select(id); setManaging(false); board.current?.fitView({nodes: [{id}], maxZoom: 1, padding: .4, duration: 200}); }}/>`}
-            <main className="ff-board" ref=${boardElement} ...${gesture.events(below)}
+            <main className=${"ff-board" + (boardRun?.preview ? " ff-board-preview" : "")} ref=${boardElement} ...${gesture.events(below)}
                 onDragOver=${e => { if (editing && e.dataTransfer.types.includes("application/x-factory-block")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
                 onDrop=${e => {
                     const raw = e.dataTransfer.getData("application/x-factory-block");
@@ -962,7 +1053,8 @@ export default function FactoryFlow() {
                                 <${Background}/><${Controls} showInteractive=${false} fitViewOptions=${fitOptions}/><//></div>
                     </section>`}
             </main>
-            ${shown ? html`<${RunPanel} run=${shown} definition=${definition} workflows=${workflows} highlight=${selected} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} view=${block => setViewing({id: shown.id, block: block.block, round: block.round})}
+            ${previewing ? html`<${ContinuePanel} preview=${continuation} workflows=${workflows}/>`
+                : shown ? html`<${RunPanel} run=${shown} definition=${own} workflows=${workflows} highlight=${selected} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} view=${block => setViewing({id: shown.id, block: block.block, round: block.round})}
                 reading=${step ? step.block + "#" + step.round : null} now=${now} openSession=${openSession} open=${openRun}/>`
                 : !editing || !sides.panel ? null
                 : managing === "models" ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
@@ -985,15 +1077,13 @@ export default function FactoryFlow() {
                     allRuns=${() => { setListing({...listing, filter: "all", query: "", workflow: name}); setRunId(null); setView("runs"); select(null); }}
                     modules=${read?.modules}/>`}
         </div>`}
-        ${step && html`<${StepView} run=${viewed} block=${step} definition=${viewed === shown ? definition : plans[viewed.id]} invoke=${invoke} busy=${busy} failure=${failure}
+        ${step && html`<${StepView} run=${viewed} block=${step} definition=${viewed === shown ? own : plans[viewed.id]} invoke=${invoke} busy=${busy} failure=${failure}
             close=${() => setViewing(null)} go=${b => setViewing({id: viewed.id, block: b.block, round: b.round})}
             openSession=${openSession} openLink=${url => alta.host.openLink(url)} open=${id => { setViewing(null); openRun(id); }}/>`}
         ${starting && (editing || view === "runs") && html`<${StartDialog} workflows=${workflows} runs=${runs.data ?? []} name=${view === "editor" ? name : shown ? flowOf(shown, workflows) : listing.workflow || name}
             fixed=${view === "editor"} readyOf=${readyOf} keyOf=${keyOf} invoke=${invoke} busy=${busy}
             failure=${failure} started=${started => { setStarting(false); runs.reload(); openRun(started.id); }} close=${() => setStarting(false)}/>`}
         ${cancelling && view === "runs" && html`<${CancelDialog} run=${cancelling} invoke=${invoke} busy=${busy} failure=${failure} close=${() => setCancelling(null)}/>`}
-        ${continuing && view === "runs" && html`<${ContinueDialog} run=${continuing.run} entries=${continuing.entries} workflows=${workflows} invoke=${invoke} busy=${busy} failure=${failure}
-            started=${next => { setContinuing(null); openRun(next.id); }} close=${() => setContinuing(null)}/>`}
         ${cleaning && view === "runs" && html`<${CleanupDialog} runs=${runs.data ?? []} invoke=${invoke} busy=${busy} failure=${failure} close=${() => setCleaning(false)}
             done=${outcome => { setCleaning(false); runs.reload();
                 alta.host.notify(cleanupText(outcome), {tone: "success"}); }}/>`}
