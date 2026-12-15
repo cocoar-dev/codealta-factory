@@ -418,10 +418,41 @@ def run_waiting(window, runs):
     time.sleep(1)
 
 
-def run_continue(window, runs):
+# What puts back what a scene changed for its picture; take() runs it after the picture, also when the scene fails.
+UNDO = []
+
+
+def change_workflow(project):
+    """Changes the workflow of the runs while they wait: a stricter review, and a limit for every way back. The file is
+    put back as it was, byte for byte, after the picture, so that no other picture shows the change."""
+    path = os.path.join(project, ".alta", "factory", "workflows", "issue-to-merge", "workflow.json")
+    with open(path, "rb") as f:
+        before = f.read()
+    workflow = json.loads(before)
+    review = next(b for b in workflow["blocks"] if b["id"] == "review")
+    review["prompt"] += " Go through docs/review-checklist.md as well."
+    workflow["maxReturns"] = 1
+
+    def undo():
+        with open(path, "wb") as f:
+            f.write(before)
+    # Before the file is written: a write that ends half way is put back too.
+    UNDO.append(undo)
+    with open(path, "w") as f:
+        json.dump(workflow, f, indent=2)
+
+
+def run_changed(window, runs):
+    change_workflow(runs["project"])
     open_run(window, runs["waiting"])
-    click(window, ".ff-detail-head button", "Continue")
-    window.until("() => !!document.querySelector('.ff-continue-preview .ff-fact')", "what continuing the run would do", 30)
+    window.until("() => !!document.querySelector('.ff-notice-way')", "the notice of a changed workflow", 30)
+
+
+def run_continue(window, runs):
+    run_changed(window, runs)
+    click(window, ".ff-notices button", "Continue with the new workflow")
+    # The row of the workflow is there before the preview; the others come with it.
+    window.until("() => document.querySelectorAll('.ff-happens').length > 1", "what continuing the run would do", 30)
     window.eval("""() => {
         const field = document.querySelector('.ff-dialog textarea');
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Review against the new checklist, and show who borrowed a book in the list of books.');
@@ -527,7 +558,7 @@ def start_dialog(window, runs):
 # The pictures, by the name of their files (factory-<name>-dark.webp and -light.webp), in the order they are taken.
 SCENES = {"editor": editor, "editor-sides": editor_sides, "editor-line": editor_line, "editor-limit": editor_limit, "editor-appearance": editor_appearance, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective, "editor-read-only": editor_read_only,
           "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-asking": run_asking,
-          "run-waiting": run_waiting, "run-continue": run_continue, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
+          "run-waiting": run_waiting, "run-changed": run_changed, "run-continue": run_continue, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
           "clean-up": clean_up, "insights": insights, "insights-more": insights_more, "insights-run": insights_run, "settings": factory_settings}
 
 
@@ -631,8 +662,12 @@ def take(window, project, runs, names, out):
                     continue
                 file = f"factory-{name}-{theme}.webp"
                 path = os.path.join(out if name in names else aside, file)
-                SCENES[name](window, runs)
-                webp(window.picture(), path)
+                try:
+                    SCENES[name](window, runs)
+                    webp(window.picture(), path)
+                finally:
+                    while UNDO:
+                        UNDO.pop()()
                 if name == "settings":
                     window.eval("""() => { document.querySelector('button[aria-label="Close settings"], button[title="Close settings"]')?.click(); return true; }""")
                     window.until("() => !document.querySelector('.ff-settings')", "settings closed")
@@ -674,6 +709,7 @@ def main():
         window.alta("factory", "samples", "install", "--project", instance.project)
         runs = seed(instance.home, window, instance.project)
         product(instance.home, instance.base, instance.project, runs["waiting"])
+        runs["project"] = instance.project
         if "editor-read-only" in names:
             folder = os.path.join(instance.project, ".alta", "factory", "workflows", "unsupported")
             os.makedirs(folder)

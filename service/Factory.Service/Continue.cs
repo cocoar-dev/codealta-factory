@@ -259,7 +259,8 @@ public sealed partial class RunEngine
             project = drift == null ? null : Git.Digest(run.ProjectDirectory, drift.Uncommitted)
         }, WorkflowDefinition.Json);
         return new ContinuePreview(run.Id, workflow, workflowFolder, problems.ToArray(), refused, run.Worktree, run.WorktreeBranch, handover.Base, state, repos.ToArray(), drift,
-            done, possible, unclear, unclearRan, effective, dropped, done.Length > 0 && possible.Length > 0, Said(handover, null, run.Language == "de"),
+            done, possible, unclear, unclearRan, effective, dropped, definition == null ? null : WorkflowDefinition.Changes(old, definition), done.Length > 0 && possible.Length > 0,
+            Said(handover, null, run.Language == "de"),
             Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seen))));
     }
 

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Factory.Contracts;
@@ -216,6 +217,30 @@ public sealed partial record WorkflowDefinition
         Connections = Connections.Select(c => new ConnectionDefinition(c.From, c.Port, c.To) { MaxReturns = c.MaxReturns }).ToArray(),
         Subflows = Subflows?.Select(s => s with { DisplayLabel = null, Description = null, Appearance = null, Definition = s.Definition?.WithoutDrawing() }).ToArray()
     };
+
+    // What the loader puts into a block, by the name the file gives what it comes from: the source of a script by its file,
+    // the version of a preset and the fields it declares by use. The time limit is worked out of timeout and not named apart.
+    private static readonly Dictionary<string, string?> Loaded = new() { ["script"] = "file", ["useVersion"] = "use", ["outputs"] = "use", ["timeLimit"] = null };
+
+    // What differs between two versions in what a run does, as the two say it: a setting written anew with the value it
+    // has without it counts as changed. Drawing is what WithoutDrawing leaves out, and the name of the workflow, as for its
+    // fingerprint (Facts.Fingerprint); the order of blocks and connections is no change either. The subflows a run put in
+    // count by the blocks they became.
+    public static WorkflowChanges Changes(WorkflowDefinition before, WorkflowDefinition now)
+    {
+        static JsonObject Fields(object value) => JsonSerializer.SerializeToNode(value, Json)!.AsObject();
+        static string[] Differ(JsonObject a, JsonObject b) => a.Select(p => p.Key).Union(b.Select(p => p.Key)).Where(name => !JsonNode.DeepEquals(a[name], b[name]))
+            .Select(name => Loaded.TryGetValue(name, out var said) ? said : name).OfType<string>().Distinct().ToArray();
+        static string Line(ConnectionDefinition c) => $"{c.From}.{c.Port} -> {c.To}" + (c.MaxReturns is { } limit ? $" (maxReturns {limit})" : "");
+        var (then, current) = (before.WithoutDrawing(), now.WithoutDrawing());
+        var old = then.Blocks.GroupBy(b => b.Id).ToDictionary(g => g.Key, g => g.First());
+        var ids = current.Blocks.Select(b => b.Id).ToHashSet();
+        var changed = current.Blocks.Where(b => old.ContainsKey(b.Id)).Select(b => new BlockChange(b.Id, Differ(Fields(old[b.Id]), Fields(b)))).Where(c => c.What.Length > 0).ToArray();
+        var (from, to) = (then.Connections.Select(Line).ToArray(), current.Connections.Select(Line).ToArray());
+        static WorkflowDefinition Settings(WorkflowDefinition d) => d with { Blocks = [], Connections = [], Subflows = null, DisplayName = null };
+        return new WorkflowChanges(current.Blocks.Where(b => !old.ContainsKey(b.Id)).Select(b => b.Id).ToArray(), then.Blocks.Where(b => !ids.Contains(b.Id)).Select(b => b.Id).Distinct().ToArray(),
+            changed, to.Except(from).ToArray(), from.Except(to).ToArray(), Differ(Fields(Settings(then)), Fields(Settings(current))));
+    }
 
     public BlockDefinition Block(string id) => Blocks.Single(b => b.Id == id);
     public bool Connects(string block, string port) => Connections.Any(c => c.From == block && c.Port == port);

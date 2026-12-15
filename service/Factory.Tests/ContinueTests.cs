@@ -148,6 +148,14 @@ public class ContinueTests
         Assert.Contains("Game/Assets/Run.cs", drift.Worktree);
         // The one true overlap: a path the project committed and the worktree has as a new file.
         Assert.Equal(["docs/game-limits.json"], drift.Overlap);
+        // How the workflow differs from the one the run started with: the stricter reviewer, the one more and the format.
+        var changes = preview.Changes!;
+        Assert.Equal(["play"], changes.Added);
+        Assert.Empty(changes.Removed);
+        Assert.Equal(["visual: prompt"], changes.Changed.Select(c => $"{c.Block}: {string.Join(", ", c.What)}"));
+        Assert.Equal(["visual.pass -> play", "play.rework -> lead", "play.pass -> record"], changes.ConnectionsAdded);
+        Assert.Equal(["visual.pass -> record"], changes.ConnectionsRemoved);
+        Assert.Equal(["version"], changes.Settings);
         Assert.Equal((0, 0, false), (preview.Done.Length, preview.Possible.Length, preview.NeedsEffects));
         // Whether its agents and its command act outward, the Factory cannot say: of the workflow, and of what ran.
         Assert.Equal(["lead", "unity", "visual", "play", "record"], preview.Unclear);
@@ -243,6 +251,103 @@ public class ContinueTests
         await factory.Core.Engine.DeleteRun(second.Id);
         Assert.Empty(Lines(RepoTests.Output(factory.Project, "for-each-ref", "--format=%(refname)", "refs/factory/")));
         Assert.True(Directory.Exists(worktree));
+    }
+
+    private static void Preset(TestFactory factory, string name, string prompt)
+    {
+        Directory.CreateDirectory(Path.Combine(factory.Project, ".alta", "factory", "agents"));
+        File.WriteAllText(Path.Combine(factory.Project, ".alta", "factory", "agents", name + ".md"), "---\nports: next\noutputs: criteria\n---\n" + prompt + "\n");
+    }
+
+    // A workflow of every kind of change a person makes: an agent, one from a preset, a script with its file, a Quality
+    // gates block, a subflow, a command, and the owner with a limit for the way back.
+    private static void Product(TestFactory factory, bool changed)
+    {
+        Preset(factory, "triage", changed ? "Triage the issue, strictly." : "Triage the issue.");
+        factory.Workflow("gates", [Command("lint", changed ? "true" : "exit 0"), new { id = "ok", type = "exit" }], ["start.next -> lint", "lint.pass -> ok"]);
+        object[] blocks =
+        [
+            changed ? new { id = "lead", type = "agent", prompt = "Build it well.", tier = "standard", reads = new[] { "gate" } } : new { id = "lead", type = "agent", prompt = "Build.", tier = "quick", reads = (string[]?)null },
+            new { id = "triage", type = "agent", use = "triage" },
+            Script("probe"),
+            new { id = "gate", type = "checks", checks = new[] { new { name = "test", command = changed ? "make test-all" : "make test" } } },
+            new { id = "gates", type = "flow", flow = "gates", ports = new[] { "ok" } },
+            changed ? Agent("play", "Play it.") : Command("old", "exit 0"),
+            changed ? Wait("owner", "approve", "rework", "stop") : Wait("owner", "approve", "rework")
+        ];
+        string[] connections = ["start.next -> lead", "lead.next -> triage", "triage.next -> probe", "probe.next -> gate", "gate.pass -> gates", "gate.fail -> lead", "owner.approve -> end",
+            .. changed ? new[] { "gates.ok -> play", "play.next -> owner", "owner.rework -> lead max=2", "owner.stop -> end" } : ["gates.ok -> old", "old.pass -> owner", "owner.rework -> lead max=1"]];
+        factory.Workflow("product", changed ? new { maxReturns = 1, inputs = new[] { new { name = "target" } } } : new { maxReturns = 2, inputs = (object[]?)null }, blocks, connections,
+            ("probe.ts", changed ? "export const result = { port: 'next', output: { strict: true } };" : "export const result = { port: 'next' };"));
+    }
+
+    // What a person sees of a changed workflow: the blocks, connections and settings that make a run do otherwise, as the
+    // file names them, and nothing of where the canvas draws them, what it calls them or in which order it lists them.
+    [Fact]
+    public async Task Two_versions_of_a_workflow_differ_in_what_a_run_does_and_not_in_how_they_are_drawn()
+    {
+        await using var factory = new TestFactory();
+        Product(factory, changed: false);
+        var before = factory.Load("product");
+
+        var file = Path.Combine(factory.Project, ".alta", "factory", "workflows", "product", "workflow.json");
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+        json["displayName"] = "The product";
+        json["layout"] = System.Text.Json.Nodes.JsonNode.Parse("""{"lead":[10,20]}""");
+        var blocks = json["blocks"]!.AsArray().Select(b => b!.DeepClone()).Reverse().ToArray();
+        foreach (var block in blocks)
+        {
+            block["label"] = "Shown";
+            block["description"] = "On the card";
+            block["appearance"] = System.Text.Json.Nodes.JsonNode.Parse("""{"width":300,"height":150,"color":"blue","icon":"bot"}""");
+        }
+        json["blocks"] = new System.Text.Json.Nodes.JsonArray(blocks);
+        var connections = json["connections"]!.AsArray().Select(c => c!.DeepClone()).Reverse().ToArray();
+        foreach (var connection in connections)
+        {
+            connection["fromSide"] = "bottom";
+            connection["waypoints"] = System.Text.Json.Nodes.JsonNode.Parse("[[80,120]]");
+        }
+        json["connections"] = new System.Text.Json.Nodes.JsonArray(connections);
+        File.WriteAllText(file, json.ToJsonString());
+        Assert.False(WorkflowDefinition.Changes(before, factory.Load("product")).Any());
+
+        Product(factory, changed: true);
+        var changes = WorkflowDefinition.Changes(before, factory.Load("product"));
+        Assert.Equal(["play"], changes.Added);
+        Assert.Equal(["old"], changes.Removed);
+        // The preset changed its prompt, the script its file, the subflow the command of its block, which comes with the
+        // blocks the subflow became, after those of the workflow.
+        Assert.Equal(["lead: prompt, tier, reads", "triage: prompt, use", "probe: file", "gate: checks", "owner: ports", "gates.lint: command"],
+            changes.Changed.Select(c => $"{c.Block}: {string.Join(", ", c.What)}"));
+        // A connection is named with its limit, so that another limit reads as one connection gone and one come.
+        // The way out of the subflow is named by the block in it that leads there, as the run follows it.
+        Assert.Equal(["gates.lint.pass -> play", "owner.rework -> lead (maxReturns 2)", "owner.stop -> end", "play.next -> owner"], changes.ConnectionsAdded.Order(StringComparer.Ordinal));
+        Assert.Equal(["gates.lint.pass -> old", "old.pass -> owner", "owner.rework -> lead (maxReturns 1)"], changes.ConnectionsRemoved.Order(StringComparer.Ordinal));
+        Assert.Equal(["maxReturns", "inputs"], changes.Settings);
+        // A time limit is a field of the file, and only that.
+        factory.Workflow("timed", [new { id = "work", type = "command", command = "exit 0", timeout = "60" }], ["start.next -> work", "work.pass -> end"]);
+        var timed = factory.Load("timed");
+        Assert.Equal(["work: timeout"], WorkflowDefinition.Changes(timed, timed with { Blocks = [timed.Blocks[0] with { Timeout = "120" }] }).Changed.Select(c => $"{c.Block}: {string.Join(", ", c.What)}"));
+    }
+
+    // The notice of a run says its workflow changed exactly when the preview of continuing it names a change.
+    [Fact]
+    public async Task The_notice_of_a_changed_workflow_and_the_preview_of_continuing_agree()
+    {
+        await using var factory = new TestFactory();
+        var (run, _) = await CheckpointTests.Waiting(factory);
+        async Task<(bool Notice, bool Preview)> Both() => (await factory.Core.WorkflowChanged(run.Id), (await Preview(factory, run.Id, "build")).Changes!.Any());
+
+        // Another name and another order of the blocks: neither says the workflow changed.
+        factory.Workflow("build", new { worktree = true, keepWorktree = true, displayName = "Build the product" }, [Wait("owner", "approve", "rework"), Command("work", "exit 0")],
+            ["owner.approve -> end", "owner.rework -> work", "work.pass -> owner", "start.next -> work"]);
+        Assert.Equal((false, false), await Both());
+
+        factory.Workflow("build", new { worktree = true, keepWorktree = true }, [Command("work", "exit 1"), Wait("owner", "approve", "rework")],
+            ["start.next -> work", "work.pass -> owner", "owner.rework -> work", "owner.approve -> end"]);
+        Assert.Equal((true, true), await Both());
+        Assert.Equal("work", Assert.Single((await Preview(factory, run.Id, "build")).Changes!.Changed).Block);
     }
 
     // The service ends after each step of continuing. Afterwards exactly one run owns the worktree, and it is either the

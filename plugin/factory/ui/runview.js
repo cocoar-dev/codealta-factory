@@ -5,7 +5,7 @@ import {useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, NonIdealState, Spinner, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
 import {sectionsOf} from "./outputs.js";
-import {actionOf, at, cancelNote, checkpointStates, continuable, countsOf, decisionOf, displayOf, flowOf, groupRuns, happenings, headline, kindOfSource, outcomeOf, runState, sentBack, usageOf, waitedOf, worktreesOf} from "./runs.js";
+import {actionOf, at, cancelNote, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, flowOf, groupRuns, happenings, headline, kindOfSource, outcomeOf, runState, sentBack, usageOf, waitedOf, worktreesOf} from "./runs.js";
 import {faultName, spent, tokens} from "./stats.js";
 import {Action, Chip, Field, Segmented, Select, Text, arrowTo, icon, rich, useDialog} from "./controls.js";
 import {intents, outcomeIntents, outcomes, StateTag, live, span} from "./catalog.js";
@@ -178,6 +178,8 @@ export function RunHead({run, definition, workflows, position, count, step, back
     const [restarting, setRestarting] = useState(false);
     useEffect(() => setRestarting(false), [run.id]);
     const active = run.status === "running" || run.status === "blocked" || run.status === "queued";
+    // While the notice of a changed workflow is shown, it holds both ways on, each with what follows from it.
+    const changed = run.workflowChanged && active;
     const flow = flowOf(run, workflows);
     const kind = kindOfSource(run);
     return html`<div className="ff-detail-head">
@@ -192,7 +194,7 @@ export function RunHead({run, definition, workflows, position, count, step, back
                 text=${kind === "pr" ? t("PR #{number}", {number: run.source.id}) : kind === "issue" ? t("Issue #{number}", {number: run.source.id}) : t("Open source")}/>`}
             <${Action} symbol="pencil" disabled=${!workflows.some(w => w.name === flow)} title=${workflows.some(w => w.name === flow) ? "" : t("The workflow of this run no longer exists.")}
                 onClick=${() => toEditor(flow)} text=${t("Open in editor")}/>
-            ${continuable(run) && html`<${Action} symbol="redo-2" iconSize=${13} onClick=${() => resume(run)} text=${t("Continue…")}
+            ${continuable(run) && !changed && html`<${Action} symbol="redo-2" iconSize=${13} onClick=${() => resume(run)} text=${t("Continue…")}
                 title=${t("Go on in the worktree of this run with the workflow as it is now, as a new run. Shows first what that would do.")}/>`}
             ${active && html`<${Action} symbol="square" iconSize=${12} onClick=${() => cancel(run)} text=${t("Cancel the run…")}/>`}
         </div>
@@ -215,13 +217,17 @@ export function RunHead({run, definition, workflows, position, count, step, back
         <${RunSummary} run=${run} definition=${definition} invoke=${invoke} busy=${busy} now=${now}/>
         ${run.status === "queued" && html`<div className="ff-notices"><${Callout} compact intent="primary">
             ${t("Waits in line: the project runs one run at a time, and this one starts when the one on its way ends. Settings of a workflow, Runs.")}<//></div>`}
-        ${run.workflowChanged && active && html`<div className="ff-notices"><${Callout} compact intent="warning"><div className="ff-notice-row">
-            ${t("The workflow has changed since this run started. This run, and a retry in it, go on with what it started with; only a new run has the change.")}
-            ${restarting
+        ${changed && html`<div className="ff-notices"><${Callout} compact intent="warning">
+            <p>${t("The workflow has changed since this run started. This run, and a retry in it, go on with what it started with.")}</p>
+            ${continuable(run) ? html`<div className="ff-notice-way"><${Action} intent="primary" symbol="redo-2" iconSize=${13} onClick=${() => resume(run)} text=${t("Continue with the new workflow…")}/>
+                    <span className="ff-hint">${t("keeps the work in the worktree")}</span></div>`
+                : html`<p className="ff-hint">${t("This run has no worktree of its own to continue in. So it can only start again.")}</p>`}
+            <div className="ff-notice-way">${restarting
                 ? html`<${Action} intent="warning" disabled=${busy} onClick=${async () => { setRestarting(false); await restart(); }} text=${t("Cancel this run and start a new one")}/>
                     <${Action} variant="minimal" onClick=${() => setRestarting(false)} text=${t("Let it run")}/>`
-                : html`<${Action} symbol="rotate-ccw" iconSize=${12} disabled=${busy} onClick=${() => setRestarting(true)} text=${t("Start again with the new version…")}/>`}
-        </div><//></div>`}`;
+                : html`<${Action} symbol="rotate-ccw" iconSize=${12} disabled=${busy} onClick=${() => setRestarting(true)} text=${t("Discard and start again…")}/>
+                    <span className="ff-hint">${continuable(run) ? t("does not take over the worktree of this run: the work stays behind in it") : t("the same task, with the workflow as it is now")}</span>`}</div>
+        <//></div>`}`;
 }
 // The output of a block to read: its text as Markdown, the output of a command as text, and the JSON on request.
 export function Output({text, shortened, type}) {
@@ -498,7 +504,7 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
             <b>#${kept.number}</b> · ${t(checkpointKinds[kept.kind] ?? kept.kind)}${kept.label ? " · " + kept.label : ""} · ${when(at(kept.at))}
             ${kept.afterBlock && html` <span className="ff-hint">· ${t("after {block}", {block: kept.afterBlock})}</span>`}
             ${kept.problem && html`<div className="ff-reason">${said(kept.problem)}</div>`}
-            ${kept.repos.map(repo => html`<div key=${repo.name} className="ff-hint ff-mono">${repo.name ? repo.name + " · " : ""}${repo.ref} · ${t("{count} files changed or new", {count: repo.files})}
+            ${kept.repos.map(repo => html`<div key=${repo.name} className="ff-hint ff-mono">${repo.name ? repo.name + " · " : ""}${repo.ref} · ${changedFiles(repo.files)}
                 ${repo.gaps.length > 0 && html`<div>${t("Not kept:")} ${repo.gaps.map(gap => gap.path).join(", ")}</div>`}</div>`)}</div>`)}</div>`)}
         ${continuable(run) && html`<div className="ff-actions"><${Action} symbol="bookmark-plus" disabled=${busy} onClick=${() => invoke("runs.checkpoint", {runId: run.id})} text=${t("Keep a checkpoint")}
             title=${t("Keeps the files of the worktree as they are now, in git under a reference of the Factory: in no branch, and nothing in the worktree changes.")}/></div>`}

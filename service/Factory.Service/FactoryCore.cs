@@ -55,16 +55,16 @@ public sealed class FactoryCore : IAsyncDisposable
             WorkflowFiles.Root(projectDirectory));
 
     // Whether the workflow of a run on its way reads otherwise now than when the run started: the run keeps what it
-    // started with, so only a new run has the change. A workflow that no longer loads has changed too.
+    // started with, so only a new run has the change. Changed is what the preview of continuing names as a change, so
+    // that the notice of a run and that preview say the same. A workflow that no longer loads has changed too.
     public async Task<bool> WorkflowChanged(string runId)
     {
         if (await Engine.StartedWith(runId) is not { } started) return false;
-        // Both are written anew, so that a run kept by an older service, which wrote other fields, compares the same.
         try
         {
             var then = JsonSerializer.Deserialize<WorkflowDefinition>(started.Definition, WorkflowDefinition.Json);
             var current = await LoadWorkflow(started.Workflow, started.ProjectDirectory);
-            return JsonSerializer.Serialize(current.WithoutDrawing(), WorkflowDefinition.Json) != JsonSerializer.Serialize(then?.WithoutDrawing(), WorkflowDefinition.Json);
+            return then == null || WorkflowDefinition.Changes(then, current).Any();
         }
         catch (Exception error) when (error is WorkflowException or IOException or JsonException) { return true; }
     }

@@ -192,11 +192,26 @@ public sealed record OutwardEffect(string Block, string Type, string? Summary = 
 // Possible: the blocks of the workflow that act outward. Only blocks made for it are recognised: Unclear names the
 // agents, commands, checks and scripts of the workflow, and UnclearRan those that began in the run, finished or not, of which the Factory cannot
 // say whether they act outward. NeedsEffects: both Done and Possible hold something, so continuing asks for a word of
-// its own. Inputs: the values the new run starts with. Confirmation: binds the files, the workflow and these values, the
-// project, where the run stands and all of the above; continuing takes it back and refuses when any of them changed.
+// its own. Inputs: the values the new run starts with. Changes: how the workflow differs from the one the run started
+// with; null when it cannot be loaded. Confirmation: binds the files, the workflow and these values, the project, where
+// the run stands and all of the above; continuing takes it back and refuses when any of them changed.
 public sealed record ContinuePreview(string Run, string Workflow, string WorkflowFolder, Message[] Faults, Message? Refused, string? Worktree, string? Branch, string? Base,
     string CheckpointState, CheckpointRepo[] Checkpoint, ProjectDrift? Drift, OutwardEffect[] Done, OutwardEffect[] Possible, string[] Unclear, string[] UnclearRan,
-    ContinueInput[] Inputs, string[] DroppedInputs, bool NeedsEffects, string Handover, string Confirmation);
+    ContinueInput[] Inputs, string[] DroppedInputs, WorkflowChanges? Changes, bool NeedsEffects, string Handover, string Confirmation);
+
+// How one version of a workflow differs from another in what a run does, as the two say it. Added, Removed: blocks by id,
+// those of a subflow as <flow block>.<id>. Changed: a block of the same id with the fields that differ, as workflow.json
+// names them; file for the content of the script file of a script block, use for the preset of an agent block (another
+// preset, or the preset changed: its version and the fields it declares; what it gives the block, such as its prompt,
+// is named by that field too). ConnectionsAdded, ConnectionsRemoved: as from.port -> to, with the limit of the connection
+// when it has one; one out of a subflow from the block in it that leads to its exit. Settings: the settings of the workflow that differ, by name. Where the canvas draws, what it calls
+// things and their order is no change.
+public sealed record WorkflowChanges(string[] Added, string[] Removed, BlockChange[] Changed, string[] ConnectionsAdded, string[] ConnectionsRemoved, string[] Settings)
+{
+    public bool Any() => Added.Length + Removed.Length + Changed.Length + ConnectionsAdded.Length + ConnectionsRemoved.Length + Settings.Length > 0;
+}
+
+public sealed record BlockChange(string Block, string[] What);
 
 // A value the run that continues starts with. From: given (with this continue), run (the run before had it), default (of the workflow).
 public sealed record ContinueInput(string Name, string Value, string From);

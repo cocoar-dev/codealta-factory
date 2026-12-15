@@ -21,6 +21,8 @@ export const outcomeOf = run => run.status === "finished" && ["stopped", "failed
 
 // How a checkpoint says what it holds: the files git knows of, so nothing git ignores, such as evidence beside the product.
 export const checkpointStates = {complete: "files in git complete", incomplete: "files in git incomplete", failed: "failed", pending: "pending"};
+// How many files of a checkpoint differ from the commit it stands on.
+export const changedFiles = count => count === 1 ? t("1 file changed or new") : t("{count} files changed or new", {count});
 
 // Whether a run can be continued in its worktree with the workflow as it is now: it has a worktree that is its own.
 // Whether it can right now (no block of it works) is what the preview says.

@@ -1263,7 +1263,7 @@ public sealed partial class FactoryPlugin : PluginBase
     {
         preview.Run, preview.Workflow, preview.WorkflowFolder, Faults = preview.Faults.Select(f => f.In(HostLanguage)).ToArray(), Refused = preview.Refused?.In(HostLanguage),
         preview.Worktree, preview.Branch, preview.Base, preview.CheckpointState, preview.Checkpoint, preview.Drift, preview.Done, preview.Possible, preview.Unclear, preview.UnclearRan,
-        preview.Inputs, preview.DroppedInputs, preview.NeedsEffects, preview.Handover, preview.Confirmation
+        preview.Inputs, preview.DroppedInputs, preview.Changes, preview.NeedsEffects, preview.Handover, preview.Confirmation
     };
 
     private static object Shown(RunInfo run) => new

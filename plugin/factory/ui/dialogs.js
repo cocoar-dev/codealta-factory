@@ -3,8 +3,9 @@ import {language, said, t} from "./i18n.js";
 import {useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, Tag, TextArea} from "@blueprintjs/core";
 import {html} from "codealta";
-import {at, checkpointStates, displayOf, flowOf, headline, inputError, inputsOf, lastRepos, repoError, reposOf} from "./runs.js";
-import {Action, Field, Segmented, Select, Text, useDialog} from "./controls.js";
+import {at, changedFiles, checkpointStates, displayOf, headline, inputError, inputsOf, lastRepos, repoError, reposOf} from "./runs.js";
+import {Action, Field, Segmented, Select, Text, icon, useDialog} from "./controls.js";
+import {nameOf} from "./stats.js";
 
 // The form that starts a run, over the canvas: of the workflow in the editor, or of one to choose.
 export function StartDialog({workflows, runs = [], name, fixed, readyOf, keyOf, invoke, busy, failure, started, close}) {
@@ -65,7 +66,7 @@ export function StartDialog({workflows, runs = [], name, fixed, readyOf, keyOf, 
                 ${(source === "issue" || source === "pr") && html`<${Field} label=${source === "pr" ? t("Pull request number") : t("Issue number")}>
                     <${Text} inputMode="numeric" value=${sourceId} placeholder="12" change=${setSourceId}/><//>`}
                 <${Field} label=${source === "text" ? t("Task") : t("Additional instructions (optional)")}>
-                    <${TextArea} fill autoFocus className="ff-prose" value=${task} placeholder=${source === "text" ? t("What should this run do?") : ""} onChange=${e => setTask(e.target.value)}/><//>
+                    <${TextArea} fill data-autofocus className="ff-prose" value=${task} placeholder=${source === "text" ? t("What should this run do?") : ""} onChange=${e => setTask(e.target.value)}/><//>
                 ${inputs.map(input => {
                     const label = (input.label || input.name) + (input.required === true ? " *" : "");
                     const value = values[input.name] ?? "";
@@ -114,7 +115,7 @@ export function CancelDialog({run, invoke, busy, failure, close}) {
                 <p><b>${headline(run)}</b> <span className="ff-mono ff-hint">${run.id}</span></p>
                 <p className="ff-hint">${t("Its commands are stopped and nothing more starts. The sessions of its agents and its worktree stay.")}</p>
                 <${Field} label=${t("Why? It is kept with the run (optional)")}>
-                    <${InputGroup} autoFocus value=${note} onChange=${e => setNote(e.target.value)} onKeyDown=${e => { if (e.key === "Enter" && !busy) cancel(); }}/><//>
+                    <${InputGroup} data-autofocus value=${note} onChange=${e => setNote(e.target.value)} onKeyDown=${e => { if (e.key === "Enter" && !busy) cancel(); }}/><//>
                 ${failure && html`<${Callout} compact intent="danger" style=${{marginTop: 10}} role="alert">${failure}<//>`}
             </div>
             <footer className="ff-dialog-foot">
@@ -132,53 +133,137 @@ function Paths({paths, most = 12}) {
 
 const inputFrom = {given: "given now", run: "from this run", default: "default of the workflow"};
 const gapName = {large: "too large", confidential: "may hold a secret", nested: "a repository of its own", submodule: "submodule with changes", lfs: "Git LFS: only the pointer"};
+const marks = {fine: ["circle-check", "Fine"], note: ["info", "Note"], warning: ["triangle-alert", "Warning"], blocking: ["circle-x", "Blocking"]};
+const opens = mark => mark === "warning" || mark === "blocking";
 
-// What continuing a run would do, as the service says it: the files that would be kept, where the workflow comes from,
-// what lies between the project and the worktree, and what acts outward.
-function ContinuePreview({preview}) {
-    const drift = preview.drift;
-    return html`<div className="ff-continue-preview">
-        ${preview.refused && html`<${Callout} compact intent="danger" role="alert">${said(preview.refused)}<//>`}
-        ${preview.faults.length > 0 && html`<${Callout} compact intent="danger" role="alert" title=${t("The workflow cannot start")}>${preview.faults.map((fault, index) => html`<div key=${index}>${said(fault)}</div>`)}<//>`}
-        <div className="ff-fact"><span>${t("Worktree")}</span><div className="ff-mono">${preview.worktree}${preview.branch && html` <span className="ff-hint">· ${preview.branch}${preview.base ? " · " + preview.base.slice(0, 10) : ""}</span>`}
-            <div className="ff-hint">${t("The new run works here, and so do its commands. Nothing is moved or copied.")}</div></div></div>
-        <div className="ff-fact"><span>${t("Workflow from")}</span><div className="ff-mono">${preview.workflowFolder}
-            <div className="ff-hint">${t("As it is on the disk now, committed or not.")}</div></div></div>
-        ${preview.checkpoint.map(repo => html`<div key=${repo.name} className="ff-fact"><span>${repo.name ? t("Checkpoint of {name}", {name: repo.name}) : t("Checkpoint")}</span><div>
-            <${Tag} minimal round intent=${repo.gaps.length > 0 ? "warning" : "success"}>${t(checkpointStates[repo.gaps.length > 0 ? "incomplete" : "complete"])}<//>
-            ${" "}${t("{count} files changed or new", {count: repo.files})}
-            ${(repo.changed ?? []).length > 0 && html`<${Paths} paths=${repo.changed}/>`}
-            ${repo.gaps.length > 0 && html`<div className="ff-continue-gaps"><b>${t("Not kept:")}</b>${repo.gaps.map(gap => html`<div key=${gap.kind + gap.path} className="ff-mono">${gap.path} <span className="ff-hint">· ${t(gapName[gap.kind] ?? gap.kind)}</span></div>`)}</div>`}
-            ${repo.ignoredCount > 0 && html`<div className="ff-hint">${t("Ignored by git and never in a checkpoint, but still in the worktree: {paths}", {paths: repo.ignored.join(", ") + (repo.ignoredCount > repo.ignored.length ? " …" : "")})}</div>`}
-        </div></div>`)}
-        ${(preview.inputs.length > 0 || preview.droppedInputs.length > 0) && html`<div className="ff-fact"><span>${t("Inputs")}</span><div>
-            ${preview.inputs.map(input => html`<div key=${input.name}><span className="ff-mono">${input.name} = ${input.value === "" ? "∅" : input.value}</span>
+// One thing continuing does: its mark, its name and one line, with its details to open. A warning and what blocks are
+// open to begin with, and a row that comes to have one opens; nothing closes a row but the person, so that a control in
+// it keeps the focus. The summary of a <details> is a button to the keyboard, and a screen reader says whether it is open.
+// after: what stays in view however the details are, such as a box to tick.
+function Happens({mark, name, line, children, after}) {
+    const details = useRef(null);
+    const [open] = useState(opens(mark));
+    useEffect(() => { if (opens(mark) && details.current) details.current.open = true; }, [mark]);
+    const [symbol, label] = marks[mark];
+    return html`<div className=${"ff-happens ff-happens-" + mark}>
+        <details ref=${details} open=${open}><summary><span className="ff-happens-mark" role="img" aria-label=${t(label)}>${icon(symbol, 15)}</span>
+            <b>${name}</b><span className="ff-happens-line">${line}</span></summary>
+            <div className="ff-happens-details">${children}</div></details>${after}</div>`;
+}
+// A workflow of the list by its name, said as shared or of the project when another of the list is called the same.
+function labelOf(name, workflows) {
+    const short = flow => flow.replace(/^shared\//, "");
+    const label = displayOf(name, workflows);
+    const twin = workflows.some(w => w.name !== name && (short(w.name) === short(name) || displayOf(w.name, workflows) === label));
+    return twin ? label + " (" + (name.startsWith("shared/") ? t("shared") : t("of the project")) + ")" : label;
+}
+const Listed = ({title, items}) => items.length > 0 && html`<div className="ff-fact"><span>${title}</span><div className="ff-mono">${items.map(item => html`<div key=${item}>${item}</div>`)}</div></div>`;
+
+// What continuing a run would do, as the service says it, a row for each: the work that is kept, the workflow and how it
+// changed, where the new run begins, its inputs, what lies between the project and the worktree, and what acts outward.
+// The row of the workflow is there before any preview, with the workflow to choose: no other row is.
+// preview: null while it is read or before a workflow is chosen, false when it could not be read.
+function WhatHappens({preview, own, name, setName, workflows, allowed, setAllowed}) {
+    const read = preview ? preview : null;
+    const repos = read?.checkpoint ?? [];
+    const files = repos.reduce((sum, repo) => sum + repo.files, 0);
+    const gaps = repos.reduce((sum, repo) => sum + repo.gaps.length, 0);
+    const changes = read?.changes;
+    const counted = changes ? [
+        [changes.added.length, t("1 block new"), t("{count} blocks new", {count: changes.added.length})],
+        [changes.changed.length, t("1 block changed"), t("{count} blocks changed", {count: changes.changed.length})],
+        [changes.removed.length, t("1 block removed"), t("{count} blocks removed", {count: changes.removed.length})],
+        [changes.connectionsAdded.length + changes.connectionsRemoved.length, t("1 connection changed"), t("{count} connections changed", {count: changes.connectionsAdded.length + changes.connectionsRemoved.length})],
+        [changes.settings.length, t("1 setting changed"), t("{count} settings changed", {count: changes.settings.length})]
+    ].filter(([count]) => count > 0).map(([count, one, more]) => count === 1 ? one : more) : [];
+    const cannot = read && (!changes || read.faults.length > 0);
+    const flowMark = !name || preview === false || cannot ? "blocking" : read ? "fine" : "note";
+    const flowLine = !name ? t("{workflow} no longer exists: choose the workflow to continue with", {workflow: own})
+        : [labelOf(name, workflows), preview === false ? t("The preview could not be read.") : cannot ? t("The workflow cannot start")
+            : read ? (counted.length === 0 ? t("Unchanged since this run started") : counted.join(", ")) : null].filter(Boolean).join(" · ");
+    const drift = read?.drift;
+    const compared = drift?.base != null;
+    const moved = drift ? new Set([...drift.project, ...drift.uncommitted]).size : 0;
+    const both = drift?.overlap.length ?? 0;
+    const names = effects => effects.map(effect => effect.block).join(", ");
+    const recognised = read && read.done.length + read.possible.length > 0;
+    const unclear = read && read.unclear.length + read.unclearRan.length > 0;
+    return html`<div className="ff-happens-list">
+        ${read && html`<${Happens} mark=${repos.length === 0 ? "blocking" : gaps > 0 ? "warning" : "fine"} name=${t("Your work stays")}
+            line=${repos.length === 0 ? t("The files cannot be kept as a checkpoint")
+                : [files === 1 ? t("1 changed or new file, kept as a checkpoint first") : t("{count} changed or new files, kept as a checkpoint first", {count: files}),
+                    gaps === 0 ? null : gaps === 1 ? t("incomplete in 1 place") : t("incomplete in {count} places", {count: gaps})].filter(Boolean).join("; ")}>
+            <div className="ff-fact"><span>${t("Worktree")}</span><div className="ff-mono">${read.worktree ?? "—"}${read.branch && html` <span className="ff-hint">· ${read.branch}${read.base ? " · " + read.base.slice(0, 10) : ""}</span>`}
+                <div className="ff-hint">${t("The new run works here, and so do its commands. Nothing is moved or copied.")}</div></div></div>
+            ${repos.map(repo => html`<div key=${repo.name} className="ff-fact"><span>${repo.name ? t("Checkpoint of {name}", {name: repo.name}) : t("Checkpoint")}</span><div>
+                <${Tag} minimal round intent=${repo.gaps.length > 0 ? "warning" : "success"}>${t(checkpointStates[repo.gaps.length > 0 ? "incomplete" : "complete"])}<//>
+                ${" "}${changedFiles(repo.files)}
+                ${(repo.changed ?? []).length > 0 && html`<${Paths} paths=${repo.changed}/>`}
+                ${repo.gaps.length > 0 && html`<div className="ff-continue-gaps"><b>${t("Not kept:")}</b>${repo.gaps.map(gap => html`<div key=${gap.kind + gap.path} className="ff-mono">${gap.path} <span className="ff-hint">· ${t(gapName[gap.kind] ?? gap.kind)}</span></div>`)}</div>`}
+                ${repo.ignoredCount > 0 && html`<div className="ff-hint">${t("Ignored by git and never in a checkpoint, but still in the worktree: {paths}", {paths: repo.ignored.join(", ") + (repo.ignoredCount > repo.ignored.length ? " …" : "")})}</div>`}
+            </div></div>`)}
+        <//>`}
+        <${Happens} mark=${flowMark} name=${t("Workflow")} line=${flowLine}>
+            <${Field} label=${t("Workflow")}><${Select} value=${name} change=${setName} aria-required=${true}
+                options=${[...(name ? [] : [{value: "", label: t("Choose…")}]), ...workflows.map(w => ({value: w.name, label: labelOf(w.name, workflows)}))]}/><//>
+            ${read && html`<div className="ff-fact"><span>${t("Workflow from")}</span><div className="ff-mono">${read.workflowFolder}
+                <div className="ff-hint">${t("As it is on the disk now, committed or not.")}</div></div></div>`}
+            ${changes && html`<${Listed} title=${t("New blocks")} items=${changes.added}/>
+                <${Listed} title=${t("Changed blocks")} items=${changes.changed.map(change => change.block + " · " + change.what.join(", "))}/>
+                <${Listed} title=${t("Removed blocks")} items=${changes.removed}/>
+                <${Listed} title=${t("Connections added")} items=${changes.connectionsAdded}/>
+                <${Listed} title=${t("Connections removed")} items=${changes.connectionsRemoved}/>
+                <${Listed} title=${t("Settings of the workflow")} items=${changes.settings}/>`}
+        <//>
+        ${read && html`<${Happens} mark="fine" name=${t("Where it begins")} line=${t("At the start: every check and review anew")}>
+            <p className="ff-hint">${t("A new run starts at the beginning of the workflow, in the worktree of this run, with every check and review anew. Nothing is approved by that.")}</p>
+            <p className="ff-hint">${t("Its agents work in new sessions. What this run found reaches them only as history, and each block only what it reads of it.")}</p>
+        <//>`}
+        ${read && (read.inputs.length > 0 || read.droppedInputs.length > 0) && html`<${Happens} mark=${read.droppedInputs.length > 0 ? "warning" : "fine"} name=${t("Inputs")}
+            line=${read.droppedInputs.length > 0 ? t("Left out: {names}", {names: read.droppedInputs.join(", ")})
+                : read.inputs.map(input => input.name + " = " + (input.value === "" ? "∅" : input.value)).join(" · ")}>
+            ${read.inputs.map(input => html`<div key=${input.name}><span className="ff-mono">${input.name} = ${input.value === "" ? "∅" : input.value}</span>
                 <span className="ff-hint"> · ${t(inputFrom[input.from] ?? input.from)}</span></div>`)}
-            ${preview.droppedInputs.length > 0 && html`<div className="ff-hint">${t("Inputs the workflow no longer has are left out: {names}", {names: preview.droppedInputs.join(", ")})}</div>`}
-        </div></div>`}
-        ${!preview.refused && (!drift || !drift.base) && html`<${Callout} compact intent="warning" title=${t("The project and the worktree cannot be compared")}>
-            ${drift ? t("They have no commit in common: what the project changed since cannot be told.") : t("Git could not read one of them. What lies between them is not shown.")}<//>`}
-        ${drift && (drift.project.length > 0 || drift.uncommitted.length > 0) && html`<${Callout} compact intent=${drift.overlap.length > 0 ? "warning" : "primary"} title=${t("The project has moved on, and the worktree has its own copies")}>
-            <p className="ff-hint">${t("Agents and commands read what is in the worktree. The Factory copies nothing there: bring over what the new run needs yourself first, then refresh this preview.")}</p>
-            ${drift.project.length > 0 && html`<div><b>${t("Committed in the project since the commit both come from")}</b><${Paths} paths=${drift.project}/></div>`}
-            ${drift.uncommitted.length > 0 && html`<div><b>${t("Changed in the project, not committed")}</b><${Paths} paths=${drift.uncommitted}/></div>`}
-            ${drift.overlap.length > 0 && html`<div><b>${t("Changed on both sides")}</b><${Paths} paths=${drift.overlap}/></div>`}<//>`}
-        <${Callout} compact intent=${preview.needsEffects ? "warning" : "primary"} title=${t("Outside the repository")}>
-            ${preview.done.length > 0 && html`<div><b>${t("The run did already")}</b>${preview.done.map(effect => html`<div key=${effect.block} className="ff-mono">${effect.block} <span className="ff-hint">· ${effect.type}${effect.summary ? " · " + effect.summary : ""}</span></div>`)}</div>`}
-            ${preview.possible.length > 0 && html`<div><b>${t("Blocks of the workflow that act outward")}</b>${preview.possible.map(effect => html`<div key=${effect.block} className="ff-mono">${effect.block} <span className="ff-hint">· ${effect.type}</span></div>`)}</div>`}
+            ${read.droppedInputs.length > 0 && html`<div className="ff-hint">${t("Inputs the workflow no longer has are left out: {names}", {names: read.droppedInputs.join(", ")})}</div>`}
+        <//>`}
+        ${read?.worktree && html`<${Happens} mark=${compared && moved === 0 ? "fine" : "warning"} name=${t("Project and worktree")}
+            line=${!compared ? t("They cannot be compared") : moved === 0 ? t("The project has not changed since the commit both come from")
+                : [moved === 1 ? t("The project changed 1 path since the commit both come from") : t("The project changed {count} paths since the commit both come from", {count: moved}),
+                    both === 0 ? null : moved === 1 ? t("the worktree changed it too") : both === 1 ? t("the worktree changed 1 of them too") : t("the worktree changed {count} of them too", {count: both})].filter(Boolean).join("; ")}>
+            ${!compared ? html`<p className="ff-hint">${drift ? t("They have no commit in common: what the project changed since cannot be told.") : t("Git could not read one of them. What lies between them is not shown.")}</p>`
+                : moved === 0 ? html`<p className="ff-hint">${t("The project has no commit since then, and nothing changed that is not committed.")}</p>`
+                : html`<p><b>${t("The project has moved on, and the worktree has its own copies")}</b></p>
+                    <p className="ff-hint">${t("Agents and commands read what is in the worktree. The Factory copies nothing there: bring over what the new run needs yourself first, then refresh this preview.")}</p>
+                    ${drift.project.length > 0 && html`<div><b>${t("Committed in the project since the commit both come from")}</b><${Paths} paths=${drift.project}/></div>`}
+                    ${drift.uncommitted.length > 0 && html`<div><b>${t("Changed in the project, not committed")}</b><${Paths} paths=${drift.uncommitted}/></div>`}
+                    ${drift.overlap.length > 0 && html`<div><b>${t("Changed on both sides")}</b><${Paths} paths=${drift.overlap}/></div>`}`}
+        <//>`}
+        ${read && html`<${Happens} mark=${read.needsEffects ? "warning" : recognised || unclear || !changes ? "note" : "fine"} name=${t("Outside the repository")}
+            line=${read.needsEffects ? t("The run acted outward already, and the workflow can do so again") : read.done.length > 0 ? t("Done already: {blocks}", {blocks: names(read.done)})
+                : read.possible.length > 0 ? t("Can act outward: {blocks}", {blocks: names(read.possible)})
+                : !changes ? t("Nothing recognised; the workflow cannot be loaded, so it was not looked at")
+                : unclear ? t("Nothing recognised; agents, commands, checks and scripts can act outward too") : t("Nothing recognised that acts outward")}
+            after=${read.needsEffects && html`<label className="ff-check"><input type="checkbox" checked=${allowed} onChange=${e => setAllowed(e.target.checked)}/>
+                ${t("The run acted outward already, and this workflow can do so again. Continue all the same.")}</label>`}>
+            ${read.done.length > 0 && html`<div><b>${t("The run did already")}</b>${read.done.map(effect => html`<div key=${effect.block} className="ff-mono">${effect.block} <span className="ff-hint">· ${effect.type}${effect.summary ? " · " + effect.summary : ""}</span></div>`)}</div>`}
+            ${read.possible.length > 0 && html`<div><b>${t("Blocks of the workflow that act outward")}</b>${read.possible.map(effect => html`<div key=${effect.block} className="ff-mono">${effect.block} <span className="ff-hint">· ${effect.type}</span></div>`)}</div>`}
             <p className="ff-hint">${t("Only blocks made for it are recognised: pushes, pull requests, merges, comments and labels. Agents, commands, checks and scripts can act outward too, and may have done so in this run. Nothing named here is no all-clear.")}</p>
-            ${preview.unclearRan.length > 0 && html`<div className="ff-hint">${t("Began in this run, finished or not: {blocks}", {blocks: preview.unclearRan.join(", ")})}</div>`}
-            ${preview.unclear.length > 0 && html`<div className="ff-hint">${t("In the workflow: {blocks}", {blocks: preview.unclear.join(", ")})}</div>`}<//>
+            <p className="ff-hint">${t("Of the run, only blocks that finished are named: one that failed on its way, such as a push, may have acted outward all the same.")}</p>
+            ${read.unclearRan.length > 0 && html`<div className="ff-hint">${t("Began in this run, finished or not: {blocks}", {blocks: read.unclearRan.join(", ")})}</div>`}
+            ${read.unclear.length > 0 && html`<div className="ff-hint">${t("In the workflow: {blocks}", {blocks: read.unclear.join(", ")})}</div>`}
+        <//>`}
     </div>`;
 }
 
-// Continues a run with a workflow of the project as it is now, in its worktree, as a new run: first what that would
-// do, then, with what the new run is to do, the run itself.
+// Continues a run with a workflow of the project as it is now, in its worktree, as a new run: what the new run is to do
+// first, then what continuing would do, then the run itself. When the workflow of the run is gone, none is chosen for
+// the person: the preview waits until they choose one.
 export function ContinueDialog({run, workflows, invoke, busy, failure, started, close}) {
     const box = useRef(null);
     useDialog(box);
-    const own = flowOf(run, workflows);
-    const [name, setName] = useState(workflows.some(w => w.name === own) ? own : workflows[0]?.name ?? "");
+    // The workflow of the run by its exact address: another of the same name, shared or of the project, is not it.
+    const own = nameOf(run.workflow);
+    const [name, setName] = useState(workflows.some(w => w.name === own) ? own : "");
     const [task, setTask] = useState("");
     const [allowed, setAllowed] = useState(false);
     const [preview, setPreview] = useState(null);
@@ -189,11 +274,11 @@ export function ContinueDialog({run, workflows, invoke, busy, failure, started, 
         let current = true;
         setPreview(null);
         setAllowed(false);
-        invoke("runs.continue.preview", {runId: run.id, name}, false).then(result => { if (current) setPreview(result ?? false); });
+        if (name) invoke("runs.continue.preview", {runId: run.id, name}, false).then(result => { if (current) setPreview(result ?? false); });
         return () => { current = false; };
     }, [run.id, name, asked]);
     const ends = run.status === "running" || run.status === "blocked";
-    const ready = preview && !preview.refused && preview.faults.length === 0 && task.trim() && (!preview.needsEffects || allowed);
+    const ready = name && preview && !preview.refused && preview.faults.length === 0 && task.trim() && (!preview.needsEffects || allowed);
     const go = async () => {
         const next = await invoke("runs.continue", {runId: run.id, name, task, confirmation: preview.confirmation, allowEffects: allowed, language: language()});
         if (next) started(next);
@@ -204,21 +289,18 @@ export function ContinueDialog({run, workflows, invoke, busy, failure, started, 
                 <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></header>
             <div className="ff-dialog-body">
                 <p><b>${headline(run)}</b> <span className="ff-mono ff-hint">${run.id}</span></p>
-                <p className="ff-hint">${t("A new run starts at the beginning of the workflow, in the worktree of this run, with every check and review anew. Nothing is approved by that.")}
-                    ${" "}${ends ? t("This run ends as continued and keeps its history.") : t("This run stays as it ended and hands its worktree over.")}</p>
-                <p className="ff-hint">${t("Its agents work in new sessions. What this run found reaches them only as history, and each block only what it reads of it.")}</p>
-                <div className="ff-continue-pick"><${Field} label=${t("Workflow")}><${Select} value=${name} change=${setName} options=${workflows.map(w => ({value: w.name, label: displayOf(w.name, workflows)}))}/><//>
-                    <${Action} variant="minimal" symbol="refresh-cw" disabled=${preview === null} onClick=${() => setAsked(asked + 1)} text=${t("Refresh the preview")}/></div>
-                ${preview === null ? html`<p className="ff-hint">${t("Looking at the worktree…")}</p>`
-                    : preview === false ? html`<p className="ff-hint">${t("The preview could not be read.")}</p>`
-                    : html`<${ContinuePreview} preview=${preview}/>`}
+                <p className="ff-hint">${t("A new run goes on in the worktree of this run.")} ${ends ? t("This run ends as continued and keeps its history.") : t("This run stays as it ended and hands its worktree over.")}</p>
+                ${preview?.refused && html`<${Callout} compact intent="danger" role="alert">${said(preview.refused)}<//>`}
+                ${preview?.faults?.length > 0 && html`<${Callout} compact intent="danger" role="alert" title=${t("The workflow cannot start")}>${preview.faults.map((fault, index) => html`<div key=${index}>${said(fault)}</div>`)}<//>`}
                 <${Field} label=${t("What should the new run do?")}>
-                    <${TextArea} fill rows=${4} value=${task} onChange=${e => setTask(e.target.value)} placeholder=${t("The next step, or what to improve, in your words")}/><//>
-                ${preview?.needsEffects && html`<label className="ff-check"><input type="checkbox" checked=${allowed} onChange=${e => setAllowed(e.target.checked)}/>
-                    ${t("The run acted outward already, and this workflow can do so again. Continue all the same.")}</label>`}
+                    <${TextArea} fill data-autofocus className="ff-prose" rows=${3} value=${task} onChange=${e => setTask(e.target.value)} aria-required=${true} placeholder=${t("The next step, or what to improve, in your words")}/><//>
+                <h3 className="ff-happens-head">${t("What happens")}</h3>
+                <${WhatHappens} preview=${preview} own=${own} name=${name} setName=${setName} workflows=${workflows} allowed=${allowed} setAllowed=${setAllowed}/>
+                ${name && preview === null && html`<p className="ff-hint">${t("Looking at the worktree…")}</p>`}
                 ${failure && html`<${Callout} compact intent="danger" style=${{marginTop: 10}} role="alert">${failure}<//>`}
             </div>
             <footer className="ff-dialog-foot">
+                <${Action} variant="minimal" symbol="refresh-cw" disabled=${!name || preview === null} onClick=${() => setAsked(asked + 1)} text=${t("Refresh the preview")}/>
                 <${Action} variant="minimal" onClick=${close} text=${t("Not now")}/>
                 <${Action} intent="primary" symbol="play" iconSize=${12} disabled=${busy || !ready} onClick=${go} text=${t("Continue as a new run")}/></footer>
         </section>`;
@@ -238,7 +320,7 @@ export function CleanupDialog({runs, invoke, busy, failure, done, close}) {
                 <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></header>
             <div className="ff-dialog-body">
                 <${Field} label=${t("Finished and cancelled runs that ended more than so many days ago")}>
-                    <${InputGroup} type="number" min="0" className="ff-narrow" autoFocus value=${days} onChange=${e => setDays(e.target.value)}/><//>
+                    <${InputGroup} type="number" min="0" className="ff-narrow" data-autofocus value=${days} onChange=${e => setDays(e.target.value)}/><//>
                 <p className="ff-hint">${t("Their worktrees go with them, those of their further repositories too; a run with a worktree that has changes not committed stays. Runs that are on their way stay too. 0: all finished and cancelled runs.")}</p>
                 <p className="ff-hint">${t("Without this, a run goes after the days its workflow keeps runs (30 when it says nothing).")}</p>
                 ${failure && html`<${Callout} compact intent="danger" style=${{marginTop: 10}} role="alert">${failure}<//>`}

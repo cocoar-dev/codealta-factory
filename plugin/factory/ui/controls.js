@@ -18,7 +18,7 @@ export function rich(message, parts) {
 }
 
 // A label above its control.
-// A dialog over the canvas: it takes the focus when it opens (its autofocus field, else its first control), keeps Tab
+// A dialog over the canvas: it takes the focus when it opens (its data-autofocus field, else its first control), keeps Tab
 // inside it, makes the rest of the canvas inert, and gives the focus back when it closes. The canvas's own shortcuts
 // see a dialog open by the attribute data-dialog on the canvas.
 export function useDialog(box) {
@@ -30,8 +30,15 @@ export function useDialog(box) {
         const others = app ? [...app.children].filter(child => child !== section && !child.contains(section) && !child.classList.contains("ff-backdrop") && child.tagName !== "STYLE") : [];
         others.forEach(child => child.setAttribute("inert", ""));
         app?.setAttribute("data-dialog", "");
-        const focusable = () => [...section.querySelectorAll("button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])")];
-        if (!section.contains(globalThis.document.activeElement)) (section.querySelector("[autofocus]") ?? focusable()[0] ?? section).focus?.();
+        // What a closed <details> holds is out of reach but for its summary.
+        const reached = element => {
+            for (let details = element.parentElement?.closest("details"); details; details = details.parentElement?.closest("details"))
+                if (!details.open && !(element.tagName === "SUMMARY" && element.parentElement === details)) return false;
+            return true;
+        };
+        const focusable = () => [...section.querySelectorAll("button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex='-1'])")].filter(reached);
+        // The field to begin with says so with data-autofocus, not autoFocus: React would focus it before this remembers what had the focus.
+        if (!section.contains(globalThis.document.activeElement)) (section.querySelector("[data-autofocus]") ?? focusable()[0] ?? section).focus?.();
         const trap = e => {
             if (e.key !== "Tab") return;
             const items = focusable();
