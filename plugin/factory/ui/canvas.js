@@ -8,7 +8,7 @@ import {Callout, NonIdealState, Spinner, Tag} from "@blueprintjs/core";
 import {Background, ControlButton, Controls, MarkerType, ReactFlow} from "@xyflow/react";
 import {html, useAlta, useRpc, useVisible} from "codealta";
 import {styles} from "./styles.js";
-import {at, cleanupText, countsOf, flowOf, groupRuns, roundType} from "./runs.js";
+import {at, cleanupText, continuable, countsOf, flowOf, groupRuns, roundType} from "./runs.js";
 import {gateResult} from "./outputs.js";
 import {Action, Field, Segmented, Select, Text, icon, rich} from "./controls.js";
 import {stops, workflowName, fitOptions, attempts, live, span} from "./catalog.js";
@@ -141,7 +141,7 @@ export default function FactoryFlow() {
     const [starting, setStarting] = useState(false);
     const [cleaning, setCleaning] = useState(false);
     const [cancelling, setCancelling] = useState(null);    // the run a person is about to cancel
-    const [continuing, setContinuing] = useState(null);    // the run a person is about to continue with the workflow as it is now
+    const [continuing, setContinuing] = useState(null);    // {run, entries}: the run a person is about to continue with the workflow as it is now, and the blocks named to go on at
     // The step read over the board of its run: {id, block, round}; round null for the newest of the block.
     const [viewing, setViewing] = useState(null);
     // The definitions of the runs the overview shows that are not over, read once each: a run keeps its definition.
@@ -461,7 +461,8 @@ export default function FactoryFlow() {
                     carried: rounds.length > 0 && rounds.every(b => b.carriedFrom)}
                 : {reached: status != null || passed(full(id)), passed: status == null && passed(full(id)),
                     port: block?.type === "end" ? undefined : latestHere[id]?.port, round: latestHere[id]?.round ?? 0,
-                    since: latestHere[id]?.status === "running" ? span(at(latestHere[id].startedAt), now) : null, carried: latestHere[id]?.carriedFrom != null};
+                    since: latestHere[id]?.status === "running" ? span(at(latestHere[id].startedAt), now) : null, carried: latestHere[id]?.carriedFrom != null,
+                    was: latestHere[id]?.carriedWas ?? null};
             const open = editable ? openPorts(drawn, id) : [];
             const wrong = editable ? problems.filter(problem => problem.block === id).length : 0;
             // React Flow is told where the handles are: it does not measure a port that is added to a block it has measured.
@@ -469,7 +470,7 @@ export default function FactoryFlow() {
             const handles = routes.handles(id).map(h => ({id: h.id, type: h.target ? "target" : "source", position: h.side, width: 9, height: 9,
                 x: h.side === "left" ? -4.5 : h.side === "right" ? rect.w - 4.5 : h.offset - 4.5, y: h.side === "top" ? -4.5 : h.side === "bottom" ? rect.h - 4.5 : h.offset - 4.5}));
             const fixed = cardSize(block?.appearance);
-            return {id, type: "block", ...fixed, position: {x: layout[id][0], y: layout[id][1]}, measured: fixed ?? sizes[id], handles, selected: id === selected || marked.includes(id),
+            return {id, type: "block", ...fixed, position: {x: layout[id][0], y: layout[id][1]}, measured: fixed ?? sizes[id], handles, selected: prefix + id === selected || marked.includes(prefix + id),
                 draggable: editable, deletable: editable && id !== START && id !== END, connectable: editable, zIndex: open.length > 0 ? 1 : 0,
                 data: {type: block?.type ?? id, label: block?.label, description: block?.description, appearance: block?.appearance, fixed, handles: routes.handles(id),
                     menu: editable ? (e, h) => chooseSides(e, edgeAt(h), h.target ? "toSide" : "fromSide") : null,
@@ -478,6 +479,9 @@ export default function FactoryFlow() {
                     open, tip: id === firstOpen, pending: pending?.from === id ? pending.port : undefined,
                     connectFrom: editable ? port => setPending({from: id, port}) : undefined,
                     peek: shown && subflowOf(id) ? () => { setLayers(current => [...current, id]); select(null); } : undefined,
+                    // The block selected in a run that can be continued goes on from there; a subflow from a block of its own.
+                    resume: shown && prefix + id === selected && block && !["flow", "exit"].includes(block.type) && continuable(shown)
+                        ? () => { setFailure(null); setContinuing({run: shown, entries: [full(id)]}); } : undefined,
                     faulty: wrong === 0 ? undefined : wrong === 1 ? t("1 problem") : t("{count} problems", {count: wrong})}};
         });
         // In a run: every connection it took stands out, and the one into the block where it stands now moves.
@@ -523,7 +527,8 @@ export default function FactoryFlow() {
     const clicked = (ctx, node) => {
         if (shown && ranSubflows.some(s => s.id === ctx.prefix + node.id)) { setLayers(current => [...current, node.id]); select(null); return; }
         if (pending && editing && node.id !== pending.from && node.id !== START) { edit(d => connect(d, pending.from, pending.port, node.id)); setPending(null); return; }
-        select(node.id); setManaging(false);
+        // A block of a subflow is selected by its whole id, apart from a block of the same id outside it.
+        select(ctx.prefix + node.id); setManaging(false);
     };
     // A connection dropped on a block, not on its input, ends there too.
     const dropped = (event, connection) => {
@@ -660,11 +665,11 @@ export default function FactoryFlow() {
             const key = scope + prefix;
             return {...current, [key]: {...current[key], ...Object.fromEntries(measured.map(c => [c.id, c.dimensions]))}};
         });
-        // Shift with a frame, or Cmd with a click, marks several blocks.
+        // Shift with a frame, or Cmd with a click, marks several blocks; a block of a subflow by its whole id, as it is selected.
         const picks = changes.filter(c => c.type === "select");
         if (picks.length > 0) setMarked(current => {
             const next = new Set(current);
-            for (const c of picks) if (c.selected) next.add(c.id); else next.delete(c.id);
+            for (const c of picks) if (c.selected) next.add(prefix + c.id); else next.delete(prefix + c.id);
             return [...next];
         });
         if (!editing) return;
@@ -834,7 +839,7 @@ export default function FactoryFlow() {
             <pre>${draft.source}</pre></main>`
         : html`${shown && html`<${RunHead} run=${shown} definition=${definition} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
             back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now} cancel=${cancelRun}
-            open=${openRun} resume=${run => { setFailure(null); setContinuing(run); }}
+            open=${openRun} resume=${run => { setFailure(null); setContinuing({run, entries: []}); }}
             restart=${async () => { const next = await invoke("runs.restart", {runId: shown.id, language: language()}); if (next) openRun(next.id); }}/>`}
         <div className="ff-work">
             ${editing && sides.palette && html`<${Palette} presets=${presets.data ?? []} add=${addAfterSelected} selected=${selected} problems=${problems}
@@ -936,7 +941,7 @@ export default function FactoryFlow() {
             fixed=${view === "editor"} readyOf=${readyOf} keyOf=${keyOf} invoke=${invoke} busy=${busy}
             failure=${failure} started=${started => { setStarting(false); runs.reload(); openRun(started.id); }} close=${() => setStarting(false)}/>`}
         ${cancelling && view === "runs" && html`<${CancelDialog} run=${cancelling} invoke=${invoke} busy=${busy} failure=${failure} close=${() => setCancelling(null)}/>`}
-        ${continuing && view === "runs" && html`<${ContinueDialog} run=${continuing} workflows=${workflows} invoke=${invoke} busy=${busy} failure=${failure}
+        ${continuing && view === "runs" && html`<${ContinueDialog} run=${continuing.run} entries=${continuing.entries} workflows=${workflows} invoke=${invoke} busy=${busy} failure=${failure}
             started=${next => { setContinuing(null); openRun(next.id); }} close=${() => setContinuing(null)}/>`}
         ${cleaning && view === "runs" && html`<${CleanupDialog} runs=${runs.data ?? []} invoke=${invoke} busy=${busy} failure=${failure} close=${() => setCleaning(false)}
             done=${outcome => { setCleaning(false); runs.reload();

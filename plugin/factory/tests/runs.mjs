@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {actionOf, cancelNote, cleanupText, countsOf, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
+import {actionOf, cancelNote, cleanupText, continueAsked, countsOf, entryChoices, givenTo, mapRows, mappedTo, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
     worktreesOf} from "../ui/runs.js";
 
 const block = (name, status, more = {}) => ({block: name, round: 0, status, ...more});
@@ -182,3 +182,42 @@ assert.equal(cleanupText({removed: ["a"], kept: ["k"], reasons: {k: {en: "The wo
     "Removed 1 runs; kept 1: k: The worktree of the repository 'svc' stays: dirty.");
 assert.equal(cleanupText({removed: [], kept: ["k"]}), "Removed 0 runs; kept 1: their worktree has changes not committed.");
 console.log("PASS repositories of a start and of a run");
+
+// What continuing is asked with: a list only when it names something, and the same for the preview and the run.
+assert.deepEqual(continueAsked({fresh: false, entries: [], map: []}), {fresh: false, entries: null, map: null});
+assert.deepEqual(continueAsked({fresh: false, entries: ["lead", "gates.checks"], map: [{from: "implement", to: "build", label: "x"}]}),
+    {fresh: false, entries: ["lead", "gates.checks"], map: [{from: "implement", to: "build"}]});
+// The blocks to go on at: those of subflows by their dotted ids, no exit, none named twice.
+const read = [{id: "lead", type: "agent"}, {id: "gates.checks", type: "checks"}, {id: "gates.out", type: "exit"}, {id: "stop", type: "end"}];
+assert.deepEqual(entryChoices(read, ["lead"]).map(b => b.id), ["gates.checks", "stop"]);
+assert.deepEqual(entryChoices(null, []), []);
+// A result goes to one block: another choice replaces the one before, none leaves it.
+assert.deepEqual(mappedTo([{from: "a", to: "x"}, {from: "b", to: "y"}], "a", "z"), [{from: "b", to: "y"}, {from: "a", to: "z"}]);
+assert.deepEqual(mappedTo([{from: "a", to: "x"}], "a", ""), []);
+// The rows of the results left come from the preview shown, in the order of their ids: a result it leaves, with the
+// blocks it names, and one it took as given, with the blocks it names for that one; none offers what another row has.
+const why = {en: "No block has this id.", de: "x"};
+const preview = (left, mapped = [], more = {}) => ({faults: [], entries: [], carried: [], left, mapped, ...more});
+const first = preview([{block: "implement", round: 1, why, targets: ["lead", "build"], stood: null}, {block: "fin", round: 0, why, targets: null, stood: null},
+    {block: "check", round: 0, why, targets: ["lead", "build"], stood: 0}]);
+assert.deepEqual(mapRows(first, []).map(r => [r.block, r.to, r.targets, r.stood]),
+    [["check", "", ["lead", "build"], 0], ["fin", "", null, null], ["implement", "", ["lead", "build"], null]]);
+// While the next preview is read, a block chosen for one row is offered to no other.
+assert.deepEqual(mapRows(first, [{from: "implement", to: "lead"}]).map(r => r.targets), [["build"], null, ["lead", "build"]]);
+// implement goes to lead: the next preview takes it, with what it may go to instead, and keeps its row in its place.
+const second = preview([{block: "fin", round: 0, why, targets: null, stood: null}, {block: "check", round: 0, why, targets: ["build"], stood: 0}],
+    [{from: "implement", to: "lead", round: 1, stood: null, targets: ["lead", "build"]}], {carried: [{block: "lead", round: 1, was: "implement"}]});
+assert.deepEqual(mapRows(second, [{from: "implement", to: "lead"}]).map(r => [r.block, r.to, r.targets]),
+    [["check", "", ["build"]], ["fin", "", null], ["implement", "lead", ["lead", "build"]]]);
+// The last result mapped keeps its other choices, as the preview names them for the workflow it read: publish now, not build.
+const alone = preview([], [{from: "implement", to: "lead", round: 1, stood: null, targets: ["lead", "publish"]}], {carried: [{block: "lead", round: 1}]});
+assert.deepEqual(mapRows(alone, [{from: "implement", to: "lead"}]).map(r => [r.block, r.to, r.targets]), [["implement", "lead", ["lead", "publish"]]]);
+// A mapping asked that the preview neither leaves nor took, as when it could not read the workflow, is a row to take back.
+assert.deepEqual(mapRows(preview([]), [{from: "implement", to: "lead"}]).map(r => [r.block, r.to, r.targets]), [["implement", "lead", ["lead"]]]);
+// Given to a block only as the preview carries it: it can continue, and brings the result there, or goes on there.
+assert.equal(givenTo(alone, "implement"), "lead");
+assert.equal(givenTo({...alone, faults: [why]}, "implement"), null);
+assert.equal(givenTo(preview([], [], {map: [{from: "implement", to: "lead"}]}), "implement"), null);
+assert.equal(givenTo(preview([], [{from: "owner", to: "judge", round: 0, stood: 0, targets: ["judge"]}], {entries: ["plan"]}), "owner"), null);
+assert.equal(givenTo(preview([], [{from: "owner", to: "judge", round: 0, stood: 0, targets: ["judge"]}], {entries: ["judge"]}), "owner"), "judge");
+console.log("PASS where a run that continues goes on, and the results it gives to blocks of another id");

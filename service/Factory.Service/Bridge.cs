@@ -392,7 +392,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
 
     // The workflow is read from the folder of the project of the run, never from a folder a caller names.
     public Task<ContinuePreview> PreviewContinue(string runId, string workflow, Dictionary<string, string>? inputs = null, RunOrigin? by = null, string[]? from = null,
-        bool fresh = false) => Answer(async () =>
+        bool fresh = false, BlockMap[]? map = null) => Answer(async () =>
     {
         var directory = await core.Engine.ProjectDirectory(runId);
         var folder = Path.GetFullPath(WorkflowFiles.Folder(workflow, directory, core.SharedWorkflowsRoot));
@@ -400,7 +400,7 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         Message[] faults = [];
         try { definition = await core.LoadWorkflow(workflow, directory); }
         catch (WorkflowException error) { faults = error.Errors.ToArray(); }
-        return await core.Engine.ContinuePreview(runId, workflow, folder, definition, faults, inputs, by ?? new RunOrigin("agent"), from, fresh);
+        return await core.Engine.ContinuePreview(runId, workflow, folder, definition, faults, inputs, by ?? new RunOrigin("agent"), from, fresh, map);
     });
 
     public Task<RunInfo> ContinueRun(ContinueRunRequest request) => Answer(async () =>

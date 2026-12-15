@@ -3,7 +3,7 @@ import {language, said, t} from "./i18n.js";
 import {Fragment, useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, Tag, TextArea} from "@blueprintjs/core";
 import {html} from "codealta";
-import {at, changedFiles, checkpointStates, displayOf, headline, inputError, inputsOf, lastRepos, repoError, reposOf} from "./runs.js";
+import {at, changedFiles, checkpointStates, continueAsked, displayOf, entryChoices, givenTo, headline, inputError, inputsOf, lastRepos, mapRows, mappedTo, repoError, reposOf} from "./runs.js";
 import {Action, Field, Segmented, Select, Text, icon, useDialog} from "./controls.js";
 import {nameOf} from "./stats.js";
 
@@ -139,15 +139,17 @@ const opens = mark => mark === "warning" || mark === "blocking";
 // One thing continuing does: its mark, its name and one line, with its details to open. A warning and what blocks are
 // open to begin with, and a row that comes to have one opens; nothing closes a row but the person, so that a control in
 // it keeps the focus. The summary of a <details> is a button to the keyboard, and a screen reader says whether it is open.
-// after: what stays in view however the details are, such as a box to tick.
+// after: what stays in view however the details are, such as a box to tick. The marker says whether the row is open as
+// its details say it, however it was opened.
 function Happens({mark, name, line, children, after}) {
     const details = useRef(null);
-    const [open] = useState(opens(mark));
+    const [initial] = useState(opens(mark));
+    const [open, setOpen] = useState(initial);
     useEffect(() => { if (opens(mark) && details.current) details.current.open = true; }, [mark]);
     const [symbol, label] = marks[mark];
     return html`<div className=${"ff-happens ff-happens-" + mark}>
-        <details ref=${details} open=${open}><summary><span className="ff-happens-mark" role="img" aria-label=${t(label)}>${icon(symbol, 15)}</span>
-            <b>${name}</b><span className="ff-happens-line">${line}</span></summary>
+        <details ref=${details} open=${initial} onToggle=${e => setOpen(e.currentTarget.open)}><summary><span className="ff-happens-mark" role="img" aria-label=${t(label)}>${icon(symbol, 15)}</span>
+            <b>${name}</b><span className="ff-happens-line">${line}</span><span className=${"ff-happens-chevron" + (open ? " ff-open" : "")} aria-hidden="true">▸</span></summary>
             <div className="ff-happens-details">${children}</div></details>${after}</div>`;
 }
 // A workflow of the list by its name, said as shared or of the project when another of the list is called the same.
@@ -164,39 +166,58 @@ const blockName = (id, blocks) => blocks?.find(b => b.id === id)?.label?.trim() 
 const count = (n, one, more) => n === 1 ? one : more;
 
 // Where continuing goes on, in one line, as the preview says it.
-function whereLine(read, name, where, blocks) {
+// faults: what keeps it from going on there, as the row of where it goes on says it.
+function whereLine(read, name, where, blocks, faults) {
     const label = id => blockName(id, blocks);
     const carried = read?.carried ?? [];
     return !name ? t("Choose the workflow first")
-        : !read ? (where.fresh ? t("At the start: every check and review anew") : where.entry ? label(where.entry) : t("Where the run stood"))
-        : read.entryFaults.length > 0 ? t("It cannot go on there")
+        : !read ? (where.fresh ? t("At the start: every check and review anew") : where.entries.length > 0 ? where.entries.map(label).join(", ") : t("Where the run stood"))
+        : faults.length > 0 ? t("It cannot go on there")
         : read.fresh ? t("At the start: every check and review anew, nothing carried over")
         : t("At {blocks}", {blocks: read.entries.map(label).join(", ")}) + " · "
             + (carried.length === 0 ? t("nothing carried over") : count(carried.length, t("1 result carried over"), t("{count} results carried over", {count: carried.length})));
 }
+// A block of the workflow as a choice names its label and its id.
+const choiceOf = (id, blocks) => {
+    const label = blocks?.find(b => b.id === id)?.label?.trim();
+    return label ? label + " · " + id : id;
+};
 
 // Where continuing goes on, what it brings and what it passes, a row for each, as the service says it. The row of where
-// it goes on is there before any preview, with the choices that ask for another one: the block to go on at, and from the
-// start, carrying nothing. What the run goes on with is what the preview says, never a rule of the canvas.
-// where: what the preview is asked with, {fresh, entry}; blocks: the blocks of the workflow as the latest preview read
-// it, null before one; they are the choices, so that a person chooses in the state of the workflow the preview shows.
-function WhereItGoesOn({read, name, where, setWhere, blocks}) {
+// it goes on is there before any preview, with the choices that ask for another one: the blocks to go on at, none for
+// where the run stood, and from the start, carrying nothing. What the run goes on with is what the preview says, never a
+// rule of the canvas. where: what the preview is asked with, {fresh, entries, map}; blocks: the blocks of the workflow
+// as the latest preview read it, null before one; they are the choices, so that a person chooses in the state of the
+// workflow the preview shows. faults: what keeps it from going on there, as the service says it.
+// A choice keeps the focus while the next preview is read: the field that adds a block stays, and takes the focus when
+// a block is taken away or the blocks where the run stood are named.
+function WhereItGoesOn({read, name, where, setWhere, blocks, faults}) {
+    const adder = useRef(null);
     const fresh = read ? read.fresh : where.fresh;
+    const entries = where.entries;
     // A run that had finished stood nowhere: the service begins it at the start unless a block is named.
-    const nowhere = read?.fresh && !where.fresh && !where.entry;
+    const nowhere = read?.fresh && !where.fresh && entries.length === 0;
     const label = id => blockName(id, blocks);
-    const faults = read?.entryFaults ?? [];
-    // An exit leaves a subflow and holds no token; an end block may be where the run stood. A block chosen before that the
-    // workflow no longer has stays a choice, said so, until the person chooses another.
-    const choices = (blocks ?? []).filter(b => b.type !== "exit");
-    const gone = where.entry && blocks && !choices.some(b => b.id === where.entry);
-    return html`<${Happens} mark=${faults.length > 0 ? "blocking" : read || !name ? "fine" : "note"} name=${t("Where it goes on")} line=${whereLine(read, name, where, blocks)}>
+    const stood = read && !read.fresh && entries.length === 0 ? read.entries : [];
+    const choices = entryChoices(blocks, entries);
+    const focusAdder = () => adder.current?.querySelector("select")?.focus();
+    const named = id => label(id) === id ? id : label(id) + " · " + id;
+    const set = next => { setWhere({...where, fresh: false, entries: next}); };
+    return html`<${Happens} mark=${faults.length > 0 ? "blocking" : read || !name ? "fine" : "note"} name=${t("Where it goes on")} line=${whereLine(read, name, where, blocks, faults)}>
         ${faults.map((fault, index) => html`<p key=${index} className="ff-reason">${said(fault)}</p>`)}
-        <${Field} label=${t("Go on at")}><${Select} value=${where.entry} disabled=${where.fresh || !name} change=${entry => setWhere({fresh: false, entry})}
-            options=${[{value: "", label: t("Where the run stood")}, ...(gone ? [{value: where.entry, label: t("{block}, no longer in the workflow", {block: where.entry})}] : []),
-                ...choices.map(b => ({value: b.id, label: b.label?.trim() ? b.label.trim() + " · " + b.id : b.id}))]}/><//>
+        <div className="ff-field" role="group" aria-label=${t("Go on at")}><span aria-hidden="true">${t("Go on at")}</span>
+            ${entries.length === 0 ? html`<p className="ff-entries-none">${t("Where the run stood")}${stood.length > 0 ? ": " + stood.map(label).join(", ") : ""}
+                    ${stood.length > 0 && html` <button type="button" className="ff-link" onClick=${() => { set([...stood]); focusAdder(); }}>${t("Name these, to change them")}</button>`}</p>`
+                : html`<ul className="ff-entries">${entries.map(id => html`<li key=${id}><span className="ff-entry-name">${named(id)}${blocks && !blocks.some(b => b.id === id)
+                        && html` <span className="ff-hint">· ${t("no longer in the workflow")}</span>`}</span>
+                    <${Action} variant="minimal" symbol="x" iconSize=${12} disabled=${!name} title=${t("Take {block} away", {block: named(id)})} aria-label=${t("Take {block} away", {block: named(id)})}
+                        onClick=${() => { set(entries.filter(entry => entry !== id)); focusAdder(); }}/></li>`)}</ul>`}
+            <div ref=${adder}><${Select} value="" disabled=${where.fresh || !name || !blocks} aria-label=${t("Add a block to go on at")} change=${id => { if (id) set([...entries, id]); }}
+                options=${[{value: "", label: entries.length === 0 ? t("Go on at another block…") : t("Add a block…")}, ...choices.map(b => ({value: b.id, label: choiceOf(b.id, blocks)}))]}/></div>
+            ${entries.length > 0 && html`<p className="ff-hint">${t("The blocks named replace where the run stood: name each block a token is to go on at, several where branches go on side by side.")}</p>`}
+        </div>
         <label className="ff-check"><input type="checkbox" checked=${fresh} disabled=${!name || nowhere}
-            onChange=${e => setWhere({fresh: e.target.checked, entry: ""})}/>${t("From the start, carry nothing")}</label>
+            onChange=${e => setWhere({fresh: e.target.checked, entries: [], map: []})}/>${t("From the start, carry nothing")}</label>
         ${nowhere && html`<p className="ff-hint">${t("The run had finished and stood nowhere: it begins at the start. Choose a block to go on at, to carry its results.")}</p>`}
         ${read && !fresh ? html`<p className="ff-hint">${t("The new run begins at the start and walks its token to these blocks, and no block works on the way. There it goes on as any run: the results it carries are its own, and when the work goes back, the blocks before run again.")}</p>
             <${Listed} title=${t("On the way")} items=${read.passed.map(p => label(p.block) + " → " + p.port + (p.rerouted ? " · " + t("another port than its result") : ""))}/>`
@@ -211,16 +232,18 @@ function WhatItCarries({read, blocks}) {
     const label = id => blockName(id, blocks);
     const changed = read.carried.filter(c => c.changed);
     const unconfirmed = read.carried.filter(c => c.unconfirmed);
+    const mapped = read.carried.filter(c => c.was);
     const rerouted = read.passed.filter(p => p.rerouted);
     const readers = read.skipped.filter(s => s.readBy.length > 0);
     return html`<${Fragment}>
         ${read.carried.length > 0 && html`<${Happens} mark=${changed.length + unconfirmed.length > 0 ? "warning" : "fine"} name=${t("Results it brings")}
             line=${[count(read.carried.length, t("1 result of this run"), t("{count} results of this run", {count: read.carried.length})),
+                mapped.length === 0 ? null : count(mapped.length, t("1 from a block whose id changed"), t("{count} from blocks whose id changed", {count: mapped.length})),
                 changed.length === 0 ? null : count(changed.length, t("1 of a block changed since"), t("{count} of blocks changed since", {count: changed.length})),
                 unconfirmed.length === 0 ? null : count(unconfirmed.length, t("1 not confirmed since"), t("{count} not confirmed since", {count: unconfirmed.length}))].filter(Boolean).join("; ")}>
             <p className="ff-hint">${t("The new run takes these results as its own: placeholders, reads, the summary at a wait block, the report and the check of a merge find them.")}</p>
             ${read.carried.map(c => html`<div key=${c.block} className="ff-carried-result"><span className="ff-mono">${label(c.block)}</span>
-                <span className="ff-hint"> · ${t("round {round}", {round: c.round + 1})}${c.port ? " → " + c.port : ""}${c.from !== read.run ? " · " + t("from run {id}", {id: c.from.slice(0, 6)}) : ""}</span>
+                <span className="ff-hint"> · ${t("round {round}", {round: c.round + 1})}${c.port ? " → " + c.port : ""}${c.was ? " · " + t("was {block}", {block: c.was}) : ""}${c.from !== read.run ? " · " + t("from run {id}", {id: c.from.slice(0, 6)}) : ""}</span>
                 ${c.changed && html`<div className="ff-hint">${t("The block was changed since, or is given other values: the result is what it did then.")}</div>`}
                 ${c.unconfirmed && html`<div className="ff-hint">${t("A later round of the block did not end as done, so nothing confirmed this result again; a merge does not take it as a passed check.")}</div>`}</div>`)}
         <//>`}
@@ -238,21 +261,57 @@ function WhatItCarries({read, blocks}) {
         <//>`}
         ${read.beside.length > 0 && html`<${Happens} mark="note" name=${t("Beside the way")} line=${t("Start too: {blocks}", {blocks: read.beside.map(label).join(", ")})}>
             <p className="ff-hint">${t("The way to where the run goes on cannot pass these blocks: they have no result, or one whose port no longer leads on. Each gets a token of its own and runs.")}</p>
-        <//>`}
-        ${read.left.length > 0 && html`<${Happens} mark="note" name=${t("Results it leaves")}
-            line=${count(read.left.length, t("1 result is not carried over"), t("{count} results are not carried over", {count: read.left.length}))}>
-            <p className="ff-hint">${t("The agents of the new run are told of them as history of this run.")}</p>
-            ${read.left.map(l => html`<div key=${l.block}><span className="ff-mono">${label(l.block)}</span>
-                <span className="ff-hint"> · ${t("round {round}", {round: l.round + 1})} · ${said(l.why)}</span></div>`)}
         <//>`}<//>`;
+}
+
+// The results the run that continues leaves, and for one whose block got another id, the block it is now, to choose.
+// rows: as mapRows makes them of the preview shown, the latest that was read, which stays while the next is read, so
+// that a choice keeps the focus; faults: those of the mapping in the preview read, as the service says them.
+// A result is given to a block only as the preview carries it (givenTo): a mapping asked is no mapping done. Where the
+// run goes on is what the preview says of its entries: blocks named win over where a block stood.
+function ResultsItLeaves({rows, shown, where, setWhere, blocks, faults}) {
+    if (rows.length === 0) return null;
+    const label = id => blockName(id, blocks);
+    const given = id => givenTo(shown, id);
+    // A result left is one the preview leaves; a row whose mapping is chosen but not carried is neither left nor given.
+    const left = rows.filter(r => (shown?.left ?? []).some(l => l.block === r.block) && !given(r.block));
+    const done = rows.filter(r => given(r.block));
+    // A block the run stood at that is gone keeps it from going on where it stood, until it is given to the block it is
+    // now or other blocks are named.
+    const stuck = where.entries.length === 0 && left.some(r => r.stood != null && r.targets?.length > 0 && !r.to);
+    const stoodLine = r => [t("The run stood here, in round {round}.", {round: r.stood + 1}),
+        where.entries.length > 0 ? t("It goes on at the blocks named.")
+            : given(r.block) ? t("It goes on at {block}.", {block: label(given(r.block))})
+            : r.to ? null : t("Given to the block it is now, it also moves where the run goes on.")].filter(Boolean).join(" ");
+    // What a row says of its result: given, chosen and not carried by the preview, or why it is left.
+    const what = r => given(r.block) ? t("given to {block}", {block: label(given(r.block))})
+        : r.to ? t("{block} chosen; the preview does not carry it", {block: label(r.to)}) : said(r.why);
+    return html`<${Happens} mark=${faults.length > 0 ? "blocking" : stuck ? "warning" : "note"} name=${t("Results it leaves")}
+        line=${[left.length === 0 ? null : count(left.length, t("1 result is not carried over"), t("{count} results are not carried over", {count: left.length})),
+            done.length === 0 ? null : count(done.length, t("1 given to the block it is now"), t("{count} given to the blocks they are now", {count: done.length}))].filter(Boolean).join("; ")}>
+        ${faults.map((fault, index) => html`<p key=${index} className="ff-reason">${said(fault)}</p>`)}
+        ${left.length > 0 && html`<p className="ff-hint">${t("The agents of the new run are told of them as history of this run.")}</p>`}
+        ${left.some(r => r.targets) && html`<p className="ff-hint">${t("The Factory knows a block by its id, not by its label: a block whose id changed is another block, and its result stays behind. Choose the block it is now, and the new run carries its result as one of that block.")}</p>`}
+        ${rows.map(r => html`<div key=${r.block} className="ff-left-result">
+            <div><span className="ff-mono">${r.block}</span><span className="ff-hint">${r.round != null ? " · " + t("round {round}", {round: r.round + 1}) : ""} · ${what(r)}</span></div>
+            ${r.targets && (r.targets.length > 0 ? html`<${Field} label=${t("The block it is now")}><${Select} value=${r.to} disabled=${where.fresh}
+                    aria-label=${t("The block {block} is now", {block: r.block})}
+                    change=${to => setWhere({...where, map: mappedTo(where.map, r.block, to)})}
+                    options=${[{value: "", label: t("None: leave it")}, ...r.targets.map(id => ({value: id, label: choiceOf(id, blocks)}))]}/><//>`
+                : html`<p className="ff-hint">${t("No block can take it: every other block has rounds of its own in this run, is an end block, or takes another result.")}</p>`)}
+            ${r.stood != null && html`<p className="ff-hint">${stoodLine(r)}</p>`}
+        </div>`)}
+    <//>`;
 }
 
 // What continuing a run would do, as the service says it, a row for each: where it goes on and what it brings, the
 // workflow and how it changed, the work that is kept, its inputs, what lies between the project and the worktree, and
 // what acts outward. The rows of where it goes on and of the workflow are there before any preview, with their choices:
 // no other row is, and a choice in them keeps its focus while the preview is read again.
-// preview: null while it is read or before a workflow is chosen, false when it could not be read.
-function WhatHappens({preview, own, name, setName, where, setWhere, blocks, workflows, allowed, setAllowed}) {
+// preview: null while it is read or before a workflow is chosen, false when it could not be read. rows: the results left,
+// as mapRows makes them; entryFaults, mapFaults: what keeps it from going on there, and from mapping as asked;
+// faults: what keeps the workflow from continuing the run, the others.
+function WhatHappens({preview, last, own, name, setName, where, setWhere, blocks, rows, entryFaults, mapFaults, faults, workflows, allowed, setAllowed}) {
     const read = preview ? preview : null;
     const repos = read?.checkpoint ?? [];
     const files = repos.reduce((sum, repo) => sum + repo.files, 0);
@@ -265,7 +324,7 @@ function WhatHappens({preview, own, name, setName, where, setWhere, blocks, work
         [changes.connectionsAdded.length + changes.connectionsRemoved.length, t("1 connection changed"), t("{count} connections changed", {count: changes.connectionsAdded.length + changes.connectionsRemoved.length})],
         [changes.settings.length, t("1 setting changed"), t("{count} settings changed", {count: changes.settings.length})]
     ].filter(([count]) => count > 0).map(([count, one, more]) => count === 1 ? one : more) : [];
-    const cannot = read && (!changes || read.faults.length > 0);
+    const cannot = read && (!changes || faults.length > 0);
     const flowMark = !name || preview === false || cannot ? "blocking" : read ? "fine" : "note";
     const flowLine = !name ? t("{workflow} no longer exists: choose the workflow to continue with", {workflow: own})
         : [labelOf(name, workflows), preview === false ? t("The preview could not be read.") : cannot ? t("This workflow cannot continue the run")
@@ -278,8 +337,9 @@ function WhatHappens({preview, own, name, setName, where, setWhere, blocks, work
     const recognised = read && read.done.length + read.possible.length > 0;
     const unclear = read && read.unclear.length + read.unclearRan.length > 0;
     return html`<div className="ff-happens-list">
-        <${WhereItGoesOn} read=${read} name=${name} where=${where} setWhere=${setWhere} blocks=${blocks}/>
+        <${WhereItGoesOn} read=${read} name=${name} where=${where} setWhere=${setWhere} blocks=${blocks} faults=${entryFaults}/>
         <${WhatItCarries} read=${read} blocks=${blocks}/>
+        <${ResultsItLeaves} rows=${rows} shown=${read ?? last} where=${where} setWhere=${setWhere} blocks=${blocks} faults=${mapFaults}/>
         <${Happens} mark=${flowMark} name=${t("Workflow")} line=${flowLine}>
             <${Field} label=${t("Workflow")}><${Select} value=${name} change=${setName} aria-required=${true}
                 options=${[...(name ? [] : [{value: "", label: t("Choose…")}]), ...workflows.map(w => ({value: w.name, label: labelOf(w.name, workflows)}))]}/><//>
@@ -344,40 +404,50 @@ function WhatHappens({preview, own, name, setName, where, setWhere, blocks, work
 
 // Continues a run with a workflow of the project as it is now, in its worktree, as a new run: what the new run is to do
 // first, then what continuing would do, then the run itself. When the workflow of the run is gone, none is chosen for
-// the person: the preview waits until they choose one. Where the run goes on is what the preview says; another block
-// or from the start asks for another preview, and continuing sends what the preview shown was asked with. A line that only
-// a screen reader reads says what a preview that was read again found. Refresh is not disabled while a preview is read,
-// so that it keeps the focus; a click then asks for nothing more.
-export function ContinueDialog({run, workflows, invoke, busy, failure, started, close}) {
+// the person: the preview waits until they choose one. Where the run goes on is what the preview says; other blocks, a
+// result given to the block it is now, or from the start ask for another preview, and continuing sends what the preview
+// shown was asked with. A line that only a screen reader reads says what a preview that was read again found. Refresh is
+// not disabled while a preview is read, so that it keeps the focus; a click then asks for nothing more.
+// entries: the blocks to go on at to begin with, as "Continue from here…" at a block of the run names one.
+export function ContinueDialog({run, entries = [], workflows, invoke, busy, failure, started, close}) {
     const box = useRef(null);
     useDialog(box);
     // The workflow of the run by its exact address: another of the same name, shared or of the project, is not it.
     const own = nameOf(run.workflow);
     const [name, setFlow] = useState(workflows.some(w => w.name === own) ? own : "");
-    const [where, setWhere] = useState({fresh: false, entry: ""});
-    // The blocks of the workflow as the latest preview read it: the choices of where to go on, kept while the next is read.
-    const [blocks, setBlocks] = useState(null);
+    const [where, setWhere] = useState({fresh: false, entries, map: []});
+    // The latest preview that was read: the blocks of the workflow as it read them, the choices of where to go on, and the
+    // results it leaves or gives to a block, kept while the next is read.
+    const [last, setLast] = useState(null);
     const [task, setTask] = useState("");
     const [allowed, setAllowed] = useState(false);
     const [preview, setPreview] = useState(null);
     const [asked, setAsked] = useState(0);
-    // A block to go on at is one of the workflow chosen: another workflow begins where the run stood again.
-    const setName = next => { setFlow(next); setBlocks(null); setWhere(current => ({...current, entry: ""})); };
-    // The preview is read again for another workflow, another place to go on and on request, as after files were brought
-    // over; what was agreed to before is asked again, and what the new run is to do stays. Nothing waits for a preview
-    // that was asked for before. It keeps what it was asked with, for continuing to send the same.
+    // The blocks named and the results mapped are those of one workflow: another begins where the run stood again.
+    const setName = next => { setFlow(next); setLast(null); setWhere(current => ({...current, entries: [], map: []})); };
+    // The preview is read again for another workflow, another place to go on, another mapping and on request, as after
+    // files were brought over; what was agreed to before is asked again, and what the new run is to do stays. Nothing
+    // waits for a preview that was asked for before. It keeps what it was asked with, for continuing to send the same.
+    const asking = continueAsked(where);
     useEffect(() => {
         let current = true;
         setPreview(null);
         setAllowed(false);
-        const asking = {fresh: where.fresh, entries: where.entry ? [where.entry] : null};
         if (name) invoke("runs.continue.preview", {runId: run.id, name, ...asking}, false).then(result => {
             if (!current) return;
             setPreview(result ? {...result, asking} : false);
-            if (result) setBlocks(result.blocks);
+            if (result) setLast(result);
         });
         return () => { current = false; };
-    }, [run.id, name, asked, where.fresh, where.entry]);
+    }, [run.id, name, asked, JSON.stringify(asking)]);
+    const rows = where.fresh ? [] : mapRows(preview || last, where.map);
+    // A fault of the request stands in the row it is about: one of the mapping where the results left are listed, else
+    // with where the run goes on; a fault of the workflow or the run above.
+    // Faults come as {de, en}, a new object with each preview: one is among others by what it says.
+    const among = (fault, list) => list.some(other => said(other, "en") === said(fault, "en"));
+    const mapFaults = rows.length > 0 ? preview?.mapFaults ?? [] : [];
+    const entryFaults = (preview?.entryFaults ?? []).filter(fault => !among(fault, mapFaults));
+    const faults = (preview?.faults ?? []).filter(fault => !among(fault, preview.entryFaults ?? []));
     const ends = run.status === "running" || run.status === "blocked";
     // Afresh the new run needs a task of its own; where results are carried, it keeps the task of this run.
     const fresh = preview ? preview.fresh : where.fresh;
@@ -394,16 +464,17 @@ export function ContinueDialog({run, workflows, invoke, busy, failure, started, 
                 <p><b>${headline(run)}</b> <span className="ff-mono ff-hint">${run.id}</span></p>
                 <p className="ff-hint">${t("A new run goes on in the worktree of this run.")} ${ends ? t("This run ends as continued and keeps its history.") : t("This run stays as it ended and hands its worktree over.")}</p>
                 ${preview?.refused && html`<${Callout} compact intent="danger" role="alert">${said(preview.refused)}<//>`}
-                ${preview?.faults?.length > 0 && html`<${Callout} compact intent="danger" role="alert" title=${t("This workflow cannot continue the run")}>${preview.faults.map((fault, index) => html`<div key=${index}>${said(fault)}</div>`)}<//>`}
+                ${faults.length > 0 && html`<${Callout} compact intent="danger" role="alert" title=${t("This workflow cannot continue the run")}>${faults.map((fault, index) => html`<div key=${index}>${said(fault)}</div>`)}<//>`}
                 <${Field} label=${fresh ? t("What should the new run do?") : t("What should the new run do? (optional)")}>
                     <${TextArea} fill data-autofocus className="ff-prose" rows=${3} value=${task} onChange=${e => setTask(e.target.value)} aria-required=${fresh}
                         placeholder=${fresh ? t("The next step, or what to improve, in your words") : t("Empty: the new run keeps the task of this run")}/><//>
                 <h3 className="ff-happens-head">${t("What happens")}</h3>
-                <${WhatHappens} preview=${preview} own=${own} name=${name} setName=${setName} where=${where} setWhere=${setWhere} blocks=${preview?.blocks ?? blocks}
+                <${WhatHappens} preview=${preview} last=${last} own=${own} name=${name} setName=${setName} where=${where} setWhere=${setWhere} blocks=${(preview || last)?.blocks ?? null} rows=${rows} entryFaults=${entryFaults} mapFaults=${mapFaults} faults=${faults}
                     workflows=${workflows} allowed=${allowed} setAllowed=${setAllowed}/>
                 <p className="ff-hint" role="status">${!name ? "" : preview === null ? t("Looking at the worktree…")
                     : html`<span className="ff-sr-only">${preview === false ? t("The preview could not be read.")
-                        : t("The preview is read.") + " " + whereLine(preview, name, where, preview.blocks) + (preview.fresh ? " " + t("The new run needs a task of its own.") : "")}</span>`}</p>
+                        : t("The preview is read.") + " " + whereLine(preview, name, where, preview.blocks, entryFaults)
+                            + (mapFaults.length > 0 ? " " + t("A result cannot be given to the block chosen.") : "") + (preview.fresh ? " " + t("The new run needs a task of its own.") : "")}</span>`}</p>
                 ${failure && html`<${Callout} compact intent="danger" style=${{marginTop: 10}} role="alert">${failure}<//>`}
             </div>
             <footer className="ff-dialog-foot">

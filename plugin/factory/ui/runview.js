@@ -264,13 +264,15 @@ export function Dialog({run, block, source, invoke, busy, sent}) {
         </div>`}
     </div>`;
 }
-// What a round carried over from the run before is, wherever it is shown: carried, the run that made it when that is
-// not the run this one continues (after two continues), and what the preview said of it when it was carried.
+// What a round carried over from the run before is, wherever it is shown: carried, the id its block had when that was
+// another (a person gave the result to the block it is now), the run that made it when that is not the run this one
+// continues (after two continues), and what the preview said of it when it was carried.
 // open: goes to a run; without it the run is named.
 export function CarriedMarks({run, block, open}) {
     if (!block.carriedFrom) return null;
     const made = block.carriedFrom;
     return html`<p className="ff-carried-marks"><${Chip} symbol="redo-2" title=${t("Carried over from run {id}: a result of that run, as this run's own.", {id: made})}>${t("carried")}<//>
+        ${block.carriedWas && html`<span className="ff-hint" title=${t("Made by the block {block}, whose id changed since: the result was given to this block when the run was continued.", {block: block.carriedWas})}>${rich("was {block}", {block: html`<span className="ff-mono">${block.carriedWas}</span>`})}</span>`}
         ${made !== run.continues && html`<span className="ff-hint">${rich("made in run {id}", {id: open
             ? html`<button type="button" className="ff-link ff-mono" title=${made} onClick=${() => open(made)}>${made.slice(0, 6)}</button>` : html`<span className="ff-mono">${made.slice(0, 6)}</span>`})}</span>`}
         ${block.carriedChanged && html`<span className="ff-hint">${t("its block was changed since, or is given other values")}</span>`}

@@ -147,11 +147,13 @@ public sealed record EnvironmentValues(Dictionary<string, string>? Values, strin
 // said them when the round was carried (CarriedResult). CarriedType: the type of the block that made the round, which
 // its output is of, whatever type the block of that id has now. SentBack: the run ran this round because work was sent
 // back, as its limits and the counts of Insights take it, and as its agent is told it; a round at an entry also when its
-// open round in the run before was.
+// open round in the run before was. CarriedWas: the id the block had that made a carried round, when it was another one
+// (a person mapped it to this block when continuing the run).
 public sealed record BlockInfo(string Block, int Round, string Status, string? Port, string? Output, Message? Reason,
     string? Session = null, string? Question = null, string? StartedAt = null, string? EndedAt = null, string? QuestionUrl = null,
     DialogEntry[]? Dialog = null, string? Brief = null, BlockCause? Cause = null, BlockUsage? Usage = null, bool NotRun = false,
-    string? Problem = null, string? Fault = null, string? CarriedFrom = null, bool CarriedChanged = false, bool CarriedUnconfirmed = false, string? CarriedType = null, bool SentBack = false);
+    string? Problem = null, string? Fault = null, string? CarriedFrom = null, bool CarriedChanged = false, bool CarriedUnconfirmed = false, string? CarriedType = null, bool SentBack = false,
+    string? CarriedWas = null);
 
 // A question an agent of a block asked the person, and its answer once there is one. AnsweredIn: source (the issue
 // or pull request of the run), session (the agent's session) or canvas (the Factory canvas or alta factory answer).
@@ -217,11 +219,23 @@ public sealed record OutwardEffect(string Block, string Type, string? Summary = 
 // it does not bring. Blocks: the blocks of the workflow the preview was read with, each with its label and type, for a
 // person to choose where to go on in the same state of the workflow. EntryFaults: those of Faults that are about where
 // the new run goes on. Confirmation: binds the files, the workflow and these values, the project, where the run stands and
-// all of the above; continuing takes it back and refuses when any of them changed.
+// all of the above; continuing takes it back and refuses when any of them changed. Map: the blocks of the run before
+// whose id changed, given to the blocks they are now, as the preview was asked; Faults say when that cannot be done,
+// and then nothing is mapped and the confirmation continues nothing. MapFaults: those of EntryFaults that are about the
+// mapping, for the canvas to say them where the person maps. Mapped: the mapping as the preview took it, none when it
+// refuses the mapping or cannot load the workflow, each with what it could be given to instead.
 public sealed record ContinuePreview(string Run, string Workflow, string WorkflowFolder, Message[] Faults, Message? Refused, string? Worktree, string? Branch, string? Base,
     string CheckpointState, CheckpointRepo[] Checkpoint, ProjectDrift? Drift, OutwardEffect[] Done, OutwardEffect[] Possible, string[] Unclear, string[] UnclearRan,
     ContinueInput[] Inputs, string[] DroppedInputs, WorkflowChanges? Changes, bool NeedsEffects, bool Fresh, string[] Entries, string[] Beside, PassedBlock[] Passed, CarriedResult[] Carried,
-    SkippedBlock[] Skipped, LeftResult[] Left, ContinueBlock[] Blocks, Message[] EntryFaults, string Handover, string Confirmation);
+    SkippedBlock[] Skipped, LeftResult[] Left, ContinueBlock[] Blocks, Message[] EntryFaults, BlockMap[] Map, Message[] MapFaults, MappedResult[] Mapped, string Handover, string Confirmation);
+
+// A result of the run before that the preview gives to the block it is now (From, To, as asked): Round, the round of its
+// result, or the round the run stood at it without one; Stood, the round the run stood at it; Targets, the blocks it may
+// be given to, To first and then those a LeftResult names, in the workflow the preview read.
+public sealed record MappedResult(string From, string To, int Round, int? Stood, string[] Targets);
+
+// A block of the run before whose id changed (From), given to the block of the workflow it is now (To).
+public sealed record BlockMap(string From, string To);
 
 // A block of the workflow a run would continue with, as the preview read it: those of its subflows as <flow block>.<id>.
 public sealed record ContinueBlock(string Id, string? Label, string Type);
@@ -229,15 +243,20 @@ public sealed record ContinueBlock(string Id, string? Label, string Type);
 // The latest result of a block of the run before, which the run that continues brings as a round of its own. Changed:
 // the workflow changed that block since the result was made, or gives it other values of the inputs, in this continue or
 // one before. From: the run that made it. Unconfirmed: a later round of that block in a run before did not end as done,
-// so that nothing confirmed the result again; a merge does not take such a gate.
-public sealed record CarriedResult(string Block, int Round, string? Port, bool Changed, string From, bool Unconfirmed = false);
+// so that nothing confirmed the result again; a merge does not take such a gate. Was: the id of the block that made it,
+// when it was another one; Changed then compares that block with this one, the id left out.
+public sealed record CarriedResult(string Block, int Round, string? Port, bool Changed, string From, bool Unconfirmed = false, string? Was = null);
 
 // A block the token passes on its way to the entries without a result of the run before: it does not run, and
 // ReadBy, the blocks that read it (by reads or a placeholder), find nothing of it.
 public sealed record SkippedBlock(string Block, string[] ReadBy);
 
-// The latest result of a block of the run before that the run that continues does not bring, and why.
-public sealed record LeftResult(string Block, int Round, Message Why);
+// The latest result of a block of the run before that the run that continues does not bring, and why; also a block the
+// run stood at that the workflow no longer has, then with its open round as Round. Stood: the open round of the block
+// when the run stood at it, with or without a result. Targets: for one whose id the workflow no longer has, but an end
+// block, the blocks it may be mapped to (blocks of the workflow with no round in the run before, but end blocks); the
+// Factory guesses no best one.
+public sealed record LeftResult(string Block, int Round, Message Why, string[]? Targets = null, int? Stood = null);
 
 // How one version of a workflow differs from another in what a run does, as the two say it. Added, Removed: blocks by id,
 // those of a subflow as <flow block>.<id>. Changed: a block of the same id with the fields that differ, as workflow.json
@@ -258,9 +277,11 @@ public sealed record ContinueInput(string Name, string Value, string From);
 
 // Task: what the run that continues is to do; empty keeps the task of the run it continues, unless it begins afresh.
 // Inputs: values that replace those of the run it continues. From: the blocks to go on at instead of where the run stood.
-// Fresh: begin at the start and carry nothing.
+// Fresh: begin at the start and carry nothing. Map: blocks of the run before whose id changed, each given to the block
+// it is now: the result and the open round of the old id go on as those of the new one.
 public sealed record ContinueRunRequest(string RunId, string Workflow, string Task, string Confirmation, bool AllowEffects = false,
-    Dictionary<string, string>? Inputs = null, RunOrigin? Origin = null, string Language = "en", string[]? From = null, bool Fresh = false);
+    Dictionary<string, string>? Inputs = null, RunOrigin? Origin = null, string Language = "en", string[]? From = null, bool Fresh = false,
+    BlockMap[]? Map = null);
 
 // What a checkpoint leaves out. Kind: large (a new file over the size limit), confidential (a new file whose name says
 // it may hold a secret), nested (a repository inside the working tree), submodule (only its commit is kept, not its
@@ -402,7 +423,9 @@ public interface IFactoryService
     Task<Checkpoint> CreateCheckpoint(string runId, string? label = null, RunOrigin? by = null);
     // What continuing a run with a workflow of its project would do (workflow: its address, as a start gives it). Nothing
     // changes. from: the blocks to go on at instead of where the run stood; fresh: begin at the start and carry nothing.
-    Task<ContinuePreview> PreviewContinue(string runId, string workflow, Dictionary<string, string>? inputs = null, RunOrigin? by = null, string[]? from = null, bool fresh = false);
+    // map: blocks of the run before whose id changed, each given to the block it is now.
+    Task<ContinuePreview> PreviewContinue(string runId, string workflow, Dictionary<string, string>? inputs = null, RunOrigin? by = null, string[]? from = null, bool fresh = false,
+        BlockMap[]? map = null);
     // Continues a run in its worktree with the workflow as it is now, as a new run that the calling CodeAlta owns.
     Task<RunInfo> ContinueRun(ContinueRunRequest request);
     Task DeleteRun(string runId);

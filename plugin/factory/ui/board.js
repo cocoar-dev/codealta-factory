@@ -28,14 +28,15 @@ export function Detail({detail}) {
     return html`<small className=${"ff-detail" + (detail.mono ? " ff-mono" : "") + (detail.missing ? " ff-missing" : "")} title=${detail.text}>${detail.text}</small>`;
 }
 export function Block({id, data, selected}) {
-    // run: where the block stands in the run that is shown: {reached, port, round, since, carried, passed}; absent in the editor.
-    // carried: its latest round was carried over from the run this one continues, not run here; passed: the token of a
-    // run that continues passed it on its way, without a result.
+    // run: where the block stands in the run that is shown: {reached, port, round, since, carried, was, passed}; absent in the editor.
+    // carried: its latest round was carried over from the run this one continues, not run here; was: the id of the block
+    // that made it, when that was another; passed: the token of a run that continues passed it on its way, without a result.
+    // resume: continues the run from this block, offered on the block selected in a run that can be continued.
     // handles: the inputs and ports with their side and place, as the routes have them; open: the ports that lead nowhere.
     // tip: how to connect, beside the first port that leads nowhere; connectFrom: starts a connection by a click.
     // peek: opens a subflow of a run over the board.
     const {type, label, detail, outputs, tier, join, status, faulty, run, open = [], tip, connectFrom, pending, peek} = data;
-    const {fixed, appearance, description} = data;
+    const {fixed, appearance, description, resume} = data;
     const compact = fixed && fixed.height < 84;
     const lines = fixed ? Math.max(1, Math.floor((fixed.height - (run || outputs.length ? 92 : 66)) / 16)) : 1;
     const terminal = id === START || id === END;
@@ -51,11 +52,14 @@ export function Block({id, data, selected}) {
         Object.hasOwn(colors, appearance?.color) && "ff-tinted", terminal && "ff-terminal", type === "flow" && "ff-stack",
         selected && "selected", faulty && "faulty", status && "ff-" + status, run && !run.reached && "ff-idle", run?.carried && "ff-carried"];
     return html`<div className=${classes.filter(Boolean).join(" ")}
-        title=${[run && !run.reached && t("Not reached yet"), run?.carried && t("Carried over from the run this one continues"), description, compact && t(names[type])].filter(Boolean).join("\n") || undefined}>
+        title=${[run && !run.reached && t("Not reached yet"), run?.carried && t("Carried over from the run this one continues"),
+            run?.was && t("Made by the block {block}, whose id changed since: the result was given to this block when the run was continued.", {block: run.was}), description, compact && t(names[type])].filter(Boolean).join("\n") || undefined}>
         ${!terminal && selected && data.menu && html`<${NodeResizer} minWidth=${MIN_CARD.width} minHeight=${MIN_CARD.height} color="var(--tone)"/>`}
         ${faulty && html`<span className="ff-fault" title=${faulty}>!</span>`}
         ${peek && html`<button type="button" className="ff-peek nodrag nopan" title=${t("Show the subflow")} aria-label=${t("Show the subflow")}
             onClick=${e => { e.stopPropagation(); peek(); }}>${icon("search", 13)}</button>`}
+        ${resume && html`<button type="button" className="ff-resume nodrag nopan" title=${t("Go on in the worktree of this run from this block, as a new run. Shows first what that would do.")}
+            onClick=${e => { e.stopPropagation(); resume(); }}>${icon("redo-2", 12)}${t("Continue from here…")}</button>`}
         ${status === "asking" && html`<span className="ff-badge ff-ask" title=${t("The agent asks something in its session")}>?</span>`}
         <div className="ff-node-row"><span className="ff-symbol">${icon(cardIcon(data), 17)}</span>
             <div><strong title=${id}>${terminal ? t(names[type]) : label?.trim() || id}</strong>
@@ -67,6 +71,7 @@ export function Block({id, data, selected}) {
         ${(status || run?.round > 0 || run?.passed) && html`<div className="ff-node-state">
             ${status && html`<${StateTag} status=${status}>${run?.port ? " → " + run.port : ""}${run?.block ? " · " + run.block : ""}${run?.since ? " · " + run.since : ""}<//>`}
             ${run?.carried && html`<span className="ff-carried-tag">${t("carried")}</span>`}
+            ${run?.was && html`<span className="ff-carried-tag">${t("was {block}", {block: run.was})}</span>`}
             ${run?.passed && html`<span className="ff-carried-tag">${t("passed without a result")}</span>`}
             ${run?.round > 0 && html`<span className="ff-round">${t("Round {round}", {round: run.round + 1})}</span>`}</div>`}
         ${handles.map(handle => html`<${Handle} key=${handle.id} id=${handle.id} type=${handle.target ? "target" : "source"} position=${handle.side}

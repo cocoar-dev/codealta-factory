@@ -417,8 +417,9 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-happens+.ff-happens {border-top:1px solid var(--line)}
 .ff-happens>details>summary {display:flex;align-items:baseline;gap:8px;padding:8px 12px;cursor:pointer;list-style:none}
 .ff-happens>details>summary::-webkit-details-marker {display:none}
-.ff-happens>details>summary::after {content:"▸";margin-left:auto;padding-left:8px;color:var(--sub);transition:transform .15s}
-.ff-happens>details[open]>summary::after {transform:rotate(90deg)}
+/* The marker follows the row as it opens and closes, by the toggle of its details. */
+.ff-happens-chevron {margin-left:auto;padding-left:8px;color:var(--sub);transition:transform .15s}
+.ff-happens-chevron.ff-open {transform:rotate(90deg)}
 .ff-happens summary b {flex:none;width:150px}
 .ff-happens-mark {flex:none;align-self:center;display:inline-flex}
 .ff-happens-fine .ff-happens-mark {color:var(--green)}
@@ -431,6 +432,14 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-happens-details p,.ff-happens-details>div {margin:8px 0 0}
 .ff-happens>.ff-check {margin:0;padding:0 12px 12px 35px}
 .ff-continue-gaps {margin-top:6px}
+/* The blocks named to go on at, and the results left with the block each is now. */
+.ff-entries {display:flex;flex-direction:column;gap:4px;margin:0 0 6px;padding:0;list-style:none}
+.ff-entries li {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 2px 2px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel2)}
+.ff-entry-name {min-width:0;overflow-wrap:anywhere}
+.ff-app .ff-field>.ff-entries-none {margin:0 0 6px;color:var(--sub);font-size:12.5px}
+.ff-app .ff-field>.ff-hint {color:var(--sub);font-size:12px}
+.ff-happens-details .ff-left-result {margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+.ff-left-result .ff-field {margin-top:6px}
 .ff-paths {margin-top:4px;font-size:12px}
 .ff-link {padding:0;border:0;background:none;color:var(--sub);font:inherit;text-decoration:underline;cursor:pointer}
 .ff-link:hover {color:var(--ink)}
@@ -438,10 +447,11 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-prose-text {white-space:pre-wrap}
 
 /* The form that starts a run, over the canvas. */
-.ff-app .ff-dialog {position:absolute;z-index:10;top:56px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;width:min(520px,calc(100% - 32px));max-height:calc(100% - 72px);border:1px solid var(--line);border-radius:8px;background:var(--sheet);box-shadow:0 20px 60px -20px #000;overflow:hidden}
+.ff-app .ff-dialog {position:absolute;z-index:10;top:56px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;width:min(520px,calc(100% - 32px));max-height:calc(100% - 72px);border:1px solid var(--line);border-radius:8px;background:var(--sheet);box-shadow:0 20px 60px -20px #000;overflow:clip}
 .ff-dialog-head {display:flex;align-items:center;justify-content:space-between;padding:8px 10px 8px 16px;border-bottom:1px solid var(--line)}
 .ff-app .ff-dialog-head h2 {font-size:15px}
-.ff-dialog-body {flex:1;min-height:0;overflow:auto;padding:10px 16px 14px}
+/* The body scrolls, never the dialog: it holds what it positions, such as the line only a screen reader reads, and the dialog clips. */
+.ff-dialog-body {position:relative;flex:1;min-height:0;overflow:auto;padding:10px 16px 14px}
 .ff-dialog-foot {display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--line);background:var(--panel2)}
 
 /* Blocks have a hue each, from the window's series colors. */
@@ -537,6 +547,10 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-app .ff-peek {position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:6px;border:1px solid var(--line);background:var(--sheet);color:var(--violet);display:grid;place-items:center;padding:0;cursor:pointer}
 .ff-app .ff-peek {color:var(--indigo)}
 .ff-app .ff-peek:hover {background:color-mix(in srgb,var(--indigo) 14%,var(--sheet))}
+/* On the block selected in a run that can be continued: going on from there, above the block, clear of its state. */
+.ff-app .ff-resume {position:absolute;bottom:100%;left:0;margin-bottom:6px;display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border:1px solid var(--accent);border-radius:999px;background:var(--sheet);color:var(--ink);font:inherit;font-size:12px;white-space:nowrap;cursor:pointer;box-shadow:0 6px 18px -12px #000}
+.ff-app .ff-resume:hover {background:color-mix(in srgb,var(--accent) 14%,var(--sheet))}
+.ff-app .ff-resume:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
 .ff-board .react-flow__edge.selected .react-flow__edge-path {stroke:var(--accent) !important;stroke-width:2.4px !important}
 
 /* A run: where it stands now and its steps. */

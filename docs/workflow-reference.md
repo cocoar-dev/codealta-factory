@@ -67,7 +67,7 @@ What `keepRuns`, `keepWorktree` and `keepSessions` do is described in [The life 
 
 Any entry in `blocks` can have a display title (`label`), a short `description` and an `appearance`, for example
 `"appearance": {"width": 320, "height": 160, "color": "mint", "icon": "search"}`.
-All are optional and affect only the canvas. Connections and placeholders still use `id`.
+All are optional and affect only the canvas. Connections and placeholders still use `id`, and so does a run that continues another: a new `label` keeps the result of a block, a new `id` leaves it unless the person maps it (see [Continuing a run](operations.md#continuing-a-run-with-the-workflow-as-it-is-now)).
 Give both dimensions in canvas pixels (minimum 144 by 60) or omit both for automatic sizing.
 Colors are `blue`, `mint`, `violet`, `amber`, `rose` and `indigo`. Choose icons in **Appearance**.
 Unknown colors and icons fall back to the block type.

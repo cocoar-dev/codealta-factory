@@ -39,9 +39,11 @@ public static class CompletionReport
         {
             if (lines.Length > 0) sections.Add(new(heading, lines));
         }
-        // A result the run carried over from the run it continues says so.
+        // A result the run carried over from the run it continues says so, and the id its block had when it was another.
         Message At(Message heading, BlockRow row) => row.CarriedFrom == null ? new($"{heading.De} · {row.BlockId}", $"{heading.En} · {row.BlockId}")
-            : new($"{heading.De} · {row.BlockId} (übernommen aus Lauf {row.CarriedFrom})", $"{heading.En} · {row.BlockId} (carried over from run {row.CarriedFrom})");
+            : RunEngine.MadeOf(row)?.Was is { } was
+                ? new($"{heading.De} · {row.BlockId} (übernommen aus Lauf {row.CarriedFrom}, war '{was}')", $"{heading.En} · {row.BlockId} (carried over from run {row.CarriedFrom}, was '{was}')")
+                : new($"{heading.De} · {row.BlockId} (übernommen aus Lauf {row.CarriedFrom})", $"{heading.En} · {row.BlockId} (carried over from run {row.CarriedFrom})");
 
         Add(M("Workflow", "Workflow"), definition.DisplayName ?? run.Workflow);
         if (source is { Kind: not "text" }) Add(M("Quelle", "Source"), source.Url == null ? $"{source.Id} · {source.Title}" : $"{source.Title} ({source.Url})");

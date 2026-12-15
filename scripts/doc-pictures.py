@@ -442,6 +442,28 @@ def change_workflow(project):
         json.dump(workflow, f, indent=2)
 
 
+def rename_block(project, block, to):
+    """Gives a block of the workflow of the runs another id, as a person may in the editor: its connections and the
+    reads that name it follow. The file is put back as it was, byte for byte, after the picture."""
+    path = os.path.join(project, ".alta", "factory", "workflows", "issue-to-merge", "workflow.json")
+    with open(path, "rb") as f:
+        before = f.read()
+    workflow = json.loads(before)
+    for b in workflow["blocks"]:
+        b["id"] = to if b["id"] == block else b["id"]
+        if "reads" in b:
+            b["reads"] = [to if read == block else read for read in b["reads"]]
+    for c in workflow["connections"]:
+        c["from"], c["to"] = (to if c["from"] == block else c["from"]), (to if c["to"] == block else c["to"])
+
+    def undo():
+        with open(path, "wb") as f:
+            f.write(before)
+    UNDO.append(undo)
+    with open(path, "w") as f:
+        json.dump(workflow, f, indent=2)
+
+
 def run_changed(window, runs):
     change_workflow(runs["project"])
     open_run(window, runs["waiting"])
@@ -457,30 +479,55 @@ def run_continue(window, runs):
     time.sleep(0.8)
 
 
+def run_continue_map(window, runs):
+    """Continuing a run from a block of its graph, while a block of the workflow has another id: the review of the
+    waiting run is code-review now, and its result, which the run would leave, is given to code-review in the dialog."""
+    rename_block(runs["project"], "review", "code-review")
+    open_run(window, runs["waiting"])
+    window.until("() => { const node = document.querySelector('.react-flow__node[data-id=\"publish\"]'); if (!node) return false; node.click(); return true; }", "the block publish", 20)
+    click(window, ".ff-resume", "Continue from here", "Continue from here at publish")
+    window.until("() => !!document.querySelector('.ff-left-result select')", "a result to give to the block it is now", 30)
+    window.eval("() => { const s = document.querySelector('.ff-left-result select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'code-review');"
+                " s.dispatchEvent(new Event('change', {bubbles: true})); return true; }")
+    window.until("() => (document.querySelector('.ff-dialog')?.innerText ?? '').includes('given to the block it is now')", "the result given to code-review", 30)
+    # The rows of where it goes on and of the results left open, and the body of the dialog, not the dialog, scrolled to
+    # the heading of what happens.
+    window.eval("() => { for (const row of document.querySelectorAll('.ff-happens')) { const name = row.querySelector('summary b')?.textContent;"
+                " if (name === 'Where it goes on' || name === 'Results it leaves') row.querySelector('details').open = true; }"
+                " const body = document.querySelector('.ff-dialog-body'), head = document.querySelector('.ff-happens-head');"
+                " body.scrollTop += head.getBoundingClientRect().top - body.getBoundingClientRect().top - 8; return true; }")
+    time.sleep(0.8)
+
+
 def run_carried(window, runs):
     """A run that continues another, with the rounds it carried over: the first of the waiting run are made carried
-    over from the run that was cancelled, in the database of the pictures, and put back after the picture."""
+    over from the run that was cancelled, in the database of the pictures, and put back after the picture. A carried
+    round has no usage of its own, as the service copies none, so theirs is cleared for the picture too. The result
+    of implement was made by a block called code then, and given to implement when the run was continued; implement is
+    selected on the board."""
     db = sqlite3.connect(os.path.join(runs["home"], "factory.db"), timeout=30)
     run, source = runs["waiting"], runs["cancelled"]
-    rows = db.execute("select Id, BlockId, CarriedFrom, MadeBy from outputs where RunId = ? and BlockId in ('implement', 'gates.checks', 'review')", (run,)).fetchall()
+    rows = db.execute("select Id, BlockId, CarriedFrom, MadeBy, Usage from outputs where RunId = ? and BlockId in ('implement', 'gates.checks', 'review')", (run,)).fetchall()
     continues, walk = db.execute("select Continues, Walk from runs where Id = ?", (run,)).fetchone()
 
     def undo():
         back = sqlite3.connect(os.path.join(runs["home"], "factory.db"), timeout=30)
-        back.executemany("update outputs set CarriedFrom = ?, MadeBy = ? where Id = ?", [(carried, made, id) for id, _, carried, made in rows])
+        back.executemany("update outputs set CarriedFrom = ?, MadeBy = ?, Usage = ? where Id = ?", [(carried, made, used, id) for id, _, carried, made, used in rows])
         back.execute("update runs set Continues = ?, Walk = ? where Id = ?", (continues, walk, run))
         back.commit()
         back.close()
     UNDO.append(undo)
-    made = lambda type, changed: json.dumps({"type": type, "repo": None, "outward": False, "changed": changed, "unconfirmed": False})
-    db.executemany("update outputs set CarriedFrom = ?, MadeBy = ? where Id = ?",
-                   [(source, made("checks" if block == "gates.checks" else "agent", block == "review"), id) for id, block, _, _ in rows])
+    made = lambda type, changed, was=None: json.dumps({"type": type, "repo": None, "outward": False, "changed": changed, "unconfirmed": False, **({"was": was} if was else {})})
+    db.executemany("update outputs set CarriedFrom = ?, MadeBy = ?, Usage = null where Id = ?",
+                   [(source, made("checks" if block == "gates.checks" else "agent", block == "review", "code" if block == "implement" else None), id) for id, block, *_ in rows])
     # Its token began at publish, and passed the blocks before by the ports of their results.
     passed = [{"block": "implement", "port": "next"}, {"block": "gates.checks", "port": "pass"}, {"block": "review", "port": "pass"}]
     db.execute("update runs set Continues = ?, Walk = ? where Id = ?", (source, json.dumps({"entries": ["publish"], "passed": passed, "beside": []}), run))
     db.commit()
     db.close()
     open_run(window, run)
+    window.until("() => { const node = document.querySelector('.react-flow__node[data-id=\"implement\"]'); if (!node) return false; node.click(); return true; }", "the block implement", 20)
+    window.until("() => !!document.querySelector('.ff-resume')", "Continue from here at implement", 20)
     window.until("() => { const line = document.querySelector('.ff-carried-divider'); if (!line) return false; line.scrollIntoView({block: 'center'}); return true; }",
                  "the rounds carried over", 30)
     time.sleep(0.8)
@@ -582,7 +629,7 @@ def start_dialog(window, runs):
 # The pictures, by the name of their files (factory-<name>-dark.webp and -light.webp), in the order they are taken.
 SCENES = {"editor": editor, "editor-sides": editor_sides, "editor-line": editor_line, "editor-limit": editor_limit, "editor-appearance": editor_appearance, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective, "editor-read-only": editor_read_only,
           "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-asking": run_asking,
-          "run-waiting": run_waiting, "run-changed": run_changed, "run-continue": run_continue, "run-carried": run_carried, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
+          "run-waiting": run_waiting, "run-changed": run_changed, "run-continue": run_continue, "run-continue-map": run_continue_map, "run-carried": run_carried, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
           "clean-up": clean_up, "insights": insights, "insights-more": insights_more, "insights-run": insights_run, "settings": factory_settings}
 
 

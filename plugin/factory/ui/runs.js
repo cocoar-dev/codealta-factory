@@ -28,6 +28,46 @@ export const changedFiles = count => count === 1 ? t("1 file changed or new") : 
 // Whether it can right now (no block of it works) is what the preview says.
 export const continuable = run => !!run.worktree && !run.continuedBy && run.status !== "queued";
 
+// Where continuing goes on, as the dialog holds it: {fresh, entries, map}, entries the blocks named to go on at (none:
+// where the run stood), map the blocks of the run before whose id changed, each given to the block it is now ({from, to}).
+// What the preview is asked with, and continuing sends the same: a list only when it names something.
+export const continueAsked = where => ({fresh: where.fresh, entries: where.entries.length > 0 ? [...where.entries] : null,
+    map: where.map.length > 0 ? where.map.map(({from, to}) => ({from, to})) : null});
+
+// The blocks a person may add to go on at, of those the preview read (a block of a subflow by its dotted id): an exit
+// leaves a subflow and holds no token, and one named already is not named twice.
+export const entryChoices = (blocks, entries) => (blocks ?? []).filter(b => b.type !== "exit" && b.type !== "flow" && !entries.includes(b.id));
+
+// The block a result of the run before is given to: another one replaces the one before, none leaves the result.
+export const mappedTo = (map, from, to) => [...map.filter(m => m.from !== from), ...(to ? [{from, to}] : [])];
+
+// The results of the run before a dialog lists as left, one row each, from the preview shown: those it leaves, those it
+// took as given to the block they are now, and one the person asked to give that it neither leaves nor took (it could not
+// read the workflow), for the person to take back. In the order of their ids, so that a row keeps its place, and its
+// choice the focus, while the next preview is read and when it moves from left to given.
+// targets: what the row may be given to, as the preview names it for that result; its own first, and none another row has.
+// map: as the next preview is asked.
+export function mapRows(read, map) {
+    const left = read?.left ?? [], mapped = (read?.mapped ?? []).filter(m => !left.some(l => l.block === m.from));
+    const asked = map.filter(m => !left.some(l => l.block === m.from) && !mapped.some(x => x.from === m.from));
+    const rows = [...left.map(l => ({block: l.block, round: l.round, why: l.why, stood: l.stood ?? null, targets: l.targets ?? null})),
+        ...mapped.map(m => ({block: m.from, round: m.round, why: null, stood: m.stood ?? null, targets: m.targets})),
+        ...asked.map(m => ({block: m.from, round: null, why: null, stood: null, targets: []}))];
+    return rows.sort((a, b) => a.block < b.block ? -1 : a.block > b.block ? 1 : 0).map(row => {
+        const to = map.find(m => m.from === row.block)?.to ?? "";
+        const taken = map.filter(m => m.from !== row.block).map(m => m.to);
+        return {...row, to, targets: row.targets == null ? null : [...new Set([...(to ? [to] : []), ...row.targets])].filter(id => !taken.includes(id))};
+    });
+}
+
+// The block a result is given to, as the preview shown carries it: one it took as mapped, when it can continue and
+// brings the result as one of that block, or goes on there where the run stood without one. Else none: a mapping asked
+// is no mapping done.
+export function givenTo(read, from) {
+    const mapped = read && read.faults.length === 0 ? read.mapped?.find(m => m.from === from) : null;
+    return mapped && (read.carried.some(c => c.block === mapped.to) || read.entries.includes(mapped.to)) ? mapped.to : null;
+}
+
 // What is wrong with the value of an input of a workflow for a start, as the service checks it: {message, params}, or
 // null. A pattern this window cannot read as a regular expression is left to the service.
 export function inputError(input, raw) {

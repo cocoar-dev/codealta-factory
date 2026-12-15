@@ -19,8 +19,9 @@ public sealed record Handover(string Run, string Workflow, string Task, string? 
 // What the block that gave a carried round was when it gave it, kept with the round however often it is carried on:
 // its type, its repository, whether it acted outward, whether it changed since, and whether a later round of the block
 // did not end as done, so that nothing confirmed the result again. Changed and Unconfirmed, once true, stay so.
-// Changed also holds for a block given other values than when it ran (GivenTypes).
-public sealed record CarriedMade(string Type, string? Repo, bool Outward, bool Changed, bool Unconfirmed = false);
+// Changed also holds for a block given other values than when it ran (GivenTypes). Was: the id of the block that made it,
+// when a person mapped it to a block of another id; kept as the first it had.
+public sealed record CarriedMade(string Type, string? Repo, bool Outward, bool Changed, bool Unconfirmed = false, string? Was = null);
 
 public static partial class Git
 {
@@ -167,16 +168,85 @@ public sealed partial class RunEngine
     // a Quality gates block, git and gh; a script reads them besides. The task reaches none of their environments.
     private static readonly string[] GivenTypes = ["command", "checks", "script", "git", "github"];
 
-    // What made a round of a run, as it is to be kept when the round is carried into a workflow with these changes.
-    // rows: the rounds of its run; given: the new run starts with other values of the inputs than its run had.
-    private static CarriedMade? MadeOf(BlockRow row, List<BlockRow> rows, WorkflowDefinition definition, WorkflowChanges? changes, bool given = false)
+    // What made a round of a run, as it is to be kept when the round is carried on. rows: the rounds of its run, as the
+    // run that continues takes them; definition: the workflow of its run; was: the id the round has there, when the run
+    // that continues takes it under another; now: the workflow it is carried into, whose block may differ from the one
+    // that made it, compared as Changes compares a block of one id (the id left out); given: the new run starts with
+    // other values of the inputs than its run had.
+    private static CarriedMade? MadeOf(BlockRow row, List<BlockRow> rows, WorkflowDefinition definition, WorkflowDefinition? now = null, bool given = false, string? was = null)
     {
-        var made = MadeOf(row) ?? (definition.Blocks.FirstOrDefault(b => b.Id == row.BlockId) is { } block ? new CarriedMade(block.Type, block.Repo, Outward(block), false) : null);
+        var id = was ?? row.BlockId;
+        var made = MadeOf(row) ?? (definition.Blocks.FirstOrDefault(b => b.Id == id) is { } block ? new CarriedMade(block.Type, block.Repo, Outward(block), false) : null);
         return made == null ? null : made with
         {
-            Changed = made.Changed || changes?.Changed.Any(c => c.Block == row.BlockId) == true || given && GivenTypes.Contains(made.Type),
-            Unconfirmed = made.Unconfirmed || rows.Any(r => r.BlockId == row.BlockId && r.Round > row.Round && r.Status != BlockStatus.Done)
+            Changed = made.Changed || now != null && WorkflowDefinition.Changed(definition, id, now, row.BlockId).Length > 0 || given && GivenTypes.Contains(made.Type),
+            Unconfirmed = made.Unconfirmed || rows.Any(r => r.BlockId == row.BlockId && r.Round > row.Round && r.Status != BlockStatus.Done),
+            Was = made.Was ?? (id != row.BlockId ? id : null)
         };
+    }
+
+    // The rounds of the run before as the run that continues takes them, when a person mapped blocks whose id changed to
+    // the blocks they are now (old id -> id): a round of an old id stands under the new one, and so does a cause that
+    // names one. The rounds of the run before stay as they are: what that run did, it did under its own ids.
+    private sealed class Mapped
+    {
+        private readonly Dictionary<long, string> was;
+
+        public Mapped(Dictionary<string, string> ids, List<BlockRow> rows)
+        {
+            Ids = ids;
+            was = rows.ToDictionary(r => r.Id, r => r.BlockId);
+            Rows = ids.Count == 0 ? rows : rows.Select(Copy).ToList();
+        }
+
+        public Dictionary<string, string> Ids { get; }
+        public List<BlockRow> Rows { get; }
+
+        // The id a round had in the run before, and the id a block of the workflow had there.
+        public string Was(BlockRow row) => was.GetValueOrDefault(row.Id, row.BlockId);
+        public string Was(string block) => Ids.FirstOrDefault(i => i.Value == block).Key ?? block;
+
+        public string? Cause(string? cause) => Facts.Cause(new BlockRow { Cause = cause }) is { } led && Ids.TryGetValue(led.Block, out var now)
+            ? JsonSerializer.Serialize(led with { Block = now }, WorkflowDefinition.Json) : cause;
+
+        private BlockRow Copy(BlockRow row) => !Ids.ContainsKey(row.BlockId) && Cause(row.Cause) == row.Cause ? row : new BlockRow
+        {
+            Id = row.Id, RunId = row.RunId, BlockId = Ids.GetValueOrDefault(row.BlockId, row.BlockId), Round = row.Round, Status = row.Status, Port = row.Port, Output = row.Output,
+            Reason = row.Reason, StartedAt = row.StartedAt, EndedAt = row.EndedAt, Session = row.Session, Question = row.Question, QuestionUrl = row.QuestionUrl, Dialog = row.Dialog,
+            Brief = row.Brief, Cause = Cause(row.Cause), Usage = row.Usage, NotRun = row.NotRun, CarriedFrom = row.CarriedFrom, MadeBy = row.MadeBy
+        };
+    }
+
+    // A mapping as the service uses it, old id -> id: each pair once.
+    private static Dictionary<string, string> Pairs(IEnumerable<BlockMap> map) =>
+        map.Where(m => m.From.Length > 0 && m.To.Length > 0).GroupBy(m => m.From).ToDictionary(g => g.Key, g => g.First().To);
+
+    // Why blocks cannot be mapped as asked, each in the words of a person. stood: where the run stood; old: its workflow.
+    private static IEnumerable<Message> Unmapped(Dictionary<string, string> map, List<BlockRow> rows, string[] stood, WorkflowDefinition old, WorkflowDefinition definition)
+    {
+        foreach (var (was, now) in map)
+        {
+            if (definition.Blocks.Any(b => b.Id == was))
+                yield return M($"Der Workflow hat den Baustein '{was}' noch: Sein Ergebnis bleibt unter dieser Kennung, zuzuordnen ist nichts.",
+                    $"The workflow still has the block '{was}': its result stays under that id, and there is nothing to map.");
+            else if (!rows.Any(r => r.BlockId == was && r.Status == BlockStatus.Done) && !stood.Contains(was))
+                yield return M($"Der Lauf hat kein Ergebnis von '{was}' und stand nicht dort: Zuzuordnen ist nichts.",
+                    $"The run has no result of '{was}' and did not stand there: there is nothing to map.");
+            else if (old.Blocks.FirstOrDefault(b => b.Id == was)?.Type == "end")
+                yield return M($"'{was}' war ein End-Baustein: Sein Ergebnis wird nicht übernommen, der neue Lauf erreicht seine Enden selbst.",
+                    $"'{was}' was an end block: its result is not carried, as the new run reaches its ends itself.");
+            if (definition.Blocks.FirstOrDefault(b => b.Id == now) is not { } block)
+                yield return M($"Der Workflow hat keinen Baustein '{now}', dem '{was}' zugeordnet werden könnte.", $"The workflow has no block '{now}' to map '{was}' to.");
+            else if (block.Type == "end")
+                yield return M($"'{now}' ist ein End-Baustein: Er übernimmt kein Ergebnis, der neue Lauf erreicht seine Enden selbst.",
+                    $"'{now}' is an end block: it takes no result, as the new run reaches its ends itself.");
+            else if (rows.Any(r => r.BlockId == now))
+                yield return M($"'{now}' hat im Lauf zuvor eigene Runden: Ein Baustein übernimmt keine zweite Geschichte. '{was}' einem Baustein ohne Runden zuordnen.",
+                    $"'{now}' has rounds of its own in the run before: a block takes no second history. Map '{was}' to a block without rounds.");
+        }
+        foreach (var onto in map.GroupBy(m => m.Value).Where(g => g.Count() > 1))
+            yield return M($"{string.Join(" und ", onto.Select(m => $"'{m.Key}'"))} sind beide '{onto.Key}' zugeordnet: Ein Baustein übernimmt höchstens eines.",
+                $"{string.Join(" and ", onto.Select(m => $"'{m.Key}'"))} are both mapped to '{onto.Key}': a block takes one at most.");
     }
 
     private static bool Same(IReadOnlyDictionary<string, string> one, IReadOnlyDictionary<string, string> other) =>
@@ -189,8 +259,9 @@ public sealed partial class RunEngine
 
     // The rounds a run that continues another carries: the latest done round of each block of that run the workflow has,
     // but of an end block, which ends only a branch of the run that reaches it.
-    private static List<BlockRow> CarriedOf(List<BlockRow> rows, WorkflowDefinition old, WorkflowDefinition definition) =>
-        Latest(rows).Where(r => definition.Blocks.Any(b => b.Id == r.BlockId) && MadeOf(r, rows, old, null)?.Type != "end").ToList();
+    // mapping: the rows are those of the mapping, under the ids the workflow has.
+    private static List<BlockRow> CarriedOf(Mapped mapping, WorkflowDefinition old, WorkflowDefinition definition) =>
+        Latest(mapping.Rows).Where(r => definition.Blocks.Any(b => b.Id == r.BlockId) && MadeOf(r, mapping.Rows, old, was: mapping.Was(r))?.Type != "end").ToList();
 
     // The latest done round of each block of a run, in the order the blocks first ran.
     private static List<BlockRow> Latest(List<BlockRow> rows) => rows.Where(r => r.Status == BlockStatus.Done).GroupBy(r => r.BlockId)
@@ -360,13 +431,15 @@ public sealed partial class RunEngine
 
     // What continuing the run with a workflow would do, and whether it can: nothing is changed anywhere.
     // definition: the workflow as it would start; null with the faults that keep it from loading.
-    // from: the blocks to go on at instead of where the run stood; fresh: begin at the start and carry nothing.
+    // from: the blocks to go on at instead of where the run stood; fresh: begin at the start and carry nothing; map: blocks
+    // of the run before whose id changed, each given to the block it is now.
     public async Task<ContinuePreview> ContinuePreview(string runId, string workflow, string workflowFolder, WorkflowDefinition? definition, Message[] faults,
-        Dictionary<string, string>? inputs = null, RunOrigin? by = null, string[]? from = null, bool fresh = false, CancellationToken token = default)
+        Dictionary<string, string>? inputs = null, RunOrigin? by = null, string[]? from = null, bool fresh = false, BlockMap[]? map = null,
+        CancellationToken token = default)
     {
         await using var db = store.Open();
         var run = await db.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == runId, token) ?? throw NoRun(runId);
-        return (await Preview(db, run, workflow, workflowFolder, definition, faults, inputs, by, from, fresh, "preview", token)).Preview;
+        return (await Preview(db, run, workflow, workflowFolder, definition, faults, inputs, by, from, fresh, map, "preview", token)).Preview;
     }
 
     private static Message Twice(string block) =>
@@ -374,14 +447,19 @@ public sealed partial class RunEngine
             $"'{block}' would hold more than one token, as a block two branches lead to without a join does; continuing does not choose which goes on where. Begin at the start, or continue once the run has passed that point.");
 
     private static readonly Message NoSuchBlock = M("Der Workflow hat keinen Baustein dieser Kennung.", "The workflow has no block of this id.");
+    private static readonly Message StoodGone = M("Der Lauf stand bei diesem Baustein, und der Workflow hat keinen Baustein dieser Kennung.",
+        "The run stood at this block, and the workflow has no block of this id.");
     private static readonly Message EndNotCarried = M("Ein End-Baustein beendet nur den Zweig, der ihn erreicht: Der neue Lauf erreicht seine Enden selbst.",
         "An end block ends only the branch that reaches it: the new run reaches its ends itself.");
 
     // walkId: the id of the run the token is walked for: the flow state of the walk is that of a run of this id.
+    // map: blocks of the run before whose id changed, each given to the block it is now.
     private async Task<(ContinuePreview Preview, Walk? Walk)> Preview(FactoryDb db, RunRow run, string workflow, string workflowFolder, WorkflowDefinition? definition,
-        Message[] faults, Dictionary<string, string>? inputs, RunOrigin? by, string[]? from, bool fresh, string walkId, CancellationToken token)
+        Message[] faults, Dictionary<string, string>? inputs, RunOrigin? by, string[]? from, bool fresh, BlockMap[]? map, string walkId, CancellationToken token)
     {
         var old = Definition(run);
+        // Whether the request asked to begin afresh, which the confirmation binds as asked (below).
+        var askedFresh = fresh;
         var rows = await db.Blocks.AsNoTracking().Where(b => b.RunId == run.Id).ToListAsync(token);
         var refused = NotContinued(run, old, rows, by);
         var problems = faults.ToList();
@@ -432,21 +510,42 @@ public sealed partial class RunEngine
         if (fresh && named.Length > 0)
             problems.Add(M("Entweder von vorn, ohne etwas zu übernehmen, oder an den genannten Bausteinen: beides zusammen geht nicht.",
                 "Either from the start, carrying nothing, or at the blocks named: not both."));
-        var entries = fresh ? [] : named.Length > 0 ? named : StoodAt(run, rows);
+        // Blocks whose id changed, mapped by the person to the blocks they are now: all of them, or none when one of them
+        // cannot be. What was asked is bound as it was asked, so that the confirmation of a refused mapping continues nothing.
+        var stood = StoodAt(run, rows);
+        var asked = (map ?? []).Select(m => new BlockMap((m.From ?? "").Trim(), (m.To ?? "").Trim())).ToArray();
+        var askedFaults = problems.Count;
+        foreach (var half in asked.Where(m => m.From.Length == 0 || m.To.Length == 0))
+            problems.Add(M($"Eine Zuordnung nennt auf beiden Seiten einen Baustein, alt=neu, nicht '{half.From}={half.To}'.",
+                $"A mapping names a block on both sides, old=new, not '{half.From}={half.To}'."));
+        foreach (var twice in asked.Where(m => m.From.Length > 0 && m.To.Length > 0).GroupBy(m => m.From).Where(g => g.Select(m => m.To).Distinct().Count() > 1))
+            problems.Add(M($"'{twice.Key}' ist mehreren Bausteinen zugeordnet ({string.Join(", ", twice.Select(m => $"'{m.To}'").Distinct())}): Ein Ergebnis geht an einen.",
+                $"'{twice.Key}' is mapped to more than one block ({string.Join(", ", twice.Select(m => $"'{m.To}'").Distinct())}): a result goes to one."));
+        var pairs = Pairs(asked);
+        var begins = fresh || named.Length == 0 && stood.Length == 0;
+        if (asked.Length > 0 && begins)
+            problems.Add(M("Von vorn wird nichts übernommen: Es gibt nichts zuzuordnen.", "From the start nothing is carried: there is nothing to map."));
+        if (problems.Count == askedFaults && pairs.Count > 0 && definition != null) problems.AddRange(Unmapped(pairs, rows, stood, old, definition));
+        var mapFaults = problems.Skip(askedFaults).ToArray();
+        var mapping = new Mapped(problems.Count > askedFaults || begins || definition == null ? [] : pairs, rows);
+        var entries = fresh ? [] : named.Length > 0 ? named : StoodAt(run, mapping.Rows);
         fresh = entries.Length == 0;
         // A block that holds several tokens, as one two branches lead to without a join: which of them goes on where is
         // not chosen for the person.
         if (!fresh && named.Length == 0)
-            foreach (var block in rows.Where(r => r.Status != BlockStatus.Done).GroupBy(r => r.BlockId).Where(g => g.Count() > 1).Select(g => g.Key))
+            foreach (var block in mapping.Rows.Where(r => r.Status != BlockStatus.Done).GroupBy(r => r.BlockId).Where(g => g.Count() > 1).Select(g => g.Key))
                 problems.Add(Twice(block));
-        var carried = definition == null || fresh ? [] : CarriedOf(rows, old, definition);
+        var carried = definition == null || fresh ? [] : CarriedOf(mapping, old, definition);
         Walk? walk = null;
         if (definition != null && !fresh)
         {
             foreach (var block in entries.Where(e => definition.Blocks.All(b => b.Id != e)))
                 problems.Add(named.Length > 0 ? M($"Der Workflow hat keinen Baustein '{block}'.", $"The workflow has no block '{block}'.")
-                    : M($"Der Lauf stand bei '{block}', den der Workflow nicht mehr hat. Einen anderen Baustein zum Fortsetzen nennen, oder von vorn beginnen, ohne etwas zu übernehmen.",
-                        $"The run stood at '{block}', which the workflow no longer has. Name another block to go on at, or begin at the start and carry nothing."));
+                    : old.Blocks.FirstOrDefault(b => b.Id == mapping.Was(block))?.Type == "end"
+                    ? M($"Der Lauf stand beim End-Baustein '{block}', den der Workflow nicht mehr hat. Einen anderen Baustein zum Fortsetzen nennen, oder von vorn beginnen, ohne etwas zu übernehmen.",
+                        $"The run stood at the end block '{block}', which the workflow no longer has. Name another block to go on at, or begin at the start and carry nothing.")
+                    : M($"Der Lauf stand bei '{block}', den der Workflow nicht mehr hat. Ihn dem Baustein zuordnen, der er jetzt ist (--map {block}=<Baustein>), einen anderen Baustein zum Fortsetzen nennen, oder von vorn beginnen, ohne etwas zu übernehmen.",
+                        $"The run stood at '{block}', which the workflow no longer has. Map it to the block it is now (--map {block}=<block>), name another block to go on at, or begin at the start and carry nothing."));
             if (entries.All(e => definition.Blocks.Any(b => b.Id == e)))
             {
                 try
@@ -467,14 +566,30 @@ public sealed partial class RunEngine
             }
         }
         var entryFaults = problems.Skip(placed).ToArray();
-        var shownCarried = carried.Select(r => (Row: r, Made: MadeOf(r, rows, old, changes, otherValues)))
-            .Select(c => new CarriedResult(c.Row.BlockId, c.Row.Round, c.Row.Port, c.Made?.Changed == true, c.Row.CarriedFrom ?? run.Id, c.Made?.Unconfirmed == true)).ToArray();
+        CarriedMade? Made(BlockRow row) => MadeOf(row, mapping.Rows, old, definition, otherValues, mapping.Was(row));
+        var shownCarried = carried.Select(r => (Row: r, Made: Made(r)))
+            .Select(c => new CarriedResult(c.Row.BlockId, c.Row.Round, c.Row.Port, c.Made?.Changed == true, c.Row.CarriedFrom ?? run.Id, c.Made?.Unconfirmed == true, c.Made?.Was)).ToArray();
         var skipped = walk == null ? [] : walk.Passed.Where(p => carried.All(r => r.BlockId != p.Block)).Select(p => new SkippedBlock(p.Block, ReadBy(definition!, p.Block))).ToArray();
-        var left = definition == null || fresh ? [] : Latest(rows).Where(r => !carried.Contains(r))
-            .Select(r => new LeftResult(r.BlockId, r.Round, definition.Blocks.Any(b => b.Id == r.BlockId) ? EndNotCarried : NoSuchBlock)).ToArray();
+        // What is left, and for a block whose id the workflow no longer has, the blocks that could take it: those of the
+        // workflow with no round in the run before, which nothing is mapped to yet.
+        var targets = definition == null ? [] : definition.Blocks.Where(b => b.Type != "end" && rows.All(r => r.BlockId != b.Id) && !mapping.Ids.ContainsValue(b.Id))
+            .Select(b => b.Id).ToArray();
+        // An end block is not carried, whatever its id; of the others, a block whose id is gone may be mapped. Each says
+        // whether the run stood at it, with the round it stood at.
+        var stoodNow = StoodAt(run, mapping.Rows);
+        int? Open(string block) => stoodNow.Contains(block) ? mapping.Rows.Where(r => r.BlockId == block).Max(r => r.Round) : null;
+        var left = definition == null || fresh ? [] : Latest(mapping.Rows).Where(r => !carried.Contains(r))
+            .Select(r => MadeOf(r, mapping.Rows, old, was: mapping.Was(r))?.Type == "end" ? new LeftResult(r.BlockId, r.Round, EndNotCarried, null, Open(r.BlockId))
+                : new LeftResult(r.BlockId, r.Round, NoSuchBlock, targets, Open(r.BlockId)))
+            .Concat(stoodNow.Where(b => definition.Blocks.All(d => d.Id != b) && !Latest(mapping.Rows).Any(r => r.BlockId == b))
+                .Select(b => old.Blocks.FirstOrDefault(d => d.Id == mapping.Was(b))?.Type == "end" ? new LeftResult(b, Open(b)!.Value, EndNotCarried, null, Open(b))
+                    : new LeftResult(b, Open(b)!.Value, StoodGone, targets, Open(b)))).ToArray();
+        // The mapping as it was taken, each with what it could be given to instead, so that a person may choose another.
+        var mapped = definition == null || fresh ? [] : mapping.Ids.Select(m => new MappedResult(m.Key, m.Value,
+            Latest(rows).FirstOrDefault(r => r.BlockId == m.Key)?.Round ?? Open(m.Value) ?? 0, Open(m.Value), [m.Value, .. targets])).ToArray();
 
         // What a round did is what its block was when it ran, also for one carried from a run before.
-        var done = rows.Where(r => r.Status == BlockStatus.Done).Select(r => (Row: r, Made: MadeOf(r, rows, old, null)))
+        var done = rows.Where(r => r.Status == BlockStatus.Done).Select(r => (Row: r, Made: MadeOf(r, rows, old)))
             .Where(x => x.Made is { Outward: true }).OrderBy(x => x.Row.Id)
             .Select(x => new OutwardEffect(x.Row.BlockId, x.Made!.Type, SummaryOf(x.Row.Output))).ToArray();
         // A block the tokens can no longer come to does nothing more, outward or not.
@@ -484,29 +599,32 @@ public sealed partial class RunEngine
         var unclear = ahead.Where(b => UnclearTypes.Contains(b.Type)).Select(b => b.Id).ToArray();
         // Every one that began, also one that failed or was stopped on its way: what it did until then, nobody knows.
         var unclearRan = rows.Where(r => !r.NotRun).OrderBy(r => r.Id).Select(r => r.BlockId).Distinct()
-            .Where(id => rows.Where(r => r.BlockId == id).Select(r => MadeOf(r, rows, old, null)?.Type).Any(type => type != null && UnclearTypes.Contains(type))).ToArray();
+            .Where(id => rows.Where(r => r.BlockId == id).Select(r => MadeOf(r, rows, old)?.Type).Any(type => type != null && UnclearTypes.Contains(type))).ToArray();
         var drift = Owns(run) ? await Git.Drift(run.ProjectDirectory, run.Worktree!) : null;
         var number = ((await db.Checkpoints.AsNoTracking().Where(c => c.RunId == run.Id).MaxAsync(c => (int?)c.Number, token)) ?? 0) + 1;
-        var handover = HandoverOf(run, rows, number, repos.ToArray(), state, done, fresh ? null : carried, named.Length > 0 ? named : null);
+        var handover = HandoverOf(run, mapping.Rows, number, repos.ToArray(), state, done, fresh ? null : carried, named.Length > 0 ? named : null);
 
         // Everything a person saw and agreed to: when one of them is another at the moment of continuing, the preview is of
         // the past. That is the workflow and the values it starts with, the files that are kept, where the run stands (its
         // state and every round of its blocks), what lies between the project and the worktree, with the content of what
         // the project has not committed, what acts outward, where the new run goes on with what it carries (each by its
-        // content and what made it), and the number of the checkpoint the handover names.
+        // content and what made it), and the number of the checkpoint the handover names. With them the request as it was
+        // asked and what keeps the preview from continuing: one with a fault or a refusal stands for no other request, and
+        // its own is refused, so that its confirmation continues nothing.
         var seen = JsonSerializer.Serialize(new
         {
+            request = new { from = named, fresh = askedFresh, map = asked, inputs }, faults = problems, refused,
             run = run.Id, workflow, definition = definition == null ? null : JsonSerializer.Serialize(definition, WorkflowDefinition.Json),
             inputs = effective, kept = Kept(repos), drift, done, possible, dropped, state,
-            fresh, entries, beside = walk?.Beside, passed = walk?.Passed, skipped, left, number,
+            fresh, entries, beside = walk?.Beside, passed = walk?.Passed, skipped, left, number, map = asked,
             carried = carried.Select(r => new { r.BlockId, r.Round, r.Port, r.CarriedFrom, output = r.Output == null ? null : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(r.Output))),
-                made = MadeOf(r, rows, old, changes, otherValues) }),
+                made = Made(r) }),
             stands = new { run.Status, run.Outcome, blocks = rows.OrderBy(r => r.Id).Select(r => new { r.BlockId, r.Round, r.Status, r.Port, r.EndedAt }) },
             project = drift == null ? null : Git.Digest(run.ProjectDirectory, drift.Uncommitted)
         }, WorkflowDefinition.Json);
         return (new ContinuePreview(run.Id, workflow, workflowFolder, problems.ToArray(), refused, run.Worktree, run.WorktreeBranch, handover.Base, state, repos.ToArray(), drift,
             done, possible, unclear, unclearRan, effective, dropped, changes, done.Length > 0 && possible.Length > 0, fresh, entries, walk?.Beside ?? [], walk?.Passed ?? [],
-            shownCarried, skipped, left, definition?.Blocks.Select(b => new ContinueBlock(b.Id, b.Label, b.Type)).ToArray() ?? [], entryFaults,
+            shownCarried, skipped, left, definition?.Blocks.Select(b => new ContinueBlock(b.Id, b.Label, b.Type)).ToArray() ?? [], entryFaults, asked, mapFaults, mapped,
             Said(handover, null, run.Language == "de"),
             Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seen)))), walk);
     }
@@ -541,7 +659,7 @@ public sealed partial class RunEngine
         {
             await using var db = store.Open();
             var old = await db.Runs.FindAsync(request.RunId) ?? throw NoRun(request.RunId);
-            var (preview, walk) = await Preview(db, old, request.Workflow, workflowFolder, definition, [], request.Inputs, request.Origin, request.From, request.Fresh, id, default);
+            var (preview, walk) = await Preview(db, old, request.Workflow, workflowFolder, definition, [], request.Inputs, request.Origin, request.From, request.Fresh, request.Map, id, default);
             if (preview.Refused is { } refused) throw new FactoryException(refused);
             if (preview.Faults.Length > 0) throw new WorkflowException(preview.Faults);
             // At the token the task of the run goes on, unless the person gives another; a run that begins afresh is told what to do.
@@ -562,12 +680,14 @@ public sealed partial class RunEngine
             // the round at the entry is told so too.
             var facts = Facts.Of(old, rows, []);
             var back = SentBackRounds(old, rows, facts);
+            // The rounds of the run before under the ids of the workflow, as the preview mapped them.
+            var mapping = new Mapped(Pairs(preview.Map), rows);
             // What led to a round of the run before, as its facts have it: the cause it recorded, or for a run kept before
             // rounds said so the one they infer.
             var own = rows.Where(r => r.CarriedFrom == null).OrderBy(r => r.Id).ToList();
             string? CauseOf(BlockRow row) => own.IndexOf(row) is var at and >= 0 && facts.Blocks[at] is { CauseBlock: { } by, CausePort: { } port, CauseRound: { } round }
                 ? JsonSerializer.Serialize(new BlockCause(by, port, round), WorkflowDefinition.Json) : row.Cause;
-            var returned = walk == null ? [] : preview.Entries.Where(e => rows.Where(r => r.BlockId == e).MaxBy(r => r.Round) is { Status: not BlockStatus.Done } open
+            var returned = walk == null ? [] : preview.Entries.Where(e => rows.Where(r => r.BlockId == mapping.Was(e)).MaxBy(r => r.Round) is { Status: not BlockStatus.Done } open
                 && back.Contains(open.Id)).ToArray();
             var kept = (await Take(db, old, "continue", null, request.Origin, at, default))!;
             var checkpoint = Describe(kept);
@@ -589,9 +709,9 @@ public sealed partial class RunEngine
                 request.Language == "de" ? "de" : "en", SourceOf(old), old.TargetBranch, null, request.Origin, inputs);
             var done = preview.Done;
             var before = Definition(old);
-            var carried = preview.Fresh ? null : CarriedOf(rows, before, definition);
+            var carried = preview.Fresh ? null : CarriedOf(mapping, before, definition);
             var named = request.From?.Select(f => f.Trim()).Where(f => f.Length > 0).Distinct().ToArray() is { Length: > 0 } chosen && !preview.Fresh ? chosen : null;
-            var handover = HandoverOf(old, rows, kept.Number, checkpoint.Repos, kept.State, done, carried, named);
+            var handover = HandoverOf(old, mapping.Rows, kept.Number, checkpoint.Repos, kept.State, done, carried, named);
             var position = walk?.Position ?? await flow.Start(id, definition);
 
             await using var transaction = await db.Database.BeginTransactionAsync();
@@ -649,12 +769,11 @@ public sealed partial class RunEngine
             }, WorkflowDefinition.Json));
             db.States.Add(new RunStateRow { RunId = id, State = position.State });
             // The rounds it carries come first, in the order their blocks first ran, each with what made it.
-            var changes = WorkflowDefinition.Changes(before, definition);
             var rounds = (carried ?? []).Select(r => new BlockRow
             {
                 RunId = id, BlockId = r.BlockId, Round = r.Round, Status = BlockStatus.Done, Port = r.Port, Output = r.Output, Session = r.Session,
                 StartedAt = r.StartedAt, EndedAt = r.EndedAt, Cause = CauseIn(r.Cause, carried!), CarriedFrom = r.CarriedFrom ?? old.Id,
-                MadeBy = JsonSerializer.Serialize(MadeOf(r, rows, before, changes, !Same(InputsOf(old), inputs)), WorkflowDefinition.Json)
+                MadeBy = JsonSerializer.Serialize(MadeOf(r, mapping.Rows, before, definition, !Same(InputsOf(old), inputs), mapping.Was(r)), WorkflowDefinition.Json)
             }).ToList();
             db.Blocks.AddRange(rounds);
             await db.SaveChangesAsync();
@@ -662,7 +781,8 @@ public sealed partial class RunEngine
             // A round at an entry goes on with the open round of the run before: what led to that one led to it.
             if (walk != null)
                 foreach (var round in rounds.Where(r => r.CarriedFrom == null))
-                    if (rows.Where(r => r.BlockId == round.BlockId).MaxBy(r => r.Round) is { Status: not BlockStatus.Done } open) round.Cause = CauseIn(CauseOf(open), carried!);
+                    if (rows.Where(r => r.BlockId == mapping.Was(round.BlockId)).MaxBy(r => r.Round) is { Status: not BlockStatus.Done } open)
+                        round.Cause = CauseIn(mapping.Cause(CauseOf(open)), carried!);
             await db.SaveChangesAsync();
             await transaction.CommitAsync();
             at?.Invoke("switched");

@@ -228,9 +228,6 @@ public sealed partial record WorkflowDefinition
     // count by the blocks they became.
     public static WorkflowChanges Changes(WorkflowDefinition before, WorkflowDefinition now)
     {
-        static JsonObject Fields(object value) => JsonSerializer.SerializeToNode(value, Json)!.AsObject();
-        static string[] Differ(JsonObject a, JsonObject b) => a.Select(p => p.Key).Union(b.Select(p => p.Key)).Where(name => !JsonNode.DeepEquals(a[name], b[name]))
-            .Select(name => Loaded.TryGetValue(name, out var said) ? said : name).OfType<string>().Distinct().ToArray();
         static string Line(ConnectionDefinition c) => $"{c.From}.{c.Port} -> {c.To}" + (c.MaxReturns is { } limit ? $" (maxReturns {limit})" : "");
         var (then, current) = (before.WithoutDrawing(), now.WithoutDrawing());
         var old = then.Blocks.GroupBy(b => b.Id).ToDictionary(g => g.Key, g => g.First());
@@ -241,6 +238,17 @@ public sealed partial record WorkflowDefinition
         return new WorkflowChanges(current.Blocks.Where(b => !old.ContainsKey(b.Id)).Select(b => b.Id).ToArray(), then.Blocks.Where(b => !ids.Contains(b.Id)).Select(b => b.Id).Distinct().ToArray(),
             changed, to.Except(from).ToArray(), from.Except(to).ToArray(), Differ(Fields(Settings(then)), Fields(Settings(current))));
     }
+
+    private static JsonObject Fields(object value) => JsonSerializer.SerializeToNode(value, Json)!.AsObject();
+
+    private static string[] Differ(JsonObject a, JsonObject b) => a.Select(p => p.Key).Union(b.Select(p => p.Key)).Where(name => !JsonNode.DeepEquals(a[name], b[name]))
+        .Select(name => Loaded.TryGetValue(name, out var said) ? said : name).OfType<string>().Distinct().ToArray();
+
+    // The fields in which the block was of one version differs from the block id of another, as Changes names those of a
+    // block of one id. The id is none of them: a block that only got another id is no change.
+    public static string[] Changed(WorkflowDefinition before, string was, WorkflowDefinition now, string id) =>
+        before.WithoutDrawing().Blocks.FirstOrDefault(b => b.Id == was) is { } then && now.WithoutDrawing().Blocks.FirstOrDefault(b => b.Id == id) is { } block
+            ? Differ(Fields(then with { Id = id }), Fields(block)) : ["id"];
 
     public BlockDefinition Block(string id) => Blocks.Single(b => b.Id == id);
     public bool Connects(string block, string port) => Connections.Any(c => c.From == block && c.Port == port);

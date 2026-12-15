@@ -1259,7 +1259,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
                 b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
                 b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief, ran.TryGetValue(b.Id, out var here) ? here.Cause : Facts.Cause(b),
                 b.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(b.Usage, WorkflowDefinition.Json), b.NotRun, problem, fault, b.CarriedFrom,
-                made?.Changed == true, made?.Unconfirmed == true, made?.Type, here.Back);
+                made?.Changed == true, made?.Unconfirmed == true, made?.Type, here.Back, made?.Was);
         }).ToArray(),
         run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"), run.ConcurrencyKey, run.QuestionTag,
         run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json), run.Outcome, InputsOf(run), Repos: RunReposOf(repos),

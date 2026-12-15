@@ -34,7 +34,7 @@ public sealed partial class FactoryPlugin
         ModelProfile? Profile = null, string? Previous = null, string? ConcurrencyKey = null, string? Answer = null, int Days = 0, string? Session = null,
         string? When = null, string? Label = null, string? Cron = null, bool Shared = false, bool FromStart = false, Dictionary<string, string>? Inputs = null,
         bool OneRunAtATime = false, Dictionary<string, string>? Repos = null, string? Group = null, string? Verdict = null, string? From = null, string? To = null,
-        string? Confirmation = null, bool AllowEffects = false, string[]? Entries = null, bool Fresh = false);
+        string? Confirmation = null, bool AllowEffects = false, string[]? Entries = null, bool Fresh = false, BlockMap[]? Map = null);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
@@ -327,12 +327,13 @@ public sealed partial class FactoryPlugin
                 // The files of a run kept as a checkpoint, and a run continued with a workflow of the project as it is now:
                 // first what that would do (which changes nothing), then, with the confirmation it gave, the run itself.
                 Handle("runs.checkpoint", (factory, _, request, _) => factory.CreateCheckpoint(request.RunId ?? "", request.Label, new RunOrigin("canvas")));
-                // Entries: the blocks to go on at instead of where the run stood; Fresh: begin at the start and carry nothing.
+                // Entries: the blocks to go on at instead of where the run stood; Fresh: begin at the start and carry nothing;
+                // Map: blocks of the run whose id changed, each given to the block it is now ({from, to}).
                 Handle("runs.continue.preview", async (factory, _, request, token) =>
-                    await factory.PreviewContinue(request.RunId ?? "", await ContinuedWith(factory, project, request, token), null, new RunOrigin("canvas"), request.Entries, request.Fresh));
+                    await factory.PreviewContinue(request.RunId ?? "", await ContinuedWith(factory, project, request, token), null, new RunOrigin("canvas"), request.Entries, request.Fresh, request.Map));
                 Handle("runs.continue", async (factory, _, request, token) =>
                     await factory.ContinueRun(new ContinueRunRequest(request.RunId ?? "", await ContinuedWith(factory, project, request, token), request.Task ?? "",
-                        request.Confirmation ?? "", request.AllowEffects, null, new RunOrigin("canvas"), request.Language == "de" ? "de" : "en", request.Entries, request.Fresh)));
+                        request.Confirmation ?? "", request.AllowEffects, null, new RunOrigin("canvas"), request.Language == "de" ? "de" : "en", request.Entries, request.Fresh, request.Map)));
                 Handle("runs.delete", async (factory, _, request, _) => { await factory.DeleteRun(request.RunId ?? ""); return true; });
                 Handle("runs.clean", (factory, _, request, _) => factory.CleanupRuns(project, request.Days));
 
