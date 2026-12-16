@@ -657,7 +657,7 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-md > :first-child {margin-top:0}.ff-md > :last-child {margin-bottom:0}
 .ff-answer {display:flex;flex-direction:column;gap:6px}
 .ff-decision {display:flex;flex-direction:column;gap:8px;margin-top:8px}
-.ff-ask {padding:7px 9px;border-radius:6px;background:color-mix(in srgb,var(--amber) 14%,transparent)}
+.ff-md.ff-ask {padding:7px 9px;border-radius:6px;background:color-mix(in srgb,var(--amber) 14%,transparent)}
 .ff-basis,.ff-brief {padding:7px 9px;border:1px solid var(--line);border-radius:6px}
 .ff-decision > .bp6-button {align-self:flex-start}
 .ff-step-line {margin-top:6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
