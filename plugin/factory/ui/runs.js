@@ -350,6 +350,10 @@ export function cleanupText(outcome) {
 }
 
 // A run needs a person when it asks, waits for a decision, failed or is paused: it goes on only when a person lets it.
+// Whether the service connected is of another version than the plugin, as the state of the canvas says them: a call
+// only one of them knows fails. Not when the service could not say its version.
+export const versionsApart = state => !!state?.serviceVersion && state.serviceVersion !== state.pluginVersion;
+
 export const needsYou = run => ["asking", "waiting", "failed", "paused"].includes(runState(run));
 export const filters = {all: () => true, needs: needsYou, running: run => ["running", "pausing"].includes(runState(run)) || run.status === "queued", failed: run => runState(run) === "failed",
     finished: run => run.status === "finished", cancelled: run => run.status === "cancelled"};

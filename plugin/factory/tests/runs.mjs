@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {actionOf, cancelNote, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, givenTo, resetEach, resetSaid, runStanding,
+import {actionOf, versionsApart, cancelNote, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, givenTo, resetEach, resetSaid, runStanding,
     heldOf, manipulation, needsYou, filters, groupOf, placeOf, placesNamed, placesEditable, putAt, stands, addAt, takeAway, dropCounts, pointsOf, placeChoices, countersOf, resetsOffered, resetsShown, resetAnswered, resetAsked, mapRows, mappedTo, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
     worktreesOf} from "../ui/runs.js";
 import {announcement, flowsOf, massesOf, newTokens, pointBefore, pointMeant, standsAt, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
@@ -851,3 +851,13 @@ assert.equal(stands(run("a", "queued", [])), false);
     assert.equal(resetSaid({done: [{port: "check.fail", answer: {retry: []}}], left: []}), "check.fail count anew.");
 }
 console.log("PASS the preview of continuing a run on its graph");
+
+{
+    // The canvas tells when the service and the plugin are of different versions; not when the service could not say.
+    assert.equal(versionsApart({serviceVersion: "0.3.0", pluginVersion: "0.4.0"}), true);
+    assert.equal(versionsApart({serviceVersion: "0.4.0", pluginVersion: "0.4.0"}), false);
+    assert.equal(versionsApart({serviceVersion: "0.0.0-dev", pluginVersion: "0.0.0-dev"}), false);
+    assert.equal(versionsApart({serviceVersion: null, pluginVersion: "0.4.0"}), false);
+    assert.equal(versionsApart(undefined), false);
+}
+console.log("PASS the versions of the service and the plugin");

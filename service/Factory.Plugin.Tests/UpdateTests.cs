@@ -103,4 +103,16 @@ public class UpdateTests
         Assert.True(FactoryPlugin.ActiveRuns(idle with { Projects = [.. idle.Projects, new("two", "", 1, 0, 0, 0, null)] }));
         Assert.True(FactoryPlugin.ActiveRuns(idle with { Projects = [new("two", "", 0, 1, 0, 0, null)] }));
     }
+
+    [Fact]
+    public void A_service_of_another_version_than_the_plugin_is_told_with_both_versions()
+    {
+        var apart = FactoryPlugin.VersionsApart("0.3.0");
+        Assert.NotNull(apart);
+        Assert.Contains("version 0.3.0, the plugin " + FactoryVersion.Value, apart.En);
+        Assert.Contains("Restart the service", apart.En);
+        Assert.Contains("Version 0.3.0, das Plugin " + FactoryVersion.Value, apart.De);
+        Assert.Null(FactoryPlugin.VersionsApart(FactoryVersion.Value));
+        Assert.Null(FactoryPlugin.VersionsApart(null));
+    }
 }

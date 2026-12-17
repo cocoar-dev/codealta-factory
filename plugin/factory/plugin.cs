@@ -35,6 +35,18 @@ public sealed partial class FactoryPlugin : PluginBase
     internal readonly ConcurrentDictionary<string, string> canvasAnswers = new();
     private volatile IFactoryService? service;
     private volatile string state = "not connected";
+    // The version of the service connected, as it says it when the connection begins; null while none is, or when it
+    // could not say.
+    private volatile string? serviceVersion;
+
+    // What the person is told when the service connected is of another version than this plugin: install and Update now
+    // put both in place together, but a service started before, a plugin not reloaded or an install that could not
+    // replace the files of a running service leave two versions, and a call one of them does not know fails. Null when
+    // they are the same, or the version of the service is not known.
+    internal static Message? VersionsApart(string? service) => service is { } other && other != FactoryVersion.Value
+        ? new Message($"Der Factory-Service hat Version {other}, das Plugin {FactoryVersion.Value}: Was nur einer von beiden kennt, scheitert. Starte den Service auf der Einstellungsseite der Factory neu; hilft das nicht, installiere die Factory noch einmal.",
+            $"The Factory service is version {other}, the plugin {FactoryVersion.Value}: what only one of them knows fails. Restart the service on the settings page of the Factory; if that does not help, install the Factory again.")
+        : null;
 
     internal sealed record ServiceFile(string Url, string Token, int ProcessId = 0, string? Proof = null);
 
@@ -124,15 +136,19 @@ public sealed partial class FactoryPlugin : PluginBase
                 await connection.StartAsync(token);
                 var methods = connection.GetTypedMethods<IFactoryService>();
                 await methods.Register(instance);
+                try { serviceVersion = (await methods.Status()).Version; }
+                catch (Exception error) when (error is not OperationCanceledException) { serviceVersion = null; }
                 service = methods;
                 state = "connected to " + file.Url;
                 Announce("state.changed", null, new { });
                 await closed.Task.WaitAsync(token);
+                serviceVersion = null;
                 state = "not connected (the service closed the connection)";
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
             catch (Exception error)
             {
+                serviceVersion = null;
                 state = "not connected (" + error.Message + ")";
                 if (file != null && !IsProcessAlive(file.ProcessId))
                 {
@@ -683,7 +699,7 @@ public sealed partial class FactoryPlugin : PluginBase
     public override IEnumerable<PluginCommandContribution> GetCommands()
     {
         yield return CodeAlta.Plugins.Abstractions.Command.Prompt("factory-status", "Shows the connection to the Factory service.", (_, _) =>
-            ValueTask.FromResult(PluginCommandResult.Message($"Factory service: {state}. Agent sessions watched: {working.Count}.")));
+            ValueTask.FromResult(PluginCommandResult.Message($"Factory service: {state}. Agent sessions watched: {working.Count}." + (VersionsApart(serviceVersion) is { } apart ? " " + apart.En : ""))));
     }
 
     private sealed record ProjectFacts(string Directory, string? DefaultBranch);
@@ -1353,7 +1369,9 @@ public sealed partial class FactoryPlugin : PluginBase
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            context.Stderr.WriteLine(JsonSerializer.Serialize(new { type = "factory." + name + ".error", message = Message.FromWire(error.Message).In(HostLanguage) }, Web));
+            // A call the other version does not know fails here first: the message says why.
+            var said = Message.FromWire(error.Message).In(HostLanguage) + (VersionsApart(serviceVersion) is { } apart ? " " + apart.In(HostLanguage) : "");
+            context.Stderr.WriteLine(JsonSerializer.Serialize(new { type = "factory." + name + ".error", message = said }, Web));
             return 1;
         }
     }

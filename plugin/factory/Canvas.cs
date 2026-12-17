@@ -37,7 +37,9 @@ public sealed partial class FactoryPlugin
         string? Confirmation = null, bool AllowEffects = false, string[]? Entries = null, bool Fresh = false, BlockMap[]? Map = null, bool AllowSkippedGates = false,
         string[]? Reset = null, bool Migrate = false);
 
-    private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
+    // ServiceVersion: the version the service connected says it has (null when it could not say), PluginVersion that of
+    // this plugin: the canvas tells when they differ.
+    private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows, string? ServiceVersion = null, string PluginVersion = FactoryVersion.Value);
 
     [System.Text.RegularExpressions.GeneratedRegex(@"\A(?:shared/)?[A-Za-z0-9][A-Za-z0-9_-]*\z")]
     private static partial System.Text.RegularExpressions.Regex CountedWorkflow();
@@ -252,7 +254,7 @@ public sealed partial class FactoryPlugin
                 canvas.Rpc.Handle<FlowRequest, FlowState>("state", async (_, token) =>
                 {
                     if (service is not { } factory) return new FlowState(false, state, []);
-                    try { return new FlowState(true, state, await factory.ListWorkflows(await ProjectDirectory(project, token))); }
+                    try { return new FlowState(true, state, await factory.ListWorkflows(await ProjectDirectory(project, token)), serviceVersion); }
                     catch (Exception error) when (error is not OperationCanceledException) { return new FlowState(false, error.Message, []); }
                 });
                 Local("updates.status", (_, token) => CheckUpdates(false, token));

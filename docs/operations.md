@@ -17,6 +17,8 @@ Installing is in [INSTALL.md](../INSTALL.md). This page covers what comes after:
 
 `/factory-status` in a session says whether the plugin is connected to the service.
 
+The plugin and the service are installed together, but a service started before an install, a plugin CodeAlta did not reload, or an install on Windows that could not replace the files of a running service leaves them at two versions, and a call only one of them knows fails. When the version the service says differs from the plugin's, the canvas shows a notice with both, and `/factory-status` and the errors of `alta factory` say it too. **Restart** on the settings page starts the installed service; when the versions still differ, install the Factory again.
+
 ## The service
 
 The Factory runs one service per computer, on `127.0.0.1:5187`. When the plugin loads and finds none running (`service.json` is missing, or the process it names is gone), it starts it as a process of its own, detached, so that it goes on through plugin reloads and when CodeAlta closes. While CodeAlta is closed, commands, checks and scripts go on; agents, questions, and the steps that read or write issues and pull requests wait until CodeAlta connects again.
@@ -400,6 +402,7 @@ The workflow signs in to nuget.org by trusted publishing: a policy of the owner 
 
 | Symptom | Cause and fix |
 | --- | --- |
+| The canvas says that the service and the plugin are of different versions | **Restart** on the settings page (see [The settings page](#the-settings-page)), then install the Factory again if they still differ. After an install, restart CodeAlta if the settings page still shows the old version of the plugin. |
 | `/factory-status` says not connected | Read `~/.alta/factory/service.log` (**Open log** on the settings page; on Windows, start the service in a terminal as under [The service](#the-service)). Check that `dotnet` is on the `PATH` and that `codealta-factory install` ran without `--plugin-only`. With `FACTORY_AUTOSTART=0`, start the service yourself; after **Stop**, click **Start**. |
 | A block says that it waits for the CodeAlta that started the run | That CodeAlta is closed, or its plugin is not connected to the service (`/factory-status` there). Open it: the block goes on by itself. The developer instance (`alta --dev`) and the normal one each have their own runs. |
 | `service.json` names a process that is gone | The plugin removes it before it starts the service. Without the start of the plugin, delete `~/.alta/factory/service.json`. |

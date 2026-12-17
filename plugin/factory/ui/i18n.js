@@ -367,6 +367,7 @@ export const german = {
     "Move {name}: arrow up or down": "{name} verschieben: Pfeil hoch oder runter",
     "The runs could not be read.": "Die Läufe ließen sich nicht lesen.",
     "The Factory service is not running.": "Der Factory-Service läuft nicht.",
+    "The Factory service is version {service}, the plugin {plugin}: what only one of them knows fails. Restart the service; if that does not help, install the Factory again.": "Der Factory-Service hat Version {service}, das Plugin {plugin}: Was nur einer von beiden kennt, scheitert. Starte den Service neu; hilft das nicht, installiere die Factory noch einmal.",
     "The workflow could not be read: {reason}": "Der Workflow ließ sich nicht lesen: {reason}",
     "Save the workflow first: a run starts the saved version.": "Zuerst den Workflow speichern: Ein Lauf startet die gespeicherte Fassung.",
     "Fix the problems of the workflow first.": "Zuerst die Probleme des Workflows beheben.",

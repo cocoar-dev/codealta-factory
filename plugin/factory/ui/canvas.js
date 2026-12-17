@@ -8,7 +8,7 @@ import {Callout, NonIdealState, Spinner, Tag} from "@blueprintjs/core";
 import {Background, ControlButton, Controls, MarkerType, ReactFlow} from "@xyflow/react";
 import {html, useAlta, useRpc, useVisible} from "codealta";
 import {styles} from "./styles.js";
-import {at, cleanupText, continuable, continuedTo, countersOf, countsOf, flowOf, groupRuns, pointsOf, previewChange, previewRun, resetAnswered, resetSaid, roundType, stands as runStands} from "./runs.js";
+import {at, cleanupText, continuable, continuedTo, countersOf, countsOf, flowOf, groupRuns, pointsOf, previewChange, previewRun, resetAnswered, resetSaid, roundType, stands as runStands, versionsApart} from "./runs.js";
 import {gateResult} from "./outputs.js";
 import {Action, Field, Segmented, Select, Text, icon, rich} from "./controls.js";
 import {stops, workflowName, fitOptions, attempts, span} from "./catalog.js";
@@ -992,6 +992,9 @@ export default function FactoryFlow() {
 
     const notices = [
         !connected && state.data && html`<${Callout} key="service" compact intent="warning"><div className="ff-notice-row">${t("The Factory service is not running.")}
+            <${Action} symbol="settings" onClick=${openSettings} text=${t("Factory settings…")}/></div><//>`,
+        connected && versionsApart(state.data) && html`<${Callout} key="versions" compact intent="warning" role="alert"><div className="ff-notice-row">${t("The Factory service is version {service}, the plugin {plugin}: what only one of them knows fails. Restart the service; if that does not help, install the Factory again.",
+            {service: state.data.serviceVersion, plugin: state.data.pluginVersion})}
             <${Action} symbol="settings" onClick=${openSettings} text=${t("Factory settings…")}/></div><//>`,
         conflict && html`<${Callout} key="conflict" compact intent="warning" role="alert"><div className="ff-notice-row">${t("The file changed since it was read.")}
             <${Action} onClick=${discard} text=${t("Reload")}/><${Action} intent="warning" onClick=${() => save(true)} text=${t("Overwrite")}/></div><//>`,
