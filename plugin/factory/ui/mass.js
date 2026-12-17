@@ -6,6 +6,16 @@
 // while tokens are moved. What a token held while it is dragged shows (Masses, holding) lies in a layer of the viewport
 // of its own, over the masses and the blocks and under the counts, counters and points, so that the point meant shows.
 //
+// The filter is the CSS filter of the SVG of a layer (Layer), not the filter attribute of a group in that SVG. A glow
+// reaches some pixels beyond what it glows round, and a browser has to paint it again wherever it was when a mass goes,
+// shrinks or flows on. With the filter on a group inside the SVG, WebKit (the WKWebView CodeAlta shows the canvas in)
+// seems to paint again only round the shape that changed: a strip of the glow stayed beside a block the token had left
+// (2026-12-17), until something else was painted there, as when the pointer moved over it. It shows on a board that
+// stands still, moved or zoomed by hand, where nothing else is painted again; a board that follows the run is painted
+// anew at each step and hides it. The filter of an element's own layer is meant to be painted again with its glow when
+// something in it changes. That it does so here is reasoned, not measured: a screenshot of the page cannot tell, as it
+// paints the page afresh, and only a picture of the screen would.
+//
 // When the masses change, what flows (flowsOf) is shown moving: the frame of the block a mass leaves shrinks towards
 // its port, the mass crosses the line head first, and the frame of the block it reaches grows from where the line docks;
 // a mass gone that nothing flows out of fades. The movement is decoration: what React draws is always the masses now,
@@ -218,8 +228,9 @@ const DROP = 12;
 // which is as opaque as the look says as a whole, so that where a piece of a line and a frame overlap it is
 // not darker; under it, its glow, the same shapes blurred wider and fainter, in their colours. One filter for all of it,
 // so that whatever lies in the layer, a flow too, merges, shows through and glows alike, and whatever leaves it leaves
-// no glow behind. region: where it draws, in the coordinates of the board.
-const Merge = ({id, region}) => html`<filter id=${id} filterUnits="userSpaceOnUse" x=${region.left} y=${region.top} width=${region.width} height=${region.height} colorInterpolationFilters="sRGB">
+// no glow behind. It is the CSS filter of the SVG of the layer (Layer), and so draws over its box, in its own
+// coordinates: a filter on a group inside the SVG would leave glow behind (see the top of this file).
+const Merge = ({id, width, height}) => html`<filter id=${id} filterUnits="userSpaceOnUse" x="0" y="0" width=${width} height=${height} colorInterpolationFilters="sRGB">
     <feGaussianBlur in="SourceGraphic" stdDeviation=${3 + 6 * massLook.glow} result="spread"/>
     <feComponentTransfer in="spread" result="glow"><feFuncA type="linear" slope=${Math.min(1, 1.1 * massLook.glow)}/></feComponentTransfer>
     <feGaussianBlur in="SourceGraphic" stdDeviation="3" result="soft"/>
@@ -227,11 +238,17 @@ const Merge = ({id, region}) => html`<filter id=${id} filterUnits="userSpaceOnUs
     <feComponentTransfer in="whole" result="mass"><feFuncA type="linear" slope=${massLook.opacity}/></feComponentTransfer>
     <feMerge><feMergeNode in="glow"/><feMergeNode in="mass"/></feMerge></filter>`;
 
-// An SVG of masses over the region of a board, with its filter (Merge), which its group of masses (merged) takes.
-const Layer = ({id, region, className, svg, children}) => {
+// An SVG of masses over the region of a board, what it holds in the coordinates of the board. merged: whether that
+// merges and glows, by its filter (Merge) as the CSS filter of the SVG itself; a mass dragged lies in one without it,
+// whose threshold would leave nothing of a mass drawn faint. Its own coordinates begin where it does (viewBox 0 0), and
+// the board is moved into place inside it: WebKit reads the region of a CSS filter on an SVG in the coordinates of its
+// viewBox, Chromium in those of the element, and from the same origin both are the same. A filter on an element round
+// the SVG is no way out: WebKit draws what it filters there shifted by where the board begins.
+const Layer = ({id, region, className, svg, merged = true, children}) => {
     const {left, top, width, height} = region;
-    return html`<svg ref=${svg} className=${className} aria-hidden="true" viewBox=${`${left} ${top} ${width} ${height}`} width=${width} height=${height} style=${{left, top}}>
-        <defs><${Merge} id=${id} region=${region}/></defs>${children}</svg>`;
+    return html`<svg ref=${svg} className=${className} aria-hidden="true" viewBox=${`0 0 ${width} ${height}`} width=${width} height=${height}
+        style=${{left, top, filter: merged ? `url(#${id})` : undefined}}>${merged && html`<defs><${Merge} id=${id} width=${width} height=${height}/></defs>`}
+        <g transform=${`translate(${-left} ${-top})`}>${children}</g></svg>`;
 };
 
 // The masses of a board over its lines and blocks. masses: as massesOf gives them; routes: those of the board
@@ -313,12 +330,11 @@ export function Masses({masses, routes, stacked, id, board = null, still = false
     const region = {left, top, width: holding ? Math.max(extent.left + extent.width, hx + room) - left : extent.width,
         height: holding ? Math.max(extent.top + extent.height, hy + room) - top : extent.height};
     return html`<${EdgeLabelRenderer}>
-        <${Layer} svg=${svg} id=${id} region=${region} className="ff-masses">
-            <g className="ff-masses-merged" filter=${`url(#${id})`}>${drawn.filter(({mass}) => !mass.dragged).map(Mass)}<g ref=${layer} className="ff-flows"></g></g>
-            <g>${drawn.filter(({mass}) => mass.dragged).map(Mass)}</g><//>
+        <${Layer} svg=${svg} id=${id} region=${region} className="ff-masses">${drawn.filter(({mass}) => !mass.dragged).map(Mass)}<g ref=${layer} className="ff-flows"></g><//>
+        ${drawn.some(({mass}) => mass.dragged) && html`<${Layer} id=${id + "-dragged"} region=${region} className="ff-masses" merged=${false}>${drawn.filter(({mass}) => mass.dragged).map(Mass)}<//>`}
         ${holding && html`<${ViewportPortal}><${Layer} id=${id + "-held"} region=${region} className="ff-masses ff-masses-held">
-            <g className="ff-masses-merged" filter=${`url(#${id}-held)`}>${reach?.shapes && html`<g data-reach=${holding.reach.kind}>${Mass(reach)}</g>`}
-                <g className=${"ff-mass ff-mass-drop ff-mass-" + holding.tone}><circle cx=${hx} cy=${hy} r=${DROP}/></g></g><//><//>`}
+            ${reach?.shapes && html`<g data-reach=${holding.reach.kind}>${Mass(reach)}</g>`}
+            <g className=${"ff-mass ff-mass-drop ff-mass-" + holding.tone}><circle cx=${hx} cy=${hy} r=${DROP}/></g><//><//>`}
         ${drawn.filter(({mass}) => mass.kind === "round" && mass.tone === "working").map(({mass}) => {
             const rect = routes.rects[mass.node], grown = stacked(mass.node) ? STACK : 0, out = BREATH;
             return html`<span key=${"b" + mass.key} className="ff-mass-breath ff-mass-working" aria-hidden="true" style=${{width: rect.w + grown + 2 * out,

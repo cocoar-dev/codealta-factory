@@ -591,6 +591,13 @@ def run_steps(window, project, agent):
         sees("() => !!document.querySelector('.ff-point-over[data-point=\"changes\"]') && !!document.querySelector('.ff-masses [data-reach=\"before\"]')"
              " && !!document.querySelector('.ff-mass-drop circle') && !!document.querySelector('.ff-mass-dragged[data-place=\"approval\"]')",
              "the point before changes reaches out for the token held beside it", 10)
+        # What is held merges and glows by the CSS filter of the SVG of its layer, as the masses do (mass.js), and the mass
+        # dragged lies in a layer without one; nothing inside them has a filter of its own.
+        layers = window.eval("""() => [...document.querySelectorAll('.ff-board .ff-masses')].map(layer => ({
+            held: layer.classList.contains('ff-masses-held'), dragged: !!layer.querySelector('.ff-mass-dragged'),
+            filter: /url\\(["']?#[^"')]+["']?\\)/.test(layer.style.filter), inside: !!layer.querySelector('[filter]')}))""")
+        assert any(layer["held"] and layer["filter"] for layer in layers) and all(layer["filter"] != layer["dragged"] and not layer["inside"] for layer in layers), \
+            f"the layers of masses do not take their filter as the CSS filter of their SVG, or the mass dragged takes one: {layers}"
         release(window)
         sees(goes_on_at("before changes"), "the token released beside the point before changes goes on there")
         back_to_approval()
@@ -1171,22 +1178,26 @@ def run_steps(window, project, agent):
                 rest = window.eval(f"() => [({mass})(), getComputedStyle(document.querySelector('.ff-board .ff-mass')).opacity]")
                 assert rest == ["round:second:=ff-mass ff-mass-waiting", "1"], f"the board does not hold the mass of now, whole: {rest}"
             # The look of the mass at rest, as massLook (styles.js) says it: the filter of its layer makes the merged mass as
-            # opaque as its opacity and its glow a blur of 3 + 6 x glow, as strong as 1.1 x glow. The layer stands over every
-            # block, the selected one too, and leaves the pointer to the block: pressed on its frame, on the border of the
-            # card (2 pixels inside it, which the stroke covers, as a point on the very edge is the card's or not by rounding),
-            # the pointer meets the block.
+            # opaque as its opacity and its glow a blur of 3 + 6 x glow, as strong as 1.1 x glow. That filter is the CSS
+            # filter of the SVG of the layer, and nothing inside it has one (layered): with the filter on a group in its
+            # SVG, a strip of glow stayed beside a block the token had left, on a board that stood still (mass.js). The strip
+            # itself is not checked: a screenshot of the page paints it afresh, and only a picture of the screen would show
+            # it. The layer stands over every block, the selected one too, and leaves the pointer to the block: pressed on its
+            # frame, on the border of the card (2 pixels inside it, which the stroke covers, as a point on the very edge is the
+            # card's or not by rounding), the pointer meets the block.
             with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugin", "factory", "ui", "styles.js")) as f:
                 opacity, glow = (float(n) for n in re.search(r"massLook = \{\s*opacity: ([\d.]+), glow: ([\d.]+)", f.read()).groups())
             window.eval("() => { document.querySelector('.ff-board .react-flow__node[data-id=\"second\"]').dispatchEvent(new MouseEvent('click', {bubbles: true})); return true; }")
             window.until("() => document.querySelector('.ff-board .react-flow__node[data-id=\"second\"]').classList.contains('selected')", "the block second selected", 5)
             look = window.eval("""() => { const mass = document.querySelector('.ff-board .ff-mass[data-key="round:second:"]'), path = mass.querySelector('.ff-mass-frame');
-                const at = path.getPointAtLength(0).matrixTransform(path.getScreenCTM()), id = /url\\(#([^)]+)\\)/.exec(mass.closest('.ff-masses-merged').getAttribute('filter') ?? '')?.[1];
+                const own = mass.closest('.ff-masses'), at = path.getPointAtLength(0).matrixTransform(path.getScreenCTM()), id = /url\\(["']?#([^"')]+)["']?\\)/.exec(own.style.filter)?.[1];
                 const card = document.querySelector('.ff-board .react-flow__node[data-id="second"]').getBoundingClientRect(), x = at.x + Math.sign(card.left + card.width / 2 - at.x) * 2;
                 const filter = id && document.getElementById(id), number = (selector, name) => Number(filter?.querySelector(selector)?.getAttribute(name));
-                const layer = Number(getComputedStyle(mass.closest('svg.ff-masses')).zIndex), blocks = [...document.querySelectorAll('.ff-board .react-flow__node')].map(n => Number(getComputedStyle(n).zIndex) || 0);
+                const layer = Number(getComputedStyle(own).zIndex), blocks = [...document.querySelectorAll('.ff-board .react-flow__node')].map(n => Number(getComputedStyle(n).zIndex) || 0);
                 return {opacity: number('[result="mass"] feFuncA', 'slope'), glow: number('[result="glow"] feFuncA', 'slope'), spread: number('[result="spread"]', 'stdDeviation'),
+                    layered: !!filter && own.contains(filter) && getComputedStyle(own).filter !== 'none' && !own.querySelector('[filter]'),
                     over: layer > Math.max(...blocks) && Math.max(...blocks) >= 1000, block: document.elementFromPoint(x, at.y)?.closest('.react-flow__node')?.dataset.id ?? null}; }""")
-            wanted = {"opacity": opacity, "glow": round(min(1, 1.1 * glow), 6), "spread": round(3 + 6 * glow, 6), "over": True, "block": "second"}
+            wanted = {"opacity": opacity, "glow": round(min(1, 1.1 * glow), 6), "spread": round(3 + 6 * glow, 6), "layered": True, "over": True, "block": "second"}
             look = {key: round(value, 6) if isinstance(value, float) else value for key, value in look.items()}
             assert look == wanted, f"the mass at rest does not look as massLook says, lies under a selected block, or takes the pointer from it: {look}, not {wanted}"
         finally:
