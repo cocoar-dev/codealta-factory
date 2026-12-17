@@ -5,7 +5,7 @@ import {useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, NonIdealState, Spinner, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
 import {gateResult, sectionsOf} from "./outputs.js";
-import {actionOf, at, cancelNote, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, flowOf, groupRuns, happenings, headline, kindOfSource, outcomeOf, ranHere, roundType, runState, sentBack, stands, usageOf, waitedOf, worktreesOf} from "./runs.js";
+import {actionOf, at, cancelNote, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, flowOf, groupRuns, happenings, headline, heldOf, kindOfSource, outcomeOf, ranHere, roundType, runState, sentBack, stands, usageOf, waitedOf, worktreesOf} from "./runs.js";
 import {faultName, spent, tokens} from "./stats.js";
 import {Action, Chip, Field, Segmented, Select, Text, arrowTo, icon, rich, useDialog} from "./controls.js";
 import {intents, outcomeIntents, outcomes, StateTag, live, span} from "./catalog.js";
@@ -67,19 +67,23 @@ export function Standing({run, marks}) {
     const verbs = {running: t("works"), asking: t("asks you"), waiting: t("waits for your decision"), failed: t("failed")};
     const back = sentBack(run).length;
     const note = cancelNote(run);
+    const held = heldOf(run).map(b => b.block);
     return html`<div className="ff-stands" title=${note ?? undefined}>${run.status === "finished" ? html`${t("Finished")} · <b>${t("{count} steps", {count: ranHere(run.blocks).length})}</b>${back > 0
             && html` · <span className="ff-back">${back === 1 ? t("sent back once") : t("sent back {count} times", {count: back})}</span>`}`
         : run.status === "cancelled" ? html`${t("Cancelled at")} <b>${run.blocks[run.blocks.length - 1]?.block ?? "—"}</b>${note && " · “" + note + "”"}`
-        : last ? html`<b>${last.block}</b> ${verbs[last.status]}${last.round > 0 ? " · " + t("round {round}", {round: last.round + 1}) : ""}` : ""}</div>
+        : last ? html`<b>${last.block}</b> ${verbs[last.status]}${last.round > 0 ? " · " + t("round {round}", {round: last.round + 1}) : ""}`
+        : run.pause?.state === "paused" ? html`${t("Paused")}${held.length > 0 && html` · ${rich("holds {blocks}", {blocks: html`<b>${held.join(", ")}</b>`})}`}` : ""}</div>
         <div className="ff-marks" aria-hidden="true">${marks.map(mark => html`<i key=${mark.id} className=${mark.status ? "ff-mark-" + mark.status : ""} title=${mark.id}></i>`)}</div>`;
 }
-// What a person can do with a run from its row: answer, decide, retry, or stop it.
+// What a person can do with a run from its row: answer, decide, retry, let it run once it is paused, or stop it.
 export function RowActions({run, definition, invoke, busy, answer, decide, cancel}) {
     const action = actionOf(run, definition);
     if (action?.kind === "answer") return html`<${Action} intent="primary" symbol="message-square" iconSize=${13} onClick=${() => answer(run.id, action.block)} text=${t("Answer")}/>`;
     if (action?.kind === "decide") return html`<${Action} intent="primary" symbol="hand" iconSize=${13} onClick=${() => decide(run.id, action.block)} text=${t("Decide…")}/>`;
     if (action?.kind === "retry") return html`<${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
         onClick=${() => invoke("runs.retry", {runId: run.id, block: action.block})} text=${t("Retry")}/>`;
+    if (action?.kind === "unpause") return html`<${Action} intent="primary" symbol="play" iconSize=${13} disabled=${busy} data-pause="row"
+        onClick=${() => invoke("runs.resume", {runId: run.id})} text=${t("Let it run")}/>`;
     if (action?.kind === "cancel") return html`<${Action} variant="minimal" symbol="square" iconSize=${12} title=${t("Cancel the run…")} aria-label=${t("Cancel the run…")} onClick=${() => cancel(run)}/>`;
     return null;
 }
@@ -181,6 +185,12 @@ export function RunHead({run, definition, previewing, workflows, position, count
     const active = run.status === "running" || run.status === "blocked" || run.status === "queued";
     // While the notice of a changed workflow is shown, it holds both ways on, each with what follows from it.
     const changed = run.workflowChanged && active && !previewing;
+    // A run on its way whose blocks work or ask can be paused: nothing new of it begins, and it stands once they are
+    // done. Its pause is requested while they work, and holds once none does; either way it can be let run again. Not
+    // while it is previewed: the preview is of the run as it stands.
+    const onWay = (run.status === "running" || run.status === "blocked") && !run.continuedBy && !previewing;
+    const pause = onWay ? run.pause ?? null : null;
+    const pausable = onWay && !run.pause && !stands(run);
     const flow = flowOf(run, workflows);
     const kind = kindOfSource(run);
     return html`<div className="ff-detail-head">
@@ -195,6 +205,8 @@ export function RunHead({run, definition, previewing, workflows, position, count
                 text=${kind === "pr" ? t("PR #{number}", {number: run.source.id}) : kind === "issue" ? t("Issue #{number}", {number: run.source.id}) : t("Open source")}/>`}
             <${Action} symbol="pencil" disabled=${!workflows.some(w => w.name === flow)} title=${workflows.some(w => w.name === flow) ? "" : t("The workflow of this run no longer exists.")}
                 onClick=${() => toEditor(flow)} text=${t("Open in editor")}/>
+            ${pause?.state === "requested" && html`<span className="ff-hint ff-pausing" role="status">${icon("pause", 12)}<span>${rich(pause.waitsFor.length === 1 ? "Pausing – {blocks} still works" : "Pausing – {blocks} still work",
+                {blocks: html`<b>${pause.waitsFor.join(", ")}</b>`})}</span></span>`}
             ${continuable(run) && !changed && !previewing && (stands(run)
                 // A person reaches into a run that stands, with its token ready to move; a run that ended is continued by a
                 // new run; while a block works or asks, neither.
@@ -202,6 +214,10 @@ export function RunHead({run, definition, previewing, workflows, position, count
                     title=${t("Move its token, or count a way back anew, and see what that does before it is applied.")}/>`
                 : !active && html`<${Action} symbol="redo-2" iconSize=${13} data-continue="head" onClick=${() => resume(run)} text=${t("Continue…")}
                     title=${t("Go on in the worktree of this run as a new run, with the version of the workflow it started with or migrated to the workflow as it is now. Shows first what that would do.")}/>`)}
+            ${pausable && html`<${Action} symbol="pause" iconSize=${13} disabled=${busy} data-pause="head" onClick=${() => invoke("runs.pause", {runId: run.id, note: null})} text=${t("Pause")}
+                title=${t("Nothing new of the run begins: what works finishes, and the blocks that come next wait. Then it can be manipulated.")}/>`}
+            ${pause && html`<${Action} symbol="play" iconSize=${13} disabled=${busy} data-pause="let" onClick=${() => invoke("runs.resume", {runId: run.id})} text=${t("Let it run")}
+                title=${t("Lifts the pause: the blocks it holds begin.")}/>`}
             ${active && html`<${Action} symbol="square" iconSize=${12} onClick=${() => cancel(run)} text=${t("Cancel the run…")}/>`}
         </div>
         <div className="ff-detail-meta">
@@ -221,6 +237,10 @@ export function RunHead({run, definition, previewing, workflows, position, count
                 title=${t("Input {name} of the run", {name})}>${name} = ${value}<//>`)}
         </div>
         <${RunSummary} run=${run} definition=${definition} invoke=${invoke} busy=${busy} now=${now}/>
+        ${pause?.state === "paused" && html`<div className="ff-notices"><${Callout} compact className="ff-paused-notice"><p className="ff-inline">${icon("pause", 14)}<span>
+            ${[t("Paused {when}", {when: ago(at(pause.at), now)}) + (who(pause.by) ? ", " + who(pause.by) : ""), pause.note && "“" + pause.note + "”",
+                heldOf(run).length > 0 && t("holds {blocks}", {blocks: heldOf(run).map(b => b.block).join(", ")})].filter(Boolean).join(" · ")}.
+            ${" " + t("It keeps its place in the line until it goes on, is manipulated or cancelled.")}</span></p><//></div>`}
         ${run.status === "queued" && html`<div className="ff-notices"><${Callout} compact intent="primary">
             ${t("Waits in line: the project runs one run at a time, and this one starts when the one on its way ends. Settings of a workflow, Runs.")}<//></div>`}
         ${changed && html`<div className="ff-notices"><${Callout} compact intent="primary">
@@ -229,10 +249,10 @@ export function RunHead({run, definition, previewing, workflows, position, count
                 // Migrating is a choice in the view "Manipulate", which opens as from the head, nothing chosen.
                 : stands(run) ? html`<div className="ff-notice-way"><${Action} intent="primary" symbol="move" iconSize=${13} data-continue="notice" onClick=${() => resume(run, true)} text=${t("Manipulate…")}/>
                     <span className="ff-hint">${t("migrate there; the work in the worktree stays")}</span></div>`
-                : html`<p className="ff-hint">${t("It can be migrated once no block of it works.")}</p>`}
+                : html`<p className="ff-hint">${run.pause ? t("It can be migrated once the pause holds.") : t("Pause the run to migrate it.")}</p>`}
             <div className="ff-notice-way">${restarting
                 ? html`<${Action} intent="warning" disabled=${busy} onClick=${async () => { setRestarting(false); await restart(); }} text=${t("Cancel this run and start a new one")}/>
-                    <${Action} variant="minimal" onClick=${() => setRestarting(false)} text=${t("Let it run")}/>`
+                    <${Action} variant="minimal" onClick=${() => setRestarting(false)} text=${t("Keep the run")}/>`
                 : html`<${Action} symbol="rotate-ccw" iconSize=${12} disabled=${busy} onClick=${() => setRestarting(true)} text=${t("Discard and start again…")}/>
                     <span className="ff-hint">${continuable(run) ? t("does not take over the worktree of this run") : t("the same task, with the workflow as it is now")}</span>`}</div>
         <//></div>`}`;
@@ -354,7 +374,7 @@ export function ChecksResult({text, run, block, definition}) {
             ? rich("{block} runs again, round {round}, with the output of {check}.", {block: html`<b>${next}</b>`, round: String(round), check: html`<b>${result.failed}</b>`})
             : rich("{block} runs again, round {round}, with the output of {check}. The run stops when a block reaches the round limit ({limit}).",
                 {block: html`<b>${next}</b>`, round: String(round), check: html`<b>${result.failed}</b>`, limit: String(definition?.maxRounds || 3)})}
-            ${limitsReturns(definition) && returnLimit(definition, back) > 0 && " " + t("The run pauses when these checks have sent the work back {limit} times.", {limit: returnLimit(definition, back)})}</span></div>`}
+            ${limitsReturns(definition) && returnLimit(definition, back) > 0 && " " + t("The run stops when these checks have sent the work back {limit} times.", {limit: returnLimit(definition, back)})}</span></div>`}
     </div>`;
 }
 export function StepView({run, block, definition, invoke, busy, failure, close, go, openSession, openLink, open}) {
@@ -379,7 +399,7 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
     return html`<div className="ff-backdrop" onClick=${close}></div>
         <section ref=${box} className="ff-dialog ff-stepview" role="dialog" aria-label=${block.block} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
         <header className="ff-stepview-head">
-            <div className="ff-stepview-title"><h2>${block.block}</h2><${StateTag} status=${block.status}>${block.port && type !== "end" ? " → " + block.port : ""}<//>
+            <div className="ff-stepview-title"><h2>${block.block}</h2><${StateTag} status=${block.status} round>${block.port && type !== "end" ? " → " + block.port : ""}<//>
                 ${spec?.use && html`<${Chip} symbol="bot" title=${t("The version of the preset this run started with")}>${t("Preset {name}", {name: spec.use})}${spec.useVersion ? " · " + spec.useVersion : ""}<//>`}
                 <span className="ff-hint">${headline(run)}${block.round > 0 ? " · " + t("Round {round}", {round: block.round + 1}) : ""}</span></div>
             <div className="ff-actions">
@@ -393,6 +413,7 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
         </header>
         <div className="ff-stepview-body"><div className="ff-reading">
             <${CarriedMarks} run=${run} block=${block} open=${open}/>
+            ${heldText(block) && html`<p className="ff-hint">${heldText(block)}</p>`}
             ${block.reason && html`<p className="ff-reason">${said(block.reason)}</p>`}
             <${Dialog} key=${"q/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy} sent=${close}/>
             ${block.status === "waiting" && (definition
@@ -410,6 +431,9 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
         </div></div>
     </section>`;
 }
+// What a round a pause held says: it waits for the run to go on, or it never began, as the run ended before.
+const heldText = block => block.status === "paused" ? t("Held by the pause: it begins when the run goes on.")
+    : block.neverBegan ? t("Never began: the pause held it until the run ended.") : null;
 // What the card of a step says in one or two lines, and the button that opens it to read.
 export function stepLine(block, type) {
     const open = block.dialog?.findLast?.(entry => entry.answer == null)?.question ?? block.question;
@@ -427,7 +451,7 @@ const usageTitle = usage => t("Tokens read from the cache: {cached} · for reaso
 // The colour of something that happened to a run: what failed is red, what a person had to do amber.
 // When a checkpoint was taken, as its kind says it.
 const checkpointKinds = {manual: "kept by hand", wait: "when a person was asked", continue: "handed over"};
-const eventTone = event => event.kind === "failed" ? "bad" : event.kind === "round-limit" || event.kind === "retry" || event.kind === "cancel" || event.kind === "returns-reset" ? "warn"
+const eventTone = event => event.kind === "failed" ? "bad" : event.kind === "round-limit" || event.kind === "retry" || event.kind === "cancel" || event.kind === "returns-reset" || event.kind === "pause" ? "warn"
     : event.kind === "verdict" ? {good: "ok", acceptable: "warn", bad: "bad"}[event.detail] ?? "ok"
     : event.kind === "finish" ? {failed: "bad", stopped: "warn"}[event.detail] ?? "ok" : event.kind === "decide" ? "ok" : "run";
 // Something that happened to a run, in a sentence.
@@ -442,6 +466,8 @@ function eventLine(event, run) {
         case "round-limit": return html`${rich("{block} reached the limit of its workflow and did not run", {block})}${round}`;
         case "retry": return html`${rich(event.detail.fromStart ? "Retry of {block} from the start" : "Retry of {block}", {block})}${by}`;
         case "decide": return html`${rich("Decided {port} at {block}", {port: html`<b>${event.detail}</b>`, block})}${by}`;
+        case "pause": return html`${t("Paused")}${by}${event.detail && ": “" + event.detail + "”"}`;
+        case "resume": return html`${t("Pause lifted")}${by}`;
         case "cancel": return html`${t("Cancelled")}${by}${event.detail === "restart" ? ", " + t("to start again with the workflow as it is now") : event.detail && ": “" + event.detail + "”"}`;
         case "verdict": return html`${rich("Verdict {value}", {value: html`<b>${verdictName(event.detail)}</b>`})}${by}`;
         case "checkpoint": return html`${rich("Checkpoint {number}", {number: html`<b>#${event.detail.number}</b>`})} · ${t(checkpointKinds[event.detail.kind] ?? "kept by hand")} · ${t(checkpointStates[event.detail.state ?? "complete"] ?? event.detail.state)}${by}`;
@@ -478,10 +504,10 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
     const stepCard = block => {
         const key = block.block + "#" + block.round;
         const {line, action, symbol, primary} = stepLine(block, roundType(block, definition));
-        const time = block.status === "cancelled" ? "" : block.endedAt ? t("took {time}", {time: span(at(block.startedAt), at(block.endedAt))}) : block.status === "failed" ? "" : t("for {time}", {time: span(at(block.startedAt), now)});
+        const time = block.status === "cancelled" || block.status === "paused" ? "" : block.endedAt ? t("took {time}", {time: span(at(block.startedAt), at(block.endedAt))}) : block.status === "failed" ? "" : t("for {time}", {time: span(at(block.startedAt), now)});
         return html`<div key=${key} className=${"ff-tl ff-" + block.status + (block === pointed ? " ff-hl" : "") + (key === reading ? " ff-reading-now" : "")}>
             <section className="alta-card bp6-card ff-step">
-            <header><strong title=${block.block}>${block.block}</strong><${StateTag} status=${block.status}>${block.port && roundType(block, definition) !== "end" ? " → " + block.port : ""}<//></header>
+            <header><strong title=${block.block}>${block.block}</strong><${StateTag} status=${block.status} round>${block.port && roundType(block, definition) !== "end" ? " → " + block.port : ""}<//></header>
             <${CarriedMarks} run=${run} block=${block} open=${open}/>
             <p className="ff-hint">${[block.round > 0 ? t("Round {round}", {round: block.round + 1}) : "", time,
                 decisionOf(run, block) && t("decided {where}", {where: who(decisionOf(run, block).by) || t("somewhere else")})].filter(Boolean).join(" · ")}</p>
@@ -491,6 +517,7 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
             ${(block.problem || block.fault) && html`<p className="ff-said">${block.problem && html`<b>${t("Problem:")}</b> ${block.problem} `}${block.fault
                 && html`<span className=${"ff-chip ff-fault-" + block.fault} title=${t("Where the fault lay, as the block said it")}>${t("Fault: {where}", {where: faultName(block.fault)})}</span>`}</p>`}
             ${line && html`<p className="ff-step-line">${line}</p>`}
+            ${heldText(block) && html`<p className="ff-hint ff-step-line">${heldText(block)}</p>`}
             ${block.reason && html`<p className="ff-reason ff-step-line">${said(block.reason)}</p>`}
             ${(action || block.status === "failed" || block.session) && html`<div className="ff-actions" style=${{marginTop: 8}}>
                 ${action && html`<${Action} intent=${primary ? "primary" : "none"} variant=${primary ? undefined : "minimal"} symbol=${symbol} iconSize=${13}
@@ -509,11 +536,13 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
         <${Callout} compact className="ff-now" intent=${outcome ? outcomeIntents[outcome] : intents[state] ?? "none"} icon=${null} title=${t("Now")}>
             ${run.status === "finished" ? html`<p>${icon(outcome === "failed" ? "circle-x" : outcome === "stopped" ? "circle-slash" : "circle-check", 14)}${t("Finished after {time}", {time: lasted(run, now)})}${outcome ? " · " + t(outcomes[outcome]) : ""}</p>`
             : run.status === "cancelled" ? html`<p>${icon("circle-slash", 14)}${t("Cancelled after {time}", {time: lasted(run, now)})}</p>`
-            : run.blocks.filter(block => live.includes(block.status) || block.status === "failed").map(block => html`<p key=${block.block + "#" + block.round}>
-                ${block.status === "running" ? html`<${Spinner} size=${12}/>` : icon(block.status === "failed" ? "circle-x" : "circle-help", 14)}
+            : html`${run.pause && html`<p>${icon("pause", 14)}<span className="ff-now-text">${run.pause.state === "paused" ? t("Paused: no block works.") : t("Pausing: nothing new begins once the blocks that work are done.")}</span></p>`}
+                ${run.blocks.filter(block => live.includes(block.status) || block.status === "failed" || block.status === "paused").map(block => html`<p key=${block.block + "#" + block.round}>
+                ${block.status === "running" ? html`<${Spinner} size=${12}/>` : icon(block.status === "failed" ? "circle-x" : block.status === "paused" ? "circle-pause" : "circle-help", 14)}
                 <b>${block.block}</b> ${block.status === "running" ? t("works for {time}", {time: span(at(block.startedAt), now)})
-                    : block.status === "asking" ? t("asks you something") : block.status === "waiting" ? t("waits for your decision") : t("has failed")}
-                ${block.round > 0 ? " · " + t("round {round}", {round: block.round + 1}) : ""}</p>`)}
+                    : block.status === "asking" ? t("asks you something") : block.status === "waiting" ? t("waits for your decision")
+                    : block.status === "paused" ? t("is held") : t("has failed")}
+                ${block.round > 0 ? " · " + t("round {round}", {round: block.round + 1}) : ""}</p>`)}`}
         <//>
         <h3>${t("Steps, the newest first")}</h3>
         <div className="ff-timeline" ref=${list}>${[...ranHere(run.blocks)].reverse().map(stepCard)}

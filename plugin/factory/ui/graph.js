@@ -830,7 +830,8 @@ export function extract(definition, ids, name, displayName, size) {
     return {outer, inner, id};
 }
 
-const urgency = ["asking", "running", "waiting", "failed", "blocked", "cancelled", "done"];
+// paused: a round a pause holds, which has not begun.
+const urgency = ["asking", "running", "waiting", "failed", "blocked", "paused", "cancelled", "done"];
 
 // Where a subflow stands in a run: the most urgent state among its blocks, with the block it comes from.
 export function subflowState(subflow, latest) {
@@ -962,10 +963,15 @@ export function renameBlock(definition, id, name) {
         layout};
 }
 
-// The latest round of every block of a run.
+// The round of every block of a run that the block shows: its latest, but where that is one a pause holds (paused) and
+// an older round of the block still works, asks or waits, as branches of different lengths leave it, that older one:
+// what is most urgent at a block comes first.
 export function latestBlocks(run) {
-    const latest = {};
-    for (const block of run?.blocks ?? []) if (!latest[block.block] || latest[block.block].round <= block.round) latest[block.block] = block;
+    const latest = {}, live = round => ["running", "asking", "waiting"].includes(round.status);
+    for (const block of run?.blocks ?? []) {
+        const shown = latest[block.block];
+        if (!shown || (shown.round <= block.round ? !(block.status === "paused" && live(shown)) : shown.status === "paused" && live(block))) latest[block.block] = block;
+    }
     return latest;
 }
 // What a git or gh block, or a comment, names in braces: the values of the run, its inputs ({input.version}), the

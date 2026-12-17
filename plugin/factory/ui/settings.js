@@ -110,7 +110,7 @@ function Service({info, invoke, busy, now}) {
                     <${Action} variant="minimal" symbol="square" disabled=${busy} onClick=${() => invoke("service.stop")} text=${t("Stop")}/>`}
             <${Action} variant="minimal" symbol="file-text" onClick=${() => invoke("reveal", {folder: "log"}, false)} text=${t("Open log")}/>
             <${Action} variant="minimal" symbol="folder-open" onClick=${() => invoke("reveal", {folder: "home"}, false)} text=${t("Open folder")}/>
-            <span className="ff-grow"></span>${!off && html`<span className="ff-hint">${t("Restart: runs at work go on where they were; a command that was running pauses until Retry.")}</span>`}
+            <span className="ff-grow"></span>${!off && html`<span className="ff-hint">${t("Restart: runs at work go on where they were; a command that was running stops until Retry.")}</span>`}
         </div><//>`;
 }
 

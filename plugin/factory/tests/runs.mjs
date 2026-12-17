@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import {actionOf, cancelNote, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, givenTo, resetEach, resetSaid, runStanding,
-    manipulation, placeOf, placesNamed, placesEditable, putAt, stands, addAt, takeAway, dropCounts, pointsOf, placeChoices, countersOf, resetsOffered, resetsShown, resetAnswered, resetAsked, mapRows, mappedTo, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
+    heldOf, manipulation, needsYou, filters, groupOf, placeOf, placesNamed, placesEditable, putAt, stands, addAt, takeAway, dropCounts, pointsOf, placeChoices, countersOf, resetsOffered, resetsShown, resetAnswered, resetAsked, mapRows, mappedTo, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
     worktreesOf} from "../ui/runs.js";
-import {announcement, flowsOf, massesOf, newTokens, pointBefore, pointMeant, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
+import {announcement, flowsOf, massesOf, newTokens, pointBefore, pointMeant, standsAt, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
 import {edgeKey, viewOf} from "../ui/graph.js";
 
 const block = (name, status, more = {}) => ({block: name, round: 0, status, ...more});
@@ -161,6 +161,43 @@ console.log("PASS the runs of a project");
     assert.deepEqual(actionOf(queued, null), {kind: "cancel"});
     assert.equal(countsOf([queued], "", []).running, 1);
 }
+
+// A paused run: pausing while a block works or asks, paused once none does, with the rounds it holds. What needs a
+// person beside it comes first; a paused run stands, needs a person, and is let run from its row.
+{
+    const requested = {state: "requested", by: {kind: "canvas"}, at: "2026-12-17T08:00:00Z", note: null, waitsFor: ["implement"]};
+    const holding = {...requested, state: "paused", waitsFor: []};
+    const pausing = run("p", "running", [block("triage", "done"), block("implement", "running")], {pause: requested});
+    const paused = run("pp", "running", [block("implement", "done"), block("review", "paused", {cause: {block: "implement", port: "next", round: 0}})], {pause: holding});
+    assert.deepEqual([runState(pausing), runState(paused)], ["pausing", "paused"]);
+    assert.equal(runState({...pausing, blocks: [...pausing.blocks, block("docs", "asking")]}), "asking");
+    assert.equal(runState({...paused, blocks: [...paused.blocks, block("approval", "waiting")]}), "waiting");
+    assert.equal(runState({...paused, status: "blocked"}), "failed");
+    // A pause of a run that ended is none: the service gives none, and the run is shown as it ended.
+    assert.equal(runState({...paused, status: "cancelled", pause: null}), "cancelled");
+    assert.deepEqual([stands(pausing), stands(paused)], [false, true]);
+    assert.deepEqual(heldOf(paused).map(b => b.block), ["review"]);
+    assert.deepEqual([needsYou(pausing), needsYou(paused)], [false, true]);
+    assert.deepEqual([filters.running(pausing), filters.running(paused)], [true, false]);
+    assert.deepEqual([countsOf([pausing, paused], "", workflows).needs, countsOf([pausing, paused], "", workflows).running], [1, 1]);
+    assert.equal(groupOf(paused, "status", workflows).key, "needs");
+    assert.equal(groupOf(pausing, "status", workflows).key, "running");
+    assert.deepEqual(actionOf(paused, null), {kind: "unpause"});
+    assert.deepEqual(actionOf(pausing, null), {kind: "cancel"});
+    // A held round has not begun, and one held until its run ended never did: neither waited for a person, though a
+    // wait block it is.
+    const hold = {blocks: [{id: "hold", type: "wait"}]};
+    const holdHeld = run("h", "running", [block("hold", "paused", {startedAt: "2026-12-09T08:00:00"})], {pause: holding});
+    assert.equal(waitedOf(holdHeld, hold, Date.parse("2026-12-09T08:05:00Z")), 0);
+    const neverBegan = run("n", "cancelled", [block("hold", "cancelled", {neverBegan: true, startedAt: "2026-12-09T08:00:00", endedAt: "2026-12-09T08:05:00"})],
+        {endedAt: "2026-12-09T08:05:00"});
+    assert.equal(waitedOf(neverBegan, hold, 0), 0);
+    // The pause and its lifting are events of the run, the pause with its note.
+    const events = happenings({...paused, events: [{at: "2026-12-09T08:03:00", kind: "pause", by: {kind: "canvas"}, detail: "Change the review."},
+        {at: "2026-12-09T08:04:00", kind: "resume", by: {kind: "alta"}, detail: null}]});
+    assert.deepEqual(events.map(e => [e.kind, e.detail ?? null]), [["start", null], ["pause", "Change the review."], ["resume", null]]);
+}
+console.log("PASS a paused run in the list of runs");
 
 // The folders of the further repositories a start gives: each one, trimmed; a repository without one refuses the start.
 const repos = [{name: "svc", label: "Service"}, {name: "lib"}];
@@ -497,6 +534,40 @@ assert.deepEqual(flowing(heldAtJ, [token("j", "a", "pass", "held"), token("b", "
 // A token that arrives at a block that stands still at once comes along its line no more than one held there does.
 assert.deepEqual(flowing(parted, [token("j", "a", "pass", "stopped"), token("b", "lead", "next", "working")])[0], []);
 assert.deepEqual(flowing([token("gates.fix", "gates.look", "fail", "working")], [token("j", "a", "pass", "held")], {}, sub, "gates."), [[], ["round:fix:"]]);
+
+// A token a pause holds lies behind the block it left, at the port it left by and on the connection it came by, grey as a
+// token held for other branches and told apart from it as paused; round its block where that connection is not shown, as
+// out of a block inside a collapsed subflow.
+assert.deepEqual(shapes([token("j", "a", "pass", "paused"), token("b", "lead", "next", "working")]),
+    [["behind", "a", ["a|pass|j"], "paused", 1], ["round", "b", [], "working", 1]]);
+assert.deepEqual(shapes([token("gates.look", "j", "pass", "paused")]), [["behind", "j", ["j|pass|gates"], "paused", 1]]);
+assert.deepEqual(shapes([token("gates.look", "gates.fix", "next", "paused", 1)]), [["round", "gates", [], "paused", 1]]);
+assert.deepEqual(shapes([token("gates.look", "gates.fix", "next", "paused", 1)], {}, sub, "gates."), [["behind", "fix", ["fix|next|look"], "paused", 1]]);
+assert.deepEqual(shapes([token("lead", null, null, "paused")]), [["round", "lead", [], "paused", 1]]);
+// Two branches a pause holds out of one port are a mass on each connection.
+assert.deepEqual(shapes([token("a", "lead", "next", "paused"), token("b", "lead", "next", "paused")]),
+    [["behind", "lead", ["lead|next|a"], "paused", 1], ["behind", "lead", ["lead|next|b"], "paused", 1]]);
+assert.deepEqual(massesAt([token("j", "a", "pass", "paused")])[0].came, [{key: "j#0|a.pass", state: "paused", edge: "a|pass|j", from: "a"}]);
+// What it says, and a screen reader is told when the pause takes hold.
+assert.equal(tokenText(token("j", "a", "pass", "paused"), forked), "Paused: left Security by pass; Approval begins when the run goes on");
+assert.equal(tokenText(token("lead", null, null, "paused"), forked), "Paused: lead begins when the run goes on");
+assert.equal(announcement([token("a", "lead", "next", "working")], [token("j", "a", "pass", "paused")], forked), "Paused: left Security by pass; Approval begins when the run goes on");
+// The block it left is done: its frame draws together to the port, and the mass holds there (port). Let run, it goes on
+// from there along its line (behind), and nothing fades; cancelled, it stands still round the block it never began, and
+// the mass behind fades.
+const aWorks = [token("a", "lead", "next", "working")], pausedAtA = [token("j", "a", "pass", "paused")];
+assert.deepEqual(flowing(aWorks, pausedAtA), [[["behind:a:a|pass|j", "a|pass|j", "port", "a", true]], []]);
+assert.deepEqual(flowing(pausedAtA, [token("j", "a", "pass", "waiting")]), [[["round:j:", "a|pass|j", "behind", "a", true]], []]);
+assert.deepEqual(flowing(pausedAtA, [token("j", "a", "pass", "held"), token("b", "lead", "next", "working")])[0][0], ["before:j:a|pass|j", "a|pass|j", "behind", "a", true]);
+assert.deepEqual(flowing(pausedAtA, [token("j", "a", "pass", "stopped")]), [[], ["behind:a:a|pass|j"]]);
+// A board that follows the run shows where its tokens are: a token a pause holds on its way back from review to
+// implement shows both, review, where its mass lies, and implement; each block once.
+assert.deepEqual(standsAt([token("implement", "review", "rework", "paused", 1), token("docs", "lead", "next", "working"), token("implement", "lead", "next", "held")]),
+    ["review", "implement", "docs"]);
+assert.deepEqual(standsAt([token("lead", null, null, "paused")]), ["lead"]);
+assert.deepEqual(standsAt(null), []);
+// A mass a pause holds that stays flows nowhere.
+assert.deepEqual(flowing(pausedAtA, pausedAtA), [[], []]);
 console.log("PASS where the tokens of a run are drawn and what they say");
 
 // The preview shown is the latest that was read, with what it was asked with; it stays while the next is read, and an
@@ -745,6 +816,11 @@ assert.equal(stands(run("a", "queued", [])), false);
     assert.notEqual(runStanding(waits), runStanding(cancelled));
     assert.equal(runStanding(waits), runStanding(run("a", "running", [block("lead", "done"), block("approval", "waiting")])));
     assert.equal(runStanding(null), null);
+    // A pause of a run that waits holds no round of it, and changes how it stands all the same: paused and let run.
+    const paused = {...waits, pause: {state: "paused", by: {kind: "canvas"}, at: "2026-12-17T08:00:00Z", note: null, waitsFor: []}};
+    assert.notEqual(runStanding(waits), runStanding(paused));
+    assert.notEqual(runStanding(paused), runStanding({...paused, pause: {...paused.pause, state: "requested"}}));
+    assert.equal(runStanding({...paused, pause: null}), runStanding(waits));
     // A run that ended changes nothing of its own when it is continued elsewhere, but for the run that continues it.
     const ended = run("a", "cancelled", [block("lead", "done")]);
     assert.notEqual(runStanding(ended), runStanding({...ended, continuedBy: "b"}));

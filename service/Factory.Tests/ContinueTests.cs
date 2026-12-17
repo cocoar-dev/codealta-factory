@@ -1488,13 +1488,12 @@ public class ContinueTests
         var c = await Next(b, "two");
         await using (var db = factory.Core.Store.Open())
         {
-            // The database as the version before left it: nothing carried, no walk kept, and no repository that says it was handed over.
-            var version = db.Database.SqlQueryRaw<int>("SELECT user_version AS Value FROM pragma_user_version").AsEnumerable().Single();
-            foreach (var column in new[] { "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk", "run_repos DROP COLUMN HandedTo" })
+            // The database as schema 15 left it: nothing carried, no walk kept, no repository that says it was handed over, and no pause.
+            foreach (var column in new[] { "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk", "run_repos DROP COLUMN HandedTo", "runs DROP COLUMN Pause", "outputs DROP COLUMN NeverBegan" })
 #pragma warning disable EF1003 // The names are written here.
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE " + column);
-            await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = " + (version - 1));
 #pragma warning restore EF1003
+            await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 15");
         }
         await factory.Restart();
 
@@ -2365,13 +2364,12 @@ public class ContinueTests
         {
             // The database as the version before the checkpoints left it: no checkpoints, runs that know of no other run,
             // and no round carried over or worktree handed over.
-            var version = db.Database.SqlQueryRaw<int>("SELECT user_version AS Value FROM pragma_user_version").AsEnumerable().Single();
             await db.Database.ExecuteSqlRawAsync("DROP TABLE checkpoints");
-            foreach (var column in new[] { "runs DROP COLUMN Continues", "runs DROP COLUMN ContinuedBy", "runs DROP COLUMN Handover", "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk", "run_repos DROP COLUMN HandedTo" })
+            foreach (var column in new[] { "runs DROP COLUMN Continues", "runs DROP COLUMN ContinuedBy", "runs DROP COLUMN Handover", "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk", "run_repos DROP COLUMN HandedTo", "runs DROP COLUMN Pause", "outputs DROP COLUMN NeverBegan" })
 #pragma warning disable EF1003 // The names are written here.
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE " + column);
-            await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = " + (version - 2));
 #pragma warning restore EF1003
+            await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 14");
         }
         await factory.Restart();
 

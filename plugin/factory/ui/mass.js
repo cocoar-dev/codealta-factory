@@ -18,8 +18,10 @@
 //
 // When the masses change, what flows (flowsOf) is shown moving: the frame of the block a mass leaves shrinks towards
 // its port, the mass crosses the line head first, and the frame of the block it reaches grows from where the line docks;
-// a mass gone that nothing flows out of fades. The movement is decoration: what React draws is always the masses now,
-// and everything that exists only for a flow is invisible by its own attributes and visible only through its animation.
+// a mass gone that nothing flows out of fades. Where a pause holds a token, the frame shrinks to the piece a mass behind
+// the block holds at its port, and the mass reaches out on the line; when the run goes on, it crosses from there. The
+// movement is decoration: what React draws is always the masses now, and everything that exists only for a flow is
+// invisible by its own attributes and visible only through its animation.
 // A flow not drawn, cancelled or cut short by the next change leaves the masses now, and its pieces go at its end. A
 // block or line it runs along that changes while it runs (the card it reaches grows with its state) does not end it: it
 // is drawn again along the places of now, from where it is in time.
@@ -137,34 +139,38 @@ function flow({flows, fades}, {svg, layer, masses, routes, stacked, before, time
         const mass = byKey.get(f.mass), frame = mass && frameAt(routes, stacked, mass.node);
         if (!frame) continue;
         uses([mass.node, f.left], [f.edge, ...mass.edges]);
-        const points = lineOf(f.edge), length = points ? lengthOf(points) : 0, dock = points ? points[points.length - 1] : entryOf(routes, mass.node);
+        const points = lineOf(f.edge), length = points ? lengthOf(points) : 0;
+        const dock = !points ? entryOf(routes, mass.node) : mass.kind === "behind" ? points[0] : points[points.length - 1];
         if (!points) started.entries.push(mass.node);
         const crossing = f.from !== "entry" && points != null;
-        const way = !crossing ? {} : {from: f.from === "held" ? [length - PIECE, length] : [0, 0],
-            to: mass.kind === "before" ? [length - PIECE, length] : [length, length], begin: 0.6};
-        // The frame left shrinks towards the port the line leaves by.
-        if (f.left != null && !left.has(f.left) && points) {
+        const way = !crossing ? {} : {from: f.from === "held" ? [length - PIECE, length] : f.from === "behind" ? [0, PIECE] : [0, 0],
+            to: mass.kind === "before" ? [length - PIECE, length] : mass.kind === "behind" ? [0, PIECE] : [length, length], begin: 0.6};
+        // The frame left shrinks towards the port the line leaves by: all of it, or the piece a mass behind it held there;
+        // into a mass behind it, to that piece, in its colour.
+        const shrinks = f.left != null && !left.has(f.left) && points != null;
+        if (shrinks) {
             left.add(f.left);
-            const was = before.find(m => m.kind === "round" && m.node === f.left), out = frameAt(routes, stacked, f.left);
+            const was = before.find(m => m.kind === (f.from === "behind" ? "behind" : "round") && m.node === f.left), out = frameAt(routes, stacked, f.left);
             if (out) {
-                const at = out.at(points[0]), path = piece(layer, was?.tone ?? "working", {d: out.d, pathLength: out.length, class: "ff-mass-frame"});
+                const whole = f.from === "behind" ? CLING : out.length / 2, rest = f.from === "port" ? CLING : 0;
+                const at = out.at(points[0]), path = piece(layer, f.from === "port" ? mass.tone : was?.tone ?? "working", {d: out.d, pathLength: out.length, class: "ff-mass-frame"});
                 started.pieces.push(path);
                 animate(path, course(u => {
-                    const half = out.length / 2 * flowAt(u, way).leaving, dash = dashAround(out.length, at, half);
+                    const half = rest + (whole - rest) * flowAt(u, way).leaving, dash = dashAround(out.length, at, half);
                     return {opacity: half > 0.5 ? 1 : 0, strokeDasharray: dash.dasharray, strokeDashoffset: `${dash.dashoffset}`};
                 }));
             }
         }
         // The mass along the line, head first, and the drops behind its tail.
         if (crossing) {
-            const tone = mass.kind === "before" ? mass.tone : "working";
+            const tone = mass.kind === "round" ? "working" : mass.tone;
             const body = piece(layer, tone, {d: pathOf(points), pathLength: length, class: "ff-mass-piece"});
             started.pieces.push(body);
             animate(body, course(u => {
                 const {head, tail} = flowAt(u, way);
                 return {opacity: head - tail > 0.5 ? 1 : 0, strokeDasharray: `${Math.max(0, head - tail)} ${length + 200}`, strokeDashoffset: `${-tail}`};
             }));
-            if (f.from === "line") for (const [behind, width] of DROPS) {
+            if (f.from === "line" || f.from === "behind") for (const [behind, width] of DROPS) {
                 const drop = piece(layer, tone, {d: pathOf(points), pathLength: length, class: "ff-flow-drop", "stroke-width": width});
                 started.pieces.push(drop);
                 animate(drop, course(u => {
@@ -174,8 +180,9 @@ function flow({flows, fades}, {svg, layer, masses, routes, stacked, before, time
             }
         }
         // The frame reached grows from where the line docks, both ways round: all round a block, or as much as a mass
-        // before it holds. A mass that was there before already has its frame.
-        if (f.grows && dock) {
+        // before or behind it holds. A mass that was there before already has its frame, and one behind a block whose
+        // frame drew together to it has it from there.
+        if (f.grows && dock && !(f.from === "port" && shrinks)) {
             const at = frame.at(dock), whole = mass.kind === "round" ? frame.length / 2 : CLING, from = f.from === "held" ? CLING : 0;
             const path = piece(layer, mass.tone, {d: frame.d, pathLength: frame.length, class: "ff-mass-frame"});
             started.pieces.push(path);
@@ -341,5 +348,7 @@ export function Masses({masses, routes, stacked, id, board = null, still = false
                 height: rect.h + grown + 2 * out, borderRadius: 13 + out, transform: `translate(${rect.x - out}px, ${rect.y - out}px)`}}></span>`;
         })}
         ${drawn.filter(({mass}) => mass.count > 1).map(({mass, shapes}) => html`<span key=${mass.key} className=${"ff-mass-count ff-mass-" + mass.tone} aria-hidden="true"
-            style=${{transform: `translate(-50%, -50%) translate(${shapes.badge[0]}px, ${shapes.badge[1]}px)`}}>${mass.count}</span>`)}<//>`;
+            style=${{transform: `translate(-50%, -50%) translate(${shapes.badge[0]}px, ${shapes.badge[1]}px)`}}>${mass.count}</span>`)}
+        ${drawn.filter(({mass}) => mass.tone === "paused").map(({mass, shapes}) => html`<span key=${"p" + mass.key} className="ff-mass-pause ff-mass-paused" aria-hidden="true"
+            data-mass=${mass.kind} style=${{transform: `translate(-50%, -50%) translate(${shapes.badge[0] - (mass.count > 1 ? 22 : 0)}px, ${shapes.badge[1]}px)`}}><i></i><i></i></span>`)}<//>`;
 }

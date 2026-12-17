@@ -413,8 +413,8 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         Tell(attention);
     }
 
-    // Brings the rows of a run in line with where Elsa says it stands. Returns the executions that are new.
-    // ways: what the counters of the run begin with (Ways.Of). cause: the block and port whose result moved the run on,
+    // Brings the rows of a run in line with where Elsa says it stands. Returns the executions that are new; the rounds of
+    // a paused run that begin now are held instead (BlockStatus.Paused). ways: what the counters of the run begin with (Ways.Of). cause: the block and port whose result moved the run on,
     // which is what led to the rounds that start now; entry: for a run that continues another as it begins, what led to
     // the round at each block (EntryCauses).
     private static List<BlockExecution> Apply(FactoryDb db, RunRow run, WorkflowDefinition definition, FlowPosition position, List<BlockRow> rows, Ways ways, BlockCause? cause = null,
@@ -426,11 +426,11 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             var open = rows.Count(r => r.BlockId == waiting.Key && r.Status != BlockStatus.Done);
             for (var i = open; i < waiting.Count(); i++)
             {
-                var row = Begin(run.Id, definition, rows, ways, waiting.Key, cause ?? entry?.Invoke(waiting.Key, i));
+                var row = Begin(run.Id, definition, rows, ways, waiting.Key, cause ?? entry?.Invoke(waiting.Key, i), run.Pause != null);
                 db.Blocks.Add(row);
                 rows.Add(row);
                 if (row.NotRun) Record(db, run.Id, "round-limit", row.BlockId, row.Round);
-                else started.Add(new BlockExecution(run.Id, row.BlockId, row.Round));
+                else if (row.Status != BlockStatus.Paused) started.Add(new BlockExecution(run.Id, row.BlockId, row.Round));
             }
         }
         SetStatus(run, rows, position.Finished, position.Incident);
@@ -441,14 +441,15 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     // The round a block the engine left waiting begins with: after the highest round the block has, as a run that
     // continues another carries rounds it did not run; failed without running when the limit of its workflow is reached,
     // as a loop that does not end by itself stops there (a person's retry of the block lets it go round once more). Its id
-    // is 0 until it is saved. rows: the rounds of the run so far; ways: what its counters begin with; cause: what led to it.
-    private static BlockRow Begin(string runId, WorkflowDefinition definition, List<BlockRow> rows, Ways ways, string block, BlockCause? cause)
+    // is 0 until it is saved. rows: the rounds of the run so far; ways: what its counters begin with; cause: what led to it;
+    // paused: the run is paused, and a round its limit lets run waits for the pause to be lifted (Unpause).
+    private static BlockRow Begin(string runId, WorkflowDefinition definition, List<BlockRow> rows, Ways ways, string block, BlockCause? cause, bool paused = false)
     {
         var limit = Limit(runId, definition, rows, ways, block, cause);
         return new BlockRow
         {
             RunId = runId, BlockId = block, Round = rows.Where(r => r.BlockId == block).Select(r => r.Round + 1).DefaultIfEmpty(0).Max(), StartedAt = DateTime.UtcNow,
-            Status = limit != null ? BlockStatus.Failed : Idle(definition, block),
+            Status = limit != null ? BlockStatus.Failed : paused ? BlockStatus.Paused : Idle(definition, block),
             Cause = cause == null ? null : JsonSerializer.Serialize(cause, WorkflowDefinition.Json), NotRun = limit != null,
             Reason = limit?.ToWire()
         };
@@ -475,6 +476,8 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             : reason == null ? null : new Message($"{failed!.BlockId}: {reason.De}", $"{failed.BlockId}: {reason.En}").ToWire();
         run.Status = finished ? RunStatus.Finished : run.Error != null ? RunStatus.Blocked : RunStatus.Running;
         run.EndedAt = finished ? DateTime.UtcNow : null;
+        // A branch that ends the workflow finishes a paused run too: no round is left that the pause could hold.
+        if (finished) run.Pause = null;
     }
 
     public Task Completed(BlockExecution execution, string port, JsonElement output) => Completed(execution, port, output, null);
@@ -498,6 +501,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             var rows = await db.Blocks.Where(b => b.RunId == execution.RunId).ToListAsync();
             var row = rows.SingleOrDefault(r => r.BlockId == execution.BlockId && r.Round == execution.Round);
             if (row == null || row.Status == BlockStatus.Done) return;
+            var worked = Working(rows);
             var definition = Definition(run);
             var state = (await db.States.FindAsync(execution.RunId))!;
             var position = new FlowPosition(state.State, rows.Where(r => r.Status != BlockStatus.Done).Select(r => r.BlockId).ToArray(), false, null);
@@ -544,6 +548,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
             attention = Attention(run, definition, started, before);
+            TookHold(run, worked, rows, attention);
         }
         finally { gate.Release(); }
         foreach (var next in started) Runner.Start(next);
@@ -583,6 +588,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             var row = rows.SingleOrDefault(r => r.BlockId == execution.BlockId && r.Round == execution.Round);
             if (run == null || run.Status is RunStatus.Finished or RunStatus.Cancelled
                 || row == null || row.Status is BlockStatus.Done or BlockStatus.Cancelled) return;
+            var worked = Working(rows);
             row.Status = BlockStatus.Failed;
             row.Reason = reason.ToWire();
             row.Question = null;
@@ -594,6 +600,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
             attention = Attention(run, Definition(run), [], before);
+            TookHold(run, worked, rows, attention);
         }
         finally { gate.Release(); }
         Tell(attention);
@@ -832,12 +839,12 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             if (Definition(run).Blocks.FirstOrDefault(b => b.Id == block) is { } wait && !Decides(wait, by))
                 throw new FactoryException(M($"Bei '{block}' entscheidet eine Person: im Canvas der Factory oder mit `alta factory decide` in einem Terminal. Die Session eines Agenten entscheidet hier nicht, solange der Baustein es nicht erlaubt (agentDecides).",
                     $"A person decides at '{block}': in the Factory canvas, or with `alta factory decide` in a terminal. The session of an agent does not decide here unless the block allows it (agentDecides)."));
-            var row = await db.Blocks.Where(b => b.RunId == runId && b.BlockId == block && b.Status == BlockStatus.Waiting && (round == null || b.Round == round))
-                .OrderBy(b => b.Round).FirstOrDefaultAsync()
-                ?? throw new FactoryException(round == null
+            var rounds = await db.Blocks.Where(b => b.RunId == runId && b.BlockId == block && (round == null || b.Round == round)).ToListAsync();
+            var row = rounds.Where(b => b.Status == BlockStatus.Waiting).MinBy(b => b.Round)
+                ?? throw new FactoryException(HeldByPause(rounds, block) ?? (round == null
                     ? M($"'{block}' wartet nicht auf eine Entscheidung.", $"'{block}' does not wait for a decision.")
                     : M($"Runde {round + 1} von '{block}' wartet nicht mehr auf eine Entscheidung. Den Lauf neu laden.",
-                        $"Round {round + 1} of '{block}' no longer waits for a decision. Load the run again."));
+                        $"Round {round + 1} of '{block}' no longer waits for a decision. Load the run again.")));
             var ports = Definition(run).Block(block).Ports!;
             if (!ports.Contains(port)) throw new FactoryException(M($"'{block}' bietet {string.Join(", ", ports)}.", $"'{block}' offers {string.Join(", ", ports)}."));
             execution = new BlockExecution(runId, block, row.Round);
@@ -879,7 +886,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             var rounds = rows.Where(r => r.BlockId == block && (round == null || r.Round == round)).ToList();
             var row = rounds.Where(r => r.Status == BlockStatus.Failed).OrderBy(r => r.NotRun).ThenBy(r => r.Round).FirstOrDefault()
                 ?? rounds.Where(r => r.Status == BlockStatus.Asking).MaxBy(r => r.Round)
-                ?? throw new FactoryException(M($"'{block}' ist nicht gescheitert.", $"'{block}' has not failed."));
+                ?? throw new FactoryException(HeldByPause(rounds, block) ?? M($"'{block}' ist nicht gescheitert.", $"'{block}' has not failed."));
             var asking = row.Status == BlockStatus.Asking;
             var definition = Definition(run);
             if (row.NotRun && !IsPerson(by)) throw new FactoryException(RetryByPerson(runId, block, definition));
@@ -961,8 +968,9 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             && code.ValueKind == JsonValueKind.Number && code.GetInt32() == 0;
     }
 
-    // A person ends a run that is on its way: what works is stopped, and nothing more starts.
-    // The sessions of its agents and its worktree stay as they are.
+    // A person ends a run that is on its way: what works is stopped, and nothing more starts, also not what a pause held.
+    // The sessions of its agents and its worktree stay as they are. The pause of a person ends with the cancel of a
+    // person; cancelled by anyone else, the run keeps it, and only a person continues it (NotContinued).
     // note: why, for whoever reads the record of the run later; by: who cancels.
     public async Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null)
     {
@@ -976,14 +984,10 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
                 throw new FactoryException(M("Der Lauf ist schon beendet.", "The run has ended already."));
             var now = DateTime.UtcNow;
             foreach (var row in await db.Blocks.Where(b => b.RunId == runId && b.Status != BlockStatus.Done && b.Status != BlockStatus.Failed).ToListAsync())
-            {
-                row.Status = BlockStatus.Cancelled;
-                row.Question = null;
-                row.QuestionUrl = null;
-                row.EndedAt = now;
-            }
+                CancelRound(row, now);
             run.Status = RunStatus.Cancelled;
             run.EndedAt = now;
+            if (!PausedByPerson(run) || IsPerson(by)) run.Pause = null;
             Record(db, runId, "cancel", by: by, detail: string.IsNullOrWhiteSpace(note) ? null : note.Trim());
             await db.SaveChangesAsync();
             foreach (var (key, snapshot) in retrySnapshots)
@@ -1000,6 +1004,16 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         var info = await Get(runId, true);
         await StartNext(info.Project);
         return await Get(runId, true);
+    }
+
+    // Ends a round that has not ended, as the run it belongs to ends: one a pause held never ran.
+    private static void CancelRound(BlockRow row, DateTime now)
+    {
+        if (row.Status == BlockStatus.Paused) row.NeverBegan = true;
+        row.Status = BlockStatus.Cancelled;
+        row.Question = null;
+        row.QuestionUrl = null;
+        row.EndedAt = now;
     }
 
     // Whether a run has a worktree of its own: its own, or one of its further repositories. A run that was continued
@@ -1246,7 +1260,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
                 b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
                 b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief, ran.TryGetValue(b.Id, out var here) ? here.Cause : Facts.Cause(b),
                 b.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(b.Usage, WorkflowDefinition.Json), b.NotRun, problem, fault, b.CarriedFrom,
-                made?.Changed == true, made?.Unconfirmed == true, made?.Type, here.Back, made?.Was);
+                made?.Changed == true, made?.Unconfirmed == true, made?.Type, here.Back, made?.Was, b.NeverBegan);
         }).ToArray(),
         run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"), run.ConcurrencyKey, run.QuestionTag,
         run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json), run.Outcome, InputsOf(run), Repos: RunReposOf(repos),
@@ -1254,7 +1268,8 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         Events: events.Select(e => new RunEvent(e.At.ToString("O"), e.Kind, e.BlockId, e.Round,
             e.By == null ? null : JsonSerializer.Deserialize<RunOrigin>(e.By, WorkflowDefinition.Json), e.Detail)).ToArray(),
         Continues: run.Continues, ContinuedBy: run.ContinuedBy, Checkpoints: checkpoints?.Select(Describe).ToArray(), Walk: WalkOf(run),
-        Tokens: TokensOf(run, blocks, ran.ToDictionary(r => r.Key, r => r.Value.Cause), engine), Returns: ReturnsOf(Definition(run), blocks, Ways.Of(run, events)));
+        Tokens: TokensOf(run, blocks, ran.ToDictionary(r => r.Key, r => r.Value.Cause), engine), Returns: ReturnsOf(Definition(run), blocks, Ways.Of(run, events)),
+        Pause: PauseOf(run, blocks));
 
     // The rounds of a run that ran because work was sent back to them, by the id of their rows, as a prompt is told it:
     // those of the one rule of the limits and Insights (Stats.SentBack), the round at each entry whose open round in the

@@ -13,7 +13,7 @@ the Steps tab of its run; that costs a few cents and up to a few minutes.
 Usage: scripts/canvas-smoke.py [--alta <path of alta>] [--keep] [--agent]
 Needs CodeAlta Desktop (alta on PATH, or --alta), the .NET SDK, git and python3. Takes about a minute.
 """
-import argparse, json, os, re, shutil, subprocess, sys, time
+import argparse, json, os, re, shlex, shutil, subprocess, sys, time
 
 from factory_window import CONNECTED, LOST, PREVIEW_READ, CanvasLost, Instance, drag, move, open_canvas, press, release
 
@@ -126,6 +126,21 @@ REWORK = {
                     {"from": "approval", "port": "approve", "to": "end"}, {"from": "approval", "port": "rework", "to": "changes"}]}
 
 
+# Two blocks one after the other, each working until the test lets it finish: it waits for a file of its name in the
+# folder signals (which the test makes to let it finish), two minutes at most, after which it fails, so that no run hangs. A run
+# paused while the first works stands once it is done, and the second waits for the pause to be lifted. In a worktree of
+# its own, so that the paused run can be manipulated.
+def pause_workflow(signals):
+    def works_until_released(name):
+        released = shlex.quote(os.path.join(signals, name))
+        return f"i=0; while [ ! -f {released} ] && [ $i -lt 1200 ]; do sleep 0.1; i=$((i+1)); done; [ -f {released} ]"
+    return {
+        "version": 2, "displayName": "Pause", "worktree": True,
+        "layout": {"start": [0, 0], "slow": [250, 0], "after": [600, 0], "end": [900, 0]},
+        "blocks": [{"id": "slow", "type": "command", "command": works_until_released("slow")}, {"id": "after", "type": "command", "command": works_until_released("after")}],
+        "connections": [{"from": "start", "port": "next", "to": "slow"}, {"from": "slow", "port": "pass", "to": "after"}, {"from": "after", "port": "pass", "to": "end"}]}
+
+
 REPOS = {
     "version": 2, "displayName": "Library check", "worktree": False, "repos": [{"name": "lib", "label": "Library", "branch": "main"}],
     "blocks": [{"id": "log", "type": "command", "repo": "lib", "command": "git log --oneline -1"}],
@@ -170,6 +185,9 @@ def prepare(base, agent):
     os.makedirs(os.path.join(project, ".alta", "factory", "workflows", "rework"))
     with open(os.path.join(project, ".alta", "factory", "workflows", "rework", "workflow.json"), "w") as f:
         json.dump(REWORK, f, indent=2)
+    os.makedirs(os.path.join(project, ".alta", "factory", "workflows", "pause"))
+    with open(os.path.join(project, ".alta", "factory", "workflows", "pause", "workflow.json"), "w") as f:
+        json.dump(pause_workflow(os.path.join(base, "signals")), f, indent=2)
     os.makedirs(os.path.join(project, ".alta", "factory", "workflows", "repos"))
     with open(os.path.join(project, ".alta", "factory", "workflows", "repos", "workflow.json"), "w") as f:
         json.dump(REPOS, f, indent=2)
@@ -866,6 +884,95 @@ def run_steps(window, project, agent):
             with open(rework_file, "w") as f:
                 json.dump(REWORK, f, indent=2)
 
+    @drawn("a run that is paused and let run")
+    def pauses_and_lets_run():
+        # A run whose block works is paused in its head: it is pausing while slow works, and stands once slow is done, with
+        # its token at the port slow left by, after held and not begun, Manipulate… in its head, and the run under Needs
+        # you in the list. Let it run in its row lifts the pause: after begins. Paused again while after works, Let it run
+        # in its head lifts the pause before it holds, and the run ends. Its events keep both pauses and who lifted them.
+        # Each block works until the step lets it finish (pause_workflow), so that it surely works while it is paused. Any
+        # error in the console fails the step.
+        known = len(window.console_errors())
+        signals = os.path.join(os.path.dirname(project), "signals")
+        os.makedirs(signals, exist_ok=True)
+
+        def finish(name):
+            with open(os.path.join(signals, name), "w"):
+                pass
+        task = "Smoke test: pause a run"
+        records = [json.loads(line) for line in window.call("alta", {"args": ["factory", "start", "--workflow", "pause", "--project", project, "--stdin"],
+                                                                      "stdin": task}).splitlines() if line.startswith("{")]
+        run = next((r["result"]["id"] for r in records if r.get("type") == "factory.start"), None)
+        assert run, f"the workflow pause did not start: {json.dumps(records)[:600]}"
+        tag = "document.querySelector('.ff-detail-head .bp6-tag')?.textContent.trim()"
+        button = "(name) => document.querySelector('[data-pause=\"' + name + '\"]')"
+        masses = "[...document.querySelectorAll('.ff-board .ff-mass:not(.ff-flow)')].map(m => m.dataset.key + '=' + m.getAttribute('class')).join(' ')"
+        row = "[...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes(%s))" % json.dumps(task)
+        # What the page and the service show, said with a step that fails.
+        page = f"""() => ({{tag: {tag}, hint: document.querySelector('.ff-detail-head .ff-pausing')?.innerText ?? null,
+            head: [...document.querySelectorAll('.ff-detail-head button')].map(b => b.textContent.trim()).filter(Boolean), masses: ({masses}),
+            sign: !!document.querySelector('.ff-board .ff-mass-pause'), flowing: !!document.querySelector('.ff-board .ff-flow'),
+            manipulate: document.querySelector('[data-continue=\"head\"]')?.textContent.trim() ?? null, let: !!({button})('let'),
+            notice: document.querySelector('.ff-paused-notice')?.innerText ?? null,
+            card: document.querySelector('.ff-board .react-flow__node[data-id="after"] .ff-node')?.className ?? null,
+            state: document.querySelector('.ff-board .react-flow__node[data-id="after"] .ff-node-state .bp6-tag')?.textContent.trim() ?? null,
+            step: document.querySelector('.ff-tl.ff-paused')?.innerText ?? null, failure: document.querySelector('.ff-app [role=alert]')?.innerText ?? null}})"""
+        try:
+            click(window, ".ff-seg button", "Runs")
+            window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")
+            window.until(f"() => {{ const r = {row}; r?.click(); return !!r; }}", "the row of the run of pause", 30)
+            window.until(f"() => ({button})('head')?.textContent.trim() === 'Pause' && {tag} === 'running' && !document.querySelector('[data-continue=\"head\"]')",
+                         "slow works: Pause in the head, and no Manipulate…", 30)
+            window.eval(f"() => {{ ({button})('head').click(); return true; }}")
+            window.until(f"""() => {tag} === 'pausing' && document.querySelector('.ff-detail-head .ff-pausing')?.innerText.trim() === 'Pausing – slow still works'
+                && ({button})('let')?.textContent.trim() === 'Let it run' && !({button})('head')""",
+                         "pausing while slow works: the head names slow, with Let it run and no Pause", 15)
+            finish("slow")
+            window.until(f"""() => {{ const s = ({page})(); return s.tag === 'paused' && s.masses === 'behind:slow:slow|pass|after=ff-mass ff-mass-paused' && s.sign && !s.flowing
+                && s.manipulate === 'Manipulate…' && s.let && (s.notice ?? '').includes('holds after') && (s.card ?? '').split(' ').includes('ff-paused')
+                && s.state === 'held' && (s.step ?? '').includes('Held by the pause'); }}""",
+                         "slow is done: the run is paused, its token alone at the port of slow with the sign of a pause, after held, Manipulate… and Let it run in the head", 30)
+            shown = next((r["result"] for r in window.alta("factory", "show", run) if r.get("type") == "factory.show"), {})
+            after = [b for b in shown.get("blocks", []) if b["block"] == "after"]
+            assert shown.get("pause", {}).get("state") == "paused" and [b["status"] for b in after] == ["paused"], \
+                f"the service does not hold after: {json.dumps({'pause': shown.get('pause'), 'after': after})}"
+            click(window, ".ff-app button", "All runs")
+            window.until(f"""() => {{ const r = {row}; return !!r && r.closest('.ff-group')?.getAttribute('aria-label') === 'Needs you'
+                && r.querySelector('.bp6-tag')?.textContent.trim() === 'paused' && r.querySelector('[data-pause="row"]')?.textContent.trim() === 'Let it run'; }}""",
+                         "the run is under Needs you, paused, with Let it run in its row", 20)
+            window.eval(f"() => {{ {row}.querySelector('[data-pause=\"row\"]').click(); return true; }}")
+            window.until(f"() => {{ const r = {row}; return !!r && r.querySelector('.bp6-tag')?.textContent.trim() === 'running' && !r.querySelector('[data-pause]'); }}",
+                         "Let it run in the row: the run runs again", 20)
+            window.until(f"() => {{ const r = {row}; r?.click(); return !!r; }}", "the row of the run of pause", 10)
+            window.until(f"() => ({masses}) === 'round:after:=ff-mass ff-mass-working' && !document.querySelector('.ff-board .ff-mass-pause') && ({button})('head')?.textContent.trim() === 'Pause'",
+                         "after works, its mass alone on the board, and the head offers Pause again", 30)
+            window.eval(f"() => {{ ({button})('head').click(); return true; }}")
+            window.until(f"() => {tag} === 'pausing' && document.querySelector('.ff-detail-head .ff-pausing')?.innerText.trim() === 'Pausing – after still works' && !!({button})('let')",
+                         "paused again while after works", 15)
+            window.eval(f"() => {{ ({button})('let').click(); return true; }}")
+            window.until(f"() => !document.querySelector('.ff-detail-head .ff-pausing') && !({button})('let') && ({tag} === 'running' || {tag} === 'finished')",
+                         "Let it run in the head lifts the pause before it holds", 15)
+            finish("after")
+            window.until(f"() => {tag} === 'finished' && !({button})('head')", "the run ends", 30)
+            click(window, ".ff-tabs button", "Events")
+            window.until("""() => { const text = document.querySelector('.ff-events')?.innerText ?? '';
+                return (text.match(/Paused, in the canvas/g) ?? []).length === 2 && (text.match(/Pause lifted, in the canvas/g) ?? []).length === 2; }""",
+                         "the events keep both pauses and that the canvas lifted them", 20)
+            errors = window.console_errors()[known:]
+            assert not errors, f"the console says: {errors}"
+        except AssertionError as failed:
+            shown = next((r["result"] for r in window.alta("factory", "show", run) if r.get("type") == "factory.show"), {})
+            service = {"status": shown.get("status"), "pause": shown.get("pause"), "error": shown.get("error"),
+                       "blocks": [(b["block"], b["round"], b["status"]) for b in shown.get("blocks", [])]}
+            raise AssertionError(f"{failed}; the page shows {json.dumps(window.eval(page))}; the service {json.dumps(service)}") from None
+        finally:
+            for name in ("slow", "after"):
+                finish(name)
+            try:
+                window.alta("factory", "cancel", run)
+            except RuntimeError:
+                pass
+
     def decides():
         # A start opens the new run: back to the list of all runs.
         click(window, ".ff-app button", "All runs")
@@ -1066,6 +1173,7 @@ def run_steps(window, project, agent):
     check("Manipulate with only a counter to count anew applies it in the run itself", applies_counters_in_the_run)
     check("Manipulate offers to migrate, to another workflow while the workflow is unchanged, and the notice of a changed one leads there to Migrate to it; Move token stays on", offers_to_migrate)
     check("Without migrating, a token moved and Apply give a new run with the version of the run before", continues_without_migrating)
+    check("Pause in the head of a working run: pausing, then paused with its token at the port it left, the next block held, Manipulate…, under Needs you; Let it run in the row and in the head", pauses_and_lets_run)
     check("The palette offers an agent preset; its open ports are problems, and the inspector connects them", offers_presets)
     check("The palette adds labels and git blocks from their templates, and a Quality gates block", adds_git_and_github_blocks)
     check("The workflow menu duplicates and deletes a workflow", duplicates_and_deletes)

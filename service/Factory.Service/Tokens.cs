@@ -59,6 +59,7 @@ public sealed partial class RunEngine
     {
         BlockStatus.Running => RunToken.Working,
         BlockStatus.Waiting or BlockStatus.Asking => RunToken.Waiting,
+        BlockStatus.Paused => RunToken.Paused,
         _ => RunToken.Stopped
     };
 

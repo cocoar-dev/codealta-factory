@@ -230,7 +230,7 @@ def seed(home, window, project):
 
     def block(id, name, round, status, port, output, started, ended, usage=None, cause=None, brief=None, question=None, dialog=None):
         asked = stamp(now, started - 1.6).replace(" ", "T") + "Z"
-        db.execute("insert into outputs (RunId, BlockId, Round, Status, Port, Output, StartedAt, EndedAt, Brief, Cause, Usage, Question, Dialog, NotRun) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+        db.execute("insert into outputs (RunId, BlockId, Round, Status, Port, Output, StartedAt, EndedAt, Brief, Cause, Usage, Question, Dialog, NotRun, NeverBegan) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)",
                    (id, name, round, status, port, None if output is None else json.dumps(output), stamp(now, started), None if ended is None else stamp(now, ended), brief,
                     None if cause is None else json.dumps(cause), None if usage is None else json.dumps(usage), question,
                     None if dialog is None else json.dumps(dialog).replace("{asked}", asked)))
@@ -476,7 +476,7 @@ def run_token(window, runs):
             ("architecture", "done", "next", {"summary": "The change stays inside the tooltip module.", "findings": []}, 5.9, 3.1, usage("claude-fable-5-2", 74000, 2100, 0.15, 160), after),
             ("security", "done", "next", {"summary": "Nothing to report.", "findings": []}, 5.9, 2.4, usage("claude-opus-5-5", 61000, 1500, 0.12, 200), after),
             ("tests-docs", "running", None, None, 5.9, None, None, after)]:
-        db.execute("insert into outputs (RunId, BlockId, Round, Status, Port, Output, StartedAt, EndedAt, Cause, Usage, NotRun) values (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 0)",
+        db.execute("insert into outputs (RunId, BlockId, Round, Status, Port, Output, StartedAt, EndedAt, Cause, Usage, NotRun, NeverBegan) values (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 0, 0)",
                    (run, name, status, port, None if output is None else json.dumps(output), stamp(now, started), None if ended is None else stamp(now, ended), cause,
                     None if used is None else json.dumps(used)))
     for table in ("outputs", "calls", "run_state", "run_events", "checkpoints"):
@@ -494,6 +494,70 @@ def run_token(window, runs):
     # The two held before the synthesis are a mass each, at the end of its connection; the third is round its block.
     window.until("() => document.querySelectorAll('.ff-mass-held[data-mass=\"before\"]').length === 2 && !!document.querySelector('.ff-mass-working[data-mass=\"round\"]')"
                  " && !document.querySelector('.ff-mass-count')", "the three tokens of the run", 20)
+
+
+def told(window, home, run):
+    """The canvas reads its list of runs again when a run changes in the service, not when its rows are written here: a
+    verdict tells it, and goes again at once."""
+    window.alta("factory", "verdict", run, "--as", "good")
+    db = sqlite3.connect(os.path.join(home, "factory.db"), timeout=30)
+    db.execute("update runs set Verdict = null where Id = ?", (run,))
+    db.execute("delete from run_events where RunId = ? and Kind = 'verdict'", (run,))
+    db.commit()
+    db.close()
+
+
+def paused(window, runs, held):
+    """The run whose Quality gates run, paused a little while ago from a terminal with a note (alta factory pause --note;
+    the canvas takes no note): while its checks run the pause is requested; held, the checks are done, and the review a
+    pause holds waits, its round made and not begun, and the run has a worktree of its own, as a run that works in one
+    does, so that it can be manipulated. Its rows are put back after the picture, and the worktree goes."""
+    run, home, project = runs["running"], runs["home"], runs["project"]
+    worktree = os.path.join(os.path.dirname(project), "worktrees", "still-pond")
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    note = "Sharpen the review first: it does not know the checklist yet."
+    mark = json.dumps({"by": {"kind": "alta"}, "at": stamp(now, 0.4).replace(" ", "T") + "Z", "note": note})
+
+    def undo():
+        db = sqlite3.connect(os.path.join(home, "factory.db"), timeout=30)
+        db.execute("update runs set Pause = null where Id = ?", (run,))
+        db.execute("delete from run_events where RunId = ? and Kind = 'pause'", (run,))
+        db.execute("delete from outputs where RunId = ? and BlockId = 'review'", (run,))
+        db.execute("update outputs set Status = 'running', Port = null, Output = null, EndedAt = null where RunId = ? and BlockId = 'gates.checks'", (run,))
+        db.execute("update runs set Worktree = null, WorktreeBranch = null where Id = ?", (run,))
+        db.commit()
+        db.close()
+        if os.path.exists(worktree):
+            subprocess.run(["git", "worktree", "remove", "--force", worktree], cwd=project, check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(["git", "branch", "-D", "alta/still-pond"], cwd=project, check=True, stdout=subprocess.DEVNULL)
+        told(window, home, run)
+    UNDO.append(undo)
+    if held:
+        subprocess.run(["git", "worktree", "add", "-q", "-b", "alta/still-pond", worktree], cwd=project, check=True, stdout=subprocess.DEVNULL)
+    db = sqlite3.connect(os.path.join(home, "factory.db"), timeout=30)
+    db.execute("update runs set Pause = ? where Id = ?", (mark, run))
+    db.execute("insert into run_events (RunId, At, Kind, By, Detail) values (?, ?, 'pause', ?, ?)", (run, stamp(now, 0.4), json.dumps({"kind": "alta"}), note))
+    if held:
+        db.execute("update outputs set Status = 'done', Port = 'pass', Output = ?, EndedAt = ? where RunId = ? and BlockId = 'gates.checks'", (json.dumps(CHECKS()), stamp(now, 0.2), run))
+        db.execute("update runs set Worktree = ?, WorktreeBranch = ? where Id = ?", (os.path.realpath(worktree), "alta/still-pond", run))
+        db.execute("insert into outputs (RunId, BlockId, Round, Status, Port, Output, StartedAt, EndedAt, Cause, Usage, NotRun, NeverBegan) values (?, 'review', 0, 'paused', null, null, ?, null, ?, null, 0, 0)",
+                   (run, stamp(now, 0.2), json.dumps({"block": "gates.checks", "port": "pass", "round": 0})))
+    db.commit()
+    db.close()
+    told(window, home, run)
+    open_run(window, run)
+
+
+def run_pausing(window, runs):
+    paused(window, runs, False)
+    window.until("() => !!document.querySelector('.ff-detail-head .ff-pausing') && !!document.querySelector('[data-pause=\"let\"]')", "the head of the run that is pausing", 20)
+
+
+def run_paused(window, runs):
+    paused(window, runs, True)
+    window.until("() => !!document.querySelector('.ff-paused-notice') && !!document.querySelector('.ff-board .ff-mass-paused[data-mass=\"behind\"]')"
+                 " && document.querySelector('[data-continue=\"head\"]')?.textContent.trim() === 'Manipulate…'"
+                 " && !!document.querySelector('.ff-board .ff-mass-pause')", "the paused run, its token at the port of the gates", 20)
 
 
 def run_waiting(window, runs):
@@ -744,7 +808,7 @@ def start_dialog(window, runs):
 
 # The pictures, by the name of their files (factory-<name>-dark.webp and -light.webp), in the order they are taken.
 SCENES = {"editor": editor, "editor-sides": editor_sides, "editor-line": editor_line, "editor-limit": editor_limit, "editor-appearance": editor_appearance, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective, "editor-read-only": editor_read_only,
-          "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-token": run_token, "run-asking": run_asking,
+          "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-token": run_token, "run-pausing": run_pausing, "run-paused": run_paused, "run-asking": run_asking,
           "run-waiting": run_waiting, "run-changed": run_changed, "run-continue": run_continue, "run-token-move": run_token_move, "run-continue-map": run_continue_map, "run-carried": run_carried, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
           "clean-up": clean_up, "insights": insights, "insights-more": insights_more, "insights-run": insights_run, "settings": factory_settings}
 

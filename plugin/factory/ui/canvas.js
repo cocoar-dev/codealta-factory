@@ -13,7 +13,7 @@ import {gateResult} from "./outputs.js";
 import {Action, Field, Segmented, Select, Text, icon, rich} from "./controls.js";
 import {stops, workflowName, fitOptions, attempts, span} from "./catalog.js";
 import {types, lines, Legend, detailOf} from "./board.js";
-import {announcement, massesOf, tokenLine} from "./tokens.js";
+import {announcement, massesOf, standsAt, tokenLine} from "./tokens.js";
 import {Masses} from "./mass.js";
 import {WorkflowSettings, ModelProfiles, SubflowMaker, EndsPanel, Inspector} from "./inspector.js";
 import {Palette} from "./palette.js";
@@ -433,10 +433,10 @@ export default function FactoryFlow() {
         return () => observer.disconnect();
     }, [editing, shown?.id]);
 
-    // A long workflow is small when all of it is in view: a run is shown where it stands, where its tokens are, with
-    // the blocks two columns to either side. The button of the board brings the whole back.
+    // A long workflow is small when all of it is in view: a run is shown where it stands, where its tokens are (standsAt),
+    // with the blocks two columns to either side. The button of the board brings the whole back.
     // It is also the fit the board makes when it mounts, as a run opens: two fits would end wherever the later one stops.
-    const standing = boardRun ? [...new Set((boardRun.tokens ?? []).map(token => token.at))].join("|") : "";
+    const standing = boardRun ? standsAt(boardRun.tokens).join("|") : "";
     const standingFit = useMemo(() => {
         if (!boardRun || boardRun.preview || !standing || !contexts[0]) return null;
         const places = layoutOf(contexts[0].drawn);

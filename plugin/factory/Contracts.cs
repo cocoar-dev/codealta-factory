@@ -143,7 +143,7 @@ public sealed record EnvironmentValues(Dictionary<string, string>? Values, strin
 // to the source of the run), waiting (for a decision), failed, done, or cancelled (with its run).
 // StartedAt and EndedAt are times in UTC.
 // Cause: what led to this round. Usage: what its agents cost. NotRun: the round did not start, as the round limit was
-// reached. Problem and Fault: what the block said was wrong, in a sentence, and where the fault lay (work, check or
+// reached. NeverBegan: a pause held the round, and its run ended before it began. Problem and Fault: what the block said was wrong, in a sentence, and where the fault lay (work, check or
 // environment); a list of runs leaves both out. CarriedFrom: the run this round comes from, carried over into a run
 // that continues it; it counts for no limit, cost or time of this run. CarriedChanged, CarriedUnconfirmed: as the preview
 // said them when the round was carried (CarriedResult). CarriedType: the type of the block that made the round, which
@@ -155,7 +155,7 @@ public sealed record BlockInfo(string Block, int Round, string Status, string? P
     string? Session = null, string? Question = null, string? StartedAt = null, string? EndedAt = null, string? QuestionUrl = null,
     DialogEntry[]? Dialog = null, string? Brief = null, BlockCause? Cause = null, BlockUsage? Usage = null, bool NotRun = false,
     string? Problem = null, string? Fault = null, string? CarriedFrom = null, bool CarriedChanged = false, bool CarriedUnconfirmed = false, string? CarriedType = null, bool SentBack = false,
-    string? CarriedWas = null);
+    string? CarriedWas = null, bool NeverBegan = false);
 
 // A question an agent of a block asked the person, and its answer once there is one. AnsweredIn: source (the issue
 // or pull request of the run), session (the agent's session) or canvas (the Factory canvas or alta factory answer).
@@ -168,13 +168,23 @@ public sealed record DialogEntry(string Question, string? QuestionUrl, string As
 // that counted, was crossed as the run began, has its port reset in the run, or has a limit and is a way back as the run
 // went (its target was visited before its source), how often it sent work back, counted
 // across the runs this one continues since the last that began at the start or the last reset of its port; for a
-// workflow of format 3 on.
+// workflow of format 3 on. Pause: the run is paused and on its way; null otherwise.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
     string CreatedAt, string Task, string? Definition, RunSource? Source = null, string? Worktree = null,
     string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null, string? QuestionTag = null,
     RunOrigin? Origin = null, string? Outcome = null, Dictionary<string, string>? Inputs = null, bool WorkflowChanged = false, RunRepo[]? Repos = null,
     string? RestartOf = null, RunVerdict? Verdict = null, RunEvent[]? Events = null,
-    string? Continues = null, string? ContinuedBy = null, Checkpoint[]? Checkpoints = null, RunWalk? Walk = null, RunToken[]? Tokens = null, LineCount[]? Returns = null);
+    string? Continues = null, string? ContinuedBy = null, Checkpoint[]? Checkpoints = null, RunWalk? Walk = null, RunToken[]? Tokens = null, LineCount[]? Returns = null,
+    RunPause? Pause = null);
+
+// A pause of a run: no new round of it begins; what works finishes, and its result moves the run on as always, to the
+// rounds that come next, which wait (BlockInfo.Status paused). State: requested while a block of the run still works or
+// asks, paused once none does; WaitsFor: the blocks that still work or ask. By, At, Note: who paused it, when, and why.
+// The run keeps its status (running or blocked) and its place in the line of its project.
+public sealed record RunPause(string State, RunOrigin? By, string At, string? Note, string[] WaitsFor)
+{
+    public const string Requested = "requested", Paused = "paused";
+}
 
 // How often one connection of a workflow (From.Port -> To) sent work back. Limit: its maxReturns, 0 for none; null where
 // it is not said, as in RunWalk.Returns.
@@ -195,7 +205,8 @@ public sealed record CrossedLine(string From, string Port, string To, bool Back,
 // to; From and Port, the block and port whose result led it there, null where nothing did, as after the start or at an
 // entry of a run that continues another. State: working (the block works), waiting (a person decides, or an agent asks
 // and waits for the answer), stopped (the run stands there and does nothing: the block failed, a limit was reached, or
-// the run was cancelled) or held (the token lies on the connection From.Port into At, which waits for its other branches:
+// the run was cancelled), paused (the run is paused, and the round of At has not begun: the token has left From by Port)
+// or held (the token lies on the connection From.Port into At, which waits for its other branches:
 // a join, or a block another branch is still on its way to; Round is the round At will run). A block that branches of
 // different lengths lead to can have two open rounds, a token each. A run that finished, or that another run continues,
 // has none. Place: of a token of a preview of continuing (ContinuePreview.Tokens), the entry or exit of the request it
@@ -204,7 +215,7 @@ public sealed record CrossedLine(string From, string Port, string To, bool Back,
 // for another branch, and for every token of a run.
 public sealed record RunToken(string At, int Round, string? From, string? Port, string State, string? Place = null)
 {
-    public const string Working = "working", Waiting = "waiting", Stopped = "stopped", Held = "held";
+    public const string Working = "working", Waiting = "waiting", Stopped = "stopped", Paused = "paused", Held = "held";
 }
 
 // Where a run that continues another began: its entries, the blocks its token passed on the way there from the start of
@@ -484,6 +495,11 @@ public interface IFactoryService
     Task<RunInfo> Retry(string runId, string block, bool fromStart = false, RunOrigin? by = null, int? round = null);
     // note: why the run is ended, for whoever reads its record later.
     Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null);
+    // No new round of a run on its way begins: what works finishes, and the rounds that come next wait. note: why. by: who
+    // pauses; a caller that does not say is taken for the session of an agent.
+    Task<RunInfo> Pause(string runId, string? note = null, RunOrigin? by = null);
+    // Lifts the pause of a run: the rounds it held begin. The session of an agent does not lift the pause of a person.
+    Task<RunInfo> Unpause(string runId, RunOrigin? by = null);
     // How the result of a run was judged afterwards: good, acceptable or bad.
     Task<RunInfo> SetVerdict(string runId, string verdict, string? note = null, RunOrigin? by = null);
     // The counts of the runs of a project, as JSON: per workflow (all, or the one named) over the runs that started in

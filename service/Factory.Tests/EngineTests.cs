@@ -74,7 +74,7 @@ public class EngineTests
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Inputs");
             await db.Database.ExecuteSqlRawAsync("DROP TABLE run_repos");
             foreach (var column in new[] { "runs DROP COLUMN RestartOf", "runs DROP COLUMN Verdict", "outputs DROP COLUMN Cause", "outputs DROP COLUMN Usage", "outputs DROP COLUMN NotRun",
-                         "runs DROP COLUMN Continues", "runs DROP COLUMN ContinuedBy", "runs DROP COLUMN Handover", "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk" })
+                         "runs DROP COLUMN Continues", "runs DROP COLUMN ContinuedBy", "runs DROP COLUMN Handover", "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk", "runs DROP COLUMN Pause", "outputs DROP COLUMN NeverBegan" })
 #pragma warning disable EF1003 // The names are written here.
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE " + column);
 #pragma warning restore EF1003

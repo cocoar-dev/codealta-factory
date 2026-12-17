@@ -16,6 +16,10 @@ export function newTokens(before, now) {
     return new Set(now.filter(key => !seen.has(key)));
 }
 
+// The blocks a run stands at, which a board that follows it shows: the block of each token, and for a token a pause holds
+// also the block it left, at whose port its mass lies; each once, in the order of the tokens.
+export const standsAt = tokens => [...new Set((tokens ?? []).flatMap(token => token.state === "paused" && token.from != null ? [token.from, token.at] : [token.at]))];
+
 // The board's connection a token came by, by its key: prefix, the board shows the subflow of this prefix ("gates."),
 // "" the workflow, whose tokens are those inside; one that came from outside came in at its start. Null for a token
 // that nothing led to its block.
@@ -40,15 +44,17 @@ export function tokenPlaces(tokens, drawn, merged, prefix = "") {
 }
 
 // The states of tokens, the most urgent first: the colour of a mass of several is that of the most urgent of them.
-const URGENCY = ["stopped", "waiting", "working", "held"];
+const URGENCY = ["stopped", "waiting", "working", "paused", "held"];
 
 // The masses of a board: what is drawn of its tokens, one shape for all tokens drawn at one spot, and what the blocks
 // tokens arrive at say of them. kind: round, all round the block node, as a token there works, waits for a person or
 // stands still in a run, also one held there by no connection shown; before, at the end of the connections shown
 // (edges) and holding the block where they dock, as a token held for other branches, whose place is the end of the
 // connection it came by, and in a preview a token before a block, on all the connections the service names for its
-// place, or holding the entry of its block when none of them is shown (edges empty); behind, in a preview, at the port
-// of the block node and on the beginning of every connection shown of that port. In a preview nothing is round its block:
+// place, or holding the entry of its block when none of them is shown (edges empty); behind, at the port of the block
+// node and on the beginning of connections shown of that port: in a run a token a pause holds, at the port it left by,
+// on the connection it came by (round its block where that is not shown, as out of a block inside a collapsed subflow),
+// and in a preview a token put there, on every connection of that port. In a preview nothing is round its block:
 // nothing runs yet. A token put behind a block lies at its port only where a connection shown has the point of that
 // place (points, as pointsOf gives them); where the board has the block and not that port, as inside a collapsed
 // subflow, it lies where the service says it is; where the board has not the block, it is not drawn. Either way the
@@ -93,9 +99,10 @@ export function massesOf(tokens, drawn, merged, prefix = "", {preview = false, d
         else rest.push(token);
     }
     for (const {token, node, edge} of tokenPlaces(rest, drawn, merged, prefix)) {
-        const kind = preview || token.state === "held" && edge ? "before" : "round";
-        placed.push({token, kind, node, edges: kind === "before" && edge ? [edge] : [], place: token.place ?? null,
-            came: {key: tokenKey(token), state: token.state, edge, from: edge ? drawn.connections.find(c => edgeKey(c) === edge)?.from ?? null : null}});
+        const line = edge ? drawn.connections.find(c => edgeKey(c) === edge) : null;
+        const kind = preview || token.state === "held" && edge ? "before" : token.state === "paused" && line ? "behind" : "round";
+        placed.push({token, kind, node: kind === "behind" ? line.from : node, edges: kind !== "round" && edge ? [edge] : [], place: token.place ?? null,
+            came: {key: tokenKey(token), state: token.state, edge, from: line?.from ?? null}});
     }
     // First what each place of a request is, on all its connections, and each token no place names; then those drawn at one
     // spot together.
@@ -115,7 +122,7 @@ export function massesOf(tokens, drawn, merged, prefix = "", {preview = false, d
     const hint = t("Drag it to a point to move it, or click it to take it away.");
     const masses = [...spots].map(([key, here]) => {
         const tokens = here.flatMap(unit => unit.tokens), places = [...new Set(here.map(unit => unit.place).filter(place => place != null))];
-        const texts = [...new Set(here.flatMap(unit => unit.kind === "behind"
+        const texts = [...new Set(here.flatMap(unit => unit.kind === "behind" && unit.place != null
             ? [t("The token lies behind {block}, at {port}; the new run crosses to {blocks}.", {block: labelOf(placeOf(unit.place, blocks).block),
                 port: placeOf(unit.place, blocks).port, blocks: [...new Set(unit.tokens.map(token => labelOf(token.at)))].join(", ")})]
             : unit.tokens.map(token => tokenText(token, definition, preview))))];
@@ -165,9 +172,12 @@ export function pointMeant(points, [x, y], reach, {under = null, covers = []} = 
 // What flows when the masses of a board change, from those it showed before to those it shows now: the board draws
 // the masses now at once, and a flow only shows how they got there. Each flow is one way into a mass now (mass: its
 // key): along a connection shown (edge), from the start of the line (line), from the piece at its end where a token was
-// held for other branches and its block now begins (held), or, with no connection shown, from the entry of the block
-// (entry); left: the block that line leaves when a mass was round it and is no more, whose frame the mass leaves;
-// grows: the mass is new, and its frame grows from where the connection docks, or from the entry. A mass that was there
+// held for other branches and its block now begins (held), from the piece at its start where a pause held a token and
+// the run goes on (behind), or, with no connection shown, from the entry of the block (entry); into a mass a pause holds
+// behind a block, the frame of that block draws together to its port and the mass reaches out on the line (port);
+// left: the block that line leaves when a mass was round it and is no more, whose frame the mass leaves, or behind it,
+// whose piece of the frame at the port goes; grows: the mass is new, and its frame grows from where the connection
+// docks, or from the entry. A mass that was there
 // before takes in what is new in it: the tokens that came by a line and were not on the board before (newTokens). A
 // new mass takes in all its tokens, and the masses held before its block that are gone. A mass round a block none of
 // whose tokens begins there (works, or waits for a person) flows nowhere: its tokens stand still, as when a run is
@@ -189,8 +199,20 @@ export function flowsOf(before, now) {
         used.add(round.key);
         return node;
     };
+    // The mass behind a block a pause held on a line, when it is gone: what goes on along that line comes out of it.
+    const behind = edge => {
+        const mass = gone.find(m => m.kind === "behind" && m.edges.includes(edge) && !used.has(m.key));
+        if (mass) used.add(mass.key);
+        return mass;
+    };
     for (const mass of now) {
         const grows = !was.has(mass.key), into = [];
+        if (mass.kind === "behind") {
+            for (const came of mass.came) if (came.edge != null && came.from != null && (grows || fresh.has(came.key)))
+                into.push({mass: mass.key, edge: came.edge, from: "port", left: leaving(came.from), grows});
+            flows.push(...into);
+            continue;
+        }
         const held = mass.kind === "round" && grows ? gone.filter(m => m.kind === "before" && m.node === mass.node) : [];
         if (mass.kind === "round" && !mass.came.some(came => came.state === "working" || came.state === "waiting")) {
             for (const m of held) used.add(m.key);
@@ -204,20 +226,23 @@ export function flowsOf(before, now) {
         for (const came of mass.came) {
             if (came.edge != null && (grows || fresh.has(came.key)) && !held.some(m => m.edges.includes(came.edge))) lines.set(came.edge, came.from);
         }
-        for (const [edge, from] of lines) into.push({mass: mass.key, edge, from: "line", left: from == null ? null : leaving(from), grows});
+        for (const [edge, from] of lines) {
+            const out = behind(edge);
+            into.push(out ? {mass: mass.key, edge, from: "behind", left: out.node, grows} : {mass: mass.key, edge, from: "line", left: from == null ? null : leaving(from), grows});
+        }
         if (grows && into.length === 0) into.push({mass: mass.key, edge: null, from: "entry", left: null, grows});
         flows.push(...into);
     }
     return {flows, fades: gone.filter(mass => !used.has(mass.key)).map(mass => mass.key)};
 }
 
-// What a change of the tokens of a run says to a screen reader: the tokens that came to rest where a person is needed
-// or where the run stands still, as they were not before; not every step of a run that works, and nothing when the board
+// What a change of the tokens of a run says to a screen reader: the tokens that came to rest where a person is needed,
+// where the run stands still or where its pause holds them, as they were not before; not every step of a run that works, and nothing when the board
 // shows the run first. before: the tokens shown then, null for none.
 export function announcement(before, now, definition) {
     if (before == null) return "";
     const was = new Set(before.map(token => tokenKey(token) + "|" + token.state));
-    return now.filter(token => (token.state === "waiting" || token.state === "stopped") && !was.has(tokenKey(token) + "|" + token.state))
+    return now.filter(token => ["waiting", "stopped", "paused"].includes(token.state) && !was.has(tokenKey(token) + "|" + token.state))
         .map(token => tokenText(token, definition)).join(". ");
 }
 
@@ -238,6 +263,8 @@ export function tokenText(token, definition, preview = false) {
         : token.state === "waiting" ? definition?.blocks.find(b => b.id === token.at)?.type === "wait"
             ? t("{block} waits for your decision", {block}) : t("{block} asks and waits for your answer", {block})
         : token.state === "held" ? t("Came from {from}: waits at {block} for the other branches", {from: name(token.from), block})
+        : token.state === "paused" ? token.from != null ? t("Paused: left {from} by {port}; {block} begins when the run goes on", {from: name(token.from), port: token.port, block})
+            : t("Paused: {block} begins when the run goes on", {block})
         : t("The run stands still at {block}", {block});
     return token.round > 0 ? said + " · " + t("Round {round}", {round: token.round + 1}) : said;
 }

@@ -75,7 +75,7 @@ export function Block({id, data, selected}) {
             ${outputs.map(([port, kind]) => html`<span key=${port} className=${"ff-output-" + kind} title=${port}>${port}</span>`)}</div>`}
         ${(status || run?.round > 0 || run?.passed || change) && html`<div className="ff-node-state">
             ${change && html`<span className=${"ff-change-tag ff-change-tag-" + change}>${t(change === "new" ? "new" : "changed")}</span>`}
-            ${status && html`<${StateTag} status=${status}>${run?.port ? " → " + run.port : ""}${run?.block ? " · " + run.block : ""}${run?.since ? " · " + run.since : ""}<//>`}
+            ${status && html`<${StateTag} status=${status} round>${run?.port ? " → " + run.port : ""}${run?.block ? " · " + run.block : ""}${run?.since ? " · " + run.since : ""}<//>`}
             ${run?.carried && html`<span className="ff-carried-tag">${t("carried")}</span>`}
             ${run?.was && html`<span className="ff-carried-tag">${t("was {block}", {block: run.was})}</span>`}
             ${run?.passed && html`<span className="ff-carried-tag">${t("passed without a result")}</span>`}

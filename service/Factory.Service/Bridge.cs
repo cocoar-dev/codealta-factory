@@ -384,6 +384,9 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<RunInfo> Retry(string runId, string block, bool fromStart = false, RunOrigin? by = null, int? round = null) =>
         Answer(() => core.Engine.Retry(runId, block, fromStart, by, round));
     public Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null) => Answer(() => core.Engine.Cancel(runId, note, by));
+    // A caller that does not say who it is is taken for the session of an agent, which does not lift the pause of a person.
+    public Task<RunInfo> Pause(string runId, string? note = null, RunOrigin? by = null) => Answer(() => core.Engine.Pause(runId, note, by ?? new RunOrigin("agent")));
+    public Task<RunInfo> Unpause(string runId, RunOrigin? by = null) => Answer(() => core.Engine.Unpause(runId, by ?? new RunOrigin("agent")));
     public Task<RunInfo> SetVerdict(string runId, string verdict, string? note = null, RunOrigin? by = null) => Answer(() => core.Engine.SetVerdict(runId, verdict, note, by));
     public Task<string> GetStats(string project, string? workflow = null, int days = 0, string? group = null, string? from = null, string? to = null, string? run = null) =>
         Answer(() => core.Engine.Stats(project, workflow, days, group, from, to, run));
@@ -426,11 +429,14 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<ServiceStatus> Status() => Answer(async () =>
     {
         await using var db = core.Store.Open();
-        var runs = await db.Runs.AsNoTracking().Select(r => new { r.Id, r.Project, r.ProjectDirectory, r.Status, r.CreatedAt }).ToListAsync();
+        var runs = await db.Runs.AsNoTracking().Select(r => new { r.Id, r.Project, r.ProjectDirectory, r.Status, r.CreatedAt, Paused = r.Pause != null }).ToListAsync();
         var active = runs.Where(r => r.Status is RunStatus.Running or RunStatus.Blocked).Select(r => r.Id).ToList();
-        var stuck = (await db.Blocks.AsNoTracking().Where(b => active.Contains(b.RunId)).Select(b => new { b.RunId, b.Id, b.BlockId, b.Status }).ToListAsync())
-            .GroupBy(b => (b.RunId, b.BlockId)).Select(g => g.MaxBy(b => b.Id)!)
-            .Where(b => b.Status is BlockStatus.Asking or BlockStatus.Waiting or BlockStatus.Failed).Select(b => b.RunId).ToHashSet();
+        var rounds = await db.Blocks.AsNoTracking().Where(b => active.Contains(b.RunId)).Select(b => new { b.RunId, b.Id, b.BlockId, b.Status }).ToListAsync();
+        // Every round that has not ended counts, as a block may have two open rounds: one that asks beside one a pause holds.
+        var stuck = rounds.Where(b => b.Status is BlockStatus.Asking or BlockStatus.Waiting or BlockStatus.Failed).Select(b => b.RunId).ToHashSet();
+        // A paused run needs the person once none of its rounds works any more (RunPause.Paused): it stands until they let it run.
+        var working = rounds.Where(b => RunEngine.Works(b.Status)).Select(b => b.RunId).ToHashSet();
+        stuck.UnionWith(runs.Where(r => r.Paused && active.Contains(r.Id) && !working.Contains(r.Id)).Select(r => r.Id));
         var projects = runs.GroupBy(r => r.Project).Select(g => new ProjectRuns(g.Key, g.First().ProjectDirectory,
             g.Count(r => r.Status is RunStatus.Running or RunStatus.Blocked && !stuck.Contains(r.Id)), g.Count(r => stuck.Contains(r.Id)),
             g.Count(r => r.Status == RunStatus.Finished), g.Count(r => r.Status == RunStatus.Cancelled),

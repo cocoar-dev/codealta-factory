@@ -486,6 +486,36 @@ public class CommandTests
         Assert.Contains(reset.Result["run"]!["events"]!.AsArray(), e => e!["kind"]!.GetValue<string>() == "returns-reset" && e["block"]!.GetValue<string>() == "owner");
     }
 
+    // A person pauses a run from a terminal: what comes after the decision is held, and the session of an agent does not
+    // let it go on; the person does.
+    [Fact]
+    public async Task A_person_pauses_a_run_and_lets_it_go_on_and_the_session_of_an_agent_does_not()
+    {
+        await using var bridge = await Start();
+        bridge.Workflow(bridge.Here, "loop", false, [new { id = "work", type = "command", command = "exit 0" }, Wait("owner", "approve", "rework")],
+            ["start.next -> work", "work.pass -> owner", "owner.rework -> work", "owner.approve -> end"]);
+        var run = (await bridge.Session(bridge.Here.Id, "Loop.", null, "start", "--workflow", "loop", "--stdin")).Result["id"]!.GetValue<string>();
+        await Until(async () => (await bridge.Show(run))["waiting"]!.AsArray().Any(w => w!.GetValue<string>() == "owner"), "the run waits for its owner");
+
+        var paused = await bridge.Flow(null, "pause", run, "--note", "Workflow anpassen");
+        Assert.Equal(0, paused.ExitCode);
+        Assert.Equal(("paused", "Workflow anpassen", "alta"), (paused.Result["pause"]!["state"]!.GetValue<string>(), paused.Result["pause"]!["note"]!.GetValue<string>(),
+            paused.Result["pause"]!["by"]!["kind"]!.GetValue<string>()));
+        Assert.Equal(0, (await bridge.Flow(null, "decide", run, "--block", "owner", "--port", "rework")).ExitCode);
+        var held = (await bridge.Show(run))["blocks"]!.AsArray().Last()!;
+        Assert.Equal(("work", "paused"), (held["block"]!.GetValue<string>(), held["status"]!.GetValue<string>()));
+        Assert.Equal("paused", (await bridge.Flow(bridge.Here.Id, "list")).Result.AsArray().Single()!["pause"]!.GetValue<string>());
+
+        var byAgent = await bridge.Session(bridge.Here.Id, null, "session-1", "resume", run);
+        Assert.Equal(1, byAgent.ExitCode);
+        Assert.StartsWith("A person paused the run", byAgent.Error);
+        var resumed = await bridge.Flow(null, "resume", run);
+        Assert.Equal(0, resumed.ExitCode);
+        Assert.Null(resumed.Result["pause"]);
+        await Until(async () => (await bridge.Show(run))["blocks"]!.AsArray().Count(b => b!["block"]!.GetValue<string>() == "owner") == 2, "the work goes on and the owner waits again");
+        Assert.Equal(1, (await bridge.Flow(null, "resume", run)).ExitCode);
+    }
+
     [Fact]
     public async Task A_person_decides_at_a_wait_block_and_the_session_of_an_agent_is_refused()
     {

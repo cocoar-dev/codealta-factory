@@ -127,12 +127,20 @@ public sealed partial class RunEngine
         if (!Directory.Exists(run.Worktree))
             return M($"Den Worktree {run.Worktree} gibt es nicht mehr.", $"The worktree {run.Worktree} is gone.");
         if (run.Status == RunStatus.Queued) return M("Der Lauf wartet in der Reihe und hat noch nichts getan.", "The run waits in line and has done nothing yet.");
+        // Continuing a paused run lets its work go on, as letting it run does: after the pause of a person, a person's.
+        if (PausedByPerson(run) && !IsPerson(by) && run.Status == RunStatus.Cancelled)
+            return M($"Eine Person hatte den Lauf pausiert, bevor er abgebrochen wurde: Fortsetzen tut eine Person, mit „Fortsetzen…“ im Canvas der Factory oder mit `alta factory continue {run.Id}` in einem Terminal. Die Session eines Agenten hebt die Pause einer Person nicht auf, auch nicht durch Abbrechen und Fortsetzen.",
+                $"A person had paused the run before it was cancelled: a person continues it, with Continue… in the Factory canvas or with `alta factory continue {run.Id}` in a terminal. The session of an agent does not lift the pause of a person, also not by cancelling and continuing the run.");
+        if (PausedByPerson(run) && !IsPerson(by))
+            return M($"Eine Person hat den Lauf pausiert: Weiter geht er durch eine Person, mit „Lauf manipulieren…“ oder „Weiterlaufen lassen“ im Canvas der Factory, oder mit `alta factory continue {run.Id}` oder `alta factory resume {run.Id}` in einem Terminal. Die Session eines Agenten hebt die Pause einer Person nicht auf, auch nicht durch Fortsetzen.",
+                $"A person paused the run: a person lets it go on, with Manipulate… or Let it run in the Factory canvas, or with `alta factory continue {run.Id}` or `alta factory resume {run.Id}` in a terminal. The session of an agent does not lift the pause of a person, also not by continuing.");
         if (rows.FirstOrDefault(r => r.Status is BlockStatus.Running or BlockStatus.Asking) is { } busy && run.Status is RunStatus.Running or RunStatus.Blocked)
             return busy.Status == BlockStatus.Asking
                 ? M($"'{busy.BlockId}' wartet auf eine Antwort. Erst antworten oder den Lauf abbrechen.", $"'{busy.BlockId}' waits for an answer. Answer it or cancel the run first.")
                 : M($"'{busy.BlockId}' arbeitet noch. Fortsetzen geht, wenn kein Baustein arbeitet.", $"'{busy.BlockId}' is still working. A run is continued when none of its blocks works.");
-        // Whatever the state of the run: one that stopped at a failed block of another branch still waits for the person here.
-        if (rows.Where(r => r.Status == BlockStatus.Waiting).Select(r => definition.Blocks.FirstOrDefault(b => b.Id == r.BlockId)).FirstOrDefault(b => b != null && !Decides(b, by)) is { } guard)
+        // Whatever the state of the run: one that stopped at a failed block of another branch still waits for the person
+        // here, and so does a wait block a pause holds, which waits for the person once the run goes on.
+        if (rows.Where(r => r.Status is BlockStatus.Waiting or BlockStatus.Paused).Select(r => definition.Blocks.FirstOrDefault(b => b.Id == r.BlockId)).FirstOrDefault(b => b != null && !Decides(b, by)) is { } guard)
             return M($"Bei '{guard.Id}' entscheidet eine Person; die Session eines Agenten setzt den Lauf dort nicht fort. Im Canvas der Factory oder mit `alta factory continue` in einem Terminal.",
                 $"A person decides at '{guard.Id}'; the session of an agent does not continue the run there. In the Factory canvas, or with `alta factory continue` in a terminal.");
         return null;
@@ -217,7 +225,7 @@ public sealed partial class RunEngine
         {
             Id = row.Id, RunId = row.RunId, BlockId = Ids.GetValueOrDefault(row.BlockId, row.BlockId), Round = row.Round, Status = row.Status, Port = row.Port, Output = row.Output,
             Reason = row.Reason, StartedAt = row.StartedAt, EndedAt = row.EndedAt, Session = row.Session, Question = row.Question, QuestionUrl = row.QuestionUrl, Dialog = row.Dialog,
-            Brief = row.Brief, Cause = Cause(row.Cause), Usage = row.Usage, NotRun = row.NotRun, CarriedFrom = row.CarriedFrom, MadeBy = row.MadeBy
+            Brief = row.Brief, Cause = Cause(row.Cause), Usage = row.Usage, NotRun = row.NotRun, NeverBegan = row.NeverBegan, CarriedFrom = row.CarriedFrom, MadeBy = row.MadeBy
         };
     }
 
@@ -271,8 +279,8 @@ public sealed partial class RunEngine
     private static List<BlockRow> Latest(List<BlockRow> rows) => rows.Where(r => r.Status == BlockStatus.Done).GroupBy(r => r.BlockId)
         .OrderBy(g => rows.Where(r => r.BlockId == g.Key).Min(r => r.Id)).Select(g => g.MaxBy(r => r.Round)!).ToList();
 
-    // Where a run stood: the rounds that did not end as done, as one that works, waits, failed, reached a round limit or
-    // was cancelled while it worked, in the order they began; each is a token the engine holds (Apply keeps one open round
+    // Where a run stood: the rounds that did not end as done, as one that works, waits, failed, reached a round limit, was
+    // held by a pause or was cancelled while it worked, in the order they began; each is a token the engine holds (Apply keeps one open round
     // for each), and a block may hold two, as one that branches of different lengths lead to without a join. A run that
     // finished stood nowhere. This is where continuing goes on and where the tokens of a run are (TokensOf).
     private static List<BlockRow> Stood(RunRow run, List<BlockRow> rows) => run.Status == RunStatus.Finished ? [] : OpenRounds(rows).ToList();
@@ -805,7 +813,7 @@ public sealed partial class RunEngine
         var possible = ahead.Where(Outward).Select(b => new OutwardEffect(b.Id, b.Type)).ToArray();
         var unclear = ahead.Where(b => UnclearTypes.Contains(b.Type)).Select(b => b.Id).ToArray();
         // Every one that began, also one that failed or was stopped on its way: what it did until then, nobody knows.
-        var unclearRan = rows.Where(r => !r.NotRun).OrderBy(r => r.Id).Select(r => r.BlockId).Distinct()
+        var unclearRan = rows.Where(r => !r.NotRun && !NeverBegan(r)).OrderBy(r => r.Id).Select(r => r.BlockId).Distinct()
             .Where(id => rows.Where(r => r.BlockId == id).Select(r => MadeOf(r, rows, old)?.Type).Any(type => type != null && UnclearTypes.Contains(type))).ToArray();
         var drift = Owns(run) ? await Git.Drift(run.ProjectDirectory, run.Worktree!) : null;
         var number = ((await db.Checkpoints.AsNoTracking().Where(c => c.RunId == run.Id).MaxAsync(c => (int?)c.Number, token)) ?? 0) + 1;
@@ -896,8 +904,12 @@ public sealed partial class RunEngine
             if (preview.SkippedGates.Length > 0 && !request.AllowSkippedGates)
                 throw new FactoryException(M($"Der Token überspringt das Gate {string.Join(", ", preview.SkippedGates.Select(g => $"'{g}'"))} ohne ein eigenes Ergebnis, das den Port nahm, über den er es verlässt; ein Merge des neuen Laufs prüft es nicht. Das eigens bestätigen (--allow-skipped-gates).",
                     $"The token skips the gate {string.Join(", ", preview.SkippedGates.Select(g => $"'{g}'"))} without a result of its own that took the port it leaves it by, and a merge of the new run does not check it. Confirm that by itself (--allow-skipped-gates)."));
+            // A run on its way keeps its place in the line of its project for the run that continues it: those that wait in
+            // line behind it go on waiting. One that has ended has no place, and goes after them.
+            var onItsWay = old.Status is RunStatus.Running or RunStatus.Blocked;
             if (ProjectSettings.Read(old.ProjectDirectory).OneRunAtATime
-                && await db.Runs.AsNoTracking().AnyAsync(r => r.Project == old.Project && r.Id != old.Id && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked || r.Status == RunStatus.Queued)))
+                && await db.Runs.AsNoTracking().AnyAsync(r => r.Project == old.Project && r.Id != old.Id
+                    && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked || !onItsWay && r.Status == RunStatus.Queued)))
                 throw new FactoryException(M("In diesem Projekt läuft ein Lauf nach dem anderen, und ein anderer ist unterwegs. Fortsetzen, wenn er beendet ist.",
                     "This project runs one run at a time, and another one is on its way. Continue when it has ended."));
             at?.Invoke("checked");
@@ -943,16 +955,10 @@ public sealed partial class RunEngine
                     && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked || r.Status == RunStatus.Queued)))
                 throw new FactoryException(M($"Den Schlüssel '{concurrencyKey}' hält bereits ein anderer Lauf.", $"Concurrency key '{concurrencyKey}' is held by another run."));
             var now = DateTime.UtcNow;
-            foreach (var row in rows.Where(r => r.Status is not (BlockStatus.Done or BlockStatus.Failed or BlockStatus.Cancelled)))
-            {
-                row.Status = BlockStatus.Cancelled;
-                row.Question = null;
-                row.QuestionUrl = null;
-                row.EndedAt = now;
-            }
+            foreach (var row in rows.Where(r => r.Status is not (BlockStatus.Done or BlockStatus.Failed or BlockStatus.Cancelled))) CancelRound(row, now);
             // The run keeps what it names: where it worked, on which branch, from which commit. It no longer owns it.
             // One that had ended keeps how it ended.
-            endsNow = old.Status is RunStatus.Running or RunStatus.Blocked;
+            endsNow = onItsWay;
             if (endsNow)
             {
                 old.Status = RunStatus.Finished;
@@ -960,6 +966,8 @@ public sealed partial class RunEngine
                 old.Error = null;
                 old.EndedAt = now;
             }
+            // Continued, the run is paused no more, also one cancelled while a person had paused it.
+            old.Pause = null;
             old.ContinuedBy = id;
             var detail = JsonSerializer.Serialize(new
             {

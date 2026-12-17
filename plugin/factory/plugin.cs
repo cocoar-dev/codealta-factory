@@ -1067,6 +1067,19 @@ public sealed partial class FactoryPlugin : PluginBase
         cancel.Add((_, _) => Run(context, "cancel", async (factory, _, _) => Shown(await factory.Cancel(Required(stopped, "the id of the run"), why, Caller(context))), needsProject: false));
         root.Add(cancel);
 
+        string? paused = null, pauseNote = null;
+        var pause = new AltaCommand("pause", "Pause a run that is on its way: nothing new of it begins. What works finishes, and its result is kept; the blocks that come next wait. The run keeps its place in the line of its project, and the runs behind it wait too. It stands once no block works (pause.state: paused), and goes on with alta factory resume, or is continued or cancelled.") { new CommandUsage(), new HelpOption() };
+        pause.Add("<run-id>", "The id of the run.", value => paused = value);
+        pause.Add("note=", "Why the run is paused, in a few words: it is kept with the run.", value => pauseNote = value);
+        pause.Add((_, _) => Run(context, "pause", async (factory, _, _) => Shown(await factory.Pause(Required(paused, "the id of the run"), pauseNote, Caller(context))), needsProject: false));
+        root.Add(pause);
+
+        string? resumed = null;
+        var resume = new AltaCommand("resume", "Let a paused run go on: the blocks it held begin now. A person lifts the pause of a person: from the session of an agent the command is refused then.") { new CommandUsage(), new HelpOption() };
+        resume.Add("<run-id>", "The id of the run.", value => resumed = value);
+        resume.Add((_, _) => Run(context, "resume", async (factory, _, _) => Shown(await factory.Unpause(Required(resumed, "the id of the run"), Caller(context))), needsProject: false));
+        root.Add(resume);
+
         string? listed = null;
         var list = new AltaCommand("list", "List the runs of the project, the newest first.") { new CommandUsage(), new HelpOption() };
         list.Add("project=", "The project whose runs to list: its id, slug or path. Defaults to the project of the calling session.", value => listed = value);
@@ -1295,7 +1308,7 @@ public sealed partial class FactoryPlugin : PluginBase
     // The commands answer in the language of the host. The canvas chooses the language of its window itself.
     private static string HostLanguage => System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de" ? "de" : "en";
 
-    private static object Summary(RunInfo run) => new { run.Id, run.Workflow, run.Status, run.Outcome, run.Waiting, Error = run.Error?.In(HostLanguage), run.CreatedAt };
+    private static object Summary(RunInfo run) => new { run.Id, run.Workflow, run.Status, run.Outcome, Pause = run.Pause?.State, run.Waiting, Error = run.Error?.In(HostLanguage), run.CreatedAt };
 
     private static object Shown(Checkpoint kept) => new
     {
@@ -1316,11 +1329,11 @@ public sealed partial class FactoryPlugin : PluginBase
     private static object Shown(RunInfo run) => new
     {
         run.Id, run.Workflow, run.Project, run.Status, run.Outcome, Error = run.Error?.In(HostLanguage), run.WorkflowChanged, run.Waiting, run.Task, run.Inputs, run.CreatedAt, run.EndedAt, run.ConcurrencyKey, run.Origin,
-        run.RestartOf, run.Verdict, run.Events, run.Continues, run.ContinuedBy, run.Walk, run.Tokens, run.Returns,
+        run.RestartOf, run.Verdict, run.Events, run.Continues, run.ContinuedBy, run.Walk, run.Tokens, run.Returns, run.Pause,
         Checkpoints = run.Checkpoints?.Select(Shown).ToArray(),
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree, run.Repos,
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief,
-            b.StartedAt, b.EndedAt, b.Cause, b.Usage, b.NotRun, b.Problem, b.Fault, b.CarriedFrom, b.CarriedChanged, b.CarriedUnconfirmed, b.CarriedType, b.SentBack, b.CarriedWas })
+            b.StartedAt, b.EndedAt, b.Cause, b.Usage, b.NotRun, b.Problem, b.Fault, b.CarriedFrom, b.CarriedChanged, b.CarriedUnconfirmed, b.CarriedType, b.SentBack, b.CarriedWas, b.NeverBegan })
     };
 
     // The project of a command is the one --project names, else the one of the calling session. A command that needs

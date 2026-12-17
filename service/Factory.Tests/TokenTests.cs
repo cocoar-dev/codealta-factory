@@ -123,6 +123,27 @@ public class TokenTests
         Assert.Equal(["a.pass -> j#1:waiting"], Shown(await Decide(factory, run.Id, "a", "pass")));
     }
 
+    // A paused run holds the round a token comes to: the token is at that round, paused, with the port that led it there.
+    // At a join a branch that came first holds its token on its connection as always, and the join is held once the
+    // other comes. Let go, the held round begins.
+    [Fact]
+    public async Task A_token_a_pause_holds_is_paused_at_its_round_and_begins_when_the_run_is_let_go()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("fork", [Wait("lead", "next"), Wait("a", "pass"), Wait("b", "pass"), Join("j", "pass")],
+            ["start.next -> lead", "lead.next -> a", "lead.next -> b", "a.pass -> j", "b.pass -> j", "j.pass -> end"]);
+        var run = await factory.Start("fork");
+        await factory.Core.Engine.Pause(run.Id, null, Person);
+        Assert.Equal(["lead.next -> a#0:paused", "lead.next -> b#0:paused"], Shown(await Decide(factory, run.Id, "lead", "next")).Order());
+
+        await factory.Core.Engine.Unpause(run.Id, Person);
+        await factory.Core.Engine.Pause(run.Id, null, Person);
+        Assert.Equal(["lead.next -> b#0:waiting", "a.pass -> j#0:held"], Shown(await Decide(factory, run.Id, "a", "pass")));
+        Assert.Equal(["b.pass -> j#0:paused"], Shown(await Decide(factory, run.Id, "b", "pass")));
+        await factory.Core.Engine.Unpause(run.Id, Person);
+        Assert.Equal(["b.pass -> j#0:waiting"], Shown(await Checked(factory, run.Id)));
+    }
+
     // A join that leaves by a connection back to itself takes the token it just laid there, as it takes every token on its
     // connections when it ends: nothing is held there while another branch goes on.
     [Fact]

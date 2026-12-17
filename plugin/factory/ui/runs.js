@@ -9,12 +9,18 @@ export const at = text => new Date(text.endsWith("Z") ? text : text + "Z").getTi
 export const kindOfSource = run => !run.source || run.source.kind === "text" ? "text" : run.source.kind;
 
 // The state a run is shown in: a run stopped by a failed block failed, and one with a block that asks or waits asks or
-// waits, also while another branch of it still works: what needs a person comes first.
+// waits, also while another branch of it still works: what needs a person comes first. Then its pause: pausing while
+// a block still works (the service says requested), paused once none does; the person paused it, and the step it waits
+// for is theirs, after the answer, decision or retry that may stand beside it.
 export function runState(run) {
     if (run.status === "blocked" || run.status === "running" && run.blocks.some(b => b.status === "failed")) return "failed";
     if (run.status !== "running") return run.status;
-    return run.blocks.some(b => b.status === "asking") ? "asking" : run.blocks.some(b => b.status === "waiting") ? "waiting" : run.status;
+    return run.blocks.some(b => b.status === "asking") ? "asking" : run.blocks.some(b => b.status === "waiting") ? "waiting"
+        : run.pause?.state === "requested" ? "pausing" : run.pause?.state === "paused" ? "paused" : run.status;
 }
+
+// The rounds a pause holds: made, and not begun, until the run goes on.
+export const heldOf = run => run.blocks.filter(b => b.status === "paused");
 
 // How a finished run ended when that is not success, as its end blocks say: stopped or failed; else null.
 export const outcomeOf = run => run.status === "finished" && ["stopped", "failed", "continued"].includes(run.outcome) ? run.outcome : null;
@@ -65,10 +71,11 @@ export const previewCurrent = (state, asking, standing = null) =>
     state.shown && !state.reading && state.failed == null && JSON.stringify(state.shown.asking) === JSON.stringify(asking)
         && (state.shown.standing ?? null) === standing ? state.shown : null;
 
-// The state of a run a preview holds for: its status, the run that continues it, and the state of each round of its
-// blocks. A decision, a block that begins or ends, a cancel, or a continuing elsewhere changes it, and the preview is
-// read again.
-export const runStanding = run => run ? run.status + "|" + (run.continuedBy ?? "") + "|" + run.blocks.map(b => b.block + "#" + b.round + ":" + b.status).join(",") : null;
+// The state of a run a preview holds for: its status, the run that continues it, its pause, and the state of each
+// round of its blocks. A decision, a block that begins or ends, a pause or its lifting, a cancel, or a continuing
+// elsewhere changes it, and the preview is read again.
+export const runStanding = run => run ? run.status + "|" + (run.continuedBy ?? "") + "|" + (run.pause?.state ?? "") + "|"
+    + run.blocks.map(b => b.block + "#" + b.round + ":" + b.status).join(",") : null;
 
 // Whether a person agreed that the run may act outward again, as a preview asks it: the word is given for the preview it
 // was ticked at, by its confirmation (agreedFor), and counts only while that is the preview of what is asked.
@@ -342,9 +349,9 @@ export function cleanupText(outcome) {
         : t("Removed {count} runs; kept {kept}: their worktree has changes not committed.", {count: outcome.removed.length, kept: outcome.kept.length});
 }
 
-// A run needs a person when it asks, waits for a decision or failed.
-export const needsYou = run => ["asking", "waiting", "failed"].includes(runState(run));
-export const filters = {all: () => true, needs: needsYou, running: run => runState(run) === "running" || run.status === "queued", failed: run => runState(run) === "failed",
+// A run needs a person when it asks, waits for a decision, failed or is paused: it goes on only when a person lets it.
+export const needsYou = run => ["asking", "waiting", "failed", "paused"].includes(runState(run));
+export const filters = {all: () => true, needs: needsYou, running: run => ["running", "pausing"].includes(runState(run)) || run.status === "queued", failed: run => runState(run) === "failed",
     finished: run => run.status === "finished", cancelled: run => run.status === "cancelled"};
 
 // The workflow of a run: the longest name of the project its address ends with.
@@ -379,7 +386,7 @@ export const headline = run => run.source?.title || run.task;
 export function groupOf(run, group, workflows) {
     const kind = kindOfSource(run);
     switch (group) {
-        case "status": return needsYou(run) ? {key: "needs", order: 0, title: t("Needs you"), hint: t("Answer, decide or retry")}
+        case "status": return needsYou(run) ? {key: "needs", order: 0, title: t("Needs you"), hint: t("Answer, decide, retry or let it run")}
             : run.status === "finished" ? {key: "finished", order: 2, title: t("Finished")}
             : run.status === "cancelled" ? {key: "cancelled", order: 3, title: t("Cancelled")} : {key: "running", order: 1, title: t("Running")};
         case "day": { const day = dayOf(at(run.createdAt)); return {key: day, title: day}; }
@@ -414,6 +421,7 @@ export function groupRuns(runs, listing, workflows) {
 // - answer: the block that asks (the canvas answers it in a dialog);
 // - decide: the block that waits and its ports (none when the workflow is not known: the run opens);
 // - retry: the block that failed;
+// - unpause: a paused run, which goes on when it is let run;
 // - cancel: a run on its way;
 // null for a run that has ended.
 export function actionOf(run, definition) {
@@ -424,6 +432,7 @@ export function actionOf(run, definition) {
     if (state === "asking" && asking) return {kind: "answer", block: asking.block};
     if (state === "waiting" && waiting) return {kind: "decide", block: waiting.block, ports: definition ? portsOf(waiting.block, definition) : []};
     if (state === "failed" && failed) return {kind: "retry", block: failed.block};
+    if (state === "paused") return {kind: "unpause"};
     if (run.status === "running" || run.status === "queued") return {kind: "cancel"};
     return null;
 }
@@ -450,10 +459,11 @@ export const decisionOf = (run, block) => run.events?.findLast(e => e.kind === "
 
 // How long a run waited for a person, in milliseconds: its wait blocks, and the questions of its agents until they
 // were answered. A wait block is one its workflow calls so, or one where a decision was made. What still waits, waits
-// until now, or until its run ended.
+// until now, or until its run ended. A round a pause holds has not begun, and one held until its run ended never did
+// (neverBegan): neither waited.
 export function waitedOf(run, definition, now) {
     const span = (from, to) => from ? Math.max(0, (to ?? run.endedAt ? at(to ?? run.endedAt) : now) - at(from)) : 0;
-    return ranHere(run.blocks).reduce((total, b) => {
+    return ranHere(run.blocks).filter(b => b.status !== "paused" && !b.neverBegan).reduce((total, b) => {
         const waits = definition?.blocks.find(d => d.id === b.block)?.type === "wait" || b.status === "waiting" || decisionOf(run, b);
         return total + (waits ? span(b.startedAt, b.endedAt) : (b.dialog ?? []).reduce((asked, entry) => asked + span(entry.askedAt, entry.answeredAt ?? b.endedAt), 0));
     }, 0);
@@ -461,7 +471,7 @@ export function waitedOf(run, definition, now) {
 
 // What happened to a run besides the results of its blocks, in the order it happened, with its start and its end:
 // [{at, kind, block, round, by, detail}]. kind: start, the kinds of the events of the run (failed, round-limit, retry,
-// decide, cancel, restart, verdict, returns-reset), and finish. A retry has what it cleared as its detail: {reason, fromStart}.
+// decide, pause with its note, resume, cancel, restart, verdict, returns-reset), and finish. A retry has what it cleared as its detail: {reason, fromStart}.
 export function happenings(run) {
     const events = (run.events ?? []).map(event => {
         if (!["retry", "checkpoint", "continue", "returns-reset"].includes(event.kind)) return event;

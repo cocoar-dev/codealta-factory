@@ -321,6 +321,8 @@ public sealed partial class FactoryPlugin
                 Handle("runs.retry", (factory, _, request, _) => factory.Retry(request.RunId ?? "", request.Block ?? "", request.FromStart, new RunOrigin("canvas")));
                 Handle("runs.answer", (_, _, request, token) => AnswerQuestion(request.RunId ?? "", request.Block ?? "", request.Answer ?? "", new RunOrigin("canvas"), token, request.Round));
                 Handle("runs.cancel", (factory, _, request, _) => factory.Cancel(request.RunId ?? "", request.Note, new RunOrigin("canvas")));
+                Handle("runs.pause", (factory, _, request, _) => factory.Pause(request.RunId ?? "", request.Note, new RunOrigin("canvas")));
+                Handle("runs.resume", (factory, _, request, _) => factory.Unpause(request.RunId ?? "", new RunOrigin("canvas")));
                 Handle("runs.verdict", (factory, _, request, _) => factory.SetVerdict(request.RunId ?? "", request.Verdict ?? "", request.Note, new RunOrigin("canvas")));
                 Handle("runs.restart", (factory, _, request, token) => Restart(factory, project, canvas.SpaceId, request.Language == "de" ? "de" : "en",
                     request.RunId ?? "", new RunOrigin("canvas"), token));

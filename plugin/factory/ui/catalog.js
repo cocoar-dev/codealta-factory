@@ -27,18 +27,25 @@ export const outcomeIntents = {success: "success", stopped: "warning", failed: "
 export const stops = {agent:"A run whose agent chooses it would stop here.",script:"A run whose script chooses it would stop here.",command:"A run whose command passes would stop here.",
     wait:"A run where a person chooses it would stop here.",flow:"A run whose subflow ends there would stop here.",start:"A run could not begin.",
     labels:"A run would stop here once the labels are changed.",comment:"A run would stop here once the comment is posted.",git:"A run whose git passes would stop here.",github:"A run whose gh passes would stop here.",merge:"A run whose pull request is merged would stop here.",checks:"A run whose checks pass would stop here."};
-export const states = {queued:"waits in line",running:"running",asking:"asks",waiting:"waiting",failed:"failed",done:"done",blocked:"blocked",finished:"finished",cancelled:"cancelled"};
+// pausing, paused: the states of a run whose pause is requested or holds (runState); paused is also a round a pause
+// holds, named held (StateTag, round).
+export const states = {queued:"waits in line",running:"running",asking:"asks",waiting:"waiting",failed:"failed",done:"done",blocked:"blocked",finished:"finished",cancelled:"cancelled",pausing:"pausing",paused:"paused",held:"held"};
 export const tones = {start:"mint",end:"mint",agent:"rose",script:"violet",command:"blue",wait:"amber",flow:"indigo",exit:"mint",labels:"tracker",comment:"tracker",git:"git",github:"hub",merge:"hub",checks:"gates"};
 export const colors = {blue: "Blue", mint: "Mint", violet: "Violet", amber: "Amber", rose: "Rose", indigo: "Indigo"};
 export const symbols = {start:"play",end:"flag",agent:"bot",script:"file-code",command:"terminal",wait:"hand",flow:"workflow",exit:"log-out",labels:"tags",comment:"message-square-text",git:"git-compare",github:"github",merge:"git-merge",checks:"shield-check"};
 export const cardIcons = [...Object.values(symbols), "video", "search", "factory", "clock", "star", "package", "rocket", "mail", "database"];
 export const cardIcon = ({type, appearance}) => cardIcons.includes(appearance?.icon) ? appearance.icon : symbols[type];
 export const cardTone = ({type, appearance}) => Object.hasOwn(colors, appearance?.color) ? appearance.color : tones[type];
-export const intents = {queued:"none",running:"primary",asking:"warning",waiting:"warning",failed:"danger",blocked:"danger",done:"success",finished:"success",cancelled:"none"};
+export const intents = {queued:"none",running:"primary",asking:"warning",waiting:"warning",failed:"danger",blocked:"danger",done:"success",finished:"success",cancelled:"none",
+    pausing:"primary",paused:"warning",held:"none"};
 // The state of a run or a block, as a tag of the window; what follows the state goes after it. outcome: how a finished
-// run ended when that is not success, which gives the tag its tone.
-export const StateTag = ({status, outcome, children}) => html`<${Tag} minimal round intent=${outcome ? outcomeIntents[outcome] : intents[status] ?? "none"}
-    icon=${status === "running" ? html`<${Spinner} size=${10}/>` : undefined}>${t(states[status])}${outcome ? " · " + t(outcomes[outcome]) : ""}${children}<//>`;
+// run ended when that is not success, which gives the tag its tone. A run that works or is pausing turns, a paused run
+// and a round a pause holds show the sign of a pause; a round in the state paused is held (round: the tag is a round's).
+export const StateTag = ({status, outcome, round = false, children}) => {
+    const shown = round && status === "paused" ? "held" : status;
+    return html`<${Tag} minimal round intent=${outcome ? outcomeIntents[outcome] : intents[shown] ?? "none"}
+        icon=${status === "running" || status === "pausing" ? html`<${Spinner} size=${10}/>` : status === "paused" ? icon("pause", 11) : undefined}>${t(states[shown])}${outcome ? " · " + t(outcomes[outcome]) : ""}${children}<//>`;
+};
 export const workflowName = /^(?:shared\/)?[A-Za-z0-9][A-Za-z0-9_-]*$/;
 // The board is the space left between the palette and inspector. At React Flow's
 // default 50% minimum even a four-card row can be wider than that space.

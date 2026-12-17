@@ -118,7 +118,7 @@ export function CancelDialog({run, invoke, busy, failure, close}) {
                 ${failure && html`<${Callout} compact intent="danger" style=${{marginTop: 10}} role="alert">${failure}<//>`}
             </div>
             <footer className="ff-dialog-foot">
-                <${Action} variant="minimal" onClick=${close} text=${t("Let it run")}/>
+                <${Action} variant="minimal" onClick=${close} text=${t("Keep the run")}/>
                 <${Action} intent="danger" symbol="square" iconSize=${12} disabled=${busy} onClick=${cancel} text=${t("Cancel the run")}/></footer>
         </section>`;
 }

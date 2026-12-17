@@ -12,13 +12,15 @@ public sealed record CheckFact(string Name, string Status, double? Seconds);
 
 // One round of a block. Seconds: how long it worked, without WaitedSeconds, the time it waited for a person (an answer
 // to a question, or the decision of a wait block). NotRun: the row of a round limit, a round that never ran.
+// NeverBegan: a pause holds the round, or held it until its run ended: it has no time and is no attempt of its block,
+// while the way back that sent the work there counts.
 // Fault: where the agent of a later round saw the fault that sent the work back: work, check or environment. What the
 // problem was, in the agent's words, is not a fact: it stays with the run. Crossed: what led to the round is the token a
 // person put behind CauseBlock by CausePort when the run began (BlockCause.Crossed).
 public sealed record BlockFact(string Block, string Type, string? Preset, string? PresetVersion, int Round, string Status, string? Port,
     string? CauseBlock, string? CausePort, DateTime StartedAt, DateTime? EndedAt, double? Seconds, double WaitedSeconds, int Questions, string[] AnsweredIn,
     string? DecidedBy, bool HadNote, string? Fault, string? Verdict, Dictionary<string, double>? Metrics, CheckFact[]? Checks, BlockUsage? Usage, bool NotRun,
-    int? CauseRound = null, bool? Crossed = null);
+    int? CauseRound = null, bool? Crossed = null, bool? NeverBegan = null);
 
 public sealed record EventFact(DateTime At, string Kind, string? Block, int? Round, string? By);
 
@@ -143,13 +145,14 @@ public static class Facts
         // The time a question waited for its answer; an open one waits until the round ended.
         var asked = dialog.Sum(entry => DateTime.TryParse(entry.AskedAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out var from)
             ? Math.Max(0, ((DateTime.TryParse(entry.AnsweredAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out var to) ? to : row.EndedAt ?? from) - from).TotalSeconds) : 0);
-        var whole = row.EndedAt is { } ended ? Math.Max(0, (ended - row.StartedAt).TotalSeconds) : (double?)null;
+        var began = !RunEngine.NeverBegan(row);
+        var whole = began && row.EndedAt is { } ended ? Math.Max(0, (ended - row.StartedAt).TotalSeconds) : (double?)null;
         // A wait block does nothing but wait for a person.
         var waited = block?.Type == "wait" ? whole ?? 0 : asked;
         return new BlockFact(row.BlockId, block?.Type ?? "", block?.Use, block?.UseVersion, row.Round, row.Status, row.Port, cause?.Block, cause?.Port,
             row.StartedAt, row.EndedAt, whole is { } all ? Math.Round(Math.Max(0, all - waited), 1) : null, Math.Round(waited, 1), dialog.Count,
             dialog.Where(d => d.AnsweredIn != null).Select(d => d.AnsweredIn!).Distinct().ToArray(), decidedBy, hadNote, fault, verdict, metrics, checks,
-            row.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(row.Usage, WorkflowDefinition.Json), row.NotRun, cause?.Round, cause?.Crossed);
+            row.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(row.Usage, WorkflowDefinition.Json), row.NotRun, cause?.Round, cause?.Crossed, began ? null : true);
     }
 
     private const int ProblemLength = 240;
@@ -240,12 +243,15 @@ public static class Stats
         SentBack(run).Select(b => (b.CauseBlock!, b.CausePort!, b.Block, (BlockFact?)b)).Concat((run.Crossed ?? []).Where(c => c.Back).Select(c => (c.From, c.Port, c.To, (BlockFact?)null)));
 
     // Whether a round is the first a block ran in its run.
-    private static bool FirstRound(RunFact run, BlockFact block) => ReferenceEquals(run.Blocks.FirstOrDefault(b => b.Block == block.Block && !b.NotRun), block);
+    private static bool FirstRound(RunFact run, BlockFact block) => ReferenceEquals(run.Blocks.FirstOrDefault(b => b.Block == block.Block && Began(b)), block);
+
+    // Whether a round began: not one its limit stopped, and not one a pause holds or held until its run ended.
+    private static bool Began(BlockFact block) => !block.NotRun && block.NeverBegan != true;
 
     private static object Summary(IReadOnlyList<RunFact> runs)
     {
         var ended = runs.Where(r => r.EndedAt != null).ToList();
-        var ran = runs.SelectMany(r => r.Blocks).Where(b => !b.NotRun).ToList();
+        var ran = runs.SelectMany(r => r.Blocks).Where(Began).ToList();
         var sentBack = runs.Sum(r => WaysBack(r).Count());
         int Events(string kind) => runs.Sum(r => r.Events.Count(e => e.Kind == kind));
         return new
@@ -306,7 +312,7 @@ public static class Stats
         var workflows = chosen.GroupBy(r => r.Workflow).OrderBy(g => g.Key, StringComparer.Ordinal).Select(group =>
         {
             var runs = group.OrderBy(r => r.CreatedAt).ToList();
-            var rounds = runs.SelectMany(r => r.Blocks.Where(b => !b.NotRun).Select(b => (Run: r, Block: b))).ToList();
+            var rounds = runs.SelectMany(r => r.Blocks.Where(Began).Select(b => (Run: r, Block: b))).ToList();
             var blocks = rounds.GroupBy(x => x.Block.Block).Select(of =>
             {
                 var perRun = of.GroupBy(x => x.Run.Id).ToList();

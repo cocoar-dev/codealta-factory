@@ -55,6 +55,10 @@ public sealed class RunRow
     // Where it began when it went on where the run it continues stood: a RunWalk as JSON. The blocks its token passed
     // there count as visited first, for what a way back is.
     public string? Walk { get; set; }
+    // Who paused the run, when and why, as JSON (RunEngine.PauseMark): no new round of it begins until the pause is lifted.
+    // Whether the pause is still requested or has taken hold is not kept: it follows from its rounds (RunEngine.PauseOf).
+    // A run that ends loses it.
+    public string? Pause { get; set; }
 }
 
 // The files of a run at one moment, kept in git under refs/factory/<run>/<number> of each of its repositories.
@@ -129,6 +133,9 @@ public sealed class BlockRow
     public string? Usage { get; set; }
     // The row marks a round limit: the block was to start once more and did not run.
     public bool NotRun { get; set; }
+    // The round never began: a pause held it, and its run ended before the pause was lifted. Whatever led to it still
+    // led to it, as a way back that sent the work there.
+    public bool NeverBegan { get; set; }
     // The run whose round this is: a run that continues another brings the latest result of each of its blocks as a
     // round of its own, which no limit, cost or count of this run takes for one it ran. MadeBy: what the block that gave
     // it was then, a CarriedMade as JSON, kept however often the round is carried on.
@@ -179,7 +186,8 @@ public sealed class CallRow
 // queued: a run of a project with one run at a time, waiting for the one on its way to end; nothing of it has run yet.
 public static class RunStatus { public const string Queued = "queued", Running = "running", Blocked = "blocked", Finished = "finished", Cancelled = "cancelled"; }
 
-public static class BlockStatus { public const string Running = "running", Asking = "asking", Waiting = "waiting", Failed = "failed", Done = "done", Cancelled = "cancelled"; }
+// paused: a round of a paused run that has not begun; it begins when the pause is lifted.
+public static class BlockStatus { public const string Running = "running", Asking = "asking", Waiting = "waiting", Paused = "paused", Failed = "failed", Done = "done", Cancelled = "cancelled"; }
 
 public sealed class ModelProfileRow
 {
@@ -312,7 +320,9 @@ public sealed class FactoryStore
             "UPDATE run_repos SET HandedTo = (SELECT ContinuedBy FROM runs WHERE runs.Id = run_repos.RunId) WHERE RunId IN (SELECT Id FROM runs WHERE ContinuedBy IS NOT NULL) "
                 + "AND (EXISTS (SELECT 1 FROM run_repos AS next WHERE next.RunId = (SELECT ContinuedBy FROM runs WHERE runs.Id = run_repos.RunId) AND next.Name = run_repos.Name) "
                 + "OR NOT EXISTS (SELECT 1 FROM runs AS next WHERE next.Id = (SELECT ContinuedBy FROM runs WHERE runs.Id = run_repos.RunId)))"
-        ]
+        ],
+        // A run is paused: no new round of it begins, and a round it held may never begin.
+        ["ALTER TABLE runs ADD COLUMN Pause TEXT NULL", "ALTER TABLE outputs ADD COLUMN NeverBegan INTEGER NOT NULL DEFAULT 0"]
     ];
 
     private readonly DbContextOptions<FactoryDb> options;

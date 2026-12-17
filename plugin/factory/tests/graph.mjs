@@ -304,6 +304,14 @@ assert.deepEqual(subflowState(gates, {"gates.b": {block: "gates.b", status: "fai
 
 assert.deepEqual(latestBlocks({blocks: [{block: "a", round: 0, status: "done"}, {block: "a", round: 1, status: "running"}, {block: "b", round: 0, status: "done"}]}),
     {a: {block: "a", round: 1, status: "running"}, b: {block: "b", round: 0, status: "done"}});
+// A round a pause holds gives way to an older round of its block that still asks, works or waits, in either order of the
+// rounds; over one that ended it is the latest.
+const held = {block: "c", round: 1, status: "paused"}, asks = {block: "c", round: 0, status: "asking"};
+assert.deepEqual(latestBlocks({blocks: [asks, held]}).c, asks);
+assert.deepEqual(latestBlocks({blocks: [held, asks]}).c, asks);
+assert.deepEqual(latestBlocks({blocks: [{block: "c", round: 0, status: "running"}, held]}).c.status, "running");
+assert.deepEqual(latestBlocks({blocks: [{block: "c", round: 0, status: "done"}, held]}).c, held);
+assert.deepEqual(latestBlocks({blocks: [{block: "c", round: 0, status: "paused"}, {block: "c", round: 1, status: "running"}]}).c.status, "running");
 // A preset becomes an agent block named after it, which keeps only "use" in the file.
 const triage = {name: "triage", origin: "project", prompt: "Reproduce it.", ports: ["next", "unclear"], outputs: ["criteria"], tier: "standard", report: true};
 let presetDefinition;

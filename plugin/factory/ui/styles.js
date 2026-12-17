@@ -1,6 +1,7 @@
 // The look of the mass of a token: how opaque it is as a whole and how strongly it glows, in both themes (the filter that
 // draws the masses, mass.js, and the styles below), and its colours in each theme, where the block works, where a person
-// decides, where it waits for other branches, and where it stands still or was refused.
+// decides, where it waits for other branches or a pause holds it (with the sign of a pause), and where it stands still
+// or was refused.
 export const massLook = {
     opacity: 0.4, glow: 0.6,
     dark: {working: "#5cb8ea", waiting: "#f4c542", held: "#9ba6b5", stopped: "#f0795b"},
@@ -334,7 +335,7 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-marks {display:flex;gap:3px;margin-top:4px}
 .ff-marks i {flex:1;max-width:26px;height:5px;border-radius:3px;background:var(--panel3)}
 .ff-marks .ff-mark-done {background:var(--green)}.ff-marks .ff-mark-running {background:var(--accent)}.ff-marks .ff-mark-asking,.ff-marks .ff-mark-waiting {background:var(--amber)}
-.ff-marks .ff-mark-failed {background:var(--red)}.ff-marks .ff-mark-cancelled {background:var(--line-strong)}
+.ff-marks .ff-mark-failed {background:var(--red)}.ff-marks .ff-mark-cancelled {background:var(--line-strong)}.ff-marks .ff-mark-paused {background:var(--mass-held)}
 .ff-row-actions {display:flex;justify-content:flex-end;gap:4px}
 .ff-c-cost {text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 /* Work that was sent back. */
@@ -575,6 +576,11 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-node.ff-change-new {outline:2px solid color-mix(in srgb,var(--green) 55%,transparent);outline-offset:3px}
 .ff-node.ff-change-changed {outline:2px dashed color-mix(in srgb,var(--amber) 65%,transparent);outline-offset:3px}
 .ff-running {--status:var(--blue)}.ff-waiting,.ff-asking {--status:var(--amber)}.ff-failed,.ff-blocked {--status:var(--red)}.ff-done,.ff-finished {--status:var(--green)}.ff-cancelled {--status:var(--sub)}
+/* A round a pause holds: made, not begun. Its card is drawn dashed, as one that waits for the run to go on. */
+.ff-paused {--status:var(--mass-held)}
+.ff-node.ff-paused {border-style:dashed}
+/* The head of a run whose pause waits for its blocks names them. */
+.ff-pausing {display:inline-flex;align-items:center;gap:5px}
 .ff-node.ff-running,.ff-node.ff-waiting,.ff-node.ff-asking,.ff-node.ff-failed {border-color:var(--status);box-shadow:0 0 0 3px color-mix(in srgb,var(--status) 28%,transparent),0 6px 18px -12px #000}
 /* A block a mass is round has no glow of its own: the mass is its frame. */
 .ff-node.ff-enclosed {box-shadow:0 6px 18px -12px #000}
@@ -587,7 +593,7 @@ details.ff-crun-out>summary {cursor:pointer}
    while a token is dragged at 1001 too but later in the page and so over them, then port tags 1004, counts 1005,
    counters 1006 and points 1008, over what is held, so that the point meant shows. */
 .ff-masses {position:absolute;z-index:1001;overflow:visible;pointer-events:none}
-.ff-mass-working {--mass:var(--mass-working)}.ff-mass-waiting {--mass:var(--mass-waiting)}.ff-mass-held {--mass:var(--mass-held)}.ff-mass-stopped {--mass:var(--mass-stopped)}
+.ff-mass-working {--mass:var(--mass-working)}.ff-mass-waiting {--mass:var(--mass-waiting)}.ff-mass-held,.ff-mass-paused {--mass:var(--mass-held)}.ff-mass-stopped {--mass:var(--mass-stopped)}
 .ff-mass path {fill:none;stroke:var(--mass);stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 .ff-mass-frame {stroke-width:9.5px}
 /* A mass round a block that works breathes, slightly, as long as it works: a ring a little outside it, apart from the
@@ -599,6 +605,10 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-mass-piece {stroke-width:13px}
 /* How many tokens a mass holds, where it holds more than one: in the colour of the mass, whole, its number dark on each. */
 .ff-mass-count {position:absolute;left:0;top:0;z-index:1005;display:grid;place-items:center;box-sizing:border-box;min-width:20px;height:20px;padding:0 5px;border:2px solid var(--sheet);border-radius:10px;background:var(--mass);color:#1c2127;font-size:11px;font-weight:700;pointer-events:none}
+/* A mass a pause holds wears the sign of a pause, where a count would stand: grey as a token that waits for other
+   branches, and told apart from it by the sign. */
+.ff-mass-pause {position:absolute;left:0;top:0;z-index:1005;display:flex;align-items:center;justify-content:center;gap:3px;box-sizing:border-box;width:20px;height:20px;border:2px solid var(--sheet);border-radius:10px;background:var(--mass);pointer-events:none}
+.ff-mass-pause i {display:block;width:3px;height:8px;border-radius:1px;background:#1c2127}
 /* While a preview is read again after a change, the masses it showed stay, paler: they are of the request before. */
 .ff-board-reading .ff-masses,.ff-board-reading .ff-mass-count {opacity:.45;transition:opacity .2s}
 /* Its hint stands at the foot of the board: the ways back run along the top of most graphs. */
@@ -681,6 +691,8 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-output h4 {margin:0 0 4px;font-size:12px;color:var(--sub)}
 .ff-output > .bp6-button {align-self:flex-start}
 .ff-now p {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+/* A sentence beside its sign wraps beside it, not under it. */
+.ff-now .ff-now-text {flex:1 1 0;min-width:0}
 .ff-now p+p {margin-top:4px}
 .ff-app .ff-now {margin-top:12px}
 .ff-report ul {margin:0;padding-left:18px}
