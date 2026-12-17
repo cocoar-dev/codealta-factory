@@ -433,6 +433,8 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-preview-why {max-width:340px;font-size:12.5px}
 .ff-preview-actions {display:flex;align-items:center;gap:6px}
 .ff-continue-panel>h3 {margin:12px 0 8px}
+/* For a run on its way: what Apply does, in one line under the title, as the band says it. */
+.ff-continue-effect {margin:0 0 10px;font-size:13px}
 .ff-continue-panel>.bp6-callout {margin-bottom:10px}
 .ff-continue-panel[aria-busy=true] .ff-happens-list {opacity:.7}
 .ff-happens-list {margin:10px 0 4px;border:1px solid var(--line);border-radius:8px;background:var(--sheet)}

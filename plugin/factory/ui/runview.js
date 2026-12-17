@@ -5,7 +5,7 @@ import {useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, NonIdealState, Spinner, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
 import {gateResult, sectionsOf} from "./outputs.js";
-import {actionOf, at, cancelNote, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, flowOf, groupRuns, happenings, headline, kindOfSource, outcomeOf, ranHere, roundType, runState, sentBack, usageOf, waitedOf, worktreesOf} from "./runs.js";
+import {actionOf, at, cancelNote, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, flowOf, groupRuns, happenings, headline, kindOfSource, outcomeOf, ranHere, roundType, runState, sentBack, stands, usageOf, waitedOf, worktreesOf} from "./runs.js";
 import {faultName, spent, tokens} from "./stats.js";
 import {Action, Chip, Field, Segmented, Select, Text, arrowTo, icon, rich, useDialog} from "./controls.js";
 import {intents, outcomeIntents, outcomes, StateTag, live, span} from "./catalog.js";
@@ -195,8 +195,13 @@ export function RunHead({run, definition, previewing, workflows, position, count
                 text=${kind === "pr" ? t("PR #{number}", {number: run.source.id}) : kind === "issue" ? t("Issue #{number}", {number: run.source.id}) : t("Open source")}/>`}
             <${Action} symbol="pencil" disabled=${!workflows.some(w => w.name === flow)} title=${workflows.some(w => w.name === flow) ? "" : t("The workflow of this run no longer exists.")}
                 onClick=${() => toEditor(flow)} text=${t("Open in editor")}/>
-            ${continuable(run) && !changed && !previewing && html`<${Action} symbol="redo-2" iconSize=${13} data-continue="head" onClick=${() => resume(run)} text=${t("Continue…")}
-                title=${t("Go on in the worktree of this run with the workflow as it is now, as a new run. Shows first what that would do.")}/>`}
+            ${continuable(run) && !changed && !previewing && (stands(run)
+                // A person reaches into a run that stands, with its token ready to move; a run that ended is continued by a
+                // new run; while a block works or asks, neither.
+                ? html`<${Action} symbol="move" iconSize=${13} data-continue="head" onClick=${() => resume(run, true)} text=${t("Manipulate…")}
+                    title=${t("Move its token, or count a way back anew, and see what that does before it is applied.")}/>`
+                : !active && html`<${Action} symbol="redo-2" iconSize=${13} data-continue="head" onClick=${() => resume(run)} text=${t("Continue…")}
+                    title=${t("Go on in the worktree of this run with the workflow as it is now, as a new run. Shows first what that would do.")}/>`)}
             ${active && html`<${Action} symbol="square" iconSize=${12} onClick=${() => cancel(run)} text=${t("Cancel the run…")}/>`}
         </div>
         <div className="ff-detail-meta">
@@ -220,7 +225,7 @@ export function RunHead({run, definition, previewing, workflows, position, count
             ${t("Waits in line: the project runs one run at a time, and this one starts when the one on its way ends. Settings of a workflow, Runs.")}<//></div>`}
         ${changed && html`<div className="ff-notices"><${Callout} compact intent="warning">
             <p>${t("The workflow has changed since this run started. This run, and a retry in it, go on with what it started with.")}</p>
-            ${continuable(run) ? html`<div className="ff-notice-way"><${Action} intent="primary" symbol="redo-2" iconSize=${13} data-continue="notice" onClick=${() => resume(run)} text=${t("Continue with the new workflow…")}/>
+            ${continuable(run) ? html`<div className="ff-notice-way"><${Action} intent="primary" symbol="redo-2" iconSize=${13} data-continue="notice" onClick=${() => resume(run, stands(run))} text=${t("Continue with the new workflow…")}/>
                     <span className="ff-hint">${t("keeps the work in the worktree")}</span></div>`
                 : html`<p className="ff-hint">${t("This run has no worktree of its own to continue in. So it can only start again.")}</p>`}
             <div className="ff-notice-way">${restarting

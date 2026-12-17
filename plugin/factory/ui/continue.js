@@ -4,8 +4,8 @@ import {language, said, t} from "./i18n.js";
 import {Fragment, useEffect, useRef, useState} from "react";
 import {Callout, Spinner, Tag, TextArea} from "@blueprintjs/core";
 import {html} from "codealta";
-import {addAt, changedFiles, checkpointStates, continueAsked, continueRequest, displayOf, dropCounts, effectsAgreed, exitsOf, freshChoice, gatesAgreed, givenTo, mapRows, mappedTo,
-    placeChoices, placeOf, placesEditable, placesNamed, previewAsked, previewCurrent, previewIdle, previewRead, putAt, resetAsked, resetsOffered, resetsShown, takeAway} from "./runs.js";
+import {addAt, changedFiles, checkpointStates, continueAsked, continueRequest, displayOf, dropCounts, effectsAgreed, exitsOf, freshChoice, gatesAgreed, givenTo, manipulation, mapRows, mappedTo,
+    placeChoices, placeOf, placesEditable, placesNamed, previewAsked, previewCurrent, previewIdle, previewRead, putAt, resetAsked, resetEach, resetsOffered, resetsShown, runStanding, takeAway} from "./runs.js";
 import {Action, Field, Select, icon} from "./controls.js";
 import {nameOf} from "./stats.js";
 
@@ -155,15 +155,15 @@ function WhereItGoesOn({read, current, name, where, setWhere, act, blocks, fault
         ${(counters.length > 0 || unfit.length > 0) && html`<div className="ff-fact"><span>${t("Counters of the ways back")}</span><div>${counters.map(line => {
                 const port = line.from + "." + line.port, asked = resets.includes(port), connection = counterLine(line, blocks);
                 return html`<div key=${port + ">" + line.to} className="ff-counter-row"><span className="ff-mono">${connection}</span> <span className="ff-hint">· ${counterText(line)}</span>
-                    <label className="ff-check"><input type="checkbox" checked=${asked} disabled=${!name} aria-label=${t("Count {line} anew in the new run", {line: connection})}
-                        onChange=${e => act.reset(port, e.target.checked)}/>${t("Count anew in the new run")}</label>
+                    <label className="ff-check"><input type="checkbox" checked=${asked} disabled=${!name} aria-label=${t("Count {line} anew", {line: connection})}
+                        onChange=${e => act.reset(port, e.target.checked)}/>${t("Count anew")}</label>
                     ${faultsAt(port).map((fault, index) => html`<div key=${index} className="ff-reason">${said(fault.why)}</div>`)}</div>`;
             })}
             ${unfit.map(port => html`<div key=${port} className="ff-counter-row"><span className="ff-mono">${port}</span> <span className="ff-hint">· ${t("asked to count anew; no counter of this preview offers it")}</span>
-                <label className="ff-check"><input type="checkbox" checked=${true} aria-label=${t("Count {line} anew in the new run", {line: port})}
-                    onChange=${e => act.reset(port, e.target.checked)}/>${t("Count anew in the new run")}</label>
+                <label className="ff-check"><input type="checkbox" checked=${true} aria-label=${t("Count {line} anew", {line: port})}
+                    onChange=${e => act.reset(port, e.target.checked)}/>${t("Count anew")}</label>
                 ${faultsAt(port).map((fault, index) => html`<div key=${index} className="ff-reason">${said(fault.why)}</div>`)}</div>`)}
-            <p className="ff-hint">${t("A counter counts across continued runs, as the new run begins with it. Counting anew is part of what continuing does: Cancel leaves it as it is.")}</p></div></div>`}
+            <p className="ff-hint">${t("A counter counts across continued runs. Counting anew is done once you confirm: Cancel leaves it as it is.")}</p></div></div>`}
         <label className="ff-check"><input type="checkbox" checked=${fresh} disabled=${!name || nowhere}
             onChange=${e => setWhere({fresh: e.target.checked, entries: [], map: [], reset: []})}/>${t("From the start, carry nothing")}</label>
         ${nowhere && html`<p className="ff-hint">${t("The run had finished and stood nowhere: it begins at the start. Choose a block to go on at, to carry its results.")}</p>`}
@@ -360,6 +360,14 @@ function WhatHappens({read, current, failed, own, name, setName, where, setWhere
     </div>`;
 }
 
+// Whether the workflow a preview read differs from the run's, as its changes say; nothing is known without them.
+const differs = changes => !!changes && [changes.added, changes.changed, changes.removed, changes.connectionsAdded, changes.connectionsRemoved, changes.settings]
+    .some(list => list.length > 0);
+// What applying the view "Manipulate" does, in one line: nothing, counters that count anew in this run, or a new run.
+const effectLine = (effect, ports) => effect === "none" ? t("Nothing changed.")
+    : effect === "run" ? t("Acts in this run: {ports} count anew.", {ports: ports.join(", ")})
+    : t("A new run takes over in this worktree. This run ends as continued.");
+
 // The preview of continuing a run, as the canvas holds it while it is open: the workflow, where it goes on, the task
 // and the word for what acts outward, and the preview the service read for them. When the preview opens, nothing is
 // chosen but where the run stood, or the block it was opened at; when the workflow of the run is gone, none is chosen
@@ -372,14 +380,19 @@ function WhatHappens({read, current, failed, own, name, setName, where, setWhere
 // the point it is put at (adding). The graph and the list move, take away and add tokens and ask for counters to count
 // anew by the same functions (put, take, add, reset), and each says where it was put (moved), which the band tells with
 // the preview read for it.
-// open: {key, entries} while the preview is open, a new key for each opening; null while it is not. run: the run.
+// For a run on its way the preview is the view "Manipulate", and what applying it does (effect) is what is asked: nothing,
+// counters that count anew in this run, or a new run that takes over (manipulation). The service continues with the
+// workflow as it is now, so a workflow that differs from the run's, or another one chosen, takes a new run. A run that
+// ended is only ever continued by a new run.
+// open: {key, entries, moving} while the preview is open, a new key for each opening, and whether it opens with moving
+// switched on, as "Manipulate…" of a run that stands asks for it; null while it is not. run: the run.
 // read: asks the service for a preview, without the busy state and the alert of the canvas: resolves to the preview, or
 // rejects with what went wrong. invoke: what continuing goes through.
 export function useContinuePreview(open, run, workflows, read, invoke) {
     // The workflow of the run by its exact address: another of the same name, shared or of the project, is not it.
     const own = run ? nameOf(run.workflow) : "";
     const begin = () => ({key: open?.key, name: workflows.some(w => w.name === own) ? own : "", where: {fresh: false, entries: open?.entries ?? [], map: [], reset: []}, task: "",
-        agreedFor: null, gatesFor: null, sending: false, moving: false, adding: false, moved: null, told: 0});
+        agreedFor: null, gatesFor: null, sending: false, moving: open?.moving === true, adding: false, moved: null, told: 0});
     const [form, setForm] = useState(begin);
     const [held, setHeld] = useState(previewIdle);
     const [refreshed, setRefreshed] = useState(0);
@@ -396,15 +409,18 @@ export function useContinuePreview(open, run, workflows, read, invoke) {
     const setName = next => { if (sending) return; set({name: next, where: {...where, entries: [], map: [], reset: []}, moved: null, moving: false, adding: false}); setHeld(previewIdle); };
     const asking = open && run && name ? {name, ...continueAsked(where)} : null;
     const key = JSON.stringify(asking);
+    // The preview holds for the state of the run it was read in: a decision, a block that begins or ends, or a cancel
+    // reads it again, and until then no preview is the one of what is asked.
+    const standing = runStanding(run);
     useEffect(() => {
         if (!asking) return;
         const number = ++asked.current;
-        setHeld(current => previewAsked(current, number, asking));
+        setHeld(current => previewAsked(current, number, asking, standing));
         read({runId: run.id, ...asking}).then(result => setHeld(current => previewRead(current, number, result)),
             error => setHeld(current => previewRead(current, number, null, said(error?.message ?? ""))));
-    }, [open?.key, run?.id, key, refreshed]);
+    }, [open?.key, run?.id, key, refreshed, standing]);
     const shown = held.shown;
-    const current = previewCurrent(held, asking);
+    const current = previewCurrent(held, asking, standing);
     const rows = where.fresh ? [] : mapRows(shown, where.map);
     // A fault of the request stands in the row it is about: one of the mapping where the results left are listed, else
     // with where the run goes on; a fault of the workflow or the run above. Faults come as {de, en}, a new object with
@@ -417,9 +433,16 @@ export function useContinuePreview(open, run, workflows, read, invoke) {
     const fresh = freshChoice(where, current).checked;
     const agreed = effectsAgreed(current, agreedFor);
     const gatesOk = gatesAgreed(current, gatesFor);
-    // Why it cannot be continued yet, said beside the button.
-    const why = sending ? t("Continuing…") : !name ? t("Choose the workflow first") : held.reading ? t("The preview is being updated…")
-        : held.failed != null ? t("The preview could not be read.") : !current ? t("The preview is being updated…") : current.refused ? said(current.refused)
+    const onWay = run?.status === "running" || run?.status === "blocked";
+    // The changes of the workflow as the preview shown names them, also while the next is read, so that the effect does not flicker.
+    const effect = !onWay ? "new" : manipulation(where, task, name !== own || differs((current ?? shown)?.changes));
+    const sendingText = effect === "run" ? t("Applying…") : t("Continuing…");
+    // Why it cannot be applied or continued yet, said beside the button. Counters that count anew in this run need the run
+    // to stand, as the preview says it (refused), but nothing else of what continuing needs: neither a workflow that can
+    // continue the run, nor a word for what acts outward or for the gates, nor a task.
+    const why = sending ? sendingText : !name ? t("Choose the workflow first") : held.reading ? t("The preview is being updated…")
+        : held.failed != null ? t("The preview could not be read.") : !current ? t("The preview is being updated…")
+        : effect === "none" ? t("Nothing to apply yet.") : current.refused ? said(current.refused) : effect === "run" ? null
         : current.faults.length > 0 ? t("This workflow cannot continue the run") : current.fresh && !task.trim() ? t("Say what the new run is to do.")
         : !agreed ? t("Confirm first that it may act outward again.") : !gatesOk ? t("Confirm first that the token may skip the gates.") : null;
     // The places of the list, where the run stood until one is changed, as the preview of exactly this request says it,
@@ -443,7 +466,7 @@ export function useContinuePreview(open, run, workflows, read, invoke) {
     };
     const add = to => places?.includes(to) ? set(tell(t("A token goes on there already.")))
         : moveTo(addAt(where, current, to), t("Token added {place}.", {place: placeSaid(to, blocks)}));
-    const reset = (port, on) => { if (!sending) set({where: resetAsked(where, port, on), ...tell(on ? t("{port} is to count anew in the new run.", {port}) : t("{port} counts on.", {port}))}); };
+    const reset = (port, on) => { if (!sending) set({where: resetAsked(where, port, on), ...tell(on ? t("{port} is to count anew.", {port}) : t("{port} counts on.", {port}))}); };
     // From the start nothing is moved on the graph: it disarms the switch and a token to add, as another workflow does.
     return {own, name, setName, where, setWhere: next => set({where: next, moved: null, ...(next.fresh ? {moving: false, adding: false} : {})}), task, setTask: next => set({task: next}), sending,
         places, editable, moving, setMoving: on => set({moving: on && !where.fresh, adding: false}), adding: moving && adding, setAdding: on => set({adding: on && moving}), moved, told,
@@ -453,15 +476,22 @@ export function useContinuePreview(open, run, workflows, read, invoke) {
         allowed: !!shown && shown.confirmation === agreedFor, canAllow: !!current && !sending,
         setAllowed: next => { if (current) set({agreedFor: next ? current.confirmation : null}); },
         allowedGates: !!shown && shown.confirmation === gatesFor, setAllowedGates: next => { if (current) set({gatesFor: next ? current.confirmation : null}); },
-        held, shown, current, rows, faults, entryFaults, mapFaults, fresh, why,
+        held, shown, current, rows, faults, entryFaults, mapFaults, fresh, why, onWay, effect, sendingText,
         refresh: () => { if (!held.reading && !sending) setRefreshed(count => count + 1); },
-        // Resolves to the new run, or null when continuing failed; the canvas says why, as of any action.
+        // Resolves to the new run, to {applied} when counters count anew in this run (what resetEach says: at least one
+        // port was reset), or null when nothing was done; the canvas says why, as of any action.
         go: async () => {
             if (why != null) return null;
             const sent = form.key;
             // What was armed on the graph is for this preview, which ends with continuing, also when continuing fails.
             setForm(state => ({...state, sending: true, moving: false, adding: false}));
-            try { return await invoke("runs.continue", continueRequest(run, current, task, agreed && current.needsEffects, language(), gatesOk && current.skippedGates.length > 0)); }
+            try {
+                if (effect !== "run") return await invoke("runs.continue", continueRequest(run, current, task, agreed && current.needsEffects, language(), gatesOk && current.skippedGates.length > 0));
+                // Once a port was reset the run changed: the view ends, and the canvas says what was done and what not.
+                // When the first fails nothing changed, and the view stays open with what is asked.
+                const applied = await resetEach([...where.reset], port => invoke("runs.returns.reset", {runId: run.id, port}));
+                return applied.done.length > 0 ? {applied} : null;
+            }
             finally { setForm(state => state.key === sent ? {...state, sending: false} : state); }
         }};
 }
@@ -474,27 +504,30 @@ function previewSaid(preview) {
     if (held.failed != null) return [t("The preview could not be read."), held.failed].filter(Boolean).join(" ");
     if (!shown) return "";
     const crossed = (shown.crossed ?? []).map(line => counterLine(line, shown.blocks) + " · " + countLine(line));
-    return [moved, held.reads === 1 ? t("The preview is shown.") : t("The preview is updated."), whereLine(shown, name, where, shown.blocks, entryFaults),
+    return [moved, held.reads === 1 ? t("The preview is shown.") : t("The preview is updated."), preview.onWay ? effectLine(preview.effect, where.reset) : null,
+        whereLine(shown, name, where, shown.blocks, entryFaults),
         crossed.length > 0 ? t("Crosses {lines}.", {lines: crossed.join("; ")}) : null, ...entryFaults.map(fault => said(fault)),
         shown.refused ? said(shown.refused) : null, faults.length > 0 ? t("This workflow cannot continue the run") + ": " + faults.map(fault => said(fault)).join(" ") : null,
         mapFaults.length > 0 ? t("A result cannot be given to the block chosen.") : null, shown.fresh ? t("The new run needs a task of its own.") : null].filter(Boolean).join(" ");
 }
 
-// The band over the board while a run is previewed: nothing runs yet. Continue is today's continue of the preview shown,
-// with its confirmation (go: the canvas sends it, and opens what it answers); Cancel and Escape end the preview, but not
-// while continuing is sent, which cannot be taken back. The focus comes here when the preview opens. What keeps it from
-// continuing is said beside the button, which a keyboard does not reach while it is disabled. A polite live region says
-// that the preview is shown, each time it was read again, and that the run is being continued.
+// The band over the board while a run is previewed: nothing changes yet. For a run on its way it is the view
+// "Manipulate", and says what Apply does (effectLine); for a run that ended, that a new run goes on, with Continue.
+// Either sends the preview shown with its confirmation (go: the canvas sends it, and opens what it answers); Cancel and
+// Escape end the preview, but not while it is sent, which cannot be taken back. The focus comes here when the preview
+// opens. What keeps it from going on is said beside the button, which a keyboard does not reach while it is disabled. A
+// polite live region says that the preview is shown, each time it was read again, what Apply does when that changes, and
+// that it is being sent.
 export function PreviewBand({run, preview, busy, close, go}) {
     const head = useRef(null);
     useEffect(() => { head.current?.focus(); }, []);
-    const ends = run.status === "running" || run.status === "blocked";
-    const sending = preview.sending;
-    return html`<section className="ff-preview-band" aria-label=${t("Preview of continuing")} aria-busy=${sending}>
+    const {sending, onWay, effect} = preview;
+    return html`<section className="ff-preview-band" aria-label=${onWay ? t("Manipulating the run") : t("Preview of continuing")} aria-busy=${sending}>
         <span className="ff-preview-mark" aria-hidden="true">${icon("eye", 15)}</span>
-        <h2 ref=${head} tabIndex="-1">${t("Preview – nothing runs yet")}</h2>
-        <span className="ff-hint ff-preview-says">${t("A new run goes on in the worktree of this run.")} ${ends ? t("This run ends as continued and keeps its history.") : t("This run stays as it ended and hands its worktree over.")}</span>
-        ${(sending || preview.held.reading) && html`<span className="ff-hint ff-inline"><${Spinner} size=${12}/>${sending ? t("Continuing…") : preview.shown ? t("Updating…") : t("Looking at the worktree…")}</span>`}
+        <h2 ref=${head} tabIndex="-1">${onWay ? t("Manipulate – nothing changes yet") : t("Preview – nothing runs yet")}</h2>
+        ${onWay ? html`<span className="ff-hint ff-preview-says" data-effect=${effect}>${effectLine(effect, preview.where.reset)}</span>`
+            : html`<span className="ff-hint ff-preview-says">${t("A new run goes on in the worktree of this run.")} ${t("This run stays as it ended and hands its worktree over.")}</span>`}
+        ${(sending || preview.held.reading) && html`<span className="ff-hint ff-inline"><${Spinner} size=${12}/>${sending ? preview.sendingText : preview.shown ? t("Updating…") : t("Looking at the worktree…")}</span>`}
         <span className="ff-grow"></span>
         ${preview.why && !preview.held.reading && !sending && html`<span className="ff-reason ff-preview-why">${preview.why}</span>`}
         <span className="ff-preview-actions">
@@ -505,27 +538,32 @@ export function PreviewBand({run, preview, busy, close, go}) {
                 onClick=${() => preview.setAdding(!preview.adding)} text=${t("Add token")} title=${t("Puts another token at the point clicked next, for a branch that goes on beside the others.")}/>`}
             <${Action} variant="minimal" symbol="refresh-cw" disabled=${!preview.name || sending} onClick=${preview.refresh} text=${t("Refresh the preview")}/>
             <${Action} variant="minimal" disabled=${sending} onClick=${close} text=${t("Cancel")}/>
-            <${Action} intent="primary" symbol="play" iconSize=${12} disabled=${busy || preview.why != null} onClick=${go} text=${t("Continue")}/></span>
-        <span className="ff-sr-only" aria-live="polite"><span key=${preview.held.number + "/" + preview.held.reading + "/" + sending + "/" + preview.told}>${sending ? t("Continuing…") : previewSaid(preview)}</span></span>
+            <${Action} intent="primary" symbol=${onWay ? "check" : "play"} iconSize=${12} disabled=${busy || preview.why != null} onClick=${go} text=${onWay ? t("Apply") : t("Continue")}/></span>
+        <span className="ff-sr-only" aria-live="polite"><span key=${preview.held.number + "/" + preview.held.reading + "/" + sending + "/" + preview.told + "/" + effect}>${sending ? preview.sendingText : previewSaid(preview)}</span></span>
     </section>`;
 }
 
 // The panel beside the board while a run is previewed, in the place of its steps: what the new run is to do, then what
 // continuing would do, a row for each, one line first and the details on demand. What keeps the workflow or the run from
-// continuing stands above, as an alert.
+// continuing stands above, as an alert. For a run on its way it says first what Apply does, as the band does, and the
+// rows stand under what a new run does or would do, as Apply makes one take over or not.
 // While continuing is sent, nothing in it can be changed (inert).
 export function ContinuePanel({preview, workflows}) {
-    const {shown, held, faults} = preview;
+    const {shown, held, faults, onWay, effect} = preview;
     const panel = useRef(null);
     useEffect(() => { panel.current?.toggleAttribute("inert", preview.sending); }, [preview.sending]);
-    return html`<aside ref=${panel} className="ff-panel ff-run-panel ff-continue-panel" aria-label=${t("What continuing does")} aria-busy=${held.reading}>
-        <h3>${t("What continuing does")}</h3>
+    const title = onWay ? t("What Apply does") : t("What continuing does");
+    return html`<aside ref=${panel} className="ff-panel ff-run-panel ff-continue-panel" aria-label=${title} aria-busy=${held.reading}>
+        <h3>${title}</h3>
+        ${onWay && html`<p className="ff-continue-effect" data-effect=${effect}>${effectLine(effect, preview.where.reset)}</p>`}
         ${held.failed != null && html`<${Callout} compact intent="danger" role="alert" title=${t("The preview could not be read.")}>${held.failed || t("Refresh the preview to read it again.")}<//>`}
         ${shown?.refused && html`<${Callout} compact intent="danger" role="alert">${said(shown.refused)}<//>`}
         ${faults.length > 0 && html`<${Callout} compact intent="danger" role="alert" title=${t("This workflow cannot continue the run")}>${faults.map((fault, index) => html`<div key=${index}>${said(fault)}</div>`)}<//>`}
-        <${Field} label=${preview.fresh ? t("What should the new run do?") : t("What should the new run do? (optional)")}>
+        <${Field} label=${preview.fresh ? t("What should the new run do?") : onWay ? t("What should a new run do? (optional)") : t("What should the new run do? (optional)")}>
             <${TextArea} fill className="ff-prose" rows=${3} value=${preview.task} onChange=${e => preview.setTask(e.target.value)} aria-required=${preview.fresh}
-                placeholder=${preview.fresh ? t("The next step, or what to improve, in your words") : t("Empty: the new run keeps the task of this run")}/><//>
+                placeholder=${preview.fresh ? t("The next step, or what to improve, in your words")
+                    : onWay ? t("A task makes a new run take over") : t("Empty: the new run keeps the task of this run")}/><//>
+        ${onWay && html`<h3 className="ff-continue-rows">${effect === "new" ? t("What the new run does") : t("What a new run would do")}</h3>`}
         <${WhatHappens} read=${shown} current=${preview.current} failed=${held.failed} own=${preview.own} name=${preview.name} setName=${preview.setName} where=${preview.where} setWhere=${preview.setWhere} act=${preview}
             rows=${preview.rows} entryFaults=${preview.entryFaults} mapFaults=${preview.mapFaults} faults=${faults} workflows=${workflows} allowed=${preview.allowed} canAllow=${preview.canAllow} setAllowed=${preview.setAllowed}
             allowedGates=${preview.allowedGates} setAllowedGates=${preview.setAllowedGates}/>

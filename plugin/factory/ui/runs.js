@@ -28,6 +28,19 @@ export const changedFiles = count => count === 1 ? t("1 file changed or new") : 
 // Whether it can right now (no block of it works) is what the preview says.
 export const continuable = run => !!run.worktree && !run.continuedBy && run.status !== "queued";
 
+// Whether a run stands: it is on its way, and no block of it works or asks. Only then can a person reach into it: the
+// service refuses to continue a run while a block works or asks, whose session still lives.
+export const stands = run => (run.status === "running" || run.status === "blocked") && !run.blocks.some(b => b.status === "running" || b.status === "asking");
+
+// What applying a manipulation of a run on its way does: "none" while nothing is asked; "run" when it only asks counters
+// to count anew, which the run itself does (runs.returns.reset); "new" when a new run has to take over: a token moved,
+// added or taken away, from the start, a result given to another block, a task of its own, or another workflow (migrate:
+// the preview names changes of the workflow, or another one is chosen, as the service continues with the workflow as it
+// is now). Where a new run takes over, it also counts anew what is asked.
+export const manipulation = (where, task, migrate) =>
+    migrate || where.fresh || where.entries.length > 0 || where.map.length > 0 || !!task?.trim() ? "new"
+    : (where.reset ?? []).length > 0 ? "run" : "none";
+
 // Where continuing goes on, as the preview holds it: {fresh, entries, map, reset}, entries the places named to go on at
 // (none: where the run stood), each a block (the token before it) or <block>.<port> (the token behind it, on every
 // connection of that port); map the blocks of the run before whose id changed, each given to the block it is now
@@ -36,19 +49,27 @@ export const continuable = run => !!run.worktree && !run.continuedBy && run.stat
 export const continueAsked = where => ({fresh: where.fresh, entries: where.entries.length > 0 ? [...where.entries] : null,
     map: where.map.length > 0 ? where.map.map(({from, to}) => ({from, to})) : null, reset: where.reset?.length > 0 ? [...where.reset] : null});
 
-// The preview of continuing a run as the canvas holds it: the number of the request asked last, what it asked with,
-// whether it is being read, the preview shown (the latest that was read, with what it was asked with, kept while the
-// next is read), why the latest read failed (null when it did not), and how many were read. An answer to a request
-// asked before another is dropped, a failure as an answer; asking anew clears the failure of the read before.
-export const previewIdle = {number: 0, asking: null, reading: false, shown: null, failed: null, reads: 0};
-export const previewAsked = (state, number, asking) => ({...state, number, asking, reading: true, failed: null});
+// The preview of continuing a run as the canvas holds it: the number of the request asked last, what it asked with and
+// the state of the run it was asked in (standing), whether it is being read, the preview shown (the latest that was
+// read, with what it was asked with and in, kept while the next is read), why the latest read failed (null when it did
+// not), and how many were read. An answer to a request asked before another is dropped, a failure as an answer; asking
+// anew clears the failure of the read before.
+export const previewIdle = {number: 0, asking: null, standing: null, reading: false, shown: null, failed: null, reads: 0};
+export const previewAsked = (state, number, asking, standing = null) => ({...state, number, asking, standing, reading: true, failed: null});
 export const previewRead = (state, number, result, failure = null) => number !== state.number ? state
-    : result ? {...state, reading: false, failed: null, shown: {...result, asking: state.asking}, reads: state.reads + 1}
+    : result ? {...state, reading: false, failed: null, shown: {...result, asking: state.asking, standing: state.standing}, reads: state.reads + 1}
     : {...state, reading: false, failed: failure ?? ""};
 
-// The preview of exactly what is asked now: none while it is read, when it could not be read, or for another request.
-export const previewCurrent = (state, asking) =>
-    state.shown && !state.reading && state.failed == null && JSON.stringify(state.shown.asking) === JSON.stringify(asking) ? state.shown : null;
+// The preview of exactly what is asked now, in the state the run is in now: none while it is read, when it could not be
+// read, for another request, or once the run changed since it was read (standing).
+export const previewCurrent = (state, asking, standing = null) =>
+    state.shown && !state.reading && state.failed == null && JSON.stringify(state.shown.asking) === JSON.stringify(asking)
+        && (state.shown.standing ?? null) === standing ? state.shown : null;
+
+// The state of a run a preview holds for: its status, the run that continues it, and the state of each round of its
+// blocks. A decision, a block that begins or ends, a cancel, or a continuing elsewhere changes it, and the preview is
+// read again.
+export const runStanding = run => run ? run.status + "|" + (run.continuedBy ?? "") + "|" + run.blocks.map(b => b.block + "#" + b.round + ":" + b.status).join(",") : null;
 
 // Whether a person agreed that the run may act outward again, as a preview asks it: the word is given for the preview it
 // was ticked at, by its confirmation (agreedFor), and counts only while that is the preview of what is asked.
@@ -144,7 +165,7 @@ export const placeChoices = (blocks, definition) => (blocks ?? []).filter(b => h
 export const countersOf = (returns, parts, reset = []) => parts.map(c => (returns ?? []).find(l => l.from === c.from && l.port === c.port && l.to === c.to))
     .filter(Boolean).map(line => ({...line, reset: reset.includes(line.from + "." + line.port)}));
 
-// Whether a preview offers to count a connection anew in the new run: not from the start, asked or because the run had
+// Whether a preview offers to count a connection anew: not from the start, asked or because the run had
 // finished, where every connection counts from nothing and the service refuses a reset.
 export const resetsOffered = (where, current) => !where.fresh && !current?.fresh;
 
@@ -162,7 +183,28 @@ export function resetsShown(where, returns, offered) {
 export const resetAnswered = (open, asked, answer) =>
     open && open.key === asked.key && open.runId === asked.runId && answer?.run?.id === asked.runId ? {...open, done: answer} : open;
 
-// The list after a person asked a port to count anew in the new run, or no longer: the reset is part of what is asked.
+// Apply of the view "Manipulate" where only counters count anew: the ports are reset one after the other; reset(port)
+// resolves to the answer of the service, or null when it failed. The first that fails ends it: done holds each port reset
+// with its answer, left the one that failed and those not tried.
+export async function resetEach(ports, reset) {
+    const done = [];
+    for (const [index, port] of ports.entries()) {
+        const answer = await reset(port);
+        if (!answer) return {done, left: ports.slice(index)};
+        done.push({port, answer});
+    }
+    return {done, left: []};
+}
+// What a person is told once some ports count anew: which do, which were not confirmed (an answer can be lost after
+// the service reset the port), and the blocks the limit of a port had stopped, which stay stopped until they are retried.
+export function resetSaid({done, left}) {
+    const retry = [...new Set(done.flatMap(d => d.answer?.retry ?? []))];
+    return [t("{ports} count anew.", {ports: done.map(d => d.port).join(", ")}),
+        left.length > 0 ? t("The reset of {ports} is not confirmed: the run shows how they count.", {ports: left.join(", ")}) : null,
+        retry.length > 0 ? t("Its limit had stopped {blocks}: it goes on once retried.", {blocks: retry.join(", ")}) : null].filter(Boolean).join(" ");
+}
+
+// The list after a person asked a port to count anew, or no longer: the reset is part of what is asked.
 export const resetAsked = (where, port, on) => ({...where, reset: on ? [...new Set([...(where.reset ?? []), port])] : (where.reset ?? []).filter(p => p !== port)});
 
 // What "From the start, carry nothing" shows: what is asked, unless the preview of exactly that request begins afresh

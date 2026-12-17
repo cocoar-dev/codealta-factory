@@ -559,8 +559,9 @@ def run_changed(window, runs):
 def run_continue(window, runs):
     run_changed(window, runs)
     click(window, ".ff-notices button", "Continue with the new workflow")
-    # The rows of where it goes on and of the workflow are there before the preview; the others come with it, and the
-    # board shows the workflow it read. The task stays empty: where the results are carried, the new run keeps the task
+    # The run stands, so the notice opens the view Manipulate, with the points of the connections shown. The rows of where
+    # it goes on and of the workflow are there before the preview; the others come with it, and the board shows the
+    # workflow it read; the band says that a new run takes over, as the workflow changed. The task stays empty: where the results are carried, the new run keeps the task
     # of the run. The board fits where the tokens of the preview stand.
     window.until(PREVIEW_READ, "what continuing the run would do", 30)
     window.until("() => !!document.querySelector('.ff-change-tag')", "the new and changed blocks on the board", 20)
@@ -568,13 +569,12 @@ def run_continue(window, runs):
 
 
 def run_token_move(window, runs):
-    """Moving the token in the preview of continuing the waiting run: with the switch on, the points of the connections
-    show, and the token where the run stood, before the approval, is put behind the review, on its way back to
-    implement, which the counter of that connection counts."""
+    """Moving the token in the view Manipulate of the waiting run, which Manipulate… in its head opens with the points of
+    the connections shown: the token where the run stood, before the approval, is put behind the review, on its way
+    back to implement, which the counter of that connection counts, and the band says that a new run takes over."""
     open_run(window, runs["waiting"])
-    click(window, ".ff-detail-head button", "Continue…")
+    click(window, ".ff-detail-head button", "Manipulate…")
     window.until(PREVIEW_READ, "what continuing the run would do", 30)
-    click(window, ".ff-preview-band button", "Move token")
     window.until("() => document.querySelectorAll('.ff-point').length > 6", "the points of the connections", 20)
     drag(window, '.ff-mass[data-place="approval"]', '.ff-point-start[data-point="review.rework"]', "the token dragged behind the review")
     window.until("() => [...document.querySelectorAll('.ff-counter')].some(c => c.textContent.includes('1 of 2'))", "the counter of the way back", 30)

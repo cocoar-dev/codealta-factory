@@ -116,6 +116,16 @@ RELAY = {
     "connections": [{"from": "start", "port": "next", "to": "first"}, {"from": "first", "port": "next", "to": "second"}, {"from": "second", "port": "done", "to": "end"}]}
 
 
+# A decision that can send the work back, with a limit: the counter of that way back counts anew in the run itself.
+REWORK = {
+    "version": 3, "displayName": "Rework", "worktree": True, "maxReturns": 2,
+    "layout": {"start": [0, 0], "changes": [300, 0], "approval": [600, 90], "end": [900, 90]},
+    "blocks": [{"id": "changes", "type": "command", "command": "git log --oneline -1"},
+               {"id": "approval", "type": "wait", "ports": ["approve", "rework"], "agentDecides": True, "prompt": "Approve, or send it back?"}],
+    "connections": [{"from": "start", "port": "next", "to": "changes"}, {"from": "changes", "port": "pass", "to": "approval"},
+                    {"from": "approval", "port": "approve", "to": "end"}, {"from": "approval", "port": "rework", "to": "changes"}]}
+
+
 REPOS = {
     "version": 2, "displayName": "Library check", "worktree": False, "repos": [{"name": "lib", "label": "Library", "branch": "main"}],
     "blocks": [{"id": "log", "type": "command", "repo": "lib", "command": "git log --oneline -1"}],
@@ -157,6 +167,9 @@ def prepare(base, agent):
     os.makedirs(os.path.join(project, ".alta", "factory", "workflows", "relay"))
     with open(os.path.join(project, ".alta", "factory", "workflows", "relay", "workflow.json"), "w") as f:
         json.dump(RELAY, f, indent=2)
+    os.makedirs(os.path.join(project, ".alta", "factory", "workflows", "rework"))
+    with open(os.path.join(project, ".alta", "factory", "workflows", "rework", "workflow.json"), "w") as f:
+        json.dump(REWORK, f, indent=2)
     os.makedirs(os.path.join(project, ".alta", "factory", "workflows", "repos"))
     with open(os.path.join(project, ".alta", "factory", "workflows", "repos", "workflow.json"), "w") as f:
         json.dump(REPOS, f, indent=2)
@@ -501,7 +514,8 @@ def run_steps(window, project, agent):
         window.until("() => !document.querySelector('.ff-dialog')", "the dialog closes")
 
     def previews_continuing():
-        # The preview of continuing the run that waits, before it is decided: the band and the token, the token moved by
+        # The view Manipulate of the run that waits, before it is decided: the band and the token, what Apply does before and
+        # after the token is moved (the workflow release has no way back, so no counter to count anew in this run), the token moved by
         # the pointer onto a point and back by the list "Go on at", released beside a point and put there, released far from
         # every point and put nowhere, a token added and taken away, and Escape gives the run
         # back as it was, with the focus on the button that opened the preview. Any error in the console fails the step it
@@ -526,15 +540,26 @@ def run_steps(window, project, agent):
         def goes_on_at(*places):
             return f"() => ({PREVIEW_READ})() && {entries} === {json.dumps(', '.join(sorted(places)))}"
         sees("() => !!document.querySelector('[data-continue=\"head\"]') && !!document.querySelector('.ff-board .ff-mass-waiting[data-mass=\"round\"]')",
-             "the run waits at approval, with Continue… in its head", 45)
-        # A click of a person gives the button the focus, which the preview gives back when it ends.
+             "the run waits at approval, with Manipulate… in its head", 45)
+        assert window.eval("() => document.querySelector('[data-continue=\"head\"]').textContent.trim()") == "Manipulate…", "a run that stands offers to manipulate it, not to continue"
+        # A click of a person gives the button the focus, which the view gives back when it ends. The view of a run that
+        # stands opens with its token to move: the points show without a further click.
         window.eval("() => { const b = document.querySelector('[data-continue=\"head\"]'); b.focus(); b.click(); return true; }")
         sees(f"() => ({PREVIEW_READ})() && !!document.querySelector('.ff-preview-band h2') && !!document.querySelector('.ff-board-preview .ff-mass-waiting[data-mass=\"before\"]')"
              " && !!document.querySelector('.ff-entries-none')", "the band of the preview, and the token where the run stood")
-        click(window, ".ff-preview-band button", "Move token")
-        sees("() => document.querySelectorAll('.ff-point').length >= 3 && !!document.querySelector('[data-place=\"approval\"]')", "the points of the connections")
+        # The band says what Apply does: nothing, while nothing is asked, and Apply is off.
+        effect = """() => { const says = document.querySelector('.ff-preview-band .ff-preview-says'), apply = [...document.querySelectorAll('.ff-preview-band button')].find(b => b.textContent.trim() === 'Apply');
+            return {title: document.querySelector('.ff-preview-band h2')?.textContent.trim(), effect: says?.dataset.effect, line: says?.textContent.trim(), apply: apply ? !apply.disabled : null}; }"""
+        def says(expected, what):
+            sees(f"() => ({PREVIEW_READ})() && JSON.stringify(({effect})()) === {json.dumps(json.dumps(expected, separators=(',', ':'), ensure_ascii=False))}", what)
+        says({"title": "Manipulate – nothing changes yet", "effect": "none", "line": "Nothing changed.", "apply": False}, "the band says that nothing changed, with Apply off")
+        sees("() => document.querySelectorAll('.ff-point').length >= 3 && !!document.querySelector('[data-place=\"approval\"]')"
+             " && [...document.querySelectorAll('.ff-preview-band button[aria-pressed=\"true\"]')].some(b => b.textContent.trim() === 'Move token')",
+             "the points of the connections, with Move token on in the band")
         drag(window, '.ff-mass[data-place="approval"]', '.ff-point-end[data-point="changes"]', "the token dragged before changes")
         sees(goes_on_at("before changes"), 'the list "Go on at" follows the token moved before changes')
+        says({"title": "Manipulate – nothing changes yet", "effect": "new", "line": "A new run takes over in this worktree. This run ends as continued.", "apply": True},
+             "the band says that a new run takes over once the token is moved, with Apply on")
 
         def back_to_approval():
             window.until("""() => { const s = document.querySelector('.ff-entries select'); if (!s) return false;
@@ -581,7 +606,7 @@ def run_steps(window, project, agent):
         sees(goes_on_at("before approval"), "the token added is taken away by a click")
         window.eval("() => { document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); return true; }")
         sees("() => !document.querySelector('.ff-preview-band, .ff-continue-panel, .ff-board-preview')"
-             " && document.activeElement?.dataset.continue === 'head'", "Escape ends the preview, and the focus is on Continue… again")
+             " && document.activeElement?.dataset.continue === 'head'", "Escape ends the preview, and the focus is on Manipulate… again")
 
     # Where the board of the waiting run is, and the board where it is still: read once it has held still for a second.
     VIEW = "() => document.querySelector('.react-flow__viewport')?.style.transform"
@@ -630,6 +655,59 @@ def run_steps(window, project, agent):
             window.until(f"() => ({VIEW})() === {json.dumps(panned)}", "the board where it was moved to", 10)
         except AssertionError as failure:
             raise AssertionError(f"{failure}; moved to: {panned}; now: {window.eval(VIEW)}") from None
+
+    def manipulates_from_a_block():
+        # Continue from here… at a block of the run that stands opens the view Manipulate with that block as where a new
+        # run goes on, Move token on, and a new run that takes over; Escape gives the focus back to the button at the block.
+        window.until("() => { const node = document.querySelector('.ff-board .react-flow__node[data-id=\"changes\"]'); if (!node) return false; node.click(); return true; }",
+                     "the block changes of the waiting run", 20)
+        window.until("() => { const b = document.querySelector('.ff-resume'); if (!b) return false; b.focus(); b.click(); return true; }", "Continue from here at changes", 20)
+        window.until(f"""() => ({PREVIEW_READ})() && document.querySelector('.ff-preview-band h2')?.textContent.trim() === 'Manipulate – nothing changes yet'
+            && document.querySelector('.ff-preview-band .ff-preview-says')?.dataset.effect === 'new'
+            && [...document.querySelectorAll('.ff-entries .ff-entry-name')].map(e => e.textContent.trim()).join() === 'before changes'
+            && [...document.querySelectorAll('.ff-preview-band button[aria-pressed="true"]')].some(b => b.textContent.trim() === 'Move token')
+            && document.querySelectorAll('.ff-point').length >= 3""", "the view Manipulate at changes, with Move token on and a new run to take over", 30)
+        window.eval("() => { document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); return true; }")
+        window.until("() => !document.querySelector('.ff-preview-band') && document.activeElement?.dataset.continue === 'block'",
+                     "Escape ends the view, and the focus is on Continue from here… again", 10)
+
+    def applies_counters_in_the_run():
+        # The run goes its way back once, so that its counter says 1 of 2. Then only that counter is asked to count anew:
+        # Apply resets it in the run itself. The view ends, the run is the same, nothing continues it, the counter says
+        # 0 of 2, and its events say that the ways back of the port count anew. The run is cancelled after.
+        records = [json.loads(line) for line in window.call("alta", {"args": ["factory", "start", "--workflow", "rework", "--project", project, "--stdin"],
+                                                                      "stdin": "Smoke test: count a way back anew"}).splitlines() if line.startswith("{")]
+        run = next((r["result"]["id"] for r in records if r.get("type") == "factory.start"), None)
+        assert run, f"the workflow rework did not start: {json.dumps(records)[:600]}"
+        try:
+            click(window, ".ff-seg button", "Runs")
+            window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")
+            window.until("() => { const row = [...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes('count a way back anew'));"
+                         " if (!row || ![...row.querySelectorAll('button')].some(b => b.textContent.trim() === 'Decide…')) return false; row.click(); return true; }",
+                         "the run of rework waits for a decision", 45)
+            window.alta("factory", "decide", run, "--block", "approval", "--port", "rework")
+            counter = "[...document.querySelectorAll('.ff-board .ff-counter')].map(c => c.textContent.trim()).join()"
+            window.until(f"() => document.querySelector('[data-continue=\"head\"]')?.textContent.trim() === 'Manipulate…' && ({counter}).includes('1 of 2')",
+                         "the run went its way back once and waits again, its counter at 1 of 2, with Manipulate… in its head", 45)
+            window.eval("() => { document.querySelector('[data-continue=\"head\"]').click(); return true; }")
+            window.until(f"() => ({PREVIEW_READ})() && !!document.querySelector('.ff-board-preview .ff-counter')", "the view, with the counter of the way back", 30)
+            window.eval("() => { document.querySelector('.ff-board-preview .ff-counter').click(); return true; }")
+            click(window, ".ff-app button", "Count anew")
+            window.until(f"""() => ({PREVIEW_READ})() && document.querySelector('.ff-preview-band .ff-preview-says')?.dataset.effect === 'run'
+                && document.querySelector('.ff-preview-band .ff-preview-says').textContent.trim() === 'Acts in this run: approval.rework count anew.'
+                && document.querySelector('.ff-continue-panel .ff-continue-effect')?.dataset.effect === 'run'
+                && !![...document.querySelectorAll('.ff-preview-band button')].find(b => b.textContent.trim() === 'Apply' && !b.disabled)""",
+                         "the band says that Apply acts in this run, with Apply on", 30)
+            click(window, ".ff-preview-band button", "Apply")
+            window.until("() => !document.querySelector('.ff-preview-band, .ff-continue-panel')", "Apply ends the view", 20)
+            shown = window.eval("() => ({head: document.querySelector('.ff-detail-meta')?.innerText ?? '', manipulate: document.querySelector('[data-continue=\"head\"]')?.textContent.trim()})")
+            assert run in shown["head"] and "continued by" not in shown["head"], f"the run is not the same, or something continues it: {shown}"
+            window.until(f"() => ({counter}).includes('0 of 2')", "the counter of the way back at 0 of 2 on the graph of the run", 20)
+            click(window, ".ff-tabs button", "Events")
+            window.until("() => (document.querySelector('.ff-events')?.innerText ?? '').includes('The ways back of approval.rework count anew')",
+                         "the events of the run say that approval.rework counts anew", 20)
+        finally:
+            window.alta("factory", "cancel", run)
 
     def decides():
         # A start opens the new run: back to the list of all runs.
@@ -818,15 +896,17 @@ def run_steps(window, project, agent):
     check("A connected input rounds a corner and can redirect to a different block", moves_handles)
     check("A block resizes, saves, reloads and resets without changing its id", styles_block)
     check("A run starts from the dialog, which does not hold the window", starts_a_run)
-    check("The preview of continuing the waiting run moves, adds and takes away tokens, and Escape gives the run back", previews_continuing)
+    check("Manipulate… at the waiting run says what Apply does, moves, adds and takes away tokens, and Escape gives the run back", previews_continuing)
     check("After the preview the board is where the run stands again", comes_back_after_preview)
     check("After the preview a board moved by hand is where it was moved to", keeps_a_panned_board_after_preview)
+    check("Continue from here… at a block of the waiting run opens Manipulate there, with its token to move", manipulates_from_a_block)
     check("The row of a waiting run decides, and the run finishes", decides)
     check("The report of the finished run renders", reports)
     check("The output of a command reads as text, not JSON", shows_output_to_read)
     check("A finished run takes a verdict, and its events say what happened to it", judges)
     check("Insights counts the runs: what was decided, and where", counts_the_runs)
     check("A run is cancelled with a reason, and its row says it", cancels_with_a_reason)
+    check("Manipulate with only a counter to count anew applies it in the run itself", applies_counters_in_the_run)
     check("The palette offers an agent preset; its open ports are problems, and the inspector connects them", offers_presets)
     check("The palette adds labels and git blocks from their templates, and a Quality gates block", adds_git_and_github_blocks)
     check("The workflow menu duplicates and deletes a workflow", duplicates_and_deletes)
@@ -889,7 +969,13 @@ def run_steps(window, project, agent):
                 window.followSeen = {started: true, natural, induced};
             })(); return true; }""")
         window.alta("factory", "decide", followed, "--block", "first", "--port", "next")
-        window.until("() => window.followSeen != null", "a flow starts when first is decided", 25)
+        try:
+            window.until("() => window.followSeen != null", "the flow to second is followed", 25)
+        except AssertionError:
+            # The page follows the flow frame by frame: one that stops drawing says nothing, which is told from a flow that fails.
+            state = window.eval("""() => ({visibility: document.visibilityState, flows: document.querySelectorAll('.ff-board .ff-flow').length,
+                masses: [...document.querySelectorAll('.ff-board .ff-mass')].map(m => m.dataset.key)})""")
+            raise AssertionError(f"the flow to second was not followed to its end, the page says: {state}")
         follow = window.eval("() => window.followSeen")
         assert follow.get("started"), "no flow started when first was decided"
         natural, induced = follow["natural"], follow["induced"]

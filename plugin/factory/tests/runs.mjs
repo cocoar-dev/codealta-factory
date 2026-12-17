@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import {actionOf, cancelNote, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, givenTo,
-    placeOf, placesNamed, placesEditable, putAt, addAt, takeAway, dropCounts, pointsOf, placeChoices, countersOf, resetsOffered, resetsShown, resetAnswered, resetAsked, mapRows, mappedTo, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
+import {actionOf, cancelNote, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, givenTo, resetEach, resetSaid, runStanding,
+    manipulation, placeOf, placesNamed, placesEditable, putAt, stands, addAt, takeAway, dropCounts, pointsOf, placeChoices, countersOf, resetsOffered, resetsShown, resetAnswered, resetAsked, mapRows, mappedTo, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
     worktreesOf} from "../ui/runs.js";
 import {announcement, flowsOf, massesOf, newTokens, pointBefore, pointMeant, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
 import {edgeKey, viewOf} from "../ui/graph.js";
@@ -273,8 +273,8 @@ assert.equal(tokenText(token("b", "lead", "next", "working"), forked), "b works"
 assert.equal(tokenText(token("j", "a", "pass", "held"), forked), "Came from Security: waits at Approval for the other branches");
 assert.equal(tokenText(token("b", "lead", "next", "stopped"), forked), "The run stands still at b");
 // In a preview nothing runs yet: a token says what the new run would do there.
-assert.equal(tokenText(token("b", "lead", "next", "working"), forked, true), "The new run would go on at b: it would work");
-assert.equal(tokenText(token("j", null, null, "waiting", 1), forked, true), "The new run would go on at Approval: it would wait for you · Round 2");
+assert.equal(tokenText(token("b", "lead", "next", "working"), forked, true), "A new run would go on at b: it would work");
+assert.equal(tokenText(token("j", null, null, "waiting", 1), forked, true), "A new run would go on at Approval: it would wait for you · Round 2");
 assert.equal(tokenText(token("j", "a", "pass", "held"), forked, true), "Came from Security: would wait at Approval for the other branches");
 
 const before = [token("b", "lead", "next", "waiting"), token("j", "a", "pass", "held")];
@@ -699,4 +699,72 @@ console.log("PASS moving the token of a preview");
 assert.equal(continuedTo({key: 3}, 3), "open");
 assert.equal(continuedTo({key: 4}, 3), "tell");
 assert.equal(continuedTo(null, 3), "tell");
+
+// A run stands while it is on its way and no block of it works or asks: a person can reach into it then.
+assert.equal(stands(run("a", "running", [block("triage", "done"), block("approval", "waiting")])), true);
+assert.equal(stands(run("a", "blocked", [block("lint", "failed")])), true);
+assert.equal(stands(run("a", "running", [block("approval", "waiting"), block("docs", "running")])), false);
+assert.equal(stands(run("a", "running", [block("triage", "asking")])), false);
+assert.equal(stands(run("a", "finished", [block("merge", "done")])), false);
+assert.equal(stands(run("a", "cancelled", [block("merge", "done")])), false);
+assert.equal(stands(run("a", "queued", [])), false);
+
+// What applying a manipulation does: nothing, in this run (only counters count anew), or a new run takes over.
+{
+    const nothing = {fresh: false, entries: [], map: [], reset: []};
+    assert.equal(manipulation(nothing, "", false), "none");
+    assert.equal(manipulation(nothing, "  ", false), "none");
+    assert.equal(manipulation({...nothing, reset: ["review.rework"]}, "", false), "run");
+    assert.equal(manipulation({...nothing, reset: ["review.rework", "check.fail"]}, "", false), "run");
+    assert.equal(manipulation({...nothing, entries: ["approval"]}, "", false), "new");
+    assert.equal(manipulation({...nothing, fresh: true}, "", false), "new");
+    assert.equal(manipulation({...nothing, map: [{from: "review", to: "code-review"}]}, "", false), "new");
+    assert.equal(manipulation(nothing, "Fix the tests", false), "new");
+    // The workflow as it is now differs from the run's, or another is chosen: a new run takes over, without anything else.
+    assert.equal(manipulation(nothing, "", true), "new");
+    // Where a new run takes over, it counts anew what is asked.
+    assert.equal(manipulation({...nothing, entries: ["review.rework"], reset: ["review.rework"]}, "", false), "new");
+    assert.equal(manipulation({...nothing, reset: ["review.rework"]}, "", true), "new");
+    assert.equal(manipulation({fresh: false, entries: [], map: []}, "", false), "none");
+}
+
+// A preview holds for the state of the run it was read in: once the run changes (a decision, a block that begins, a
+// cancel), it is no longer the preview of what is asked, until it is read again.
+{
+    const waits = run("a", "running", [block("lead", "done"), block("approval", "waiting")]);
+    const works = run("a", "running", [block("lead", "done"), block("approval", "done"), block("merge", "running")]);
+    const cancelled = {...waits, status: "cancelled"};
+    assert.notEqual(runStanding(waits), runStanding(works));
+    assert.notEqual(runStanding(waits), runStanding(cancelled));
+    assert.equal(runStanding(waits), runStanding(run("a", "running", [block("lead", "done"), block("approval", "waiting")])));
+    assert.equal(runStanding(null), null);
+    // A run that ended changes nothing of its own when it is continued elsewhere, but for the run that continues it.
+    const ended = run("a", "cancelled", [block("lead", "done")]);
+    assert.notEqual(runStanding(ended), runStanding({...ended, continuedBy: "b"}));
+    const asking = {name: "release", fresh: false, entries: null, map: null, reset: null};
+    const read = previewRead(previewAsked(previewIdle, 1, asking, runStanding(waits)), 1, {confirmation: "c1"});
+    assert.equal(previewCurrent(read, asking, runStanding(waits)).confirmation, "c1");
+    assert.equal(previewCurrent(read, asking, runStanding(works)), null);
+    assert.equal(previewCurrent(read, asking, runStanding(cancelled)), null);
+}
+
+// Apply resets the ports one after the other; the first that fails ends it, and what is left is said with what was done.
+{
+    const calls = [];
+    const answers = {"review.rework": {retry: ["implement"]}, "check.fail": {retry: []}, "gates.fail": null};
+    const reset = async port => { calls.push(port); return answers[port]; };
+    const all = await resetEach(["review.rework", "check.fail"], reset);
+    assert.deepEqual(all, {done: [{port: "review.rework", answer: {retry: ["implement"]}}, {port: "check.fail", answer: {retry: []}}], left: []});
+    assert.deepEqual(calls, ["review.rework", "check.fail"]);
+    calls.length = 0;
+    const partly = await resetEach(["review.rework", "gates.fail", "check.fail"], reset);
+    assert.deepEqual(partly.done.map(d => d.port), ["review.rework"]);
+    assert.deepEqual(partly.left, ["gates.fail", "check.fail"]);
+    assert.deepEqual(calls, ["review.rework", "gates.fail"]);
+    const none = await resetEach(["gates.fail", "review.rework"], reset);
+    assert.deepEqual(none, {done: [], left: ["gates.fail", "review.rework"]});
+    assert.equal(resetSaid(all), "review.rework, check.fail count anew. Its limit had stopped implement: it goes on once retried.");
+    assert.equal(resetSaid(partly), "review.rework count anew. The reset of gates.fail, check.fail is not confirmed: the run shows how they count. Its limit had stopped implement: it goes on once retried.");
+    assert.equal(resetSaid({done: [{port: "check.fail", answer: {retry: []}}], left: []}), "check.fail count anew.");
+}
 console.log("PASS the preview of continuing a run on its graph");

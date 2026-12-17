@@ -8,7 +8,7 @@ import {Callout, NonIdealState, Spinner, Tag} from "@blueprintjs/core";
 import {Background, ControlButton, Controls, MarkerType, ReactFlow} from "@xyflow/react";
 import {html, useAlta, useRpc, useVisible} from "codealta";
 import {styles} from "./styles.js";
-import {at, cleanupText, continuable, continuedTo, countersOf, countsOf, flowOf, groupRuns, pointsOf, previewChange, previewRun, resetAnswered, roundType} from "./runs.js";
+import {at, cleanupText, continuable, continuedTo, countersOf, countsOf, flowOf, groupRuns, pointsOf, previewChange, previewRun, resetAnswered, resetSaid, roundType, stands as runStands} from "./runs.js";
 import {gateResult} from "./outputs.js";
 import {Action, Field, Segmented, Select, Text, icon, rich} from "./controls.js";
 import {stops, workflowName, fitOptions, attempts, span} from "./catalog.js";
@@ -144,9 +144,10 @@ export default function FactoryFlow() {
     const [starting, setStarting] = useState(false);
     const [cleaning, setCleaning] = useState(false);
     const [cancelling, setCancelling] = useState(null);    // the run a person is about to cancel
-    // The preview of continuing the run shown, while it is open: {runId, entries, key, back, way}, the blocks named to go on
-    // at (a block of the run, for "Continue from here…"), a new key for each opening, what had the focus before, and the
-    // way it was opened by (data-continue of its button: head, notice or block).
+    // The preview of continuing the run shown, while it is open: {runId, entries, moving, key, back, way}, the blocks named
+    // to go on at (a block of the run, for "Continue from here…"), whether it opens with its token to move (a run that
+    // stands, the view "Manipulate"), a new key for each opening, what had the focus before, and the way it was opened by
+    // (data-continue of its button: head, notice or block).
     const [continuing, setContinuing] = useState(null);
     // The step read over the board of its run: {id, block, round}; round null for the newest of the block.
     const [viewing, setViewing] = useState(null);
@@ -522,9 +523,9 @@ export default function FactoryFlow() {
         // From the start every connection counts from nothing, and nothing is offered that the panel does not offer.
         if (boardRun?.preview && !continuation.resetsOffered) return html`${counts}<p className="ff-hint">${t("From the start every connection counts from nothing.")}</p>`;
         if (boardRun?.preview) return html`${counts}
-            <p className="ff-hint">${counter.reset ? t("The new run counts it anew, from nothing: Cancel leaves it as it is.") : t("The new run begins with this count.")}</p>
+            <p className="ff-hint">${counter.reset ? t("It is to count anew, from nothing: Cancel leaves it as it is.") : t("It goes on with this count.")}</p>
             <div className="ff-actions"><${Action} autoFocus intent=${counter.reset ? "none" : "warning"} symbol=${counter.reset ? "undo-2" : "rotate-ccw"} iconSize=${12}
-                onClick=${() => continuation.reset(port, !counter.reset)} text=${counter.reset ? t("Count on") : t("Count anew in the new run")}/></div>`;
+                onClick=${() => continuation.reset(port, !counter.reset)} text=${counter.reset ? t("Count on") : t("Count anew")}/></div>`;
         const done = counting?.done;
         if (done) return html`${counts}<p role="status">${t("The connections of {port} count anew from now on.", {port})}</p>
             ${done.retry.length > 0 && html`<p>${t("Its limit had stopped {blocks}: it goes on once retried.", {blocks: done.retry.join(", ")})}</p>
@@ -653,7 +654,7 @@ export default function FactoryFlow() {
                     peek: boardRun && subflowOf(id) ? () => { setLayers(current => [...current, id]); select(null); } : undefined,
                     // The block selected in a run that can be continued goes on from there; a subflow from a block of its own.
                     resume: shown && !previewing && prefix + id === selected && block && !["flow", "exit"].includes(block.type) && continuable(shown)
-                        ? () => openPreview(shown, [full(id)]) : undefined,
+                        ? () => openPreview(shown, [full(id)], runStands(shown)) : undefined,
                     faulty: wrong === 0 ? undefined : wrong === 1 ? t("1 problem") : t("{count} problems", {count: wrong}),
                     change: boardRun?.preview ? previewChange(full(id), boardRun.changes, subflowOf(id)?.blocks) : null}};
         });
@@ -941,14 +942,14 @@ export default function FactoryFlow() {
     // The preview shown now, as the board of the last render shows it: a run or view the person went to since is shown.
     const openNow = useRef(null);
     openNow.current = previewing;
-    const openPreview = (run, entries) => {
+    const openPreview = (run, entries, moving = false) => {
         setFailure(null);
         const back = globalThis.document.activeElement;
         // What the run showed, given back when the preview ends; the preview begins with no subflow open.
         const was = {selected, marked, layers};
         viewBefore.current = null;
         const viewport = board.current?.getViewport();
-        setContinuing({runId: run.id, entries, key: ++openings.current, back, way: back?.closest?.("[data-continue]")?.dataset.continue, was,
+        setContinuing({runId: run.id, entries, moving, key: ++openings.current, back, way: back?.closest?.("[data-continue]")?.dataset.continue, was,
             view: viewport ? {viewport, auto: autoFit.current} : null});
         setLayers([]);
     };
@@ -972,10 +973,18 @@ export default function FactoryFlow() {
     };
     // Continuing cannot be taken back once it is sent. Its answer opens the new run while this preview is still the one
     // open; when the person went elsewhere meanwhile, they are told, and nothing shown is taken away (continuedTo).
+    // Counters that counted anew in the run itself end the view, which shows the run as it is read again, and a
+    // notification says which ports count anew, which could not be reset, and the blocks their limits had stopped; the
+    // failure of a reset stays said over the canvas too.
     const continuePreview = async () => {
         const sent = continuing.key, from = continuing.runId;
         const next = await continuation.go();
         if (!next) return;
+        if (next.applied) {
+            if (continuedTo(openNow.current, sent) === "open") endPreview();
+            alta.host.notify(resetSaid(next.applied), {tone: next.applied.left.length > 0 ? "warning" : "success"});
+            return;
+        }
         if (continuedTo(openNow.current, sent) === "open") { setContinuing(null); openRun(next.id); }
         else alta.host.notify(t("Run {id} was continued as run {next}.", {id: from, next: next.id}), {tone: "success"});
     };
@@ -1088,7 +1097,7 @@ export default function FactoryFlow() {
             <pre>${draft.source}</pre></main>`
         : html`${shown && html`<${RunHead} run=${shown} definition=${own} previewing=${previewing != null} workflows=${workflows} position=${position} count=${ordered.length} step=${delta => openRun(ordered[position + delta].id)}
             back=${() => setRunId(null)} toEditor=${toEditor} openLink=${url => alta.host.openLink(url)} invoke=${invoke} busy=${busy} now=${now} cancel=${cancelRun}
-            open=${openRun} resume=${run => openPreview(run, [])}
+            open=${openRun} resume=${(run, moving) => openPreview(run, [], moving)}
             restart=${async () => { const next = await invoke("runs.restart", {runId: shown.id, language: language()}); if (next) openRun(next.id); }}/>`}
         ${previewing && html`<${PreviewBand} key=${previewing.key} run=${shown} preview=${continuation} busy=${busy} close=${endPreview} go=${continuePreview}/>`}
         <div className="ff-work">
