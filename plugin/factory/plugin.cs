@@ -992,14 +992,15 @@ public sealed partial class FactoryPlugin : PluginBase
         root.Add(checkpoint);
 
         string? continued = null, continueWorkflow = null, confirmed = null;
-        var dryRun = false; var allowEffects = false; var allowSkippedGates = false; var fresh = false;
+        var dryRun = false; var allowEffects = false; var allowSkippedGates = false; var fresh = false; var migrating = false;
         var continueInputs = new Dictionary<string, string>();
         var continueFrom = new List<string>();
         var continueReset = new List<string>();
         var continueMap = new List<BlockMap>();
-        var go = new AltaCommand("continue", "Continue a run in its worktree with the workflow as it is now, as a new run: the run ends as continued, and the new one goes on at the blocks where it stood, with the latest result of each of its blocks carried over; one that had finished begins at the start. --from names other blocks to go on at, a block alone (the token before it) or with a port as <block>.<port> (the token behind it, on every connection of that port, which counts for maxReturns); --map gives a result whose block got another id to the block it is now; --fresh begins at the start and carries nothing, every check and review anew. --dry-run shows what would happen and gives the confirmation; --confirm with it continues, and --stdin gives the new run a task of its own.") { new CommandUsage(), new HelpOption() };
+        var go = new AltaCommand("continue", "Continue a run in its worktree as a new run, with the version of the workflow the run started with; --migrate takes the workflow as it is now instead. The run ends as continued, and the new one goes on at the blocks where it stood, with the latest result of each of its blocks carried over; one that had finished begins at the start. --from names other blocks to go on at, a block alone (the token before it) or with a port as <block>.<port> (the token behind it, on every connection of that port, which counts for maxReturns); --map gives a result whose block got another id to the block it is now; --fresh begins at the start and carries nothing, every check and review anew. --dry-run shows what would happen and gives the confirmation; --confirm with it continues, and --stdin gives the new run a task of its own.") { new CommandUsage(), new HelpOption() };
         go.Add("<run-id>", "The id of the run to continue.", value => continued = value);
-        go.Add("workflow=", "The workflow to go on with: projects/<project>/<name>, shared/<name>, or only <name>. Defaults to the workflow of the run, as it is now.", value => continueWorkflow = value);
+        go.Add("migrate", "Go on with the workflow as it is now instead of the version the run started with: a corrected workflow is taken up only so. The preview names the changes either way. Give the same as with --dry-run.", _ => migrating = true);
+        go.Add("workflow=", "With --migrate, another workflow to go on with: projects/<project>/<name>, shared/<name>, or only <name>. Defaults to the workflow of the run.", value => continueWorkflow = value);
         go.Add("dry-run", "Show what would happen, and change nothing: the files that would be kept, what lies between the project and the worktree, what acts outward.", _ => dryRun = true);
         go.Add("confirm=", "The confirmation of the preview. Continuing is refused when anything it showed has changed since.", value => confirmed = value);
         go.Add("allow-effects", "Continue although the run acted outward already and the workflow has blocks that can do so again.", _ => allowEffects = true);
@@ -1024,16 +1025,18 @@ public sealed partial class FactoryPlugin : PluginBase
         go.Add((_, _) => Run(context, "continue", async (factory, _, token) =>
         {
             if (dryRun == (confirmed != null)) throw new InvalidOperationException("Give --dry-run for the preview, or --confirm with the confirmation it gave.");
+            if (continueWorkflow != null && !migrating)
+                throw new InvalidOperationException("--workflow names the workflow to migrate to: give it with --migrate. Without --migrate the run goes on with the version of its own workflow.");
             var run = await factory.GetRun(Required(continued, "the id of the run"), false);
             var address = continueWorkflow == null ? run.Workflow : await WorkflowAddress(run.Project, continueWorkflow, token);
             var inputs = continueInputs.Count > 0 ? continueInputs : null;
             string[]? from = continueFrom.Count > 0 ? continueFrom.ToArray() : null;
             var map = continueMap.Count > 0 ? continueMap.ToArray() : null;
             string[]? reset = continueReset.Count > 0 ? continueReset.ToArray() : null;
-            if (dryRun) return Shown(await factory.PreviewContinue(run.Id, address, inputs, Caller(context), from, fresh, map, reset));
+            if (dryRun) return Shown(await factory.PreviewContinue(run.Id, address, inputs, Caller(context), from, fresh, map, reset, migrating));
             var (_, origin) = await MayStart(context, run.Project, token);
             return Shown(await factory.ContinueRun(new ContinueRunRequest(run.Id, address, await context.Stdin.ReadToEndAsync(token), confirmed!, allowEffects, inputs, origin, HostLanguage,
-                from, fresh, map, allowSkippedGates, reset)));
+                from, fresh, map, allowSkippedGates, reset, migrating)));
         }, needsProject: false));
         root.Add(go);
 
@@ -1301,7 +1304,8 @@ public sealed partial class FactoryPlugin : PluginBase
 
     private static object Shown(ContinuePreview preview) => new
     {
-        preview.Run, preview.Workflow, preview.WorkflowFolder, Faults = preview.Faults.Select(f => f.In(HostLanguage)).ToArray(), Refused = preview.Refused?.In(HostLanguage),
+        preview.Run, preview.Workflow, preview.WorkflowFolder, preview.Migrate, Faults = preview.Faults.Select(f => f.In(HostLanguage)).ToArray(), Refused = preview.Refused?.In(HostLanguage),
+        MigrateFaults = preview.MigrateFaults?.Select(f => f.In(HostLanguage)).ToArray(),
         preview.Worktree, preview.Branch, preview.Base, preview.CheckpointState, preview.Checkpoint, preview.Drift, preview.Done, preview.Possible, preview.Unclear, preview.UnclearRan,
         preview.Inputs, preview.DroppedInputs, preview.Changes, preview.NeedsEffects, preview.Fresh, preview.Entries, preview.Crossed, preview.Beside, preview.Passed, preview.Carried, preview.Skipped,
         preview.SkippedGates, preview.Returns,

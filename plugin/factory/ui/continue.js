@@ -262,8 +262,11 @@ function ResultsItLeaves({rows, shown, where, setWhere, blocks, faults}) {
 // skips. rows: the
 // results left, as mapRows makes them; entryFaults, mapFaults: what keeps it from going on there, and from mapping as
 // asked; faults: what keeps the workflow from continuing the run, the others.
-function WhatHappens({read, current, failed, own, name, setName, where, setWhere, act, rows, entryFaults, mapFaults, faults, workflows, allowed, canAllow, setAllowed, allowedGates,
-    setAllowedGates}) {
+// own: the workflow of the run; name: the workflow it goes on with, own unless it migrates; chosen, setName: the workflow
+// chosen to migrate to; migrate, setMigrate: whether it migrates; newer: a preview that did not migrate named changes of
+// the workflow of the run, so that the choice to migrate is to that newer version, and else to another workflow.
+function WhatHappens({read, current, failed, own, name, chosen, setName, migrate, setMigrate, newer, where, setWhere, act, rows, entryFaults, mapFaults, faults, workflows,
+    allowed, canAllow, setAllowed, allowedGates, setAllowedGates}) {
     const blocks = read?.blocks ?? null;
     const repos = read?.checkpoint ?? [];
     const files = repos.reduce((sum, repo) => sum + repo.files, 0);
@@ -276,11 +279,27 @@ function WhatHappens({read, current, failed, own, name, setName, where, setWhere
         [changes.connectionsAdded.length + changes.connectionsRemoved.length, t("1 connection changed"), t("{count} connections changed", {count: changes.connectionsAdded.length + changes.connectionsRemoved.length})],
         [changes.settings.length, t("1 setting changed"), t("{count} settings changed", {count: changes.settings.length})]
     ].filter(([count]) => count > 0).map(([count, one, more]) => count === 1 ? one : more) : [];
-    const cannot = read && (!changes || faults.length > 0);
+    const cannot = read && (!read.definition || faults.length > 0);
     const flowMark = !name || failed != null || cannot ? "blocking" : read ? "fine" : "note";
+    // Without migrating, the run goes on with its own version, and the row offers to migrate, to the newer version or to
+    // another workflow, always, as the service and --migrate --workflow do; what keeps the workflow of the run as it is
+    // now from continuing it is said beside the box. Migrating, it names the workflow chosen and how it differs from the
+    // version of the run, and its faults are those of the preview.
+    const gone = !workflows.some(w => w.name === own);
+    const migrateFaults = migrate ? [] : read?.migrateFaults ?? [];
+    const second = !migrate && read && (gone ? t("{workflow} no longer exists: migrating goes on with another workflow", {workflow: own})
+        : counted.length > 0 ? t("A newer version exists: {changes}", {changes: counted.join(", ")}) : null);
     const flowLine = !name ? t("{workflow} no longer exists: choose the workflow to continue with", {workflow: own})
+        : !migrate ? html`${failed != null ? t("The preview could not be read.") : cannot ? t("This workflow cannot continue the run") : t("stays on the version this run started with")}${second
+            && html`<span className="ff-happens-newer">${second}</span>`}`
         : [labelOf(name, workflows), failed != null ? t("The preview could not be read.") : cannot ? t("This workflow cannot continue the run")
             : read ? (counted.length === 0 ? t("Unchanged since this run started") : counted.join(", ")) : null].filter(Boolean).join(" · ");
+    const changeLists = changes && html`<${Listed} title=${t("New blocks")} items=${changes.added}/>
+        <${Listed} title=${t("Changed blocks")} items=${changes.changed.map(change => change.block + " · " + change.what.join(", "))}/>
+        <${Listed} title=${t("Removed blocks")} items=${changes.removed}/>
+        <${Listed} title=${t("Connections added")} items=${changes.connectionsAdded}/>
+        <${Listed} title=${t("Connections removed")} items=${changes.connectionsRemoved}/>
+        <${Listed} title=${t("Settings of the workflow")} items=${changes.settings}/>`;
     const drift = read?.drift;
     const compared = drift?.base != null;
     const moved = drift ? new Set([...drift.project, ...drift.uncommitted]).size : 0;
@@ -298,17 +317,17 @@ function WhatHappens({read, current, failed, own, name, setName, where, setWhere
             <p className="ff-hint">${t("The token passes these Quality gates without a result of their own that took the port it takes. A merge would not see that they did not pass, so it leaves them out unless the new run runs them itself. The report of the run names them.")}</p>
         <//>`}
         <${ResultsItLeaves} rows=${rows} shown=${read} where=${where} setWhere=${setWhere} blocks=${blocks} faults=${mapFaults}/>
-        <${Happens} mark=${flowMark} name=${t("Workflow")} line=${flowLine}>
-            <${Field} label=${t("Workflow")}><${Select} value=${name} change=${setName} aria-required=${true}
-                options=${[...(name ? [] : [{value: "", label: t("Choose…")}]), ...workflows.map(w => ({value: w.name, label: labelOf(w.name, workflows)}))]}/><//>
-            ${read && html`<div className="ff-fact"><span>${t("Workflow from")}</span><div className="ff-mono">${read.workflowFolder}
-                <div className="ff-hint">${t("As it is on the disk now, committed or not.")}</div></div></div>`}
-            ${changes && html`<${Listed} title=${t("New blocks")} items=${changes.added}/>
-                <${Listed} title=${t("Changed blocks")} items=${changes.changed.map(change => change.block + " · " + change.what.join(", "))}/>
-                <${Listed} title=${t("Removed blocks")} items=${changes.removed}/>
-                <${Listed} title=${t("Connections added")} items=${changes.connectionsAdded}/>
-                <${Listed} title=${t("Connections removed")} items=${changes.connectionsRemoved}/>
-                <${Listed} title=${t("Settings of the workflow")} items=${changes.settings}/>`}
+        <${Happens} mark=${flowMark} name=${t("Workflow")} line=${flowLine}
+            after=${html`<label className="ff-check"><input type="checkbox" checked=${migrate} onChange=${e => setMigrate(e.target.checked)}/>
+                <span>${newer ? t("Migrate to it") : t("Migrate to another workflow")}${migrateFaults.length > 0 && html`<span className="ff-hint"> · ${t("With the workflow of this run as it is now, it could not go on:")}
+                    ${migrateFaults.map(fault => said(fault)).join(" ")} ${t("Another workflow can be chosen once it is ticked.")}</span>`}</span></label>`}>
+            ${!migrate ? html`<p className="ff-hint">${t("The new run goes on with the workflow as this run had it when it started, whatever its file says now. Migrating takes the workflow as it is now; the results the new run brings then name the blocks that changed since.")}</p>
+                    ${changeLists}`
+                : html`<${Field} label=${t("Workflow")}><${Select} value=${chosen} change=${setName} aria-required=${true}
+                        options=${[...(chosen ? [] : [{value: "", label: t("Choose…")}]), ...workflows.map(w => ({value: w.name, label: labelOf(w.name, workflows)}))]}/><//>
+                    ${read && html`<div className="ff-fact"><span>${t("Workflow from")}</span><div className="ff-mono">${read.workflowFolder}
+                        <div className="ff-hint">${t("As it is on the disk now, committed or not.")}</div></div></div>`}
+                    ${changeLists}`}
         <//>
         ${read && html`<${Happens} mark=${repos.length === 0 ? "blocking" : gaps > 0 ? "warning" : "fine"} name=${t("Your work stays")}
             line=${repos.length === 0 ? t("The files cannot be kept as a checkpoint")
@@ -343,10 +362,10 @@ function WhatHappens({read, current, failed, own, name, setName, where, setWhere
                     ${drift.uncommitted.length > 0 && html`<div><b>${t("Changed in the project, not committed")}</b><${Paths} paths=${drift.uncommitted}/></div>`}
                     ${drift.overlap.length > 0 && html`<div><b>${t("Changed on both sides")}</b><${Paths} paths=${drift.overlap}/></div>`}`}
         <//>`}
-        ${read && html`<${Happens} mark=${read.needsEffects ? "warning" : recognised || unclear || !changes ? "note" : "fine"} name=${t("Outside the repository")}
+        ${read && html`<${Happens} mark=${read.needsEffects ? "warning" : recognised || unclear || !read.definition ? "note" : "fine"} name=${t("Outside the repository")}
             line=${read.needsEffects ? t("The run acted outward already, and the workflow can do so again") : read.done.length > 0 ? t("Done already: {blocks}", {blocks: names(read.done)})
                 : read.possible.length > 0 ? t("Can act outward: {blocks}", {blocks: names(read.possible)})
-                : !changes ? t("Nothing recognised; the workflow cannot be loaded, so it was not looked at")
+                : !read.definition ? t("Nothing recognised; the workflow cannot be loaded, so it was not looked at")
                 : unclear ? t("Nothing recognised; agents, commands, checks and scripts can act outward too") : t("Nothing recognised that acts outward")}
             after=${read.needsEffects && html`<label className="ff-check"><input type="checkbox" checked=${allowed} disabled=${!canAllow} onChange=${e => setAllowed(e.target.checked)}/>
                 ${t("The run acted outward already, and this workflow can do so again. Continue all the same.")}</label>`}>
@@ -360,19 +379,17 @@ function WhatHappens({read, current, failed, own, name, setName, where, setWhere
     </div>`;
 }
 
-// Whether the workflow a preview read differs from the run's, as its changes say; nothing is known without them.
-const differs = changes => !!changes && [changes.added, changes.changed, changes.removed, changes.connectionsAdded, changes.connectionsRemoved, changes.settings]
-    .some(list => list.length > 0);
 // What applying the view "Manipulate" does, in one line: nothing, counters that count anew in this run, or a new run.
 const effectLine = (effect, ports) => effect === "none" ? t("Nothing changed.")
     : effect === "run" ? t("Acts in this run: {ports} count anew.", {ports: ports.join(", ")})
     : t("A new run takes over in this worktree. This run ends as continued.");
 
-// The preview of continuing a run, as the canvas holds it while it is open: the workflow, where it goes on, the task
-// and the word for what acts outward, and the preview the service read for them. When the preview opens, nothing is
-// chosen but where the run stood, or the block it was opened at; when the workflow of the run is gone, none is chosen
-// for the person. Every change of what is asked asks for a new preview, and so does Refresh, as after files were
-// brought over: the preview shown stays while it is read. An answer to a request asked before another is dropped, a
+// The preview of continuing a run, as the canvas holds it while it is open: whether it migrates and to which workflow,
+// where it goes on, the task and the word for what acts outward, and the preview the service read for them. When the
+// preview opens, nothing is chosen but where the run stood, or the block it was opened at: the run goes on with the
+// version of its workflow it has, and migrating to the workflow as it is now is the person's choice (migrate); when the
+// workflow of the run is gone, none is chosen to migrate to for the person. Every change of what is asked asks for a
+// new preview, and so does Refresh, as after files were brought over: the preview shown stays while it is read. An answer to a request asked before another is dropped, a
 // failure as any; a failure of the latest is the preview's own, said in its panel with its reason. The word for what
 // acts outward belongs to the preview it was given at (effectsAgreed). Continuing sends what the preview shown was asked
 // with; while it is sent (sending), nothing of the preview changes.
@@ -381,9 +398,8 @@ const effectLine = (effect, ports) => effect === "none" ? t("Nothing changed.")
 // anew by the same functions (put, take, add, reset), and each says where it was put (moved), which the band tells with
 // the preview read for it.
 // For a run on its way the preview is the view "Manipulate", and what applying it does (effect) is what is asked: nothing,
-// counters that count anew in this run, or a new run that takes over (manipulation). The service continues with the
-// workflow as it is now, so a workflow that differs from the run's, or another one chosen, takes a new run. A run that
-// ended is only ever continued by a new run.
+// counters that count anew in this run, or a new run that takes over (manipulation), as migrating does. A run that ended
+// is only ever continued by a new run.
 // open: {key, entries, moving} while the preview is open, a new key for each opening, and whether it opens with moving
 // switched on, as "Manipulate…" of a run that stands asks for it; null while it is not. run: the run.
 // read: asks the service for a preview, without the busy state and the alert of the canvas: resolves to the preview, or
@@ -391,8 +407,8 @@ const effectLine = (effect, ports) => effect === "none" ? t("Nothing changed.")
 export function useContinuePreview(open, run, workflows, read, invoke) {
     // The workflow of the run by its exact address: another of the same name, shared or of the project, is not it.
     const own = run ? nameOf(run.workflow) : "";
-    const begin = () => ({key: open?.key, name: workflows.some(w => w.name === own) ? own : "", where: {fresh: false, entries: open?.entries ?? [], map: [], reset: []}, task: "",
-        agreedFor: null, gatesFor: null, sending: false, moving: open?.moving === true, adding: false, moved: null, told: 0});
+    const begin = () => ({key: open?.key, migrate: false, name: workflows.some(w => w.name === own) ? own : "", where: {fresh: false, entries: open?.entries ?? [], map: [], reset: []},
+        task: "", agreedFor: null, gatesFor: null, sending: false, moving: open?.moving === true, adding: false, moved: null, told: 0, newer: false});
     const [form, setForm] = useState(begin);
     const [held, setHeld] = useState(previewIdle);
     const [refreshed, setRefreshed] = useState(0);
@@ -403,11 +419,21 @@ export function useContinuePreview(open, run, workflows, read, invoke) {
         setHeld(previewIdle);
     }
     const set = patch => setForm(current => current.sending ? current : {...current, ...patch});
-    const {name, where, task, agreedFor, gatesFor, sending, adding, moved, told} = form;
-    // The places named, the results mapped and the counters reset are those of one workflow: another begins where the run
-    // stood again, and nothing of the preview of the one before is shown.
-    const setName = next => { if (sending) return; set({name: next, where: {...where, entries: [], map: [], reset: []}, moved: null, moving: false, adding: false}); setHeld(previewIdle); };
-    const asking = open && run && name ? {name, ...continueAsked(where)} : null;
+    const {migrate, name: chosen, where, task, agreedFor, gatesFor, sending, adding, moved, told, newer} = form;
+    // The workflow it goes on with: the version of the run, or the one chosen to migrate to.
+    const name = migrate ? chosen : own;
+    // The places named, the results mapped and the counters reset are those of one workflow: another, as migrating or not
+    // gives one, begins where the run stood again, and nothing of the preview of the one before is shown. The switch to
+    // move the token stays as it was: its points come with the next preview; a token to add waits for none.
+    const another = patch => {
+        if (sending) return;
+        set({...patch, where: {...where, entries: [], map: [], reset: []}, moved: null, adding: false});
+        setHeld(previewIdle);
+    };
+    const setName = next => another({name: next});
+    const setMigrate = next => another({migrate: next});
+    // Without migrating, the service takes the workflow of the run by its address: no name is sent.
+    const asking = open && run && name ? {name: migrate ? chosen : null, migrate, ...continueAsked(where)} : null;
     const key = JSON.stringify(asking);
     // The preview holds for the state of the run it was read in: a decision, a block that begins or ends, or a cancel
     // reads it again, and until then no preview is the one of what is asked.
@@ -421,6 +447,11 @@ export function useContinuePreview(open, run, workflows, read, invoke) {
     }, [open?.key, run?.id, key, refreshed, standing]);
     const shown = held.shown;
     const current = previewCurrent(held, asking, standing);
+    // Whether the workflow of the run has a newer version, as the latest preview that did not migrate names it: the choice
+    // to migrate keeps its name while migrating, and while the next preview is read.
+    const names = !!shown && !shown.migrate && !!shown.changes
+        && [shown.changes.added, shown.changes.changed, shown.changes.removed, shown.changes.connectionsAdded, shown.changes.connectionsRemoved, shown.changes.settings].some(list => list.length > 0);
+    useEffect(() => { if (shown && !shown.migrate && names !== newer) set({newer: names}); }, [shown, names, newer]);
     const rows = where.fresh ? [] : mapRows(shown, where.map);
     // A fault of the request stands in the row it is about: one of the mapping where the results left are listed, else
     // with where the run goes on; a fault of the workflow or the run above. Faults come as {de, en}, a new object with
@@ -434,8 +465,7 @@ export function useContinuePreview(open, run, workflows, read, invoke) {
     const agreed = effectsAgreed(current, agreedFor);
     const gatesOk = gatesAgreed(current, gatesFor);
     const onWay = run?.status === "running" || run?.status === "blocked";
-    // The changes of the workflow as the preview shown names them, also while the next is read, so that the effect does not flicker.
-    const effect = !onWay ? "new" : manipulation(where, task, name !== own || differs((current ?? shown)?.changes));
+    const effect = !onWay ? "new" : manipulation(where, task, migrate);
     const sendingText = effect === "run" ? t("Applying…") : t("Continuing…");
     // Why it cannot be applied or continued yet, said beside the button. Counters that count anew in this run need the run
     // to stand, as the preview says it (refused), but nothing else of what continuing needs: neither a workflow that can
@@ -467,8 +497,8 @@ export function useContinuePreview(open, run, workflows, read, invoke) {
     const add = to => places?.includes(to) ? set(tell(t("A token goes on there already.")))
         : moveTo(addAt(where, current, to), t("Token added {place}.", {place: placeSaid(to, blocks)}));
     const reset = (port, on) => { if (!sending) set({where: resetAsked(where, port, on), ...tell(on ? t("{port} is to count anew.", {port}) : t("{port} counts on.", {port}))}); };
-    // From the start nothing is moved on the graph: it disarms the switch and a token to add, as another workflow does.
-    return {own, name, setName, where, setWhere: next => set({where: next, moved: null, ...(next.fresh ? {moving: false, adding: false} : {})}), task, setTask: next => set({task: next}), sending,
+    // From the start nothing is moved on the graph: it disarms the switch and a token to add.
+    return {own, name, chosen, setName, migrate, setMigrate, newer, where, setWhere: next => set({where: next, moved: null, ...(next.fresh ? {moving: false, adding: false} : {})}), task, setTask: next => set({task: next}), sending,
         places, editable, moving, setMoving: on => set({moving: on && !where.fresh, adding: false}), adding: moving && adding, setAdding: on => set({adding: on && moving}), moved, told,
         resetsOffered: resetsOffered(where, current),
         put, take, add, reset,
@@ -564,7 +594,8 @@ export function ContinuePanel({preview, workflows}) {
                 placeholder=${preview.fresh ? t("The next step, or what to improve, in your words")
                     : onWay ? t("A task makes a new run take over") : t("Empty: the new run keeps the task of this run")}/><//>
         ${onWay && html`<h3 className="ff-continue-rows">${effect === "new" ? t("What the new run does") : t("What a new run would do")}</h3>`}
-        <${WhatHappens} read=${shown} current=${preview.current} failed=${held.failed} own=${preview.own} name=${preview.name} setName=${preview.setName} where=${preview.where} setWhere=${preview.setWhere} act=${preview}
+        <${WhatHappens} read=${shown} current=${preview.current} failed=${held.failed} own=${preview.own} name=${preview.name} chosen=${preview.chosen} setName=${preview.setName}
+            migrate=${preview.migrate} setMigrate=${preview.setMigrate} newer=${preview.newer} where=${preview.where} setWhere=${preview.setWhere} act=${preview}
             rows=${preview.rows} entryFaults=${preview.entryFaults} mapFaults=${preview.mapFaults} faults=${faults} workflows=${workflows} allowed=${preview.allowed} canAllow=${preview.canAllow} setAllowed=${preview.setAllowed}
             allowedGates=${preview.allowedGates} setAllowedGates=${preview.setAllowedGates}/>
     </aside>`;

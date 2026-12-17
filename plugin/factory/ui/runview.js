@@ -201,7 +201,7 @@ export function RunHead({run, definition, previewing, workflows, position, count
                 ? html`<${Action} symbol="move" iconSize=${13} data-continue="head" onClick=${() => resume(run, true)} text=${t("Manipulate…")}
                     title=${t("Move its token, or count a way back anew, and see what that does before it is applied.")}/>`
                 : !active && html`<${Action} symbol="redo-2" iconSize=${13} data-continue="head" onClick=${() => resume(run)} text=${t("Continue…")}
-                    title=${t("Go on in the worktree of this run with the workflow as it is now, as a new run. Shows first what that would do.")}/>`)}
+                    title=${t("Go on in the worktree of this run as a new run, with the version of the workflow it started with or migrated to the workflow as it is now. Shows first what that would do.")}/>`)}
             ${active && html`<${Action} symbol="square" iconSize=${12} onClick=${() => cancel(run)} text=${t("Cancel the run…")}/>`}
         </div>
         <div className="ff-detail-meta">
@@ -223,16 +223,18 @@ export function RunHead({run, definition, previewing, workflows, position, count
         <${RunSummary} run=${run} definition=${definition} invoke=${invoke} busy=${busy} now=${now}/>
         ${run.status === "queued" && html`<div className="ff-notices"><${Callout} compact intent="primary">
             ${t("Waits in line: the project runs one run at a time, and this one starts when the one on its way ends. Settings of a workflow, Runs.")}<//></div>`}
-        ${changed && html`<div className="ff-notices"><${Callout} compact intent="warning">
-            <p>${t("The workflow has changed since this run started. This run, and a retry in it, go on with what it started with.")}</p>
-            ${continuable(run) ? html`<div className="ff-notice-way"><${Action} intent="primary" symbol="redo-2" iconSize=${13} data-continue="notice" onClick=${() => resume(run, stands(run))} text=${t("Continue with the new workflow…")}/>
-                    <span className="ff-hint">${t("keeps the work in the worktree")}</span></div>`
-                : html`<p className="ff-hint">${t("This run has no worktree of its own to continue in. So it can only start again.")}</p>`}
+        ${changed && html`<div className="ff-notices"><${Callout} compact intent="primary">
+            <p>${t("The workflow has a newer version. This run goes on with the version it started with.")}</p>
+            ${!continuable(run) ? html`<p className="ff-hint">${t("This run has no worktree of its own to continue in. So it can only start again.")}</p>`
+                // Migrating is a choice in the view "Manipulate", which opens as from the head, nothing chosen.
+                : stands(run) ? html`<div className="ff-notice-way"><${Action} intent="primary" symbol="move" iconSize=${13} data-continue="notice" onClick=${() => resume(run, true)} text=${t("Manipulate…")}/>
+                    <span className="ff-hint">${t("migrate there; the work in the worktree stays")}</span></div>`
+                : html`<p className="ff-hint">${t("It can be migrated once no block of it works.")}</p>`}
             <div className="ff-notice-way">${restarting
                 ? html`<${Action} intent="warning" disabled=${busy} onClick=${async () => { setRestarting(false); await restart(); }} text=${t("Cancel this run and start a new one")}/>
                     <${Action} variant="minimal" onClick=${() => setRestarting(false)} text=${t("Let it run")}/>`
                 : html`<${Action} symbol="rotate-ccw" iconSize=${12} disabled=${busy} onClick=${() => setRestarting(true)} text=${t("Discard and start again…")}/>
-                    <span className="ff-hint">${continuable(run) ? t("does not take over the worktree of this run: the work stays behind in it") : t("the same task, with the workflow as it is now")}</span>`}</div>
+                    <span className="ff-hint">${continuable(run) ? t("does not take over the worktree of this run") : t("the same task, with the workflow as it is now")}</span>`}</div>
         <//></div>`}`;
 }
 // The output of a block to read: its text as Markdown, the output of a command as text, and the JSON on request.
@@ -445,7 +447,7 @@ function eventLine(event, run) {
         case "checkpoint": return html`${rich("Checkpoint {number}", {number: html`<b>#${event.detail.number}</b>`})} · ${t(checkpointKinds[event.detail.kind] ?? "kept by hand")} · ${t(checkpointStates[event.detail.state ?? "complete"] ?? event.detail.state)}${by}`;
         case "continue": return event.detail.to
             ? html`${rich("Continued by run {id}", {id: html`<span className="ff-mono">${event.detail.to}</span>`})}${by}`
-            : rich("Continues run {id}", {id: html`<span className="ff-mono">${event.detail.from}</span>`});
+            : html`${rich("Continues run {id}", {id: html`<span className="ff-mono">${event.detail.from}</span>`})}${event.detail.migrated ? " · " + t("migrated") : ""}`;
         case "returns-reset": return html`${rich("The ways back of {port} count anew", {port: html`<b>${event.block}.${event.detail.port}</b>`})}${by}`;
         case "finish": return html`${t("Finished")}${outcomes[event.detail] && " · " + t(outcomes[event.detail])}`;
         default: return event.kind;

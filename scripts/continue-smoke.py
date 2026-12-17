@@ -5,18 +5,20 @@ A small product stands in for a real one: a lead agent builds it in the worktree
 gate (a command) checks it and leaves evidence git ignores, with an id of its own, a reviewer who reads only the gate
 reviews it, a recorder writes the record, and the run waits for its owner. Then the project moves on: the workflow gets
 a stricter reviewer and one more, in the format after, a tool changes, and the project adds a file the worktree has too.
-The run is continued from the start (--fresh), first as a preview that must change nothing, then for real, with a small
-task: change one label, keep everything else. The new run must go on in the same worktree, on the same product, with the
+The run is continued from the start (--fresh), migrated to the workflow as it is now (--migrate): first as a preview that
+must change nothing, after one without --migrate that must stay on the version of the run and name the newer one, then for
+real, with a small task: change one label, keep everything else. The new run must go on in the same worktree, on the same product, with the
 gate and every review anew, with reviewers who are told no earlier verdict and judge by the evidence of this run, up to
 its own owner.
 
-Then the recorder is told more, and that run is continued where it stood: at its owner, with the results of its blocks
+Then the recorder is told more, and that run is continued where it stood, migrated: at its owner, with the results of its blocks
 carried over and its task kept. The owner sends the work back with a note. The lead must be told the carried results
 and the note, and the reviewers that follow only the gate they read.
 
-Last, that run is continued behind its owner, at the beginning of its way back (--from owner.rework): the new run
-crosses that connection, which counts as its second way back, across the runs, and its lead is told who put the token
-there.
+Last, the recorder is told something else, and that run is continued without --migrate behind its owner, at the
+beginning of its way back (--from owner.rework): the new run goes on with the version the run had, so its recorder is not
+told the new words; it crosses that connection, which counts as its second way back, across the runs, and its lead is told
+who put the token there.
 
 Installs the plugin and the service of this checkout into the throwaway profile (scripts/factory_window.py) and starts
 CodeAlta Desktop on it beside the one in use. Nothing of ~/.alta is used. The agents are Claude Code, through the
@@ -224,7 +226,13 @@ def steps(window, project, home, model):
         return (git(project, "for-each-ref", "--format=%(refname) %(objectname)"), git(worktree, "status", "--porcelain"), git(worktree, "rev-parse", "HEAD", "--abbrev-ref", "HEAD"),
                 open(git(worktree, "rev-parse", "--path-format=absolute", "--git-path", "index"), "rb").read(), factory("show", first)["status"])
     seen = state()
-    preview = factory("continue", first, "--dry-run", "--fresh")
+    # Without --migrate, the run would go on with the version it has: the preview names the newer one beside it.
+    kept_version = factory("continue", first, "--dry-run", "--fresh")
+    check("Without --migrate the preview stays on the version of the run and names the newer one",
+          kept_version.get("migrate") is False and "play" in ((kept_version.get("changes") or {}).get("added") or [])
+          and "play" not in [b["id"] for b in kept_version.get("blocks") or []] and not kept_version.get("migrateFaults") and not kept_version.get("faults"),
+          json.dumps({k: kept_version.get(k) for k in ("migrate", "changes", "migrateFaults", "faults")})[:500])
+    preview = factory("continue", first, "--dry-run", "--fresh", "--migrate")
     drift = preview.get("drift") or {}
     check("The preview can continue the run and says where the workflow comes from and where the new run works",
           preview.get("refused") is None and not preview.get("faults") and preview.get("worktree") == worktree and preview.get("workflowFolder", "").startswith(os.path.realpath(project)), json.dumps(preview)[:400])
@@ -236,13 +244,15 @@ def steps(window, project, home, model):
           json.dumps({k: preview.get(k) for k in ("possible", "unclear", "unclearRan")}))
     check("The preview changed nothing: not the references, not the worktree, not its index, not the run", state() == seen)
     task = "HUD: work on what is there. Change only the label in Game/hud.txt from Score to Points. Keep every other change and every new file as it is. Do not commit, act outward or approve anything."
-    stale = factory("continue", first, "--confirm", "0" * 64, "--fresh", "--stdin", stdin=task)
+    stale = factory("continue", first, "--confirm", "0" * 64, "--fresh", "--migrate", "--stdin", stdin=task)
     check("A confirmation that is not of this preview continues nothing", isinstance(stale, str) and "changed since the preview" in stale and factory("show", first)["status"] == "running", str(stale)[:200])
-    aimed = factory("continue", first, "--confirm", preview["confirmation"], "--fresh", "--input", "target=editor", "--stdin", stdin=task)
+    aimed = factory("continue", first, "--confirm", preview["confirmation"], "--fresh", "--migrate", "--input", "target=editor", "--stdin", stdin=task)
     check("Nor does the confirmation of this preview with another value of an input", isinstance(aimed, str) and "changed since the preview" in aimed and factory("show", first)["status"] == "running", str(aimed)[:200])
+    unmigrated = factory("continue", first, "--confirm", preview["confirmation"], "--fresh", "--stdin", stdin=task)
+    check("Nor without --migrate", isinstance(unmigrated, str) and "changed since the preview" in unmigrated and factory("show", first)["status"] == "running", str(unmigrated)[:200])
 
     # Continued: a new run with the workflow as it is now, in the same worktree.
-    next_run = factory("continue", first, "--confirm", preview["confirmation"], "--fresh", "--stdin", stdin=task)
+    next_run = factory("continue", first, "--confirm", preview["confirmation"], "--fresh", "--migrate", "--stdin", stdin=task)
     check("Continuing gives a new run that continues the first, in its worktree, with its value of the input",
           isinstance(next_run, dict) and next_run.get("continues") == first and next_run.get("worktree") == worktree and (next_run.get("inputs") or {}).get("target") == "game", str(next_run)[:300])
     ended = factory("show", first)
@@ -287,13 +297,13 @@ def steps(window, project, home, model):
     next(b for b in changed_flow["blocks"] if b["id"] == "record")["prompt"] += " Name the label of the HUD in that line."
     with open(path, "w") as f:
         json.dump(changed_flow, f, indent=2)
-    stood = factory("continue", second, "--dry-run")
+    stood = factory("continue", second, "--dry-run", "--migrate")
     carried = {c["block"]: c for c in stood.get("carried") or []}
     check("The preview goes on where the run stood, at its owner, and carries the result of every block before it, the changed recorder named so",
           not stood.get("fresh") and stood.get("entries") == ["owner"] and set(carried) == {"lead", "unity", "visual", "play", "record"}
           and carried["record"].get("changed") and not any(c.get("changed") for b, c in carried.items() if b != "record") and not stood.get("faults"),
           json.dumps({k: stood.get(k) for k in ("fresh", "entries", "carried", "faults", "refused")})[:600])
-    third = factory("continue", second, "--confirm", stood["confirmation"])
+    third = factory("continue", second, "--confirm", stood["confirmation"], "--migrate")
     check("Continuing without a task gives a run that keeps the task, stands at the owner and carries the results",
           isinstance(third, dict) and third.get("continues") == second and third.get("task") == after.get("task")
           and {b["block"] for b in third["blocks"] if b.get("carriedFrom") == second} == set(carried), str(third)[:400])
@@ -323,11 +333,19 @@ def steps(window, project, home, model):
     ran = [b["block"] for b in reworked["blocks"] if not b.get("carriedFrom")]
     check("The run ran from the owner's way back on, and stands at its owner again", ran[0] == "owner" and ran[1] == "lead" and ran[-1] == "owner", json.dumps(ran))
 
-    # Behind the owner: the token goes on at the beginning of its way back to the lead, which counts.
+    # Behind the owner, without --migrate: the token goes on at the beginning of its way back to the lead, which counts,
+    # with the version of the workflow the run has, although the recorder is told something new in the file now.
     fourth_from = reworked["id"]
     counted = [r for r in reworked.get("returns") or [] if (r["from"], r["port"], r["to"]) == ("owner", "rework", "lead")]
     check("The run counts the one way back its owner took", [(r["count"], r["limit"]) for r in counted] == [(1, 2)], json.dumps(reworked.get("returns")))
+    unmigrated_word = "UNMIGRATED-5521"
+    changed_flow = json.load(open(path))
+    next(b for b in changed_flow["blocks"] if b["id"] == "record")["prompt"] += f" Begin the line with {unmigrated_word}."
+    with open(path, "w") as f:
+        json.dump(changed_flow, f, indent=2)
     behind = factory("continue", fourth_from, "--dry-run", "--from", "owner.rework")
+    check("The preview without --migrate stays on the version of the run and names the recorder as changed in the file",
+          behind.get("migrate") is False and [c["block"] for c in (behind.get("changes") or {}).get("changed") or []] == ["record"], json.dumps(behind.get("changes"))[:400])
     check("The preview behind the owner crosses its way back to the lead, as the second of two, and passes the owner by rework",
           not behind.get("faults") and behind.get("refused") is None and behind.get("entries") == []
           and behind.get("crossed") == [{"from": "owner", "port": "rework", "to": "lead", "back": True, "count": 2, "limit": 2}]
@@ -336,6 +354,9 @@ def steps(window, project, home, model):
     fourth = factory("continue", fourth_from, "--confirm", behind.get("confirmation", ""), "--from", "owner.rework")
     check("Continuing behind the owner gives a run whose walk says the crossing", isinstance(fourth, dict) and (fourth.get("walk") or {}).get("crossed") == behind.get("crossed"), str(fourth)[:400])
     fourth = at_owner(fourth["id"], 15)
+    check("That run went on with the version of the run before: its recorder was not told the words new in the file, whose change it names",
+          unmigrated_word not in session(fourth, "record") and fourth.get("workflowChanged") is True and f"continues the run {fourth_from}" in session(fourth, "lead")
+          and "with the same workflow" in session(fourth, "lead"), json.dumps({"workflowChanged": fourth.get("workflowChanged")}))
     lead = session(fourth, "lead")
     check("The lead of that run was told that a person put the token behind the owner by rework, and the note of that decision",
           re.search(r"A person put the token behind (?:'|\\u0027)owner(?:'|\\u0027) by (?:'|\\u0027)rework(?:'|\\u0027) when continuing the run", lead) is not None and note in lead, lead[-600:])

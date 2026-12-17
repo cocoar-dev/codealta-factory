@@ -326,10 +326,10 @@ public class TokenTests
         factory.Workflow("fork", new { worktree = true, keepWorktree = true }, [Command("begin", "exit 0"), Wait("a", "pass"), Wait("b", "pass"), Wait("c", "pass"), Join("j", "pass")],
             ["start.next -> begin", "begin.pass -> a", "begin.pass -> b", "begin.pass -> c", "a.pass -> j", "b.pass -> j", "c.pass -> j", "j.pass -> end"]);
         var folder = Path.Combine(factory.Project, ".alta", "factory", "workflows", "fork");
-        var preview = await factory.Core.Engine.ContinuePreview(run.Id, "projects/test/fork", folder, factory.Load("fork"), [], by: Person);
+        var preview = await factory.Core.Engine.ContinuePreview(run.Id, "projects/test/fork", folder, factory.Load("fork"), [], by: Person, migrate: true);
         Assert.Equal(["b"], preview.Entries);
         Assert.Equal(["c"], preview.Beside);
-        var next = await factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, "projects/test/fork", "", preview.Confirmation, Origin: Person), factory.Load("fork"), folder, "alta-1");
+        var next = await factory.Core.Engine.Continue(new ContinueRunRequest(run.Id, "projects/test/fork", "", preview.Confirmation, Origin: Person, Migrate: true), factory.Load("fork"), folder, "alta-1");
 
         Assert.Empty((await factory.Core.Engine.Get(run.Id, false)).Tokens!);
         next = await Checked(factory, next.Id);

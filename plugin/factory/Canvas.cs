@@ -35,7 +35,7 @@ public sealed partial class FactoryPlugin
         string? When = null, string? Label = null, string? Cron = null, bool Shared = false, bool FromStart = false, Dictionary<string, string>? Inputs = null,
         bool OneRunAtATime = false, Dictionary<string, string>? Repos = null, string? Group = null, string? Verdict = null, string? From = null, string? To = null,
         string? Confirmation = null, bool AllowEffects = false, string[]? Entries = null, bool Fresh = false, BlockMap[]? Map = null, bool AllowSkippedGates = false,
-        string[]? Reset = null);
+        string[]? Reset = null, bool Migrate = false);
 
     private sealed record FlowState(bool Connected, string State, WorkflowSummary[] Workflows);
 
@@ -93,7 +93,7 @@ public sealed partial class FactoryPlugin
         return session;
     }
 
-    // The workflow a run is continued with: the one the canvas names, else the one of the run, as it is now.
+    // The workflow a run is continued with: the one the canvas names, else the one of the run.
     private async Task<string> ContinuedWith(IFactoryService factory, string project, FlowRequest request, CancellationToken token) =>
         string.IsNullOrWhiteSpace(request.Name) ? (await factory.GetRun(request.RunId ?? "", false)).Workflow : await WorkflowAddress(project, request.Name.Trim(), token);
 
@@ -325,19 +325,21 @@ public sealed partial class FactoryPlugin
                 Handle("runs.restart", (factory, _, request, token) => Restart(factory, project, canvas.SpaceId, request.Language == "de" ? "de" : "en",
                     request.RunId ?? "", new RunOrigin("canvas"), token));
                 Handle("runs.cleanup", (factory, _, request, _) => factory.CleanupWorktree(request.RunId ?? ""));
-                // The files of a run kept as a checkpoint, and a run continued with a workflow of the project as it is now:
-                // first what that would do (which changes nothing), then, with the confirmation it gave, the run itself.
+                // The files of a run kept as a checkpoint, and a run continued with the version of its workflow, or migrated
+                // to a workflow of the project as it is now: first what that would do (which changes nothing), then, with the
+                // confirmation it gave, the run itself.
                 Handle("runs.checkpoint", (factory, _, request, _) => factory.CreateCheckpoint(request.RunId ?? "", request.Label, new RunOrigin("canvas")));
                 // Entries: where to go on instead of where the run stood, a block (the token before it) or <block>.<port> (the
                 // token behind it); Fresh: begin at the start and carry nothing; Map: blocks of the run whose id changed, each
-                // given to the block it is now ({from, to}); Reset: ports as <block>.<port> whose connections count anew.
+                // given to the block it is now ({from, to}); Reset: ports as <block>.<port> whose connections count anew;
+                // Migrate: go on with the workflow as it is now (Name, else that of the run) instead of the version of the run.
                 Handle("runs.continue.preview", async (factory, _, request, token) =>
                     await factory.PreviewContinue(request.RunId ?? "", await ContinuedWith(factory, project, request, token), null, new RunOrigin("canvas"), request.Entries, request.Fresh, request.Map,
-                        request.Reset));
+                        request.Reset, request.Migrate));
                 Handle("runs.continue", async (factory, _, request, token) =>
                     await factory.ContinueRun(new ContinueRunRequest(request.RunId ?? "", await ContinuedWith(factory, project, request, token), request.Task ?? "",
                         request.Confirmation ?? "", request.AllowEffects, null, new RunOrigin("canvas"), request.Language == "de" ? "de" : "en", request.Entries, request.Fresh, request.Map,
-                        request.AllowSkippedGates, request.Reset)));
+                        request.AllowSkippedGates, request.Reset, request.Migrate)));
                 // The counter of the ways back of a port (Port: <block>.<port>) of a run that runs or stands counts anew, as the
                 // person's in the canvas; the answer names the blocks its limit had stopped, which go on once retried.
                 Handle("runs.returns.reset", (factory, _, request, _) => factory.ResetReturns(request.RunId ?? "", request.Port ?? "", new RunOrigin("canvas")));

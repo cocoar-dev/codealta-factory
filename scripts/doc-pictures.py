@@ -47,7 +47,7 @@ def prepare(base):
 
 def product(home, base, project, run):
     """Gives a run that waits for its owner what a run that works leaves: a worktree of its own with work that is not
-    committed, while the project moved on. Such a run can be continued with the workflow as it is now."""
+    committed, while the project moved on. Such a run can be continued in its worktree."""
     def git(folder, *args):
         subprocess.run(["git", "-c", "user.name=bookshelf", "-c", "user.email=bookshelf@example.invalid", *args], cwd=folder, check=True, stdout=subprocess.DEVNULL)
     with open(os.path.join(project, ".gitignore"), "w") as f:
@@ -553,18 +553,24 @@ def rename_block(project, block, to):
 def run_changed(window, runs):
     change_workflow(runs["project"])
     open_run(window, runs["waiting"])
-    window.until("() => !!document.querySelector('.ff-notice-way')", "the notice of a changed workflow", 30)
+    window.until("() => !!document.querySelector('[data-continue=\"notice\"]')", "the notice of a changed workflow", 30)
 
 
 def run_continue(window, runs):
     run_changed(window, runs)
-    click(window, ".ff-notices button", "Continue with the new workflow")
-    # The run stands, so the notice opens the view Manipulate, with the points of the connections shown. The rows of where
-    # it goes on and of the workflow are there before the preview; the others come with it, and the board shows the
-    # workflow it read; the band says that a new run takes over, as the workflow changed. The task stays empty: where the results are carried, the new run keeps the task
-    # of the run. The board fits where the tokens of the preview stand.
+    click(window, ".ff-notices button", "Manipulate…")
+    # The run stands, so the notice opens the view Manipulate, with the points of the connections shown, on the version
+    # of the run. Migrate to it takes the workflow as it is now: the board shows it with its changed blocks, and the band
+    # says that a new run takes over. The task stays empty: where the results are carried, the new run keeps the task of
+    # the run. The board fits where the tokens of the preview stand.
     window.until(PREVIEW_READ, "what continuing the run would do", 30)
+    window.eval("() => { [...document.querySelectorAll('.ff-continue-panel label.ff-check')].find(l => l.innerText.includes('Migrate to it')).querySelector('input').click(); return true; }")
+    window.until(PREVIEW_READ, "what migrating the run would do", 30)
     window.until("() => !!document.querySelector('.ff-change-tag')", "the new and changed blocks on the board", 20)
+    # The panel scrolled so far that the row of the workflow, with Migrate to it ticked, is in view at its foot.
+    window.eval("() => { const panel = document.querySelector('.ff-continue-panel');"
+                " const row = [...panel.querySelectorAll('.ff-happens')].find(r => r.querySelector('summary b')?.textContent === 'Workflow');"
+                " panel.scrollTop += row.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom + 8; return true; }")
     time.sleep(1.2)
 
 
@@ -583,13 +589,19 @@ def run_token_move(window, runs):
 
 
 def run_continue_map(window, runs):
-    """Continuing a run from a block of its graph, while a block of the workflow has another id: the review of the
-    waiting run is code-review now, and its result, which the run would leave, is given to code-review in the preview."""
+    """Migrating a run while a block of the workflow has another id: the review of the waiting run is code-review now,
+    and its result, which the run would leave, is given to code-review in the preview, which goes on at publish. Migrating
+    begins the places anew, so publish is named after it, by the list "Go on at"."""
     rename_block(runs["project"], "review", "code-review")
     open_run(window, runs["waiting"])
-    window.until("() => { const node = document.querySelector('.react-flow__node[data-id=\"publish\"]'); if (!node) return false; node.click(); return true; }", "the block publish", 20)
-    click(window, ".ff-resume", "Continue from here", "Continue from here at publish")
+    click(window, ".ff-notices button", "Manipulate…")
     window.until(PREVIEW_READ, "what continuing the run would do", 30)
+    window.eval("() => { [...document.querySelectorAll('.ff-continue-panel label.ff-check')].find(l => l.innerText.includes('Migrate to it')).querySelector('input').click(); return true; }")
+    window.until("() => !!document.querySelector('.ff-left-result select')", "a result to give to the block it is now", 30)
+    window.eval("() => { const s = document.querySelector('.ff-entries select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'publish');"
+                " s.dispatchEvent(new Event('change', {bubbles: true})); return true; }")
+    window.until(f"() => ({PREVIEW_READ})() && [...document.querySelectorAll('.ff-entries .ff-entry-name')].map(e => e.textContent.trim()).join() === 'before publish'",
+                 "the token moved before publish", 30)
     window.until("() => !!document.querySelector('.ff-left-result select')", "a result to give to the block it is now", 30)
     window.eval("() => { const s = document.querySelector('.ff-left-result select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'code-review');"
                 " s.dispatchEvent(new Event('change', {bubbles: true})); return true; }")

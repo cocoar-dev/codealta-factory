@@ -416,6 +416,17 @@ public class CommandTests
         Assert.EndsWith(Path.Combine(".alta", "factory", "workflows", "build"), preview.Result["workflowFolder"]!.GetValue<string>());
         Assert.Contains("continues the run " + run, preview.Result["handover"]!.GetValue<string>());
         Assert.Equal("running", Status(await bridge.Show(run)));
+        // It goes on with the version of the run unless it migrates, and only migrating names another workflow.
+        Assert.False(preview.Result["migrate"]!.GetValue<bool>());
+        Assert.Empty(preview.Result["migrateFaults"]!.AsArray());
+        var migrated = await bridge.Flow(null, "continue", run, "--dry-run", "--migrate");
+        Assert.True(migrated.Result["migrate"]!.GetValue<bool>());
+        Assert.NotEqual(preview.Result["confirmation"]!.GetValue<string>(), migrated.Result["confirmation"]!.GetValue<string>());
+        var other = await bridge.Flow(null, "continue", run, "--dry-run", "--workflow", "build");
+        Assert.Equal(1, other.ExitCode);
+        Assert.StartsWith("--workflow names the workflow to migrate to: give it with --migrate.", other.Error);
+        var unmigrated = await bridge.Session(null, "Go on.", null, "continue", run, "--confirm", migrated.Result["confirmation"]!.GetValue<string>(), "--stdin");
+        Assert.StartsWith("Something changed since the preview", unmigrated.Error);
         var stale = await bridge.Session(null, "Go on.", null, "continue", run, "--confirm", "0000", "--stdin");
         Assert.Equal(1, stale.ExitCode);
         Assert.StartsWith("Something changed since the preview", stale.Error);

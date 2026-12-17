@@ -24,7 +24,7 @@ export const checkpointStates = {complete: "files in git complete", incomplete: 
 // How many files of a checkpoint differ from the commit it stands on.
 export const changedFiles = count => count === 1 ? t("1 file changed or new") : t("{count} files changed or new", {count});
 
-// Whether a run can be continued in its worktree with the workflow as it is now: it has a worktree that is its own.
+// Whether a run can be continued in its worktree: it has a worktree that is its own.
 // Whether it can right now (no block of it works) is what the preview says.
 export const continuable = run => !!run.worktree && !run.continuedBy && run.status !== "queued";
 
@@ -34,9 +34,8 @@ export const stands = run => (run.status === "running" || run.status === "blocke
 
 // What applying a manipulation of a run on its way does: "none" while nothing is asked; "run" when it only asks counters
 // to count anew, which the run itself does (runs.returns.reset); "new" when a new run has to take over: a token moved,
-// added or taken away, from the start, a result given to another block, a task of its own, or another workflow (migrate:
-// the preview names changes of the workflow, or another one is chosen, as the service continues with the workflow as it
-// is now). Where a new run takes over, it also counts anew what is asked.
+// added or taken away, from the start, a result given to another block, a task of its own, or migrating to the workflow
+// as it is now (migrate, as the person chose it). Where a new run takes over, it also counts anew what is asked.
 export const manipulation = (where, task, migrate) =>
     migrate || where.fresh || where.entries.length > 0 || where.map.length > 0 || !!task?.trim() ? "new"
     : (where.reset ?? []).length > 0 ? "run" : "none";
@@ -214,7 +213,8 @@ export const freshChoice = (where, current) => {
     return {checked: where.fresh || nowhere, locked: nowhere};
 };
 
-// What continuing sends: exactly what the preview shown was asked with, the workflow included, with its confirmation.
+// What continuing sends: exactly what the preview shown was asked with, the workflow and whether it migrates included,
+// with its confirmation.
 export const continueRequest = (run, preview, task, allowEffects, language, allowSkippedGates = false) =>
     ({runId: run.id, ...preview.asking, task, confirmation: preview.confirmation, allowEffects, allowSkippedGates, language});
 
@@ -225,7 +225,8 @@ export const continuedTo = (open, sent) => open?.key === sent ? "open" : "tell";
 
 // What the graph of a preview shows, as a run the board draws: the workflow the preview read, the results it carries at
 // their blocks as the run that continues will have them, of the type of the block that made them, the blocks its token
-// passes on its way, and its tokens; no round of the run before. Until the preview has a workflow to show (while the
+// passes on its way, and its tokens; no round of the run before. Blocks are marked new or changed only when it migrates:
+// without, the board shows the version of the run, which the changes the preview names do not touch. Until the preview has a workflow to show (while the
 // first is read, or when the workflow cannot be loaded), the workflow of the run with nothing on it: never a token of
 // the run, which goes on beneath. Its id is not the run's: the board takes it for another run, and tells nothing of it as the run's. The output
 // of a carried round is read in the run before, under the id its block had there, as the preview took the mapping
@@ -238,7 +239,7 @@ export function previewRun(run, preview) {
         walk: {entries: preview.entries, passed: preview.passed, beside: preview.beside},
         blocks: preview.carried.map(c => ({block: c.block, round: c.round, status: "done", port: c.port, carriedFrom: c.from, carriedChanged: c.changed,
             carriedUnconfirmed: c.unconfirmed, carriedWas: c.was ?? null, carriedType: c.type ?? null, outputOf: {run: run.id, block: was(c.block)}})),
-        changes: preview.changes};
+        changes: preview.migrate ? preview.changes : null};
 }
 
 // How a block of the workflow of a preview differs from the one the run ran with: new, changed or neither (null). A

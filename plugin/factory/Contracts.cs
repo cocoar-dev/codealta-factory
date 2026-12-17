@@ -281,11 +281,16 @@ public sealed record OutwardEffect(string Block, string Type, string? Summary = 
 // the ports reset as asked and the connections crossed; null for a workflow before format 3, or one that cannot be
 // loaded. FaultsAt: those of EntryFaults that are about entries, exits or resets of the request, once for each of them
 // with its name as <block> or <block>.<port>, for the canvas to say them at that place of the graph.
+// Migrate: as asked; without it the new run goes on with the version of the workflow the run has, and Definition,
+// Blocks, Tokens and the rest are of that version. Changes: how the workflow as it is now differs from the version of
+// the run, whether it migrates or not; null when it does not load. MigrateFaults: why migrating would not do now (the
+// workflow does not load, or does not fit the run); empty when it migrates, as they are Faults then.
 public sealed record ContinuePreview(string Run, string Workflow, string WorkflowFolder, Message[] Faults, Message? Refused, string? Worktree, string? Branch, string? Base,
     string CheckpointState, CheckpointRepo[] Checkpoint, ProjectDrift? Drift, OutwardEffect[] Done, OutwardEffect[] Possible, string[] Unclear, string[] UnclearRan,
     ContinueInput[] Inputs, string[] DroppedInputs, WorkflowChanges? Changes, bool NeedsEffects, bool Fresh, string[] Entries, string[] Beside, PassedBlock[] Passed, CarriedResult[] Carried,
     SkippedBlock[] Skipped, LeftResult[] Left, ContinueBlock[] Blocks, Message[] EntryFaults, BlockMap[] Map, Message[] MapFaults, MappedResult[] Mapped, string Handover, string Confirmation,
-    string? Definition, RunToken[] Tokens, CrossedLine[] Crossed, string[] SkippedGates, LineCount[]? Returns = null, EntryFault[]? FaultsAt = null);
+    string? Definition, RunToken[] Tokens, CrossedLine[] Crossed, string[] SkippedGates, LineCount[]? Returns = null, EntryFault[]? FaultsAt = null, bool Migrate = false,
+    Message[]? MigrateFaults = null);
 
 // A fault of where a run that continues goes on, and the entry, exit or reset it is about, as the request named it.
 public sealed record EntryFault(string At, Message Why);
@@ -344,9 +349,11 @@ public sealed record ContinueInput(string Name, string Value, string From);
 // Fresh: begin at the start and carry nothing. Map: blocks of the run before whose id changed, each given to the block
 // it is now: the result and the open round of the old id go on as those of the new one. AllowSkippedGates: the word for
 // ContinuePreview.SkippedGates. Reset: ports as <block>.<port> whose connections count anew from this run on.
+// Migrate: go on with the workflow as it is now, which Workflow names, instead of the version the run has; without it
+// Workflow is the workflow of the run.
 public sealed record ContinueRunRequest(string RunId, string Workflow, string Task, string Confirmation, bool AllowEffects = false,
     Dictionary<string, string>? Inputs = null, RunOrigin? Origin = null, string Language = "en", string[]? From = null, bool Fresh = false,
-    BlockMap[]? Map = null, bool AllowSkippedGates = false, string[]? Reset = null);
+    BlockMap[]? Map = null, bool AllowSkippedGates = false, string[]? Reset = null, bool Migrate = false);
 
 // What a checkpoint leaves out. Kind: large (a new file over the size limit), confidential (a new file whose name says
 // it may hold a secret), nested (a repository inside the working tree), submodule (only its commit is kept, not its
@@ -487,13 +494,15 @@ public interface IFactoryService
     Task<RunInfo> CleanupWorktree(string runId);
     // Keeps the files of a run as a checkpoint now. by: who asks; a caller that does not say is taken for the session of an agent.
     Task<Checkpoint> CreateCheckpoint(string runId, string? label = null, RunOrigin? by = null);
-    // What continuing a run with a workflow of its project would do (workflow: its address, as a start gives it). Nothing
-    // changes. from: the blocks to go on at instead of where the run stood, alone or as <block>.<port>; fresh: begin at
-    // the start and carry nothing. map: blocks of the run before whose id changed, each given to the block it is now.
-    // reset: ports as <block>.<port> whose connections are to count anew in the new run.
+    // What continuing a run would do (workflow: the address of the workflow of the run, as a start gives it, or with
+    // migrate of a workflow of its project). Nothing changes. from: the blocks to go on at instead of where the run stood,
+    // alone or as <block>.<port>; fresh: begin at the start and carry nothing. map: blocks of the run before whose id
+    // changed, each given to the block it is now. reset: ports as <block>.<port> whose connections are to count anew in
+    // the new run. migrate: go on with the workflow as it is now instead of the version the run has.
     Task<ContinuePreview> PreviewContinue(string runId, string workflow, Dictionary<string, string>? inputs = null, RunOrigin? by = null, string[]? from = null, bool fresh = false,
-        BlockMap[]? map = null, string[]? reset = null);
-    // Continues a run in its worktree with the workflow as it is now, as a new run that the calling CodeAlta owns.
+        BlockMap[]? map = null, string[]? reset = null, bool migrate = false);
+    // Continues a run in its worktree, as a new run that the calling CodeAlta owns: with the version of the workflow the
+    // run has, or with the workflow as it is now when the request migrates.
     Task<RunInfo> ContinueRun(ContinueRunRequest request);
     // The connections of a port (<block>.<port>) of a run that runs or stands count their ways back anew from now on, as
     // an event of the run with who did it. A person does it: the session of an agent is refused.

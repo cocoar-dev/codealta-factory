@@ -391,23 +391,31 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<Checkpoint> CreateCheckpoint(string runId, string? label = null, RunOrigin? by = null) =>
         Answer(async () => (await core.Engine.Checkpoint(runId, "manual", label, by ?? new RunOrigin("agent")))!);
 
-    // The workflow is read from the folder of the project of the run, never from a folder a caller names.
+    // The workflow is read from the folder of the project of the run, never from a folder a caller names. The preview
+    // reads it also when it does not migrate, to say how it differs from the version of the run; continuing reads it
+    // only to migrate, so that a run goes on with its own version whether the file loads or not. Without migrating, a
+    // file that cannot be read is why migrating would not do, as one that does not load; migrating, it fails the preview.
     public Task<ContinuePreview> PreviewContinue(string runId, string workflow, Dictionary<string, string>? inputs = null, RunOrigin? by = null, string[]? from = null,
-        bool fresh = false, BlockMap[]? map = null, string[]? reset = null) => Answer(async () =>
+        bool fresh = false, BlockMap[]? map = null, string[]? reset = null, bool migrate = false) => Answer(async () =>
     {
         var directory = await core.Engine.ProjectDirectory(runId);
         var folder = Path.GetFullPath(WorkflowFiles.Folder(workflow, directory, core.SharedWorkflowsRoot));
-        WorkflowDefinition? definition = null;
+        WorkflowDefinition? now = null;
         Message[] faults = [];
-        try { definition = await core.LoadWorkflow(workflow, directory); }
+        try { now = await core.LoadWorkflow(workflow, directory); }
         catch (WorkflowException error) { faults = error.Errors.ToArray(); }
-        return await core.Engine.ContinuePreview(runId, workflow, folder, definition, faults, inputs, by ?? new RunOrigin("agent"), from, fresh, map, reset);
+        catch (Exception error) when (!migrate && error is IOException or UnauthorizedAccessException)
+        {
+            faults = [new Message($"Der Workflow lässt sich nicht lesen: {error.Message}", $"The workflow cannot be read: {error.Message}")];
+        }
+        return await core.Engine.ContinuePreview(runId, workflow, folder, now, faults, inputs, by ?? new RunOrigin("agent"), from, fresh, map, reset, migrate);
     });
 
     public Task<RunInfo> ContinueRun(ContinueRunRequest request) => Answer(async () =>
     {
         var directory = await core.Engine.ProjectDirectory(request.RunId);
-        return await core.Engine.Continue(request with { Origin = request.Origin ?? new RunOrigin("agent") }, await core.LoadWorkflow(request.Workflow, directory),
+        return await core.Engine.Continue(request with { Origin = request.Origin ?? new RunOrigin("agent") },
+            request.Migrate ? await core.LoadWorkflow(request.Workflow, directory) : null,
             Path.GetFullPath(WorkflowFiles.Folder(request.Workflow, directory, core.SharedWorkflowsRoot)), Instance);
     });
     // A caller that does not say who it is is taken for the session of an agent, which resets no counter.

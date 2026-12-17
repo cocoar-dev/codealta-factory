@@ -14,8 +14,11 @@ namespace Factory.Service;
 // that the new run does not carry over. Fresh: the new run began at the start and carries nothing. At: the blocks it
 // went on at when a person named them; null where the run stood. Carried: how many results it carries. Crossed: the
 // connections the token was put on at their beginning, behind a block a person named with one of its ports.
+// Migrated: the new run took the workflow as it is now; else it goes on with the version the run had. Handovers kept
+// before there was a choice all migrated.
 public sealed record Handover(string Run, string Workflow, string Task, string? Base, int Checkpoint, string CheckpointState, string? CheckpointRef, CheckpointGap[] Gaps,
-    int Files, string[] Changed, BlockResult[] Results, OutwardEffect[] Effects, bool Fresh = true, string[]? At = null, int Carried = 0, CrossedLine[]? Crossed = null);
+    int Files, string[] Changed, BlockResult[] Results, OutwardEffect[] Effects, bool Fresh = true, string[]? At = null, int Carried = 0, CrossedLine[]? Crossed = null,
+    bool Migrated = true);
 
 // What the block that gave a carried round was when it gave it, kept with the round however often it is carried on:
 // its type, its repository, whether it acted outward, whether it changed since, and whether a later round of the block
@@ -151,15 +154,16 @@ public sealed partial class RunEngine
 
     // carried: the rounds the new run carries over, whose results it is not told of again; none for a fresh one.
     // at: the blocks a person named to go on at; crossed: the connections the token was put on at their beginning.
+    // migrated: the new run takes the workflow as it is now, not the version of the run.
     private static Handover HandoverOf(RunRow run, List<BlockRow> rows, int checkpoint, CheckpointRepo[] repos, string state, OutwardEffect[] done, List<BlockRow>? carried,
-        string[]? at, CrossedLine[]? crossed)
+        string[]? at, CrossedLine[]? crossed, bool migrated)
     {
         var own = repos.FirstOrDefault(r => r.Name == "");
         var results = Latest(rows).Where(r => r.Output != null && carried?.Contains(r) != true)
             .OrderBy(r => r.EndedAt ?? r.StartedAt).ThenBy(r => r.Id).Select(r => new BlockResult(r.BlockId, r.Round, r.Port, r.Output!)).ToArray();
         return new Handover(run.Id, run.Workflow, run.Task, run.TargetCommit ?? own?.Head, checkpoint, state, Git.CheckpointRef(run.Id, checkpoint),
             repos.SelectMany(r => r.Gaps.Select(g => r.Name == "" ? g : g with { Path = r.Name + ": " + g.Path })).ToArray(), own?.Files ?? 0, own?.Changed ?? [], results, done,
-            carried == null, at, carried?.Count ?? 0, crossed is { Length: > 0 } ? crossed : null);
+            carried == null, at, carried?.Count ?? 0, crossed is { Length: > 0 } ? crossed : null, migrated);
     }
 
     internal static CarriedMade? MadeOf(BlockRow row) => row.MadeBy == null ? null : JsonSerializer.Deserialize<CarriedMade>(row.MadeBy, WorkflowDefinition.Json);
@@ -310,10 +314,13 @@ public sealed partial class RunEngine
             .Concat((handover.Crossed ?? []).Select(c => (c.From, c.Port)).Distinct().Select(exit => german ? $"hinter '{exit.From}' über „{exit.Port}“" : $"behind '{exit.From}' by '{exit.Port}'"))
             .Where(part => part != null));
         var named = at.Length > 0;
+        var with = handover.Migrated
+            ? german ? "mit dem Workflow, wie er jetzt ist" : "with the workflow as it is now"
+            : german ? "mit demselben Workflow" : "with the same workflow";
         if (handover.Fresh)
             text.Append(german
-                ? $"Dieser Lauf setzt den Lauf {handover.Run} ({handover.Workflow}) fort: im selben Worktree, mit dem Workflow, wie er jetzt ist. Was jener Lauf hinterlassen hat, ist Geschichte, keine Freigabe: Geprüft und entschieden wird in diesem Lauf neu.\n"
-                : $"This run continues the run {handover.Run} ({handover.Workflow}): in the same worktree, with the workflow as it is now. What that run left is history, not an approval: this run checks and decides anew.\n");
+                ? $"Dieser Lauf setzt den Lauf {handover.Run} ({handover.Workflow}) fort: im selben Worktree, {with}. Was jener Lauf hinterlassen hat, ist Geschichte, keine Freigabe: Geprüft und entschieden wird in diesem Lauf neu.\n"
+                : $"This run continues the run {handover.Run} ({handover.Workflow}): in the same worktree, {with}. What that run left is history, not an approval: this run checks and decides anew.\n");
         else
         {
             var carried = handover.Carried == 0
@@ -321,8 +328,8 @@ public sealed partial class RunEngine
                 : german ? "Die Ergebnisse seiner Bausteine sind übernommen und stehen bei den Ergebnissen dieses Laufs, je als übernommen benannt; sie gelten für die Dateien, wie sie damals waren."
                     : "The results of its blocks are carried over and stand with the results of this run, each named so; they hold for the files as they were then.";
             text.Append(german
-                ? $"Dieser Lauf setzt den Lauf {handover.Run} ({handover.Workflow}) {(!named ? "dort fort, wo er stand" : at + " fort")}: im selben Worktree, mit dem Workflow, wie er jetzt ist. {carried}\n"
-                : $"This run continues the run {handover.Run} ({handover.Workflow}) {(!named ? "where it stood" : at)}: in the same worktree, with the workflow as it is now. {carried}\n");
+                ? $"Dieser Lauf setzt den Lauf {handover.Run} ({handover.Workflow}) {(!named ? "dort fort, wo er stand" : at + " fort")}: im selben Worktree, {with}. {carried}\n"
+                : $"This run continues the run {handover.Run} ({handover.Workflow}) {(!named ? "where it stood" : at)}: in the same worktree, {with}. {carried}\n");
         }
         text.Append(german ? "- Aufgabe jenes Laufs: " : "- The task of that run: ").Append(handover.Task.Trim().ReplaceLineEndings(" ")).Append('\n');
         text.Append(german
@@ -516,18 +523,20 @@ public sealed partial class RunEngine
         return (await db.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == runId) ?? throw NoRun(runId)).ProjectDirectory;
     }
 
-    // What continuing the run with a workflow would do, and whether it can: nothing is changed anywhere.
-    // definition: the workflow as it would start; null with the faults that keep it from loading.
+    // What continuing the run would do, and whether it can: nothing is changed anywhere. It goes on with the version of
+    // the workflow the run has, unless it migrates to the workflow as it is now (migrate), which may be another workflow.
+    // now: the workflow as it is now; null with the faults that keep it from loading, which keep the preview from
+    // continuing only when it migrates.
     // from: the blocks to go on at instead of where the run stood, alone or as <block>.<port>; fresh: begin at the start
     // and carry nothing; map: blocks of the run before whose id changed, each given to the block it is now; reset: ports
     // as <block>.<port> whose connections count anew in the new run.
-    public async Task<ContinuePreview> ContinuePreview(string runId, string workflow, string workflowFolder, WorkflowDefinition? definition, Message[] faults,
+    public async Task<ContinuePreview> ContinuePreview(string runId, string workflow, string workflowFolder, WorkflowDefinition? now, Message[] faults,
         Dictionary<string, string>? inputs = null, RunOrigin? by = null, string[]? from = null, bool fresh = false, BlockMap[]? map = null, string[]? reset = null,
-        CancellationToken token = default)
+        bool migrate = false, CancellationToken token = default)
     {
         await using var db = store.Open();
         var run = await db.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == runId, token) ?? throw NoRun(runId);
-        return (await Preview(db, run, workflow, workflowFolder, definition, faults, inputs, by, from, fresh, map, reset, "preview", token)).Preview;
+        return (await Preview(db, run, workflow, workflowFolder, now, faults, inputs, by, from, fresh, map, reset, migrate, "preview", token)).Preview;
     }
 
     private static Message Twice(string block) =>
@@ -543,17 +552,26 @@ public sealed partial class RunEngine
     // walkId: the id of the run the token is walked for: the flow state of the walk is that of a run of this id.
     // map: blocks of the run before whose id changed, each given to the block it is now. Counted: how often each connection
     // had sent work back in the runs the new one continues, which its counters begin with (RunWalk.Returns).
-    private async Task<(ContinuePreview Preview, Walk? Walk, LineCount[] Counted)> Preview(FactoryDb db, RunRow run, string workflow, string workflowFolder, WorkflowDefinition? definition,
-        Message[] faults, Dictionary<string, string>? inputs, RunOrigin? by, string[]? from, bool fresh, BlockMap[]? map, string[]? reset, string walkId, CancellationToken token)
+    // now, faults: the workflow as it is now, or what keeps it from loading; the new run starts with it only when it
+    // migrates, and else with the version of the run, which neither binds.
+    private async Task<(ContinuePreview Preview, Walk? Walk, LineCount[] Counted)> Preview(FactoryDb db, RunRow run, string workflow, string workflowFolder, WorkflowDefinition? now,
+        Message[] faults, Dictionary<string, string>? inputs, RunOrigin? by, string[]? from, bool fresh, BlockMap[]? map, string[]? reset, bool migrate, string walkId, CancellationToken token)
     {
+        if (!migrate && workflow != run.Workflow)
+            throw new FactoryException(M($"Ohne Migrieren geht ein Lauf mit seiner eigenen Version von '{run.Workflow}' weiter. Um mit '{workflow}' fortzusetzen, auf ihn migrieren (--migrate).",
+                $"Without migrating, a run goes on with its own version of '{run.Workflow}'. To continue with '{workflow}', migrate to it (--migrate)."));
         var old = Definition(run);
+        // The workflow the new run starts with: the version of the run, or with migrate the workflow as it is now.
+        var definition = migrate ? now : old;
         // Whether the request asked to begin afresh, which the confirmation binds as asked (below).
         var askedFresh = fresh;
         var rows = await db.Blocks.AsNoTracking().Where(b => b.RunId == run.Id).ToListAsync(token);
         var refused = NotContinued(run, old, rows, by);
-        var problems = faults.ToList();
-        if (definition != null && !string.IsNullOrEmpty(run.Worktree))
-            problems.AddRange(Unfit(definition, await db.RunRepos.AsNoTracking().Where(r => r.RunId == run.Id).Select(r => r.Name).ToListAsync(token)));
+        var problems = migrate ? faults.ToList() : [];
+        var repoNames = await db.RunRepos.AsNoTracking().Where(r => r.RunId == run.Id).Select(r => r.Name).ToListAsync(token);
+        if (definition != null && !string.IsNullOrEmpty(run.Worktree)) problems.AddRange(Unfit(definition, repoNames));
+        // Why migrating would not do now, said beside a preview that does not migrate, where it is no fault of its own.
+        var migrateFaults = migrate ? [] : faults.Concat(now == null || string.IsNullOrEmpty(run.Worktree) ? [] : Unfit(now, repoNames)).ToArray();
 
         var repos = new List<CheckpointRepo>();
         var state = CheckpointState.Failed;
@@ -590,8 +608,9 @@ public sealed partial class RunEngine
         }
 
         // Where the new run goes on, and what it brings: at the blocks the run stood at, unless it begins afresh, as one
-        // that had finished does.
-        var changes = definition == null ? null : WorkflowDefinition.Changes(old, definition);
+        // that had finished does. Changes: how the workflow as it is now differs from the version of the run, whether it
+        // migrates or not, so that migrating can be offered.
+        var changes = now == null ? null : WorkflowDefinition.Changes(old, now);
         var otherValues = !Same(before, effective.ToDictionary(i => i.Name, i => i.Value));
         var named = (from ?? []).Select(f => f.Trim()).Where(f => f.Length > 0).Distinct().ToArray();
         var resets = (reset ?? []).Select(f => f.Trim()).Where(f => f.Length > 0).Distinct().ToArray();
@@ -790,7 +809,7 @@ public sealed partial class RunEngine
             .Where(id => rows.Where(r => r.BlockId == id).Select(r => MadeOf(r, rows, old)?.Type).Any(type => type != null && UnclearTypes.Contains(type))).ToArray();
         var drift = Owns(run) ? await Git.Drift(run.ProjectDirectory, run.Worktree!) : null;
         var number = ((await db.Checkpoints.AsNoTracking().Where(c => c.RunId == run.Id).MaxAsync(c => (int?)c.Number, token)) ?? 0) + 1;
-        var handover = HandoverOf(run, mapping.Rows, number, repos.ToArray(), state, done, fresh ? null : carried, blocksNamed.Count > 0 && !fresh ? entries : null, crossed);
+        var handover = HandoverOf(run, mapping.Rows, number, repos.ToArray(), state, done, fresh ? null : carried, blocksNamed.Count > 0 && !fresh ? entries : null, crossed, migrate);
         // Where the new run would stand as it begins: where the walk left the engine, or at the start for one that begins afresh.
         var position = walk?.Position ?? (definition != null && fresh ? await flow.Start(walkId, definition) : null);
         var tokens = position == null ? [] : TokensAfter(run, definition!, position, walk?.Kept(entries, null, crossed, skippedGates, counted), carried,
@@ -805,7 +824,7 @@ public sealed partial class RunEngine
         tokens = tokens.Select(token => token with { Place = walk == null ? null : PlaceOf(token) }).ToArray();
 
         // Everything a person saw and agreed to: when one of them is another at the moment of continuing, the preview is of
-        // the past. That is the workflow and the values it starts with, the files that are kept, where the run stands (its
+        // the past. That is the workflow and the values it starts with (the version of the run, unless it migrates), the files that are kept, where the run stands (its
         // state and every round of its blocks), what lies between the project and the worktree, with the content of what
         // the project has not committed, what acts outward, where the new run goes on with what it carries (each by its
         // content and what made it), and the number of the checkpoint the handover names. With them the request as it was
@@ -813,7 +832,7 @@ public sealed partial class RunEngine
         // its own is refused, so that its confirmation continues nothing.
         var seen = JsonSerializer.Serialize(new
         {
-            request = new { from = named, fresh = askedFresh, map = asked, inputs, reset = resets }, faults = problems, refused,
+            request = new { from = named, fresh = askedFresh, map = asked, inputs, reset = resets, migrate }, faults = problems, refused,
             run = run.Id, workflow, definition = definition == null ? null : JsonSerializer.Serialize(definition, WorkflowDefinition.Json),
             inputs = effective, kept = Kept(repos), drift, done, possible, dropped, state,
             fresh, entries, beside = walk?.Beside, passed = walk?.Passed, skipped, left, number, map = asked, crossed, skippedGates, counted,
@@ -827,7 +846,7 @@ public sealed partial class RunEngine
             shownCarried, skipped, left, definition?.Blocks.Select(b => new ContinueBlock(b.Id, b.Label, b.Type)).ToArray() ?? [], entryFaults, asked, mapFaults, mapped,
             Said(handover, null, run.Language == "de"),
             Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seen))), definition == null ? null : Shown(definition), tokens, crossed, skippedGates, returns,
-            at.ToArray()), walk, counted);
+            at.ToArray(), migrate, migrateFaults), walk, counted);
     }
 
     // What a checkpoint holds, as far as two of them compare: the files, the commit they stand on, and what is left out.
@@ -838,16 +857,17 @@ public sealed partial class RunEngine
         new(M("Seit der Vorschau hat sich etwas geändert: die Dateien im Worktree, der Workflow oder seine Eingaben, das Projekt oder der Lauf. Die Vorschau erneut ansehen und bestätigen.",
             "Something changed since the preview: the files in the worktree, the workflow or its inputs, the project or the run. Look at the preview again and confirm it."));
 
-    public Task<RunInfo> Continue(ContinueRunRequest request, WorkflowDefinition definition, string workflowFolder, string connection) =>
-        Continue(request, definition, workflowFolder, connection, null);
+    public Task<RunInfo> Continue(ContinueRunRequest request, WorkflowDefinition? current, string workflowFolder, string connection) =>
+        Continue(request, current, workflowFolder, connection, null);
 
-    // Continues a run in its worktree with a workflow as it is now, as a new run. Nothing changes in git but the
+    // Continues a run in its worktree as a new run: with the version of the workflow the run has, or with the workflow as
+    // it is now when the request migrates (current, which it needs then and no other time). Nothing changes in git but the
     // references of the checkpoint; who owns the worktree changes in one transaction of the database, together with the
     // end of the run, the beginning of the new one and the results it carries. Whatever ends the service before that
     // transaction leaves the run as it stood, and a checkpoint more; whatever ends it after leaves the new run, which goes
     // on as any run does. The new run stands where the walk of the preview brought its token, unless it begins afresh.
     // at: called after each step, with its name; a test ends the service there.
-    internal async Task<RunInfo> Continue(ContinueRunRequest request, WorkflowDefinition definition, string workflowFolder, string connection, Action<string>? at)
+    internal async Task<RunInfo> Continue(ContinueRunRequest request, WorkflowDefinition? current, string workflowFolder, string connection, Action<string>? at)
     {
         var id = Guid.NewGuid().ToString("N")[..12];
         List<BlockExecution> started;
@@ -861,8 +881,9 @@ public sealed partial class RunEngine
         {
             await using var db = store.Open();
             var old = await db.Runs.FindAsync(request.RunId) ?? throw NoRun(request.RunId);
-            var (preview, walk, counted) = await Preview(db, old, request.Workflow, workflowFolder, definition, [], request.Inputs, request.Origin, request.From, request.Fresh, request.Map,
-                request.Reset, id, default);
+            var (preview, walk, counted) = await Preview(db, old, request.Workflow, workflowFolder, request.Migrate ? current : null, [], request.Inputs, request.Origin, request.From, request.Fresh,
+                request.Map, request.Reset, request.Migrate, id, default);
+            var definition = request.Migrate ? current ?? throw new ArgumentNullException(nameof(current), "Migrating needs the workflow as it is now.") : Definition(old);
             if (preview.Refused is { } refused) throw new FactoryException(refused);
             if (preview.Faults.Length > 0) throw new WorkflowException(preview.Faults);
             // At the token the task of the run goes on, unless the person gives another; a run that begins afresh is told what to do.
@@ -914,7 +935,7 @@ public sealed partial class RunEngine
             var causes = carried == null || walk == null ? null : EntryCauses(rows, facts, mapping, carried, walk.Lines);
             // The blocks named alone; those named with a port are said by the connections crossed.
             var named = !preview.Fresh && request.From?.Any(f => f.Trim().Length > 0) == true && preview.Entries.Length > 0 ? preview.Entries : null;
-            var handover = HandoverOf(old, mapping.Rows, kept.Number, checkpoint.Repos, kept.State, done, carried, named, preview.Crossed);
+            var handover = HandoverOf(old, mapping.Rows, kept.Number, checkpoint.Repos, kept.State, done, carried, named, preview.Crossed, request.Migrate);
             var position = walk?.Position ?? await flow.Start(id, definition);
 
             await using var transaction = await db.Database.BeginTransactionAsync();
@@ -942,7 +963,7 @@ public sealed partial class RunEngine
             old.ContinuedBy = id;
             var detail = JsonSerializer.Serialize(new
             {
-                to = id, checkpoint = kept.Number, state = kept.State, allowedEffects = preview.NeedsEffects ? (bool?)request.AllowEffects : null,
+                to = id, checkpoint = kept.Number, state = kept.State, migrated = request.Migrate, allowedEffects = preview.NeedsEffects ? (bool?)request.AllowEffects : null,
                 skippedGates = preview.SkippedGates.Length > 0 ? preview.SkippedGates : null
             }, WorkflowDefinition.Json);
             Record(db, old.Id, "continue", by: request.Origin, detail: detail);
@@ -972,7 +993,7 @@ public sealed partial class RunEngine
                 }
             Record(db, id, "continue", by: request.Origin, detail: JsonSerializer.Serialize(new
             {
-                from = old.Id, checkpoint = kept.Number, state = kept.State, fresh = preview.Fresh, entries = preview.Fresh ? null : preview.Entries,
+                from = old.Id, checkpoint = kept.Number, state = kept.State, migrated = request.Migrate, fresh = preview.Fresh, entries = preview.Fresh ? null : preview.Entries,
                 crossed = preview.Crossed.Length > 0 ? preview.Crossed : null
             }, WorkflowDefinition.Json));
             // The ports a person counts anew: as at a run, an event with who did it, before any round of the new run.

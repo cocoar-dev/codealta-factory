@@ -452,6 +452,7 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-happens-blocking .ff-happens-mark {color:var(--red)}
 /* One sentence under the name of a row, as wide as the panel lets it. */
 .ff-happens-line {order:3;flex:1 0 100%;min-width:0;padding-left:23px;color:var(--sub);font-size:12.5px;overflow-wrap:anywhere}
+.ff-happens-newer {display:block}
 .ff-happens-details {padding:0 10px 12px 33px;font-size:13px}
 .ff-happens-details>:first-child {margin-top:0}
 .ff-happens-details p,.ff-happens-details>div {margin:8px 0 0}

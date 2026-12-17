@@ -709,6 +709,115 @@ def run_steps(window, project, agent):
         finally:
             window.alta("factory", "cancel", run)
 
+    # A run of rework that waits for its owner while its workflow got a newer version: a block more before the owner. The
+    # two steps below share it; the second ends it, and gives the workflow back as it was.
+    migrating = {}
+    rework_file = os.path.join(project, ".alta", "factory", "workflows", "rework", "workflow.json")
+    workflow_row = "[...document.querySelectorAll('.ff-continue-panel .ff-happens')].find(h => h.querySelector('summary b')?.textContent.trim() === 'Workflow')"
+    migrate_label = "[...document.querySelectorAll('.ff-continue-panel label.ff-check')].find(l => /^Migrate to /.test(l.innerText.trim()))"
+    migrate_box = f"({migrate_label})?.querySelector('input')"
+    moving_on = "[...document.querySelectorAll('.ff-preview-band button[aria-pressed=\"true\"]')].some(b => b.textContent.trim() === 'Move token')"
+    says_effect = "document.querySelector('.ff-preview-band .ff-preview-says')"
+    apply_on = "!![...document.querySelectorAll('.ff-preview-band button')].find(b => b.textContent.trim() === 'Apply' && !b.disabled)"
+
+    def offers_to_migrate():
+        # While the workflow of the run is unchanged, the view Manipulate offers to migrate to another workflow, and ticked
+        # it shows the field to choose one. The notice of the changed workflow only reports it and leads into the view,
+        # where nothing changed until Migrate to it is ticked: then a new run takes over, and the board marks the block
+        # new in the workflow. Move token stays on through either.
+        records = [json.loads(line) for line in window.call("alta", {"args": ["factory", "start", "--workflow", "rework", "--project", project, "--stdin"],
+                                                                      "stdin": "Smoke test: migrate a changed workflow"}).splitlines() if line.startswith("{")]
+        run = next((r["result"]["id"] for r in records if r.get("type") == "factory.start"), None)
+        assert run, f"the workflow rework did not start: {json.dumps(records)[:600]}"
+        migrating["run"] = run
+        deadline = time.time() + 45
+        while "approval" not in (next((r["result"] for r in window.alta("factory", "show", run) if r.get("type") == "factory.show"), {}).get("waiting") or []):
+            assert time.time() < deadline, "the run of rework waits for its owner"
+            time.sleep(1)
+
+        def opens_the_run():
+            click(window, ".ff-seg button", "Runs")
+            window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")
+            window.until("() => { const row = [...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes('migrate a changed workflow'));"
+                         " if (!row) return false; row.click(); return true; }", "the run of rework in the list", 30)
+        opens_the_run()
+        window.until("() => document.querySelector('[data-continue=\"head\"]')?.textContent.trim() === 'Manipulate…' && !document.querySelector('.ff-notices')",
+                     "the run whose workflow is unchanged, with Manipulate… in its head and no notice", 30)
+        window.eval("() => { document.querySelector('[data-continue=\"head\"]').click(); return true; }")
+        window.until(f"""() => ({PREVIEW_READ})() && ({workflow_row})?.querySelector('.ff-happens-line')?.innerText.trim() === 'stays on the version this run started with'
+            && ({migrate_label})?.innerText.trim() === 'Migrate to another workflow' && ({migrate_box}).checked === false && !({migrate_box}).disabled
+            && !({workflow_row}).querySelector('select') && {moving_on}""",
+                     "the unchanged workflow: the view offers to migrate to another workflow, with Move token on", 30)
+        window.eval(f"() => {{ ({migrate_box}).click(); return true; }}")
+        window.until(f"""() => ({PREVIEW_READ})() && ({migrate_box})?.checked === true && !!({workflow_row})?.querySelector('select')
+            && {says_effect}?.dataset.effect === 'new' && {moving_on} && document.querySelectorAll('.ff-board-preview .ff-point').length >= 3""",
+                     "ticked, the row shows the field to choose a workflow, a new run takes over, and Move token stays on with its points", 30)
+        window.eval("() => { document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); return true; }")
+        window.until("() => !document.querySelector('.ff-preview-band')", "Escape ends the view", 10)
+
+        later = json.loads(json.dumps(REWORK))
+        later["blocks"].insert(1, {"id": "lint", "type": "command", "command": "git status --short"})
+        later["connections"] = [c for c in later["connections"] if c["from"] != "changes"] + [{"from": "changes", "port": "pass", "to": "lint"}, {"from": "lint", "port": "pass", "to": "approval"}]
+        later["layout"]["lint"] = [450, 0]
+        with open(rework_file, "w") as f:
+            json.dump(later, f, indent=2)
+        opens_the_run()
+        window.until("""() => (document.querySelector('.ff-notices')?.innerText ?? '').includes('The workflow has a newer version. This run goes on with the version it started with.')
+            && document.querySelector('[data-continue="notice"]')?.textContent.trim() === 'Manipulate…' && !document.querySelector('[data-continue="head"]')""",
+                     "the notice says that the run goes on with its version, with Manipulate… in it and not in the head", 30)
+        window.eval("() => { document.querySelector('[data-continue=\"notice\"]').click(); return true; }")
+        window.until(f"""() => ({PREVIEW_READ})() && {says_effect}?.dataset.effect === 'none' && {says_effect}.textContent.trim() === 'Nothing changed.'
+            && ({workflow_row})?.querySelector('.ff-happens-line')?.innerText.includes('stays on the version this run started with')
+            && ({workflow_row}).querySelector('.ff-happens-line').innerText.includes('A newer version exists: 1 block new')
+            && ({migrate_label})?.innerText.trim() === 'Migrate to it' && ({migrate_box}).checked === false && !document.querySelector('.ff-board-preview .react-flow__node[data-id="lint"]')""",
+                     "the view Manipulate stays on the version of the run, says nothing changed, and offers Migrate to it", 30)
+        window.eval(f"() => {{ ({migrate_box}).click(); return true; }}")
+        window.until(f"""() => ({PREVIEW_READ})() && {says_effect}?.dataset.effect === 'new' && {apply_on} && ({migrate_box})?.checked === true
+            && !!document.querySelector('.ff-board-preview .react-flow__node[data-id="lint"] .ff-change-tag-new') && {moving_on}""",
+                     "Migrate to it makes a new run take over, with Apply on, the block lint new on the board and Move token still on", 30)
+        window.eval("() => { document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); return true; }")
+        window.until("() => !document.querySelector('.ff-preview-band') && !!document.querySelector('[data-continue=\"notice\"]')", "Escape ends the view, and the notice is there again", 10)
+
+    def continues_without_migrating():
+        # Without migrating, a token moved and Apply: the new run goes on with the version of the run before, not the
+        # workflow as its file is now. It shows the notice of a newer version itself, and runs no block lint.
+        run = migrating.get("run")
+        assert run, "the run of the step before is not there"
+        next_run = None
+        try:
+            window.eval("() => { document.querySelector('[data-continue=\"notice\"]').click(); return true; }")
+            window.until(f"() => ({PREVIEW_READ})() && ({migrate_box})?.checked === false && {says_effect}?.dataset.effect === 'none'", "the view opens again without migrating", 30)
+            window.until("""() => { const s = document.querySelector('.ff-entries select'); if (!s) return false;
+                Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'changes');
+                s.dispatchEvent(new Event('change', {bubbles: true})); return true; }""", 'the list "Go on at" of the token', 20)
+            window.until(f"""() => ({PREVIEW_READ})() && [...document.querySelectorAll('.ff-entries .ff-entry-name')].map(e => e.textContent.trim()).join() === 'before changes'
+                && {says_effect}?.dataset.effect === 'new' && {apply_on}""", "the token moved before changes, and a new run would take over", 30)
+            click(window, ".ff-preview-band button", "Apply")
+            window.until(f"() => !document.querySelector('.ff-preview-band') && (document.querySelector('.ff-detail-meta')?.innerText ?? '').includes('continues {run[:6]}')",
+                         "Apply opens the new run, which continues the run of rework", 30)
+            next_run = next((r["result"] for r in window.alta("factory", "show", run) if r.get("type") == "factory.show"), {}).get("continuedBy")
+            assert next_run, "the run of rework names no run that continues it"
+            deadline = time.time() + 45
+            while True:
+                shown = next((r["result"] for r in window.alta("factory", "show", next_run) if r.get("type") == "factory.show"), {})
+                if "approval" in (shown.get("waiting") or []):
+                    break
+                assert time.time() < deadline, f"the new run waits for its owner: {json.dumps(shown)[:400]}"
+                time.sleep(1)
+            ran = [b["block"] for b in shown["blocks"]]
+            assert "lint" not in ran and shown.get("workflowChanged") is True, f"the new run did not go on with the version of the run before: {ran}, workflowChanged {shown.get('workflowChanged')}"
+            window.until("() => (document.querySelector('.ff-notices')?.innerText ?? '').includes('The workflow has a newer version.')",
+                         "the new run says itself that its workflow has a newer version", 30)
+        finally:
+            for ending in (next_run, run):
+                if ending:
+                    try:
+                        window.alta("factory", "cancel", ending)
+                    except RuntimeError:
+                        pass
+            with open(rework_file, "w") as f:
+                json.dump(REWORK, f, indent=2)
+
     def decides():
         # A start opens the new run: back to the list of all runs.
         click(window, ".ff-app button", "All runs")
@@ -907,6 +1016,8 @@ def run_steps(window, project, agent):
     check("Insights counts the runs: what was decided, and where", counts_the_runs)
     check("A run is cancelled with a reason, and its row says it", cancels_with_a_reason)
     check("Manipulate with only a counter to count anew applies it in the run itself", applies_counters_in_the_run)
+    check("Manipulate offers to migrate, to another workflow while the workflow is unchanged, and the notice of a changed one leads there to Migrate to it; Move token stays on", offers_to_migrate)
+    check("Without migrating, a token moved and Apply give a new run with the version of the run before", continues_without_migrating)
     check("The palette offers an agent preset; its open ports are problems, and the inspector connects them", offers_presets)
     check("The palette adds labels and git blocks from their templates, and a Quality gates block", adds_git_and_github_blocks)
     check("The workflow menu duplicates and deletes a workflow", duplicates_and_deletes)

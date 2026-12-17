@@ -529,6 +529,10 @@ console.log("PASS where the tokens of a run are drawn and what they say");
     // Continuing sends what the preview shown was asked with, its workflow too, and its confirmation.
     assert.deepEqual(continueRequest({id: "r1"}, state.shown, "Go on.", true, "de"),
         {runId: "r1", name: "make", fresh: false, entries: ["check"], map: null, task: "Go on.", confirmation: "c2", allowEffects: true, allowSkippedGates: false, language: "de"});
+    // And whether it migrates, as it was asked.
+    const migrating = {name: null, migrate: true, fresh: false, entries: null, map: null, reset: null};
+    const read = previewRead(ask(state, 6, migrating), 6, {confirmation: "c3"});
+    assert.deepEqual([continueRequest({id: "r1"}, read.shown, "", false, "en").migrate, continueRequest({id: "r1"}, read.shown, "", false, "en").confirmation], [true, "c3"]);
     assert.equal(continueRequest({id: "r1"}, state.shown, "", false, "en", true).allowSkippedGates, true);
 }
 
@@ -540,8 +544,11 @@ console.log("PASS where the tokens of a run are drawn and what they say");
     const shown = {definition: "{\"blocks\":[{\"id\":\"build\"}]}", entries: ["gate"], beside: [], passed: [{block: "build", port: "pass", rerouted: false}],
         carried: [{block: "build", round: 0, port: "pass", changed: true, from: "r0", unconfirmed: false, was: "work", type: "checks"}],
         map: [{from: "work", to: "build"}, {from: "gone", to: "gate"}], mapped: [{from: "work", to: "build"}],
-        tokens: [token("gate", "build", "pass", "working")], changes: {added: ["gates.lint"], changed: [{block: "gate", what: ["checks"]}], removed: ["work"]}};
+        tokens: [token("gate", "build", "pass", "working")], changes: {added: ["gates.lint"], changed: [{block: "gate", what: ["checks"]}], removed: ["work"]}, migrate: true};
     const board = previewRun(ran, shown);
+    // Blocks are marked new or changed only when it migrates: without, the board shows the version of the run.
+    assert.equal(board.changes, shown.changes);
+    assert.equal(previewRun(ran, {...shown, migrate: false}).changes, null);
     assert.deepEqual([board.id, board.preview, board.status, board.definition], ["preview:r1", true, "running", shown.definition]);
     assert.deepEqual(board.blocks, [{block: "build", round: 0, status: "done", port: "pass", carriedFrom: "r0", carriedChanged: true, carriedUnconfirmed: false, carriedWas: "work",
         carriedType: "checks", outputOf: {run: "r1", block: "work"}}]);
