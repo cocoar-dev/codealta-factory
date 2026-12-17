@@ -630,31 +630,31 @@ def run_steps(window, project, agent):
 
     def comes_back_after_preview():
         # A board that follows where the run stands fits there again when the preview ends; the preview fitted the whole
-        # workflow. Its fits animate, so the window has to draw.
-        window.drawing("the view of the board after the preview")
-        before = still_view()
-        previews_and_escapes("at a board that follows the run")
-        try:
-            window.until(f"() => ({VIEW})() === {json.dumps(before)}", "the board where the run stands again", 10)
-        except AssertionError as failure:
-            raise AssertionError(f"{failure}; before: {before}; now: {window.eval(VIEW)}") from None
+        # workflow. Its fits animate, so the page has to draw.
+        with window.in_front("the view of the board after the preview"):
+            before = still_view()
+            previews_and_escapes("at a board that follows the run")
+            try:
+                window.until(f"() => ({VIEW})() === {json.dumps(before)}", "the board where the run stands again", 10)
+            except AssertionError as failure:
+                raise AssertionError(f"{failure}; before: {before}; now: {window.eval(VIEW)}") from None
 
     def keeps_a_panned_board_after_preview():
         # A board a person moved stays where they moved it, through a preview of the run.
-        window.drawing("the view of a board moved by hand after the preview")
-        standing = still_view()
-        window.eval("""() => { const pane = document.querySelector('.ff-board .react-flow__pane'), r = pane.getBoundingClientRect();
-            const x = r.left + r.width / 2, y = r.top + r.height - 30;
-            const send = (target, type, dx) => target.dispatchEvent(new MouseEvent(type, {view: window, bubbles: true, cancelable: true, button: 0,
-                buttons: type === 'mouseup' ? 0 : 1, clientX: x + dx, clientY: y}));
-            send(pane, 'mousedown', 0); send(window, 'mousemove', 40); send(window, 'mousemove', 90); send(window, 'mouseup', 90); return true; }""")
-        panned = still_view()
-        assert panned != standing, f"the drag did not move the board: {panned}"
-        previews_and_escapes("at a board moved by hand")
-        try:
-            window.until(f"() => ({VIEW})() === {json.dumps(panned)}", "the board where it was moved to", 10)
-        except AssertionError as failure:
-            raise AssertionError(f"{failure}; moved to: {panned}; now: {window.eval(VIEW)}") from None
+        with window.in_front("the view of a board moved by hand after the preview"):
+            standing = still_view()
+            window.eval("""() => { const pane = document.querySelector('.ff-board .react-flow__pane'), r = pane.getBoundingClientRect();
+                const x = r.left + r.width / 2, y = r.top + r.height - 30;
+                const send = (target, type, dx) => target.dispatchEvent(new MouseEvent(type, {view: window, bubbles: true, cancelable: true, button: 0,
+                    buttons: type === 'mouseup' ? 0 : 1, clientX: x + dx, clientY: y}));
+                send(pane, 'mousedown', 0); send(window, 'mousemove', 40); send(window, 'mousemove', 90); send(window, 'mouseup', 90); return true; }""")
+            panned = still_view()
+            assert panned != standing, f"the drag did not move the board: {panned}"
+            previews_and_escapes("at a board moved by hand")
+            try:
+                window.until(f"() => ({VIEW})() === {json.dumps(panned)}", "the board where it was moved to", 10)
+            except AssertionError as failure:
+                raise AssertionError(f"{failure}; moved to: {panned}; now: {window.eval(VIEW)}") from None
 
     def manipulates_from_a_block():
         # Continue from here… at a block of the run that stands opens the view Manipulate with that block as where a new
@@ -1038,7 +1038,8 @@ def run_steps(window, project, agent):
         # decoration: whatever ends it, the board holds the masses of now. Its animations are paused as they start, so
         # that no frame ends them, and once the time of the flow is over the layer holds the mass round the second block,
         # whole and seen, and nothing of the flow. Both need the page to draw: a page that draws no frames starts no flow.
-        window.drawing("a flow of the mass of a token")
+        # The page is made to draw right before each decision, as late as it can be, and has to draw on while the flow is
+        # followed (Window.in_front).
 
         def start(task):
             records = [json.loads(line) for line in window.call("alta", {"args": ["factory", "start", "--workflow", "relay", "--project", project, "--stdin"],
@@ -1054,47 +1055,48 @@ def run_steps(window, project, agent):
         window.until("() => { const r = [...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes('Follow the token as it is handed on')); r?.click(); return !!r; }",
                      "the row of the run whose flow is followed", 30)
         window.until("() => !!document.querySelector('.ff-board .ff-mass[data-key=\"round:first:\"]')", "the mass at rest round first", 30)
-        window.eval("""() => { window.followSeen = null; const t0 = performance.now(), frame = () => new Promise(r => requestAnimationFrame(r));
-            const node = () => document.querySelector('.ff-board .react-flow__node[data-id="second"]'), flows = () => !!document.querySelector('.ff-board .ff-flow');
-            const card = () => { const n = node(), at = /translate\\(([-\\d.]+)px, ([-\\d.]+)px\\)/.exec(n.style.transform);
-                return [+at[1], +at[2], n.offsetWidth, n.offsetHeight].map(Math.round).join(','); };
-            const box = p => { const b = p.getBBox(); return [b.x, b.y, b.width, b.height].map(Math.round).join(','); };
-            const frames = () => [...document.querySelectorAll('.ff-board .ff-flow .ff-mass-frame')];
-            const round = () => frames().some(p => box(p) === card());
-            const growing = () => { const a = frames().find(p => box(p) === card())?.getAnimations()[0]; return a ? {at: Math.round(a.currentTime), time: a.effect.getTiming().duration} : null; };
-            const before = card();
-            (async () => {
-                while (!flows()) { if (performance.now() - t0 > 20000) { window.followSeen = {started: false}; return; } await frame(); }
-                const began = performance.now(), passed = () => Math.round(performance.now() - began);
-                const until = async (test, ms) => { while (!test() && passed() < ms) await frame(); };
-                await until(() => passed() >= 120, 120);
-                await until(() => !flows() || card() === before || round(), 400);
-                const natural = {after: passed(), running: flows(), grew: card() !== before, round: round(), card: card(), frames: frames().map(box)};
-                const first = growing();
-                node().style.minHeight = (node().offsetHeight + 24) + 'px';
-                const taller = card();
-                await frame();
-                await until(() => !flows() || round(), 2000);
-                const induced = {after: passed(), running: flows(), round: round(), card: taller, frames: frames().map(box), first, second: growing()};
-                node().style.minHeight = '';
-                window.followSeen = {started: true, natural, induced};
-            })(); return true; }""")
-        window.alta("factory", "decide", followed, "--block", "first", "--port", "next")
-        try:
-            window.until("() => window.followSeen != null", "the flow to second is followed", 25)
-        except AssertionError:
-            # The page follows the flow frame by frame: one that stops drawing says nothing, which is told from a flow that fails.
-            state = window.eval("""() => ({visibility: document.visibilityState, flows: document.querySelectorAll('.ff-board .ff-flow').length,
-                masses: [...document.querySelectorAll('.ff-board .ff-mass')].map(m => m.dataset.key)})""")
-            raise AssertionError(f"the flow to second was not followed to its end, the page says: {state}")
-        follow = window.eval("() => window.followSeen")
-        assert follow.get("started"), "no flow started when first was decided"
-        natural, induced = follow["natural"], follow["induced"]
-        assert natural["running"] and (natural["round"] or not natural["grew"]), \
-            f"the flow to second does not run on along the card of second as it grew with its state: {follow}"
-        first, second = induced["first"], induced["second"]
-        assert induced["running"] and induced["round"] and first and second and second["time"] == first["time"] and second["at"] >= first["at"], \
-            f"the flow to second does not go on, where it was, along the card of second made taller under it: {follow}"
+        with window.in_front("the flow to second, followed frame by frame"):
+            window.eval("""() => { window.followSeen = null; const t0 = performance.now(), frame = () => new Promise(r => requestAnimationFrame(r));
+                const node = () => document.querySelector('.ff-board .react-flow__node[data-id="second"]'), flows = () => !!document.querySelector('.ff-board .ff-flow');
+                const card = () => { const n = node(), at = /translate\\(([-\\d.]+)px, ([-\\d.]+)px\\)/.exec(n.style.transform);
+                    return [+at[1], +at[2], n.offsetWidth, n.offsetHeight].map(Math.round).join(','); };
+                const box = p => { const b = p.getBBox(); return [b.x, b.y, b.width, b.height].map(Math.round).join(','); };
+                const frames = () => [...document.querySelectorAll('.ff-board .ff-flow .ff-mass-frame')];
+                const round = () => frames().some(p => box(p) === card());
+                const growing = () => { const a = frames().find(p => box(p) === card())?.getAnimations()[0]; return a ? {at: Math.round(a.currentTime), time: a.effect.getTiming().duration} : null; };
+                const before = card();
+                (async () => {
+                    while (!flows()) { if (performance.now() - t0 > 20000) { window.followSeen = {started: false}; return; } await frame(); }
+                    const began = performance.now(), passed = () => Math.round(performance.now() - began);
+                    const until = async (test, ms) => { while (!test() && passed() < ms) await frame(); };
+                    await until(() => passed() >= 120, 120);
+                    await until(() => !flows() || card() === before || round(), 400);
+                    const natural = {after: passed(), running: flows(), grew: card() !== before, round: round(), card: card(), frames: frames().map(box)};
+                    const first = growing();
+                    node().style.minHeight = (node().offsetHeight + 24) + 'px';
+                    const taller = card();
+                    await frame();
+                    await until(() => !flows() || round(), 2000);
+                    const induced = {after: passed(), running: flows(), round: round(), card: taller, frames: frames().map(box), first, second: growing()};
+                    node().style.minHeight = '';
+                    window.followSeen = {started: true, natural, induced};
+                })(); return true; }""")
+            window.alta("factory", "decide", followed, "--block", "first", "--port", "next")
+            try:
+                window.until("() => window.followSeen != null", "the flow to second is followed", 25)
+            except AssertionError:
+                # The page follows the flow frame by frame: one that stops drawing says nothing, which is told from a flow that fails.
+                state = window.eval("""() => ({visibility: document.visibilityState, flows: document.querySelectorAll('.ff-board .ff-flow').length,
+                    masses: [...document.querySelectorAll('.ff-board .ff-mass')].map(m => m.dataset.key)})""")
+                raise AssertionError(f"the flow to second was not followed to its end, the page says: {state}")
+            follow = window.eval("() => window.followSeen")
+            assert follow.get("started"), "no flow started when first was decided"
+            natural, induced = follow["natural"], follow["induced"]
+            assert natural["running"] and (natural["round"] or not natural["grew"]), \
+                f"the flow to second does not run on along the card of second as it grew with its state: {follow}"
+            first, second = induced["first"], induced["second"]
+            assert induced["running"] and induced["round"] and first and second and second["time"] == first["time"] and second["at"] >= first["at"], \
+                f"the flow to second does not go on, where it was, along the card of second made taller under it: {follow}"
         window.alta("factory", "decide", followed, "--block", "second", "--port", "done")
         click(window, ".ff-app button", "All runs")
 
@@ -1118,14 +1120,15 @@ def run_steps(window, project, agent):
                 return animation;
             }; return true; }""")
         try:
-            window.alta("factory", "decide", run, "--block", "first", "--port", "next")
-            window.until("() => window.flowSeen?.pieces != null", "a flow starts when first is decided", 20)
-            seen = window.eval("() => window.flowSeen")
-            assert seen["animations"] > 0 and seen["pieces"] > 0 and seen["hidden"], f"no whole flow started: {seen}"
-            window.until("""() => !document.querySelector('.ff-board .ff-flow') && document.getAnimations().every(a => a instanceof CSSAnimation
-                || !a.effect?.target?.closest?.('.ff-masses'))""", "nothing of the paused flow left once its time is over", 5)
-            rest = window.eval(f"() => [({mass})(), getComputedStyle(document.querySelector('.ff-board .ff-mass')).opacity]")
-            assert rest == ["round:second:=ff-mass ff-mass-waiting", "1"], f"the board does not hold the mass of now, whole: {rest}"
+            with window.in_front("the paused flow to second"):
+                window.alta("factory", "decide", run, "--block", "first", "--port", "next")
+                window.until("() => window.flowSeen?.pieces != null", "a flow starts when first is decided", 20)
+                seen = window.eval("() => window.flowSeen")
+                assert seen["animations"] > 0 and seen["pieces"] > 0 and seen["hidden"], f"no whole flow started: {seen}"
+                window.until("""() => !document.querySelector('.ff-board .ff-flow') && document.getAnimations().every(a => a instanceof CSSAnimation
+                    || !a.effect?.target?.closest?.('.ff-masses'))""", "nothing of the paused flow left once its time is over", 5)
+                rest = window.eval(f"() => [({mass})(), getComputedStyle(document.querySelector('.ff-board .ff-mass')).opacity]")
+                assert rest == ["round:second:=ff-mass ff-mass-waiting", "1"], f"the board does not hold the mass of now, whole: {rest}"
             # The look of the mass at rest, as massLook (styles.js) says it: the filter of its layer makes the merged mass as
             # opaque as its opacity and its glow a blur of 3 + 6 x glow, as strong as 1.1 x glow. The layer stands over every
             # block, the selected one too, and leaves the pointer to the block: pressed on its frame, on the border of the

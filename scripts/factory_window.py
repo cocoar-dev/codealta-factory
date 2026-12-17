@@ -6,7 +6,7 @@ Desktop on it, beside the one a person uses. Nothing of ~/.alta is used: the pro
 are its own, and all of it is removed at the end (unless it is kept). `Window` talks to the MCP server of that window:
 its tools, a script in its page, and alta commands.
 """
-import base64, json, os, shutil, signal, socket, subprocess, sys, tempfile, time, urllib.request
+import base64, contextlib, ctypes, json, os, shutil, signal, socket, subprocess, sys, tempfile, time, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -17,11 +17,47 @@ def free_port():
         return s.getsockname()[1]
 
 
+def pointer():
+    """Where the pointer is, in the coordinates of the monitors alta lists (from the top left of the primary one), or
+    None where it cannot be read (other systems than macOS)."""
+    if sys.platform != "darwin":
+        return None
+    class Point(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+    try:
+        quartz = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        quartz.CGEventCreate.restype, quartz.CGEventCreate.argtypes = ctypes.c_void_p, [ctypes.c_void_p]
+        quartz.CGEventGetLocation.restype, quartz.CGEventGetLocation.argtypes = Point, [ctypes.c_void_p]
+        quartz.CFRelease.argtypes = [ctypes.c_void_p]
+        event = quartz.CGEventCreate(None)
+        if not event:
+            return None
+        at = quartz.CGEventGetLocation(event)
+        quartz.CFRelease(event)
+        return at.x, at.y
+    except OSError:
+        return None
+
+
+def inside(at, bounds):
+    return bounds["x"] <= at[0] < bounds["x"] + bounds["width"] and bounds["y"] <= at[1] < bounds["y"] + bounds["height"]
+
+
+# Whether the page turned hidden since WATCH_HIDDEN, which starts to watch and says whether it is hidden now.
+WATCH_HIDDEN = """() => { if (!window.factoryHiddenWatch) { window.factoryHiddenWatch = true;
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') window.factoryHidden = true; }); }
+    window.factoryHidden = document.visibilityState === 'hidden'; return window.factoryHidden; }"""
+HIDDEN_SINCE = "() => !!window.factoryHidden || document.visibilityState === 'hidden'"
+
+
 class Window:
     """The MCP server of the CodeAlta window: its tools, a script in its page, and alta commands."""
 
     def __init__(self, port):
         self.url = f"http://127.0.0.1:{port}/mcp"
+        # What the step follows frame by frame while the window is held in front (in_front): `until` fails at once when the
+        # page is hidden then.
+        self.frames_for = None
 
     def result(self, tool, arguments=None):
         """What a tool answered, with every block of its content."""
@@ -53,9 +89,14 @@ class Window:
 
     def until(self, function, what, seconds=30):
         deadline = time.time() + seconds
+        if self.frames_for:
+            function = f"async () => document.visibilityState === 'hidden' ? {{factoryPageHidden: true}} : await ({function})()"
         while time.time() < deadline:
             try:
-                if self.eval(function):
+                answer = self.eval(function)
+                if self.frames_for and isinstance(answer, dict) and answer.get("factoryPageHidden") is True:
+                    raise AssertionError(f"the page is hidden: waited for {what}, while {self.frames_for} needs it drawn")
+                if answer:
                     return True
             except (RuntimeError, OSError, ValueError):
                 pass
@@ -86,6 +127,53 @@ class Window:
             drawn = self.frame()
             if drawn is not None or time.time() > deadline:
                 return drawn
+
+    def away_from_the_pointer(self):
+        """Puts the window on a monitor where the pointer is not, so that a person who works beside the test does not
+        cover it. WKWebView says a page is hidden, and draws no frames, while its window is covered whole by others; the
+        window opens on the monitor of the person's work, inside a window of theirs as large as the screen (2026-12-17),
+        and each of their clicks there put that window over it again, 0.03 to 0.13 s after the press. A window on
+        another monitor is covered only when they work there. Nothing changes with a single monitor, or where the
+        pointer cannot be read."""
+        at = pointer()
+        if at is None:
+            return
+        monitors = [r for r in self.alta("window", "monitors") if r.get("type") == "alta.window.monitor"]
+        main = next((r for r in self.alta("window", "list") if r.get("type") == "alta.window.item" and r.get("main")), None)
+        try:
+            free = [m for m in monitors if not inside(at, m["bounds"])]
+            if not free or main is None or (main.get("monitor") or {}).get("id") in {m["id"] for m in free}:
+                return
+            roomiest = max(free, key=lambda m: m["workArea"]["width"] * m["workArea"]["height"])
+            number = str(roomiest["number"])
+        except (KeyError, TypeError):
+            # A monitor or window alta describes otherwise than expected: the window stays where it is.
+            return
+        self.alta("window", "place", "main", "--monitor", number, "--state", "normal")
+
+    @contextlib.contextmanager
+    def in_front(self, what, seconds=60):
+        """Holds the page drawn for what a step follows frame by frame, `what`: puts the window away from the pointer and,
+        when its page does not draw, brings it forward and waits up to `seconds` until it does; one that draws is left as
+        it is, as each time it takes the keyboard from the person, who clicks back into a window of theirs. A page that
+        turns hidden meanwhile fails the step with "the page is hidden": `until` at once, and the block when it ends,
+        whatever else it found, since what it read of frames that did not come says nothing."""
+        self.away_from_the_pointer()
+        started = time.time()
+        if (self.frame() is None and self.bring_forward(seconds) is None) or self.eval(WATCH_HIDDEN) is not False:
+            state = self.eval("() => ({visibility: document.visibilityState, focus: document.hasFocus()})")
+            raise AssertionError(f"the page is hidden ({json.dumps(state)}) after {round(time.time() - started)} s in front: {what} needs it drawn")
+        self.frames_for = what
+        try:
+            yield
+        except Exception as error:
+            if self.eval(HIDDEN_SINCE):
+                raise AssertionError(f"the page is hidden: it turned hidden while {what} was followed") from error
+            raise
+        finally:
+            self.frames_for = None
+        if self.eval(HIDDEN_SINCE):
+            raise AssertionError(f"the page is hidden: it turned hidden while {what} was followed")
 
     def drawing(self, what, seconds=60):
         """Makes sure the page draws before a step reads anything that animates, bringing the window forward and waiting
@@ -286,7 +374,8 @@ class Instance:
                     if time.time() > deadline:
                         raise
                     time.sleep(1)
-            # Its page has to draw for anything that animates to end (Window.bring_forward).
+            # Its page has to draw for anything that animates to end (Window.bring_forward), away from where a person works.
+            self.window.away_from_the_pointer()
             drawn = self.window.bring_forward()
             print("The window of CodeAlta draws." if drawn is not None else
                   "The window of CodeAlta does not draw: steps that read what animates will say so.", file=sys.stderr, flush=True)
