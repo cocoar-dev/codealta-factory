@@ -513,6 +513,18 @@ def run_steps(window, project, agent):
         click(window, ".ff-dialog-foot button", "Start run")
         window.until("() => !document.querySelector('.ff-dialog')", "the dialog closes")
 
+    def drawn(what):
+        """A step that opens the preview of a run: it moves and reads tokens, points and masses, and the board fits as the
+        preview opens and ends. All of that needs frames, so the step runs with the page drawn (Window.in_front) and fails
+        with "the page is hidden" when it is covered meanwhile, instead of on what it reads."""
+        def wrap(step):
+            def run():
+                with window.in_front(what):
+                    return step()
+            return run
+        return wrap
+
+    @drawn("the view Manipulate of the waiting run")
     def previews_continuing():
         # The view Manipulate of the run that waits, before it is decided: the band and the token, what Apply does before and
         # after the token is moved (the workflow release has no way back, so no counter to count anew in this run), the token moved by
@@ -628,34 +640,60 @@ def run_steps(window, project, agent):
         window.eval("() => { document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); return true; }")
         window.until("() => !document.querySelector('.ff-preview-band') && document.activeElement?.dataset.continue === 'head'", "Escape ends the preview, " + what, 10)
 
+    # How often the two steps below open the preview and end it with Escape: on 2026-12-17 the board stayed on the view of
+    # a preview after it ended in 2 of 9 runs, once each (task mnfd).
+    ROUNDS = 3
+    # Where the waiting run stands on the board: the view of the run opened afresh, once its fit has ended (standing_view).
+    standing = {}
+
+    def standing_view():
+        """The board of the waiting run as it shows when the run is opened afresh: back to the list of all runs and into
+        the run again, which fits it where it stands, and read once it holds still. No preview comes before it, so a view a
+        preview left on the board does not count as where the run stands."""
+        click(window, ".ff-app button", "All runs")
+        window.until("() => !document.querySelector('.ff-board .react-flow__viewport')", "the list of all runs, without the board of the run")
+        row = "[...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes(%s))" % json.dumps(TASK)
+        window.until(f"() => {{ const row = {row}; if (!row) return false; row.click(); return true; }}", "the waiting run in the list", 20)
+        window.until("() => !!document.querySelector('[data-continue=\"head\"]') && !!document.querySelector('.ff-board .ff-mass-waiting[data-mass=\"round\"]')",
+                     "the waiting run opened again", 20)
+        return still_view()
+
     def comes_back_after_preview():
         # A board that follows where the run stands fits there again when the preview ends; the preview fitted the whole
-        # workflow. Its fits animate, so the page has to draw.
+        # workflow. Its fits animate, so the page has to draw. The board has to stand there before each preview too: as the
+        # step before left it, and after each Escape. Otherwise a board still on the view of an earlier preview passes.
         with window.in_front("the view of the board after the preview"):
-            before = still_view()
-            previews_and_escapes("at a board that follows the run")
-            try:
-                window.until(f"() => ({VIEW})() === {json.dumps(before)}", "the board where the run stands again", 10)
-            except AssertionError as failure:
-                raise AssertionError(f"{failure}; before: {before}; now: {window.eval(VIEW)}") from None
+            left = still_view()
+            standing["view"] = standing_view()
+            assert left == standing["view"], f"after the preview of the step before, the board is not where the run stands: {left}; where it stands: {standing['view']}"
+            for round_ in range(1, ROUNDS + 1):
+                previews_and_escapes(f"at a board that follows the run, {round_} of {ROUNDS}")
+                try:
+                    window.until(f"() => ({VIEW})() === {json.dumps(standing['view'])}", f"the board where the run stands again, {round_} of {ROUNDS}", 10)
+                except AssertionError as failure:
+                    raise AssertionError(f"{failure}; where it stands: {standing['view']}; now: {window.eval(VIEW)}") from None
 
     def keeps_a_panned_board_after_preview():
-        # A board a person moved stays where they moved it, through a preview of the run.
+        # A board a person moved stays where they moved it, through each preview of the run.
+        assert standing, "the step before did not find where the run stands"
         with window.in_front("the view of a board moved by hand after the preview"):
-            standing = still_view()
+            left = still_view()
+            assert left == standing["view"], f"the board is not where the run stands before it is moved: {left}; where it stands: {standing['view']}"
             window.eval("""() => { const pane = document.querySelector('.ff-board .react-flow__pane'), r = pane.getBoundingClientRect();
                 const x = r.left + r.width / 2, y = r.top + r.height - 30;
                 const send = (target, type, dx) => target.dispatchEvent(new MouseEvent(type, {view: window, bubbles: true, cancelable: true, button: 0,
                     buttons: type === 'mouseup' ? 0 : 1, clientX: x + dx, clientY: y}));
                 send(pane, 'mousedown', 0); send(window, 'mousemove', 40); send(window, 'mousemove', 90); send(window, 'mouseup', 90); return true; }""")
             panned = still_view()
-            assert panned != standing, f"the drag did not move the board: {panned}"
-            previews_and_escapes("at a board moved by hand")
-            try:
-                window.until(f"() => ({VIEW})() === {json.dumps(panned)}", "the board where it was moved to", 10)
-            except AssertionError as failure:
-                raise AssertionError(f"{failure}; moved to: {panned}; now: {window.eval(VIEW)}") from None
+            assert panned != standing["view"], f"the drag did not move the board: {panned}"
+            for round_ in range(1, ROUNDS + 1):
+                previews_and_escapes(f"at a board moved by hand, {round_} of {ROUNDS}")
+                try:
+                    window.until(f"() => ({VIEW})() === {json.dumps(panned)}", f"the board where it was moved to, {round_} of {ROUNDS}", 10)
+                except AssertionError as failure:
+                    raise AssertionError(f"{failure}; moved to: {panned}; now: {window.eval(VIEW)}") from None
 
+    @drawn("the view Manipulate at a block of the waiting run")
     def manipulates_from_a_block():
         # Continue from here… at a block of the run that stands opens the view Manipulate with that block as where a new
         # run goes on, Move token on, and a new run that takes over; Escape gives the focus back to the button at the block.
@@ -671,6 +709,7 @@ def run_steps(window, project, agent):
         window.until("() => !document.querySelector('.ff-preview-band') && document.activeElement?.dataset.continue === 'block'",
                      "Escape ends the view, and the focus is on Continue from here… again", 10)
 
+    @drawn("the view Manipulate that counts a way back anew")
     def applies_counters_in_the_run():
         # The run goes its way back once, so that its counter says 1 of 2. Then only that counter is asked to count anew:
         # Apply resets it in the run itself. The view ends, the run is the same, nothing continues it, the counter says
@@ -720,6 +759,7 @@ def run_steps(window, project, agent):
     says_effect = "document.querySelector('.ff-preview-band .ff-preview-says')"
     apply_on = "!![...document.querySelectorAll('.ff-preview-band button')].find(b => b.textContent.trim() === 'Apply' && !b.disabled)"
 
+    @drawn("the view Manipulate that offers to migrate")
     def offers_to_migrate():
         # While the workflow of the run is unchanged, the view Manipulate offers to migrate to another workflow, and ticked
         # it shows the field to choose one. The notice of the changed workflow only reports it and leads into the view,
@@ -778,6 +818,7 @@ def run_steps(window, project, agent):
         window.eval("() => { document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); return true; }")
         window.until("() => !document.querySelector('.ff-preview-band') && !!document.querySelector('[data-continue=\"notice\"]')", "Escape ends the view, and the notice is there again", 10)
 
+    @drawn("the view Manipulate that continues without migrating")
     def continues_without_migrating():
         # Without migrating, a token moved and Apply: the new run goes on with the version of the run before, not the
         # workflow as its file is now. It shows the notice of a newer version itself, and runs no block lint.
