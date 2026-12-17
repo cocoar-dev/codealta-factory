@@ -68,6 +68,14 @@ codealta-factory install
 
 Then step 3 again: the plugin folder becomes what the new version has, and the new service starts. `codealta-factory install` stops the running service first; on Windows, where files in use cannot be replaced, click **Stop** on **Settings › Extensions › Factory** before, so that an open CodeAlta does not start the old service again while the new one is published.
 
+### Going back to the version before
+
+A new version may upgrade the schema of `~/.alta/factory/factory.db` when its service starts, and a service of an earlier version refuses the upgraded database. Before it upgrades, the service keeps a copy of the database as it was in `~/.alta/factory/backups/database/`, named by the time and the schema it has, such as `20261217-135134-512-schema16.db`; the three newest stay. To go back:
+
+1. Click **Stop** on **Settings › Extensions › Factory**.
+2. In `~/.alta/factory/`, move `factory.db`, `factory.db-wal` and `factory.db-shm` away, and copy the newest copy from `backups/database/` to `factory.db`. What the runs did since the update is only in the database you moved away.
+3. Install the version before: `dotnet tool update -g Cocoar.CodeAlta.Factory --version <version> --allow-downgrade`, then `codealta-factory install`, and click **Start**.
+
 ## Removing
 
 1. **Settings › Extensions › Factory** → **Stop**.

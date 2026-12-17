@@ -115,6 +115,82 @@ public class EngineTests
             Assert.Equal(999, db.Database.SqlQueryRaw<int>("SELECT user_version AS Value FROM pragma_user_version").AsEnumerable().Single());
     }
 
+    // A database as the service of schema 16 left it: the columns of the pause are not there yet.
+    private static async Task<string> DatabaseOfSchema16()
+    {
+        var folder = TestFolders.New("home");
+        var path = Path.Combine(folder, "factory.db");
+        var store = new FactoryStore(path);
+        await using (var db = store.Open())
+        {
+            await db.Database.ExecuteSqlRawAsync("INSERT INTO model_profiles (Name, Model) VALUES ('kept', 'some-model')");
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Pause");
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN NeverBegan");
+            await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 16");
+        }
+        store.Release();
+        return path;
+    }
+
+    private static T Read<T>(string path, string sql)
+    {
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return (T)Convert.ChangeType(command.ExecuteScalar()!, typeof(T));
+    }
+
+    [Fact]
+    public async Task An_upgrade_keeps_a_copy_of_the_database_as_it_was_and_the_newest_copies_only()
+    {
+        var path = await DatabaseOfSchema16();
+        var copies = Path.Combine(Path.GetDirectoryName(path)!, "backups", "database");
+        Directory.CreateDirectory(copies);
+        string[] earlier = ["20261201-080000-000-schema14.db", "20261205-080000-000-schema15.db", "20261210-080000-000-schema15.db"];
+        foreach (var name in earlier) await File.WriteAllTextAsync(Path.Combine(copies, name), "");
+
+        new FactoryStore(path).Release();
+
+        Assert.Equal(17, Read<long>(path, "PRAGMA user_version"));
+        var kept = Directory.GetFiles(copies).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(3, kept.Length);
+        Assert.Equal(earlier[1..], kept[..2]);
+        var copy = Path.Combine(copies, kept[2]!);
+        Assert.EndsWith("-schema16.db", copy);
+        Assert.Equal(16, Read<long>(copy, "PRAGMA user_version"));
+        Assert.Equal("ok", Read<string>(copy, "PRAGMA integrity_check"));
+        Assert.Equal("delete", Read<string>(copy, "PRAGMA journal_mode"));
+        Assert.Equal(0, Read<long>(copy, "SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = 'Pause'"));
+        Assert.Equal("kept", Read<string>(copy, "SELECT Name FROM model_profiles"));
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(copy));
+
+        // The service that starts on it again finds nothing to upgrade, and keeps no copy more.
+        new FactoryStore(path).Release();
+        Assert.Equal(3, Directory.GetFiles(copies).Length);
+    }
+
+    [Fact]
+    public void A_new_database_keeps_no_copy()
+    {
+        var folder = TestFolders.New("home");
+        new FactoryStore(Path.Combine(folder, "factory.db")).Release();
+        Assert.False(Directory.Exists(Path.Combine(folder, "backups")));
+    }
+
+    [Fact]
+    public async Task A_database_whose_copy_cannot_be_written_is_not_upgraded()
+    {
+        var path = await DatabaseOfSchema16();
+        // A file where the folder of the copies would go.
+        await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(path)!, "backups"), "");
+
+        Assert.ThrowsAny<IOException>(() => new FactoryStore(path));
+        Assert.Equal(16, Read<long>(path, "PRAGMA user_version"));
+        Assert.Equal(0, Read<long>(path, "SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = 'Pause'"));
+    }
+
     [Fact]
     public async Task Work_that_comes_to_a_block_after_its_run_was_cancelled_does_nothing()
     {

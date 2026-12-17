@@ -47,6 +47,7 @@ Under `~/.alta/factory/` (`FACTORY_HOME`):
 | --- | --- |
 | `bin/` | The published service. |
 | `factory.db` | The runs, their blocks, outputs, recorded calls and events, the facts of runs that were cleaned up, and the model profiles (SQLite). It is upgraded when the service starts. |
+| `backups/` | Readable only by your user. `database/`: a copy of `factory.db` as it was before the service upgraded its schema, the three newest (see [Going back to the version before](../INSTALL.md#going-back-to-the-version-before)); a start whose copy cannot be written fails, and the database stays as it was. `migrations/`: the workflow files before a [migration](#workflow-compatibility-and-migration). |
 | `service.json` | The address of the service, a random bearer token, a second secret with which the service proves who it is, and its process id, readable only by your user (mode `0600`, or on Windows an access list of the user alone), written in one piece. Before CodeAlta sends the token, the service answers a challenge at `/hello` with that secret, so a process that took its port gets nothing; requests without the token, or with the `Origin` header of a browser, are refused. **Stop**, **Restart** and `codealta-factory install` end the service with its token; a process id alone is ended only when it is the Factory service. |
 | `service.lock` | Held while the service is being started. |
 | `service.log` | The output of the service, on macOS and Linux. |

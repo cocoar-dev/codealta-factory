@@ -325,6 +325,9 @@ public sealed class FactoryStore
         ["ALTER TABLE runs ADD COLUMN Pause TEXT NULL", "ALTER TABLE outputs ADD COLUMN NeverBegan INTEGER NOT NULL DEFAULT 0"]
     ];
 
+    // The copies of the database kept before an upgrade (KeepCopy): the newest ones stay.
+    private const int KeptCopies = 3;
+
     private readonly DbContextOptions<FactoryDb> options;
     private readonly string connection;
 
@@ -336,11 +339,12 @@ public sealed class FactoryStore
         using var db = Open();
         var created = db.Database.EnsureCreated();
         // A new database has the current tables. One that was there is brought up from the version it says it has.
-        using var upgrade = db.Database.BeginTransaction();
         var version = created ? Upgrades.Length : db.Database.SqlQueryRaw<int>("SELECT user_version AS Value FROM pragma_user_version").AsEnumerable().Single();
         // A database of a newer service is left as it is: writing the older version would make the newer one upgrade it twice.
         if (version > Upgrades.Length)
             throw new InvalidOperationException($"{path} is of a newer Factory service (schema {version}, this one knows {Upgrades.Length}). Install the newer service again.");
+        if (version < Upgrades.Length) KeepCopy(path, version);
+        using var upgrade = db.Database.BeginTransaction();
         for (; version < Upgrades.Length; version++)
             foreach (var statement in Upgrades[version]) db.Database.ExecuteSqlRaw(statement);
 #pragma warning disable EF1003 // A number of our own; a PRAGMA takes no parameter.
@@ -349,6 +353,35 @@ public sealed class FactoryStore
         upgrade.Commit();
         // Scripts of parallel blocks write their calls at the same time.
         db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
+    }
+
+    // Keeps the database as it is before an upgrade changes it, in backups/database beside it, readable only by its user:
+    // a service of the version before refuses an upgraded database, and this copy is the way back to it. The copy is
+    // whole in one file, its WAL included. A start whose copy cannot be written fails before anything is upgraded.
+    private void KeepCopy(string path, int version)
+    {
+        var folder = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "backups", "database");
+        Directory.CreateDirectory(folder);
+        // The names sort by the time of the copy.
+        var copy = Path.Combine(folder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-schema{version}.db");
+        ServiceFile.CreatePrivate(copy).Dispose();
+        try
+        {
+            using var source = new SqliteConnection(connection);
+            using var target = new SqliteConnection($"Data Source={copy};Pooling=False");
+            source.Open();
+            target.Open();
+            source.BackupDatabase(target);
+            using var single = target.CreateCommand();
+            single.CommandText = "PRAGMA journal_mode=DELETE";
+            single.ExecuteNonQuery();
+        }
+        catch (Exception)
+        {
+            File.Delete(copy);
+            throw;
+        }
+        foreach (var older in Directory.GetFiles(folder, "*-schema*.db").Order(StringComparer.Ordinal).SkipLast(KeptCopies)) File.Delete(older);
     }
 
     public FactoryDb Open() => new(options);
