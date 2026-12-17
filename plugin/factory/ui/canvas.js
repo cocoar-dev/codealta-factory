@@ -8,12 +8,13 @@ import {Callout, NonIdealState, Spinner, Tag} from "@blueprintjs/core";
 import {Background, ControlButton, Controls, MarkerType, ReactFlow} from "@xyflow/react";
 import {html, useAlta, useRpc, useVisible} from "codealta";
 import {styles} from "./styles.js";
-import {at, cleanupText, continuable, continuedTo, countersOf, countsOf, flowOf, groupRuns, placeOf, pointsOf, previewChange, previewRun, resetAnswered, roundType} from "./runs.js";
+import {at, cleanupText, continuable, continuedTo, countersOf, countsOf, flowOf, groupRuns, pointsOf, previewChange, previewRun, resetAnswered, roundType} from "./runs.js";
 import {gateResult} from "./outputs.js";
 import {Action, Field, Segmented, Select, Text, icon, rich} from "./controls.js";
 import {stops, workflowName, fitOptions, attempts, span} from "./catalog.js";
 import {types, lines, Legend, detailOf} from "./board.js";
-import {announcement, arrivals, tokenKey, tokenLine, tokenPlaces, tokenText} from "./tokens.js";
+import {announcement, massesOf, tokenLine} from "./tokens.js";
+import {Masses} from "./mass.js";
 import {WorkflowSettings, ModelProfiles, SubflowMaker, EndsPanel, Inspector} from "./inspector.js";
 import {Palette} from "./palette.js";
 import {RunsOverview, RunHead, StepView, RunPanel} from "./runview.js";
@@ -381,6 +382,8 @@ export default function FactoryFlow() {
     const placesNow = previewing ? continuation.places ?? [] : [];
     const tokenGesture = useTokenGesture(visible && moving ? scope + "/" + previewing.key : null, continuation.adding,
         {put: continuation.put, take: continuation.take, add: continuation.add, reads: continuation.held.reads});
+    // While a token is pressed, neither the wheel, a pinch nor a double click zooms or pans a board.
+    const heldStill = tokenGesture.pressed ? {zoomOnScroll: false, zoomOnPinch: false, zoomOnDoubleClick: false, panOnScroll: false, panOnDrag: false} : {};
     // The counter of a connection opened on the board: {key, runId}, the board and the connection and the run (or preview)
     // it is of, with the answer of a reset done at the run (done); a run or a preview shown since closes it.
     const [counting, setCounting] = useState(null);
@@ -393,8 +396,20 @@ export default function FactoryFlow() {
     // Every fit of the board. React Flow carries out a fit at the next change of its nodes, with the options of the
     // latest fit asked for, and animates it with frames: a page that is hidden draws none, so an animated fit asked
     // for then never ends and the board stays where an earlier fit put it, as after a preview of a run in a window
-    // behind others. While the page is hidden, the board fits at once.
-    const fitBoard = options => board.current?.fitView(globalThis.document.visibilityState === "visible" ? options : {...options, duration: undefined});
+    // behind others. While the page is hidden, the board fits at once. While a token is pressed, the board stays where it
+    // is, so that the drop and the point meant stay under the pointer: the last fit asked for then comes when the press
+    // ends, whether it was a drag, a click or given up.
+    const fitHeld = useRef(null);
+    const fitBoard = options => {
+        if (tokenGesture.active.current) { fitHeld.current = options; return; }
+        board.current?.fitView(globalThis.document.visibilityState === "visible" ? options : {...options, duration: undefined});
+    };
+    useEffect(() => {
+        if (tokenGesture.pressed || !fitHeld.current) return;
+        const options = fitHeld.current;
+        fitHeld.current = null;
+        fitBoard(options);
+    }, [tokenGesture.pressed]);
     const fit = () => {
         autoFit.current = true;
         // React Flow queues this until nodes are measured. A delayed animation can
@@ -469,14 +484,12 @@ export default function FactoryFlow() {
         setPopup({edge, field, x: Math.max(0, Math.min(event.clientX - r.left, r.width - 270)),
             y: Math.max(0, Math.min(event.clientY - r.top, r.height - 255))});
     };
-    // The tokens of the run shown, where it says they are; those new since the board last showed this run ride there.
-    // Opening a run, or another one, rides nothing, and in a preview nothing moves: its tokens stand where the new run
-    // would stand. Where one comes to rest where a person is needed, or where the run stands still, a screen reader is
-    // told; of a preview, its band tells.
+    // The tokens of the run shown, where it says they are; how their masses flow there is up to their layer (Masses).
+    // Where one is new where a person is needed, or where the run stands still, a screen reader is told (before: the
+    // tokens the board showed of this run last, none when it shows the run first); of a preview, its band tells.
     const tokens = boardRun?.tokens ?? [];
     const tokensSeen = useRef({run: null, tokens: null});
     const before = boardRun && tokensSeen.current.run === boardRun.id ? tokensSeen.current.tokens : null;
-    const rides = boardRun && !boardRun.preview ? arrivals(before?.map(tokenKey) ?? null, tokens) : new Set();
     const [told, setTold] = useState("");
     // What was to be said of a run is not said once another is shown, nor once a preview of it opens or ends.
     const toldTimer = useRef(null);
@@ -572,6 +585,8 @@ export default function FactoryFlow() {
         const partsOf = key => (merged[key] ?? [key]).map(k => originals[k]).filter(Boolean).map(c => ({from: full(c.from), port: c.port, to: full(c.to)}));
         // The blocks things are named by: of the workflow the preview read, or of the run's own.
         const blocksRead = boardRun?.preview ? continuation.shown?.blocks : definition?.blocks;
+        // The token dragged, on the board it was taken on: a subflow opened over the board covers the board below.
+        const dragging = tokenGesture.drag && (ctx === overlay) === (tokenGesture.drag.flow.closest(".ff-overlay") != null) ? tokenGesture.drag : null;
         // The points of each connection: its end, before the block it leads to, and its beginning, at the port it leaves.
         const points = boardRun?.preview ? pointsOf(drawn.connections.map(c => ({key: edgeKey(c), parts: partsOf(edgeKey(c))})), blocksRead) : {};
         // While the token is moved: the points of each connection, each with the place it stands for, whether a token goes
@@ -580,42 +595,23 @@ export default function FactoryFlow() {
             if (!name) return null;
             const faults = (continuation.shown?.faultsAt ?? []).filter(fault => fault.at === name).map(fault => said(fault.why));
             const asked = placesNow.includes(name);
-            return {name, asked, faulty: faults.length > 0, over: tokenGesture.drag?.over === name, armed: continuation.adding,
+            return {name, asked, faulty: faults.length > 0, over: dragging?.over === name, armed: continuation.adding,
                 title: [placeName(name, blocksRead), ...faults, asked && faults.length === 0 ? t("A token goes on here.") : null,
-                    asked ? t("Drag it onto a point to move it, or click it to take it away.") : null].filter(Boolean).join("\n")};
+                    asked ? t("Drag it to a point to move it, or click it to take it away.") : null].filter(Boolean).join("\n")};
         };
-        // In a preview a token lies where the request put it. One behind a block lies at the port of that block, where that
-        // port is drawn (also in an open subflow when its connection leads outside), once for the port, and that block tells
-        // of it; where it arrives after crossing is a faint mark, wherever it arrives, and no token. One before a block lies
-        // where the service draws it.
-        const labelOf = id => blocksRead?.find(b => b.id === id)?.label?.trim() || id;
-        const exitOf = token => boardRun?.preview && token.place && placeOf(token.place, blocksRead)?.port != null ? token.place : null;
-        const refused = place => place != null && (continuation.shown?.faultsAt ?? []).some(fault => fault.at === place);
-        const grab = (place, text) => ({place: moving ? place : null, dragged: moving && place != null && tokenGesture.drag?.place === place,
-            text: moving && place != null ? text + " · " + t("Drag it onto a point to move it, or click it to take it away.") : text});
-        // The tokens at the ports of the blocks of this board, by the block and then by the connection drawn whose beginning
-        // is that port: {block: {key: token}}.
-        const atPorts = {};
-        for (const place of new Set(marks.map(exitOf).filter(Boolean))) {
-            const c = drawn.connections.find(c => points[edgeKey(c)]?.start === place);
-            if (!c) continue;
-            const exit = placeOf(place, blocksRead), mine = marks.filter(token => token.place === place);
-            (atPorts[c.from] ??= {})[edgeKey(c)] = {key: "port:" + place, state: mine[0].state, faulty: refused(place),
-                ...grab(place, t("The token lies behind {block}, at {port}; the new run crosses to {blocks}.", {block: labelOf(exit.block), port: exit.port,
-                    blocks: [...new Set(mine.map(token => labelOf(token.at)))].join(", ")}))};
-        }
-        const places = tokenPlaces(marks, drawn, merged, prefix).map(p => exitOf(p.token) ? {...p, faint: true} : p);
+        // The masses of the tokens on this board, and what the blocks tokens put behind a block arrive at say of them: in a
+        // preview a token lies where the request put it, before a block or at the port of one behind it, where the board
+        // has the point of that port (also in an open subflow when its connection leads outside). The token dragged is
+        // held as a drop at the pointer, and the point it would be put at reaches out for it.
+        const {masses, arrivals, held: holding} = massesOf(marks, drawn, merged, prefix, {preview: boardRun?.preview ?? false, definition, blocks: blocksRead, points,
+            refused: (continuation.shown?.faultsAt ?? []).map(fault => fault.at), moving, dragged: tokenGesture.drag?.place ?? null,
+            holding: dragging && {from: dragging.place, to: dragging.over, edge: dragging.edge}});
+        const toldAt = id => [...masses.filter(mass => mass.node === id).flatMap(mass => mass.texts), ...arrivals.filter(a => a.node === id).map(a => a.text)];
         // While the token is moved, a port of a subflow shown as one block that stands for ports of several blocks in it
         // has no point: the request could not say which block is left. The port says so, to the pointer and a screen reader.
         const portHints = id => !moving ? {} : Object.fromEntries(drawn.connections.filter(c => c.from === id && !points[edgeKey(c)]?.start
                 && new Set(partsOf(edgeKey(c)).map(part => part.from + "." + part.port)).size > 1)
             .map(c => [c.port, t("{port} of {block} stands for the ports of several of its blocks: open the subflow to put a token behind one of them.", {port: c.port, block: drawn.blocks.find(b => b.id === id)?.label?.trim() || id})]));
-        const tokensOf = where => places.filter(where).filter(p => !p.faint || p.edge != null).map(({token, faint}) => {
-            const exit = faint ? placeOf(token.place, blocksRead) : null;
-            const text = faint ? t("The token put behind {block}, at {port}, arrives here.", {block: labelOf(exit.block), port: exit.port}) : tokenText(token, definition, boardRun?.preview);
-            return {key: tokenKey(token), state: token.state, ride: rides.has(tokenKey(token)), faint, faulty: !faint && refused(token.place),
-                ...(faint ? {place: null, dragged: false, text} : grab(token.place ?? null, text))};
-        });
         const outputs = {};
         for (const c of drawn.connections) {
             const route = routes.connections[edgeKey(c)];
@@ -649,9 +645,8 @@ export default function FactoryFlow() {
                     menu: editable ? (e, h) => chooseSides(e, edgeAt(h), h.target ? "toSide" : "fromSide") : null,
                     outputs: [...(outputs[id] ?? [])], tier: block?.tier ?? (block?.model || block?.modelProfile ? null : block?.preset?.tier),
                     detail: detailOf(id, drawn, boardRun && block?.type === "checks" && latestHere[id] ? gateOutputs[gateKey(latestHere[id])] : null), join: block?.join === "all", status, run: stands,
-                    tokens: tokensOf(p => p.edge == null && p.node === id),
-                    told: [...Object.values(atPorts[id] ?? {}).map(token => token.text), ...tokensOf(p => p.node === id).map(token => token.text),
-                        ...Object.values(portHints(id))].join(". "),
+                    told: [...toldAt(id), ...Object.values(portHints(id))].join(". "),
+                    enclosed: masses.some(mass => mass.kind === "round" && mass.node === id),
                     portHints: portHints(id),
                     open, tip: id === firstOpen, pending: pending?.from === id ? pending.port : undefined,
                     connectFrom: editable ? port => setPending({from: id, port}) : undefined,
@@ -703,12 +698,17 @@ export default function FactoryFlow() {
                 grip = {...grip, ...onPath(route.points, Math.min(grip.index, 2 * route.points.length - 4))};
             const cursor = !grip ? undefined : grip.kind !== "segment" ? "move" : grip.axis ? "ns-resize" : "ew-resize";
             return {id: key, source: c.from, sourceHandle: c.port, target: c.to, targetHandle: route.target, type: "line", className: cursor ? "ff-drag-" + cursor : "",
-                data: {route, grip, tag: focus?.edge === key && !preview ? c.port : null, tokens: tokensOf(p => p.edge === key),
-                    points: moving ? {end: pointOf(points[key]?.end), start: pointOf(points[key]?.start)} : null, atPort: atPorts[c.from]?.[key] ?? null, counters: countersAt(key)},
+                data: {route, grip, tag: focus?.edge === key && !preview ? c.port : null,
+                    points: moving ? {end: pointOf(points[key]?.end), start: pointOf(points[key]?.start)} : null, counters: countersAt(key)},
                 deletable: editable, reconnectable: editable, markerEnd: {type: MarkerType.ArrowClosed, color, width: 15, height: 15},
                 style: {stroke: color, strokeWidth: highlight ? 3 : taken ? 2.4 : 1.9, strokeDasharray: error ? "8 3 2 3" : route.back ? "5 4" : undefined, opacity: boardRun && !taken ? .45 : undefined}};
         }).filter(Boolean);
-        return {nodes, edges, routes, drawn};
+        // What the board shows the masses of: a mass flows only from what the same board showed of the same run before,
+        // and never in a preview, where nothing runs. The board below a subflow opened over it shows itself otherwise
+        // too (see Masses below): opening or closing the subflow makes nothing flow there, and stops what flows.
+        const board = boardRun ? [boardRun.id, boardRun.preview ? "preview" : "run", prefix].join("|") : null;
+        return {nodes, edges, routes, drawn, masses, board, still: boardRun?.preview ?? false, stacked: id => drawn.blocks.find(b => b.id === id)?.type === "flow",
+            holding: holding && {...holding, at: dragging.at, near: dragging.near}};
     };
     const hoverEvents = prefix => ({
         onNodeMouseEnter: (_, node) => setHover({name, prefix, node: node.id}),
@@ -1108,7 +1108,7 @@ export default function FactoryFlow() {
                     const at = board.current.screenToFlowPosition({x: e.clientX, y: e.clientY});
                     addTo(type, found, [Math.round(at.x - BLOCK.w / 2), Math.round(at.y - BLOCK.h / 2)], null, fields);
                 }}>
-                ${below ? html`<${ReactFlow} nodes=${below.nodes} edges=${below.edges} nodeTypes=${types} edgeTypes=${lines} minZoom=${fitOptions.minZoom} fitView fitViewOptions=${standingFit ?? fitOptions} onInit=${instance => { board.current = instance; }}
+                ${below ? html`<${ReactFlow} nodes=${below.nodes} edges=${below.edges} nodeTypes=${types} edgeTypes=${lines} minZoom=${fitOptions.minZoom} fitView fitViewOptions=${standingFit ?? fitOptions} onInit=${instance => { board.current = instance; }} ...${heldStill}
                     onMoveStart=${event => { if (event) autoFit.current = false; }}
                     nodesDraggable=${editing && !overlay} nodesConnectable=${editing && !overlay} edgesReconnectable=${editing && !overlay} reconnectRadius=${5} elementsSelectable=${true}
                     ...${hoverEvents("")}
@@ -1125,6 +1125,7 @@ export default function FactoryFlow() {
                             edges.reduce((next, edge) => disconnect(next, edge.id), d)));
                         if (nodes.length) select(null);
                     }}>
+                    <${Masses} masses=${below.masses} routes=${below.routes} stacked=${below.stacked} board=${below.board && overlay ? below.board + "|under " + layers.join("/") : below.board} still=${below.still} holding=${below.holding} id="ff-merge-below"/>
                     <${Background}/><${Controls} showInteractive=${false} fitViewOptions=${fitOptions}
                         onZoomIn=${() => { autoFit.current = false; }} onZoomOut=${() => { autoFit.current = false; }}
                         onFitView=${() => { autoFit.current = true; }}>${editing && !overlay && boardTools}<//><//>`
@@ -1149,8 +1150,7 @@ export default function FactoryFlow() {
                 </section>`}
                 ${shown && html`<div className="ff-sr-only" aria-live="polite">${told}</div>`}
                 ${moving && html`<div className="ff-pending ff-pending-low" role="status">${continuation.adding ? t("Click a point to put another token there. Esc cancels.")
-                    : t("Drag a token onto a point: at the end of a connection it goes on before the block, at its beginning behind the block it leaves. A click on a token takes it away.")}</div>`}
-                ${tokenGesture.drag && html`<span className="ff-token-ghost" aria-hidden="true" style=${{left: tokenGesture.drag.x, top: tokenGesture.drag.y}}></span>`}
+                    : t("Drag a token to a point: at the end of a connection it goes on before the block, at its beginning behind the block it leaves. A click on a token takes it away.")}</div>`}
                 ${editing && pending && html`<div className="ff-pending" role="status">${rich("Click the block that {port} of {block} leads to. Esc cancels.",
                     {port: html`<code>${pending.port}</code>`, block: html`<b>${pending.from}</b>`})}</div>`}
                 ${above && html`<div className="ff-backdrop"></div>
@@ -1161,9 +1161,10 @@ export default function FactoryFlow() {
                             <span className="ff-grow"></span>
                             <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${() => setLayers([])}/></header>
                         <div className="ff-overlay-board">
-                            <${ReactFlow} key=${layers.join("/")} nodes=${above.nodes} edges=${above.edges} ...${hoverEvents(overlay.prefix)} nodeTypes=${types} edgeTypes=${lines} minZoom=${fitOptions.minZoom} fitView fitViewOptions=${fitOptions}
+                            <${ReactFlow} key=${layers.join("/")} nodes=${above.nodes} edges=${above.edges} ...${hoverEvents(overlay.prefix)} nodeTypes=${types} edgeTypes=${lines} minZoom=${fitOptions.minZoom} fitView fitViewOptions=${fitOptions} ...${heldStill}
                                 nodesDraggable=${false} nodesConnectable=${false} elementsSelectable=${true}
                                 onNodesChange=${moved(overlay.prefix)} onPaneClick=${() => select(null)} onNodeClick=${(_, node) => clicked(overlay, node)}>
+                                <${Masses} masses=${above.masses} routes=${above.routes} stacked=${above.stacked} board=${above.board} still=${above.still} holding=${above.holding} id="ff-merge-above"/>
                                 <${Background}/><${Controls} showInteractive=${false} fitViewOptions=${fitOptions}/><//></div>
                     </section>`}
             </main>

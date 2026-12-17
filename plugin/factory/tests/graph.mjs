@@ -439,7 +439,7 @@ assert.ok(problemsOf(naming).some(p => p.block === "build" && p.message?.en === 
 
 // Direct manipulation uses unrounded points and screen-space tolerances.
 import {attachment, hitLine, reshape, setPath, simplify, snapPoint} from "../ui/line-edit.js";
-import {autoArrange, moveHandle, reconnect, reposition} from "../ui/graph.js";
+import {autoArrange, dashAround, extentOf, flowAt, flowSince, flowTime, frameOf, lengthOf, placesOf, moveHandle, reconnect, reposition, stretch} from "../ui/graph.js";
 const straight = {blocks: [{id:"a", type:"agent"}, {id:"b", type:"agent"}],
     connections: [{from:"a", port:"next", to:"b"}], layout: {a:[0,0], b:[480,0]}};
 const wire = straight.connections[0], wireKey = edgeKey(wire);
@@ -573,4 +573,52 @@ assert.equal(automationText("Factory: bugfix, feature on the label factory-imple
     assert.deepEqual(openPorts({...merging, connections: []}, "land"), ["merged"]);
     const added = addBlock(emptyWorkflow(), "merge");
     assert.deepEqual(added.definition.blocks.find(b => b.id === added.id), {id: added.id, type: "merge", pullRequest: "{publish.pullRequest}", head: "{publish.head}"});
+}
+
+// The frame of a block, on the border of a card of 100 by 40 at the origin, its corners round by 13px: it begins at the
+// middle of its left side and goes up and round. How far along it a point of each side lies, also below its start, which is
+// near its end.
+{
+    const frame = frameOf({x: 0, y: 0, w: 100, h: 40});
+    const round = value => Math.round(value * 100) / 100;
+    assert.ok(frame.d.startsWith("M0 20 L0 13 A13 13 0 0 1 13 0"));
+    assert.equal(round(frame.length), round(2 * 74 + 2 * 14 + 2 * Math.PI * 13));
+    assert.deepEqual([[0, 20], [0, 10], [50, 0], [100, 20], [100, 30], [50, 40], [0, 30]].map(point => round(frame.at(point))),
+        [0, 10, round(7 + Math.PI * 13 / 2 + 37), round(frame.length / 2), round(frame.length / 2 + 10), round(frame.length / 2 + 7 + Math.PI * 13 / 2 + 37), round(frame.length - 10)]);
+    // The first or last stretch of a line, round its bend, and the whole of a line shorter than the stretch.
+    const bent = [[0, 0], [10, 0], [10, 30]];
+    assert.deepEqual(stretch(bent, 34, true), [[6, 0], [10, 0], [10, 30]]);
+    assert.deepEqual(stretch(bent, 34), [[0, 0], [10, 0], [10, 24]]);
+    assert.deepEqual(stretch([[0, 0], [10, 0]], 34, true), [[0, 0], [10, 0]]);
+    // A flow takes half a second to 1.2 seconds by the length of its line.
+    assert.equal(lengthOf(bent), 40);
+    assert.deepEqual([flowTime(0), flowTime(200), flowTime(2000)], [500, 690, 1200]);
+    // A flow drawn again while it runs goes on from the time it has run: none before its start, all of it after its end.
+    assert.deepEqual([flowSince(1000, 600, 1250), flowSince(1000, 600, 900), flowSince(1000, 600, 1600), flowSince(1000, 600, 2000)],
+        [{passed: 250, left: 350}, {passed: 0, left: 600}, {passed: 600, left: 0}, {passed: 600, left: 0}]);
+    // A mass that leaves a frame and crosses a line of 100 to grow round the block it reaches: at its start the frame left is
+    // whole and nothing lies on the line; in the middle the frame left is gone, the head is near the end and the tail behind
+    // it; at its end the mass lies at the end of the line, all of it in the frame reached.
+    const way = {from: [0, 0], to: [100, 100]};
+    assert.deepEqual(flowAt(0, way), {leaving: 1, head: 0, tail: 0, grown: 0});
+    const middle = flowAt(0.5, way);
+    assert.equal(middle.leaving, 0);
+    assert.ok(middle.head > 80 && middle.tail > 0 && middle.tail < middle.head && middle.grown === 0, JSON.stringify(middle));
+    assert.deepEqual(flowAt(1, way), {leaving: 0, head: 100, tail: 100, grown: 1});
+    // One that only grows round its block grows from the start of the flow.
+    assert.equal(flowAt(0.5, {begin: 0}).grown, 0.5);
+    // A dash round a point of a frame, and the whole frame from half its length on.
+    assert.deepEqual(dashAround(200, 50, 24), {dasharray: "48 152", dashoffset: -26});
+    assert.deepEqual(dashAround(200, 50, 150), {dasharray: "200 0", dashoffset: 50});
+    // The layer of the masses holds the cards and every line, also one drawn by hand far outside them.
+    const board = {rects: {a: {x: 0, y: 0, w: 100, h: 40}, b: {x: 300, y: 0, w: 100, h: 40}},
+        connections: {"a|next|b": {points: [[100, 20], [150, 20], [150, -400], [300, -400], [300, 20]]}}};
+    assert.deepEqual(extentOf(board), {left: -80, top: -480, width: 560, height: 600});
+    assert.equal(extentOf({rects: {}, connections: {}}), null);
+    // What a flow depends on changes with a card or a line it uses, and not with another.
+    const uses = placesOf(board, ["a"], ["a|next|b"]);
+    assert.equal(placesOf({...board, rects: {...board.rects, b: {x: 300, y: 0, w: 120, h: 40}}}, ["a"], ["a|next|b"]), uses);
+    assert.notEqual(placesOf({...board, rects: {...board.rects, a: {x: 0, y: 0, w: 100, h: 58}}}, ["a"], ["a|next|b"]), uses);
+    assert.notEqual(placesOf({...board, connections: {"a|next|b": {points: [[100, 20], [300, 20]]}}}, ["a"], ["a|next|b"]), uses);
+    console.log("PASS the frame of a block and the stretch of a line a mass lies on");
 }

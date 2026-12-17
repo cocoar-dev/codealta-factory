@@ -185,7 +185,7 @@ export const continuedTo = (open, sent) => open?.key === sent ? "open" : "tell";
 // their blocks as the run that continues will have them, of the type of the block that made them, the blocks its token
 // passes on its way, and its tokens; no round of the run before. Until the preview has a workflow to show (while the
 // first is read, or when the workflow cannot be loaded), the workflow of the run with nothing on it: never a token of
-// the run, which goes on beneath. Its id is not the run's, so that no token rides when the run is shown again. The output
+// the run, which goes on beneath. Its id is not the run's: the board takes it for another run, and tells nothing of it as the run's. The output
 // of a carried round is read in the run before, under the id its block had there, as the preview took the mapping
 // (outputOf).
 export function previewRun(run, preview) {

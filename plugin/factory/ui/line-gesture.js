@@ -2,6 +2,7 @@
 import {useEffect, useRef, useState} from "react";
 import {START, edgeKey, crosses, handlesOf, moveHandle, reconnect} from "./graph.js";
 import {attachment, hitLine, reshape, setPath, snapPoint} from "./line-edit.js";
+import {pointMeant} from "./tokens.js";
 
 const pointer = (flow, event) => {
     const {x, y} = flow.screenToFlowPosition({x: event.clientX, y: event.clientY}, {snapToGrid: false});
@@ -219,39 +220,80 @@ export function useLineGesture(board, scope, edit, setPending) {
     return {preview, grip, events, active, cancel};
 }
 
+// How near a point the pointer must come for a token dragged to be put there, in pixels on the screen at any zoom.
+export const REACH = 40;
+
+// Where a pointer is on the board of a React Flow (its element): in the coordinates of the board, as the transform of its
+// viewport says them.
+function onBoard(flow, x, y) {
+    const viewport = flow.querySelector(".react-flow__viewport"), box = flow.getBoundingClientRect();
+    const {a, d, e, f} = new DOMMatrixReadOnly(globalThis.getComputedStyle(viewport).transform);
+    return [(x - box.left - e) / (a || 1), (y - box.top - f) / (d || 1)];
+}
+
+// The point a pointer means on the board a token was taken on (flow): a point of that board right under the pointer, else
+// the nearest point of that board within REACH (pointMeant), while the pointer is over the board; none when it is over
+// anything else, as a subflow opened over the board, the backdrop round it or the head of the subflow. Only the points a
+// person sees there count: a point whose centre is covered by what takes the pointer, as the subflow opened over its
+// board, or clipped at the edge of its board, is not where the page finds it (elementFromPoint); one under what the board
+// draws over it without taking the pointer, the hint at its foot, lies in the box of that (covers). A point right under
+// the pointer counts also when its centre is clipped.
+function pointNear(flow, x, y) {
+    const page = globalThis.document, over = page.elementFromPoint(x, y);
+    if (over?.closest?.(".react-flow") !== flow) return null;
+    // The hint of the board lies over the board below, and under a subflow opened over it.
+    const covers = flow.closest(".ff-overlay") ? [] : [...flow.closest(".ff-board")?.querySelectorAll(":scope > .ff-pending") ?? []].map(element => element.getBoundingClientRect());
+    const seen = [];
+    for (const element of flow.querySelectorAll("[data-point]")) {
+        const box = element.getBoundingClientRect(), cx = box.left + box.width / 2, cy = box.top + box.height / 2;
+        if (Math.abs(cx - x) > REACH || Math.abs(cy - y) > REACH || page.elementFromPoint(cx, cy)?.closest?.("[data-point]") !== element) continue;
+        seen.push({name: element.dataset.point, edge: element.dataset.edge ?? null, x: cx, y: cy});
+    }
+    const under = over.closest("[data-point]");
+    return pointMeant(seen, [x, y], REACH, {under: under ? {name: under.dataset.point, edge: under.dataset.edge ?? null} : null, covers});
+}
+
 // The gesture of moving a token in a preview of continuing a run, on the grab of the editor: a token the list stands for
-// (data-place) is pressed and dragged onto a point of a connection (data-point), and moves there when it is released over
-// one; released where it was pressed, it is taken away. While a token is to be added (adding), a click on a point puts it
-// there. Escape gives a drag up. While a token is dragged or one is to be added, the points take the pointer (styles).
-// drag: what is shown of the drag on its way, {place, x, y, over}, the point under the pointer (over) by its place; null
-// while nothing is dragged. act: {put(from, to, begun), take(place, begun), add(to), reads}, each what the list "Go on at"
-// does too; a drop and a click count for the preview the press began on (reads then, begun), which the edits check.
+// (data-place) is pressed and dragged, and is put at the point it is released near (pointNear), not only over one;
+// released where it was pressed, it is taken away. While a token is to be added (adding), a click on a point puts it there,
+// the point clicked. Escape gives a drag up. While a token is dragged or one is to be added, the points take the pointer
+// (styles). drag: what is shown of the drag on its way, {place, flow, at, over, edge, near}: the place taken, the element
+// of the board it was taken on, where the pointer is on that board (at, in its coordinates), and the point meant (over, by
+// its place, null for none), the connection it lies on (edge) and how near the pointer is to it (near, 0 to 1); null while
+// nothing is dragged. pressed: whether a token is pressed, from the press to its release or until it is given up, also
+// when it does not become a drag. act: {put(from,
+// to, begun), take(place, begun), add(to), reads}, each what the list "Go on at" does too; a drop and a click count for
+// the preview the press began on (reads then, begun), which the edits check.
 export function useTokenGesture(scope, adding, act) {
-    const [drag, setDrag] = useState(null);
-    const {active, hold, moves, release, cancel, lost} = useGrab(scope, () => setDrag(null));
-    const pointAt = event => globalThis.document.elementFromPoint(event.clientX, event.clientY)?.closest?.("[data-point]")?.dataset.point ?? null;
-    if (!scope) return {drag: null, events: {}, active, cancel};
-    return {drag, active, cancel, events: {
+    const [drag, setDrag] = useState(null), [pressed, setPressed] = useState(false);
+    const {active, hold, moves, release, cancel, lost} = useGrab(scope, () => { setDrag(null); setPressed(false); });
+    const aim = (held, event) => {
+        const meant = pointNear(held.flow, event.clientX, event.clientY);
+        return {place: held.place, flow: held.flow, at: onBoard(held.flow, event.clientX, event.clientY), over: meant?.name ?? null, edge: meant?.edge ?? null, near: meant?.near ?? 0};
+    };
+    if (!scope) return {drag: null, pressed: false, events: {}, active, cancel};
+    return {drag, pressed, active, cancel, events: {
         onPointerDownCapture: event => {
             if (event.button !== 0 || active.current || !event.isPrimary) return;
             const point = event.target.closest?.("[data-point]")?.dataset.point;
             if (adding && point) { event.stopPropagation(); event.preventDefault(); act.add(point); return; }
-            const place = event.target.closest?.("[data-place]")?.dataset.place;
-            if (place) hold(event, {place, begun: act.reads});
+            const place = event.target.closest?.("[data-place]")?.dataset.place, flow = event.target.closest?.(".react-flow");
+            if (place && flow) { hold(event, {place, flow, begun: act.reads}); setPressed(true); }
         },
         onPointerMoveCapture: event => {
             const held = active.current;
             if (!held || event.pointerId !== held.id) return;
             event.stopPropagation();
-            if (moves(held, event)) setDrag({place: held.place, x: event.clientX, y: event.clientY, over: pointAt(event)});
+            if (moves(held, event)) setDrag(aim(held, event));
         },
         onPointerUpCapture: event => {
             const held = active.current;
             if (!held || held.id !== event.pointerId) return;
             event.stopPropagation();
-            const to = held.moved ? pointAt(event) : null;
+            const to = held.moved ? aim(held, event).over : null;
             release();
             setDrag(null);
+            setPressed(false);
             if (!held.moved) act.take(held.place, held.begun);
             else if (to && to !== held.place) act.put(held.place, to, held.begun);
         },

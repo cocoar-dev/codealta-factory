@@ -1,3 +1,14 @@
+// The look of the mass of a token: how opaque it is as a whole and how strongly it glows, in both themes (the filter that
+// draws the masses, mass.js, and the styles below), and its colours in each theme, where the block works, where a person
+// decides, where it waits for other branches, and where it stands still or was refused.
+export const massLook = {
+    opacity: 0.4, glow: 0.6,
+    dark: {working: "#5cb8ea", waiting: "#f4c542", held: "#9ba6b5", stopped: "#f0795b"},
+    light: {working: "#3fa6da", waiting: "#f5c400", held: "#8f99a8", stopped: "#eb6847"},
+};
+const massColours = ({working, waiting, held, stopped}) =>
+    `--mass-working:${working};--mass-waiting:${waiting};--mass-held:${held};--mass-stopped:${stopped}`;
+
 // Use the window's live chart tokens. A snapshot from useTheme can lag behind a
 // theme switch in an already mounted tab, leaving Blueprint and the cards out of sync.
 export const styles = `
@@ -9,8 +20,9 @@ export const styles = `
     --panel2:color-mix(in srgb,var(--ink) 3%,var(--sheet));--panel3:color-mix(in srgb,var(--ink) 8%,var(--sheet));
     --line-strong:color-mix(in srgb,var(--ink) 24%,var(--sheet));
     color-scheme:dark;--orange:#ec9a3c;--indigo:#9881f3;--git:#d0a06c;--hub:#c5cbd3;--gates:#b6d94c;
+    ${massColours(massLook.dark)};--mass-opacity:${massLook.opacity};
 }
-[data-theme="light"] .ff-app {color-scheme:light;--orange:#c87619;--indigo:#634dbf;--git:#946638;--hub:#404854;--gates:#6c8e00}
+[data-theme="light"] .ff-app {color-scheme:light;--orange:#c87619;--indigo:#634dbf;--git:#946638;--hub:#404854;--gates:#6c8e00;${massColours(massLook.light)}}
 
 .ff-app * {box-sizing:border-box}
 .ff-app :focus-visible {outline:2px solid var(--accent);outline-offset:1px}
@@ -529,7 +541,7 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-stub-right>.ff-ptag {left:44px;transform:translateY(-50%)}
 .ff-stub-left>.ff-ptag {right:44px;transform:translateY(-50%)}
 /* The name of a port on its line, next to the handle it leaves. */
-.ff-ptag {position:absolute;z-index:4;display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:9px;border:1px solid var(--line-strong);background:var(--sheet);color:var(--ink);font:inherit;font-size:11px;font-weight:600;line-height:16px;white-space:nowrap;pointer-events:none}
+.ff-ptag {position:absolute;z-index:1004;display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:9px;border:1px solid var(--line-strong);background:var(--sheet);color:var(--ink);font:inherit;font-size:11px;font-weight:600;line-height:16px;white-space:nowrap;pointer-events:none}
 .ff-ptag-back {border-color:color-mix(in srgb,var(--orange) 60%,transparent);color:var(--orange)}
 .ff-ptag-open {border-color:var(--red);color:var(--red);background:color-mix(in srgb,var(--red) 9%,var(--sheet));pointer-events:auto;cursor:pointer}
 .ff-ptag-open[aria-pressed=true] {box-shadow:0 0 0 2px color-mix(in srgb,var(--red) 35%,transparent)}
@@ -561,39 +573,43 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-node.ff-change-changed {outline:2px dashed color-mix(in srgb,var(--amber) 65%,transparent);outline-offset:3px}
 .ff-running {--status:var(--blue)}.ff-waiting,.ff-asking {--status:var(--amber)}.ff-failed,.ff-blocked {--status:var(--red)}.ff-done,.ff-finished {--status:var(--green)}.ff-cancelled {--status:var(--sub)}
 .ff-node.ff-running,.ff-node.ff-waiting,.ff-node.ff-asking,.ff-node.ff-failed {border-color:var(--status);box-shadow:0 0 0 3px color-mix(in srgb,var(--status) 28%,transparent),0 6px 18px -12px #000}
+/* A block a mass is round has no glow of its own: the mass is its frame. */
+.ff-node.ff-enclosed {box-shadow:0 6px 18px -12px #000}
+.ff-node.ff-stack.ff-enclosed {box-shadow:5px 5px 0 -1px var(--sheet),5px 5px 0 0 var(--line),0 6px 18px -12px #000}
 .ff-node .react-flow__handle {width:9px;height:9px}
-/* The tokens of a run: at the end of the line they came by, or beside the input of their block. */
-.ff-token-working {--token:var(--blue)}.ff-token-waiting {--token:var(--amber)}.ff-token-held {--token:var(--sub)}.ff-token-stopped {--token:var(--red)}
-.ff-token circle {fill:var(--token);stroke:var(--sheet);stroke-width:2.5;pointer-events:all}
-.ff-token .ff-token-halo {stroke:none;opacity:0;transform-box:fill-box;transform-origin:center}
-.ff-token-working .ff-token-halo {animation:ff-token-pulse 1.6s ease-out infinite}
-.ff-token-node {position:absolute;z-index:2;width:15px;height:15px;border-radius:50%;background:var(--token);border:2.5px solid var(--sheet);box-sizing:content-box;transform:translate(-50%,-50%)}
-.ff-token-node.ff-token-working {animation:ff-token-ring 1.6s ease-out infinite}
-@keyframes ff-token-pulse {from {opacity:.6;transform:scale(1)} to {opacity:0;transform:scale(2.4)}}
-@keyframes ff-token-ring {from {box-shadow:0 0 0 0 color-mix(in srgb,var(--token) 60%,transparent)} to {box-shadow:0 0 0 9px color-mix(in srgb,var(--token) 0%,transparent)}}
-@media (prefers-reduced-motion:reduce) {.ff-token-working .ff-token-halo,.ff-token-node.ff-token-working {animation:none}}
-/* In a preview of continuing nothing runs yet: no token pulses, whatever it would do. */
-.ff-board-preview .ff-token-working .ff-token-halo,.ff-board-preview .ff-token-node.ff-token-working {animation:none}
-/* While a preview is read again after a change, the tokens it showed stay, paler: they are of the request before. */
-.ff-board-reading .ff-token,.ff-board-reading .ff-token-node {opacity:.45;transition:opacity .2s}
+/* The masses of the tokens of a run, in a layer over the lines and the blocks and under the counters, points and port
+   tags: round a block on its border, or pieces of that frame and of the lines where they dock, thicker than a line,
+   translucent and glowing, so that the border, the handles and the lines show through (mass.js, massLook). React Flow
+   lifts a selected block to z-index 1000: the layer over the blocks stands above that, the masses at 1001, what is held
+   while a token is dragged at 1001 too but later in the page and so over them, then port tags 1004, counts 1005,
+   counters 1006 and points 1008, over what is held, so that the point meant shows. */
+.ff-masses {position:absolute;z-index:1001;overflow:visible;pointer-events:none}
+.ff-mass-working {--mass:var(--mass-working)}.ff-mass-waiting {--mass:var(--mass-waiting)}.ff-mass-held {--mass:var(--mass-held)}.ff-mass-stopped {--mass:var(--mass-stopped)}
+.ff-mass path {fill:none;stroke:var(--mass);stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.ff-mass-frame {stroke-width:9.5px}
+/* A mass round a block that works breathes, slightly, as long as it works: a ring a little outside it, apart from the
+   layer of the masses, whose opacity alone changes, so that the compositor does it without painting that layer again
+   (a block works for hours). */
+.ff-mass-breath {position:absolute;left:0;top:0;z-index:1001;box-sizing:border-box;border:2.5px solid var(--mass);opacity:0;pointer-events:none;will-change:opacity;animation:ff-breathe 2.6s ease-in-out infinite}
+@keyframes ff-breathe {50% {opacity:.5}}
+@media (prefers-reduced-motion: reduce) {.ff-mass-breath {display:none}}
+.ff-mass-piece {stroke-width:13px}
+/* How many tokens a mass holds, where it holds more than one: in the colour of the mass, whole, its number dark on each. */
+.ff-mass-count {position:absolute;left:0;top:0;z-index:1005;display:grid;place-items:center;box-sizing:border-box;min-width:20px;height:20px;padding:0 5px;border:2px solid var(--sheet);border-radius:10px;background:var(--mass);color:#1c2127;font-size:11px;font-weight:700;pointer-events:none}
+/* While a preview is read again after a change, the masses it showed stay, paler: they are of the request before. */
+.ff-board-reading .ff-masses,.ff-board-reading .ff-mass-count {opacity:.45;transition:opacity .2s}
 /* Its hint stands at the foot of the board: the ways back run along the top of most graphs. */
 .ff-pending.ff-pending-low {top:auto;bottom:12px;max-width:60%;text-align:center;pointer-events:none}
-/* Moving the token: a token of the list is grabbed, dragged as a dot of its own, and put on a point of a connection. */
-.ff-token-movable,.ff-token-movable circle {cursor:grab}
-.ff-token-dragged {opacity:.3}
-.ff-token-ghost {position:fixed;z-index:50;width:15px;height:15px;border-radius:50%;background:var(--blue);border:2.5px solid var(--sheet);box-shadow:0 2px 8px -2px #000;transform:translate(-50%,-50%);pointer-events:none}
-/* Where a token put behind a block arrives after crossing: a faint mark, never a token to grab. */
-.ff-token-faint {opacity:.6}
-.ff-token-faint circle {fill:none;stroke:var(--token);stroke-width:2;stroke-dasharray:3 2;pointer-events:none}
-.ff-token-faint .ff-token-halo {display:none}
-.ff-token-faulty circle {stroke:var(--red);stroke-width:3}
-.ff-token-node.ff-token-faulty {border-color:var(--red)}
-/* While a token is dragged or one is to be added, the points take the pointer, also under a token. */
-.ff-board-dragging .ff-token circle,.ff-board-dragging .ff-token-node,.ff-board-adding .ff-token circle,.ff-board-adding .ff-token-node {pointer-events:none}
+/* Moving the token: a mass of the list is grabbed and held as a drop of it at the pointer (mass.js); where it was taken it
+   stays faint. */
+.ff-mass-movable path {pointer-events:visibleStroke;cursor:grab}
+.ff-mass-dragged {opacity:calc(.3 * var(--mass-opacity))}
+.ff-mass-drop circle {fill:var(--mass);pointer-events:none}
+/* While a token is dragged or one is to be added, the points take the pointer, also where a mass lies. */
+.ff-board-dragging .ff-mass path,.ff-board-adding .ff-mass path {pointer-events:none}
 /* The points a token is put at: the end of a connection, a ring before its arrowhead, over every line; its beginning, a
-   diamond on the port of the block. Both lie over every line and counter. */
-.ff-token-port {left:0;top:0;z-index:9;pointer-events:all}
-.ff-point {position:absolute;left:0;top:0;z-index:8;display:grid;place-items:center;width:22px;height:22px;transform:translate(-50%,-50%);pointer-events:all}
+   diamond on the port of the block. Both lie over every line, mass and counter. */
+.ff-point {position:absolute;left:0;top:0;z-index:1008;display:grid;place-items:center;width:22px;height:22px;transform:translate(-50%,-50%);pointer-events:all}
 .ff-point i {box-sizing:border-box;width:12px;height:12px;border:2px dashed var(--accent);border-radius:50%;background:var(--sheet);transition:transform .12s}
 .ff-point-start i {width:11px;height:11px;border-radius:2px;transform:rotate(45deg)}
 .ff-point-asked i {border-style:solid;background:color-mix(in srgb,var(--accent) 30%,var(--sheet))}
@@ -603,7 +619,7 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-point-asked {cursor:grab}
 .ff-board-adding .ff-point {cursor:copy}
 /* The counter of a connection with a limit, at its middle, and what it opens. */
-.ff-counter-at {position:absolute;z-index:6;pointer-events:all}
+.ff-counter-at {position:absolute;z-index:1006;pointer-events:all}
 .ff-counter {display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:9px;border:1px solid color-mix(in srgb,var(--orange) 60%,transparent);background:var(--sheet);color:var(--orange);font:inherit;font-size:11px;font-weight:600;line-height:16px;white-space:nowrap;cursor:pointer}
 .ff-counter-full {background:color-mix(in srgb,var(--orange) 16%,var(--sheet))}
 .ff-counter-over {border-color:var(--red);color:var(--red);background:color-mix(in srgb,var(--red) 12%,var(--sheet))}

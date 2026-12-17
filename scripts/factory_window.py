@@ -72,22 +72,31 @@ class Window:
         return self.eval("""async () => { const t0 = performance.now(); return await Promise.race([
             new Promise(r => requestAnimationFrame(() => r(Math.round(performance.now() - t0)))), new Promise(r => setTimeout(() => r(null), 1000))]); }""")
 
-    def bring_forward(self):
-        """Brings the window to the front of the current desktop, so that its page draws, and returns frame(). A page
-        that does not draw pauses requestAnimationFrame: nothing that animates moves, and React Flow carries out a fit
-        only at the next change of its nodes. CodeAlta says such a window is normal, focused and visible (2026-12-15:
-        on a second monitor, behind other windows), while its page says hidden. alta can bring it to the front and to
-        the current desktop; whether the page draws then is up to macOS."""
+    def bring_forward(self, seconds=60):
+        """Brings the window to the front of the current desktop, so that its page draws, and waits until it does: returns
+        frame(), or None when no frame came within `seconds`. A page that does not draw pauses requestAnimationFrame:
+        nothing that animates moves, and React Flow carries out a fit only at the next change of its nodes. CodeAlta says
+        such a window is normal, focused and visible (2026-12-15: on a second monitor, behind other windows), while its
+        page says hidden. Brought to the front, the page says visible and draws only a while later: more than 15 seconds
+        now and then (2026-12-16), so one look right after is not enough."""
         self.alta("window", "place", "main", "--desktop", "current")
         self.alta("window", "focus", "main")
-        return self.frame()
+        deadline = time.time() + seconds
+        while True:
+            drawn = self.frame()
+            if drawn is not None or time.time() > deadline:
+                return drawn
 
-    def drawing(self, what):
-        """Makes sure the page draws before a step reads anything that animates, and fails the step `what` saying so
-        when it does not, instead of blaming what it would have read."""
-        if self.frame() is None and self.bring_forward() is None:
+    def drawing(self, what, seconds=60):
+        """Makes sure the page draws before a step reads anything that animates, bringing the window forward and waiting
+        up to `seconds` for it, and fails the step `what` saying so when it does not, instead of blaming what it would
+        have read."""
+        if self.frame() is not None:
+            return
+        started = time.time()
+        if self.bring_forward(seconds) is None:
             state = self.eval("() => ({visibility: document.visibilityState, focus: document.hasFocus()})")
-            raise AssertionError(f"the window does not draw ({json.dumps(state)}): {what} needs it in front")
+            raise AssertionError(f"the window does not draw ({json.dumps(state)}) after {round(time.time() - started)} s in front: {what} needs it drawn")
 
     def console_errors(self):
         """The errors in the console of the page, a line each, the oldest first: those after the ones seen before a step
@@ -96,31 +105,81 @@ class Window:
         return [line.strip() for line in text.splitlines() if "error" in line.lower()]
 
 
-# A drag of the board from one element onto another, with the pointer: pressed on the first, moved, and released over the
-# second; without a second, released where it was pressed, as a click of the pointer. The page cannot capture a pointer
-# it made up, so the board takes none for the drag.
-DRAG = """(from, to) => {
-    const board = document.querySelector('.ff-board'), a = document.querySelector(from), b = to ? document.querySelector(to) : a;
-    if (!board || !a || !b) return false;
+# The pointer of the board, made up by the page: pressed on an element, moved, and released, each a call of its own, so
+# that a drag can be held open between them (a picture of what it shows on its way). The page cannot capture a pointer it
+# made up, so the board takes none while it is pressed. An element drawn as strokes, as a mass of a token, is pressed
+# where it is drawn: on the frame of its block, a little beside where its line docks, clear of the point on the line; and
+# the press counts only where the pointer meets that element there (elementFromPoint), as a person's would. A move goes to
+# the middle of an element, or beside it by an offset in pixels, in two steps; a release is where the pointer is.
+POINTER = """() => { window.factoryPointer ??= (() => {
+    let held = null;
     const center = el => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
-    const [x0, y0] = center(a), [x1, y1] = center(b);
+    const onStroke = el => {
+        const path = el.querySelector('.ff-mass-frame');
+        if (!path) return null;
+        const total = path.getTotalLength(), named = Number(path.getAttribute('pathLength')) || total;
+        const dash = path.getAttribute('stroke-dasharray'), length = dash ? Number(dash.split(/[ ,]+/)[0]) : 0;
+        const along = dash ? ((-Number(path.getAttribute('stroke-dashoffset') || 0) + 0.85 * length) % named + named) % named : 0;
+        const point = path.getPointAtLength(along * total / named).matrixTransform(path.getScreenCTM());
+        return [point.x, point.y];
+    };
     const send = (target, type, x, y) => target.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, button: 0,
         buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y}));
-    board.setPointerCapture = () => {};
-    send(a, 'pointerdown', x0, y0);
-    if (to) {
-        send(board, 'pointermove', (x0 + x1) / 2, (y0 + y1) / 2);
-        send(board, 'pointermove', x1, y1);
-    }
-    send(board, 'pointerup', x1, y1);
-    delete board.setPointerCapture;
-    return true;
-}"""
+    return {
+        press(from) {
+            const board = document.querySelector('.ff-board'), a = document.querySelector(from);
+            if (held || !board || !a) return false;
+            const [x, y] = a.matches('[data-mass]') ? onStroke(a) ?? [NaN, NaN] : center(a);
+            const pressed = a.matches('[data-mass]') ? document.elementFromPoint(x, y) : a;
+            if (!pressed || !a.contains(pressed)) return false;
+            board.setPointerCapture = () => {};
+            held = {board, x, y};
+            send(pressed, 'pointerdown', x, y);
+            return true;
+        },
+        move(to, dx = 0, dy = 0) {
+            const b = document.querySelector(to);
+            if (!held || !b) return false;
+            const [x, y] = center(b);
+            send(held.board, 'pointermove', (held.x + x + dx) / 2, (held.y + y + dy) / 2);
+            send(held.board, 'pointermove', x + dx, y + dy);
+            Object.assign(held, {x: x + dx, y: y + dy});
+            return true;
+        },
+        // Where the pointer pressed is now, on the screen; null when none is pressed.
+        where() { return held && {x: held.x, y: held.y}; },
+        release() {
+            if (!held) return false;
+            send(held.board, 'pointerup', held.x, held.y);
+            delete held.board.setPointerCapture;
+            held = null;
+            return true;
+        }};
+})(); return true; }"""
 
 
-def drag(window, source, target, what):
-    """Drags the element `source` of the board onto `target` (see DRAG), once both are there; `target` None clicks it."""
-    window.until(f"() => ({DRAG})({json.dumps(source)}, {json.dumps(target)})", what, 20)
+def press(window, source, what):
+    """Presses the element `source` of the board with the pointer (see POINTER), once it is there."""
+    window.until(f"() => ({POINTER})() && factoryPointer.press({json.dumps(source)})", what, 20)
+
+
+def move(window, target, what, offset=(0, 0)):
+    """Moves the pointer pressed to the middle of the element `target`, or beside it by `offset` in pixels."""
+    window.until(f"() => ({POINTER})() && factoryPointer.move({json.dumps(target)}, {offset[0]}, {offset[1]})", what, 20)
+
+
+def release(window):
+    """Releases the pointer pressed where it is."""
+    released = window.eval(f"() => ({POINTER})() && factoryPointer.release()")
+    assert released, "no pointer was pressed"
+
+
+def drag(window, source, target, what, offset=(0, 0)):
+    """Drags the element `source` of the board onto `target`, or beside it by `offset`; `target` None clicks it."""
+    press(window, source, what)
+    if target:
+        move(window, target, what, offset)
+    release(window)
 
 
 # The preview of continuing is read: its panel holds more than the rows that are there before it, and reads no more.

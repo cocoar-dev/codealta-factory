@@ -491,7 +491,9 @@ def run_token(window, runs):
     db.commit()
     db.close()
     open_run(window, run)
-    window.until("() => document.querySelectorAll('.ff-token').length === 3", "the three tokens of the run", 20)
+    # The two held before the synthesis are a mass each, at the end of its connection; the third is round its block.
+    window.until("() => document.querySelectorAll('.ff-mass-held[data-mass=\"before\"]').length === 2 && !!document.querySelector('.ff-mass-working[data-mass=\"round\"]')"
+                 " && !document.querySelector('.ff-mass-count')", "the three tokens of the run", 20)
 
 
 def run_waiting(window, runs):
@@ -574,7 +576,7 @@ def run_token_move(window, runs):
     window.until(PREVIEW_READ, "what continuing the run would do", 30)
     click(window, ".ff-preview-band button", "Move token")
     window.until("() => document.querySelectorAll('.ff-point').length > 6", "the points of the connections", 20)
-    drag(window, '[data-place="approval"]', '.ff-point-start[data-point="review.rework"]', "the token dragged behind the review")
+    drag(window, '.ff-mass[data-place="approval"]', '.ff-point-start[data-point="review.rework"]', "the token dragged behind the review")
     window.until("() => [...document.querySelectorAll('.ff-counter')].some(c => c.textContent.includes('1 of 2'))", "the counter of the way back", 30)
     window.until(PREVIEW_READ, "the preview with the token behind the review", 30)
     time.sleep(1.2)
@@ -802,6 +804,8 @@ def place(window):
                          + ". Connect one, or set a screen to scale 1, and take the pictures again.")
     window.alta("window", "place", "main", "--monitor", str(fits[0]["number"]), "--state", "normal")
     time.sleep(1)
+    # A picture of a window whose page does not draw shows neither focus nor anything that animates to its end.
+    window.drawing("the pictures")
 
 
 def captured(window, width, height):
@@ -834,10 +838,11 @@ def dress(window):
     window.eval("() => { const explorer = document.querySelector('button[title=\"Explorer\"]'); if (explorer?.getAttribute('aria-expanded') === 'true') explorer.click();"
                 " const welcome = [...document.querySelectorAll('.flexlayout__tab_button')].find(t => t.textContent.trim() === 'Welcome')?.querySelector('.flexlayout__tab_button_trailing');"
                 " if (welcome) { welcome.dispatchEvent(new MouseEvent('mousedown', {bubbles: true})); welcome.click(); } return true; }")
-    # Not part of a picture: the toast that says a setting changed, and the tab of a session nobody started.
+    # Not part of a picture: the toast that says a setting changed, and the tab of a session nobody started. A mass round
+    # a block that works does not breathe in them: every take shows it at rest.
     window.eval("() => { let s = document.getElementById('doc-pictures'); if (!s) { s = document.createElement('style'); s.id = 'doc-pictures'; document.head.append(s); }"
                 " s.textContent = '.bp6-toast-container, .bp6-overlay-toast-container, #flexlayout-tabbutton-session-draft, #flexlayout-tabbutton-session-draft + .flexlayout__tabset_tab_divider"
-                " { display: none !important }'; return true; }")
+                " { display: none !important } .ff-mass-breath { display: none !important }'; return true; }")
     window.eval(f"() => ({press})('Zoom')")
     for _ in range(8):
         if window.eval("() => document.querySelector('button.window-zoom')?.textContent.trim()") == ZOOM:
@@ -870,7 +875,9 @@ VIEWPORTS = "() => [...document.querySelectorAll('.react-flow__viewport')].map(v
 
 def settled(window, seconds=10):
     """Waits until the canvas stands still: the same viewports in two reads a moment apart, so that no fit or move of a
-    board is in flight, and the title bar whole. A board fits again when it gets another size, as when a notice comes."""
+    board is in flight, no mass of a token flows, and the title bar whole. A board fits again when it gets another size,
+    as when a notice comes."""
+    window.until("() => !document.querySelector('.ff-flow')", "the masses of the tokens come to rest", seconds)
     deadline = time.time() + seconds
     before = window.eval(VIEWPORTS)
     while True:

@@ -199,6 +199,85 @@ export function pathOf(points, radius = 10) {
     return path + " L" + points[points.length - 1].join(" ");
 }
 
+// The frame round the card of a block, on its border, its corners round as those of the card (13px): its path, from the
+// middle of its left side up and round, its length, and how far along it a point on a side of the card lies (at), from 0
+// up to its length.
+export function frameOf({x, y, w, h}) {
+    const x0 = x, y0 = y, x1 = x + w, y1 = y + h, r = 13, middle = y + h / 2;
+    const d = `M${x0} ${middle} L${x0} ${y0 + r} A${r} ${r} 0 0 1 ${x0 + r} ${y0} L${x1 - r} ${y0} A${r} ${r} 0 0 1 ${x1} ${y0 + r}`
+        + ` L${x1} ${y1 - r} A${r} ${r} 0 0 1 ${x1 - r} ${y1} L${x0 + r} ${y1} A${r} ${r} 0 0 1 ${x0} ${y1 - r} Z`;
+    const width = x1 - x0, height = y1 - y0;
+    const length = 2 * (width - 2 * r) + 2 * (height - 2 * r) + 2 * Math.PI * r;
+    // How far along the frame the left end of its top side would lie, were the top straight to its corner.
+    const top = height / 2 - r + Math.PI * r / 2 - r - x0;
+    const at = ([px, py]) => {
+        const side = [[Math.abs(px - x), "left"], [Math.abs(px - x - w), "right"], [Math.abs(py - y), "top"], [Math.abs(py - y - h), "bottom"]].sort((a, b) => a[0] - b[0])[0][1];
+        const along = side === "left" ? middle - py : side === "top" ? top + px : side === "right" ? length / 2 + py - middle : length / 2 + top + x0 + x1 - px;
+        return (along % length + length) % length;
+    };
+    return {d, length, at};
+}
+
+// The first stretch of a line of this length, as points, or with fromEnd its last: where a mass lies on it.
+export function stretch(points, length, fromEnd = false) {
+    const way = fromEnd ? [...points].reverse() : points, kept = [way[0]];
+    let left = length;
+    for (let i = 1; i < way.length && left > 0; i++) {
+        const [a, b] = [way[i - 1], way[i]], piece = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        kept.push(piece <= left ? b : [a[0] + (b[0] - a[0]) * left / piece, a[1] + (b[1] - a[1]) * left / piece]);
+        left -= piece;
+    }
+    return fromEnd ? kept.reverse() : kept;
+}
+
+// The length of a line through these points.
+export const lengthOf = points => points.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - points[i][0], p[1] - points[i][1]), 0);
+
+// How long a mass takes to flow along a line of this length, in milliseconds: from half a second to 1.2 seconds.
+export const flowTime = length => Math.round(Math.min(1200, Math.max(500, 350 + 1.7 * length)));
+
+// How far a flow that began at start and takes time is at now, all in milliseconds: the time passed, from 0 to all of
+// it, and the time left.
+export function flowSince(start, time, now) {
+    const passed = Math.min(time, Math.max(0, now - start));
+    return {passed, left: time - passed};
+}
+
+// Where a flow stands at the share u of its time (0 to 1): the share of the frame left that is still there (leaving, 1 to
+// 0 in the first 0.4), how far along its line the head of the mass is (0.75 to get there) and its tail (starting at
+// 0.25), and the share of the frame reached that has grown (0 to 1 from begin on, 0.6 where a mass crosses a line first).
+// The mass lies on the line from tail to head, from [tail, head] of from to those of to, each a distance along the line.
+// Each part eases in and out.
+export function flowAt(u, {from = [0, 0], to = [0, 0], begin = 0.6} = {}) {
+    const clamp = v => Math.min(1, Math.max(0, v)), ease = v => v < 0.5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2;
+    const lerp = (a, b, v) => a + (b - a) * v;
+    return {leaving: 1 - ease(clamp(u / 0.4)), head: lerp(from[1], to[1], ease(clamp(u / 0.75))), tail: lerp(from[0], to[0], ease(clamp((u - 0.25) / 0.75))),
+        grown: begin >= 1 ? 1 : ease(clamp((u - begin) / (1 - begin)))};
+}
+
+// The dash of a frame of this length that holds as much of it on either side of the point at a distance along it
+// (half), as stroke-dasharray and stroke-dashoffset: all of it from half the length on.
+export function dashAround(length, at, half) {
+    const h = Math.max(0, Math.min(half, length / 2));
+    return {dasharray: `${2 * h} ${length - 2 * h}`, dashoffset: -(at - h)};
+}
+
+// The box that holds the cards of a board and the points of all its lines, with a margin round it: where its masses can
+// lie, also on a line drawn far outside the cards. routes: as routesOf gives them.
+export function extentOf(routes, margin = 80) {
+    const xs = [], ys = [];
+    for (const r of Object.values(routes.rects)) xs.push(r.x, r.x + r.w), ys.push(r.y, r.y + r.h);
+    for (const c of Object.values(routes.connections)) for (const [x, y] of c.points ?? []) xs.push(x), ys.push(y);
+    if (xs.length === 0) return null;
+    const left = Math.min(...xs) - margin, top = Math.min(...ys) - margin;
+    return {left, top, width: Math.max(...xs) + margin - left, height: Math.max(...ys) + margin - top};
+}
+
+// Where these blocks and lines of a board lie, as text that changes when one of them moves, gets another size or takes
+// another way: what a flow drawn along them depends on.
+export const placesOf = (routes, nodes, edges) => JSON.stringify([nodes.map(node => routes.rects[node] ?? null).map(r => r && [r.x, r.y, r.w, r.h]),
+    edges.map(edge => routes.connections[edge]?.points ?? null)]);
+
 // Where the name of a port sits on its line: a little way from the handle it leaves, or past the first corner when
 // the line turns at once.
 export function tagOf(points) {

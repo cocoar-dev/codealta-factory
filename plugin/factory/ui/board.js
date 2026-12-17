@@ -1,12 +1,12 @@
 // The board: a block and a line of the graph, their details, and the legend.
 import {t} from "./i18n.js";
 import {MIN_CARD, END, ERROR, START, pathOf, tagOf} from "./graph.js";
-import {useEffect, useRef} from "react";
+import {useEffect} from "react";
 import {NodeResizer, BaseEdge, EdgeLabelRenderer, Handle, useUpdateNodeInternals} from "@xyflow/react";
 import {html} from "codealta";
 import {icon} from "./controls.js";
 import {cardIcon, cardTone, colors, names, outcomes, StateTag} from "./catalog.js";
-import {pointAlong, pointBefore, rideOf} from "./tokens.js";
+import {pointAlong, pointBefore} from "./tokens.js";
 
 const attachmentHint = () => t("Drag a line to reshape it. Right-click to reset.");
 
@@ -35,11 +35,10 @@ export function Block({id, data, selected}) {
     // resume: continues the run from this block, offered on the block selected in a run that can be continued.
     // handles: the inputs and ports with their side and place, as the routes have them; open: the ports that lead nowhere.
     // tip: how to connect, beside the first port that leads nowhere; connectFrom: starts a connection by a click.
-    // peek: opens a subflow of a run over the board. tokens: those of the run at its input side, which came by none of
-    // the connections of the board: {key, state, text}; a screen reader hears them from the block (told).
-    // told: what the tokens at the block say, those on its lines too, for a screen reader, which reads the block.
+    // peek: opens a subflow of a run over the board. told: what the masses at the block say, before and behind it too,
+    // as its title and for a screen reader, which reads the block; enclosed: a mass is round it, and it has no glow of its own.
     // change: in a preview of continuing a run, new or changed in the workflow it continues with, as the preview says it.
-    const {type, label, detail, outputs, tier, join, status, faulty, run, open = [], tip, connectFrom, pending, peek, tokens = [], told, change} = data;
+    const {type, label, detail, outputs, tier, join, status, faulty, run, open = [], tip, connectFrom, pending, peek, told, enclosed, change} = data;
     const {fixed, appearance, description, resume} = data;
     const compact = fixed && fixed.height < 84;
     const lines = fixed ? Math.max(1, Math.floor((fixed.height - (run || outputs.length ? 92 : 66)) / 16)) : 1;
@@ -52,22 +51,19 @@ export function Block({id, data, selected}) {
         return data.menu && !handle.open && handle.id !== "in-left" ? label + "\n" + t("Drag this handle to another side or block.") : label;
     };
     const geometry = JSON.stringify(handles);
-    const entry = handles.find(handle => handle.target) ?? {side: "left", offset: null};
     useEffect(() => { updateNode(id); }, [id, geometry, updateNode]);
     const classes = ["ff-node", "ff-" + cardTone(data), fixed && "ff-sized", fixed && run && fixed.height < 116 && "ff-short-run",
         Object.hasOwn(colors, appearance?.color) && "ff-tinted", terminal && "ff-terminal", type === "flow" && "ff-stack",
-        selected && "selected", faulty && "faulty", status && "ff-" + status, run && !run.reached && "ff-idle", run?.carried && "ff-carried", change && "ff-change-" + change];
+        selected && "selected", faulty && "faulty", status && "ff-" + status, run && !run.reached && "ff-idle", run?.carried && "ff-carried", enclosed && "ff-enclosed", change && "ff-change-" + change];
     return html`<div className=${classes.filter(Boolean).join(" ")}
         title=${[changes[change] && t(changes[change]), run && !run.reached && t("Not reached yet"), run?.carried && t("Carried over from the run this one continues"),
-            run?.was && t("Made by the block {block}, whose id changed since: the result was given to this block when the run was continued.", {block: run.was}), description, compact && t(names[type])].filter(Boolean).join("\n") || undefined}>
+            run?.was && t("Made by the block {block}, whose id changed since: the result was given to this block when the run was continued.", {block: run.was}), told, description, compact && t(names[type])].filter(Boolean).join("\n") || undefined}>
         ${!terminal && selected && data.menu && html`<${NodeResizer} minWidth=${MIN_CARD.width} minHeight=${MIN_CARD.height} color="var(--tone)"/>`}
         ${faulty && html`<span className="ff-fault" title=${faulty}>!</span>`}
         ${peek && html`<button type="button" className="ff-peek nodrag nopan" title=${t("Show the subflow")} aria-label=${t("Show the subflow")}
             onClick=${e => { e.stopPropagation(); peek(); }}>${icon("search", 13)}</button>`}
         ${resume && html`<button type="button" className="ff-resume nodrag nopan" data-continue="block" title=${t("Go on in the worktree of this run from this block, as a new run. Shows first what that would do.")}
             onClick=${e => { e.stopPropagation(); resume(); }}>${icon("redo-2", 12)}${t("Continue from here…")}</button>`}
-        ${tokens.map((token, index) => html`<span key=${token.key} className=${"ff-token-node ff-token-" + token.state + (token.place != null ? " ff-token-movable nodrag nopan" : "")
-            + (token.dragged ? " ff-token-dragged" : "")} aria-hidden="true" title=${token.text} data-place=${token.place ?? undefined} style=${tokenBeside(entry, index)}></span>`)}
         ${told && html`<span className="ff-sr-only">${told}</span>`}
         ${status === "asking" && html`<span className="ff-badge ff-ask" title=${t("The agent asks something in its session")}>?</span>`}
         <div className="ff-node-row"><span className="ff-symbol">${icon(cardIcon(data), 17)}</span>
@@ -97,42 +93,19 @@ export function Block({id, data, selected}) {
 }
 // What a block of a preview is in the workflow it continues with, said in its title.
 const changes = {new: "New in the workflow it continues with", changed: "Changed in the workflow it continues with"};
-// Where a token sits beside the input of a block, one after the other along its side.
-const tokenBeside = (entry, index) => {
-    const along = entry.offset == null ? `calc(50% + ${index * 18}px)` : entry.offset + index * 18;
-    return entry.side === "top" ? {top: -17, left: along} : entry.side === "bottom" ? {top: "calc(100% + 17px)", left: along}
-        : entry.side === "right" ? {left: "calc(100% + 17px)", top: along} : {left: -17, top: along};
-};
 export const types = {block: Block};
-// How far back from the end of its line a token sits, clear of the arrow, and how far the next one on the same line.
-const TOKEN_BACK = 27, TOKEN_GAP = 18;
-// A token a preview put behind a block, at the port of that block, where its connection begins, over every line and
-// counter; the block tells of it. Grabbed as the token it is.
-const PortToken = ({token, at: [x, y]}) => html`<span className=${"ff-token-node ff-token-port ff-token-" + token.state + (token.place != null ? " ff-token-movable" : "")
-    + (token.dragged ? " ff-token-dragged" : "") + (token.faulty ? " ff-token-faulty" : "")} aria-hidden="true" title=${token.text} data-place=${token.place ?? undefined}
-    style=${{transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`}}></span>`;
-// A token on a line: when it is new there it rides once along the line to its place, unless motion is reduced. Where a
-// token put behind a block arrives after crossing is a faint mark, a dashed ring that is no token (faint).
-function LineToken({token, points, back}) {
-    const dot = useRef(null);
-    const [x, y] = pointBefore(points, back);
-    useEffect(() => {
-        if (!token.ride || !dot.current?.animate || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-        dot.current.animate(rideOf(points, back), {duration: 700, easing: "ease-in-out"});
-    }, []);
-    return html`<g ref=${dot} className=${"ff-token ff-token-" + token.state + (token.place != null ? " ff-token-movable" : "") + (token.dragged ? " ff-token-dragged" : "") + (token.faint ? " ff-token-faint" : "") + (token.faulty ? " ff-token-faulty" : "")}
-        aria-hidden="true" data-place=${token.place ?? undefined}><title>${token.text}</title>
-        <circle className="ff-token-halo" cx=${x} cy=${y} r="7.5"/><circle cx=${x} cy=${y} r="7.5"/></g>`;
-}
+// How far back from the end of its line the point before a block sits, clear of the arrow.
+const POINT_BACK = 27;
 // A point a token can be put at, while it is moved: {name, title, asked, faulty, over, armed}. The end of a line is a ring
 // before its arrowhead; its beginning a diamond on the port of the block it leaves, where the line begins, once for the
-// port. Both lie over every line and counter. A point a token is asked at stands for that place of the list as its token does, also where
-// the service draws no token, as at a place it refuses: it is dragged and taken away as the token. The keyboard and a
-// screen reader put tokens by the list "Go on at", which does the same: the point is for the pointer.
-function Point({point, start = false, at: [x, y]}) {
+// port. Both lie over every line, mass and counter. A point a token is asked at stands for that place of the list as its
+// mass does, also where the service draws no token, as at a place it refuses: it is dragged and taken away as the mass.
+// The keyboard and a screen reader put tokens by the list "Go on at", which does the same: the point is for the pointer.
+// edge: the key of the connection it lies on, which a token held near the end of it reaches out from.
+function Point({point, edge, start = false, at: [x, y]}) {
     const classes = ["ff-point", start ? "ff-point-start" : "ff-point-end", "nodrag", "nopan", point.asked && "ff-point-asked", point.faulty && "ff-point-faulty",
         point.over && "ff-point-over", point.armed && "ff-point-armed"];
-    return html`<span className=${classes.filter(Boolean).join(" ")} data-point=${point.name} data-place=${point.asked ? point.name : undefined} aria-hidden="true" title=${point.title}
+    return html`<span className=${classes.filter(Boolean).join(" ")} data-point=${point.name} data-edge=${edge} data-place=${point.asked ? point.name : undefined} aria-hidden="true" title=${point.title}
         style=${{transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`}}><i></i></span>`;
 }
 // The counter of a line, as the service counts it, a little before its middle from where it leaves, so that two lines
@@ -147,9 +120,8 @@ function Counter({counter, at: [x, y]}) {
             onKeyDown=${e => { if (e.key === "Escape") { e.stopPropagation(); counter.toggle(); } }}>${counter.panel}</div>`}</div>`;
 }
 // The block names its outputs; the line stays clear even on short connections.
-// tokens: those of the run that came by this line: {key, state, text, ride, place, dragged, faint, faulty}; points: its end
-// and its beginning while a token is moved, each null where it has none; atPort: the token a preview put behind the block
-// this line leaves, on the line that has the point of that port; counters: its counters, as the service counts them.
+// points: its end and its beginning while a token is moved, each null where it has none; counters: its counters, as the
+// service counts them. The masses of its tokens are drawn by the board (mass.js).
 export function Line({id, markerEnd, style, data}) {
     const {points} = data.route;
     const grip = data.grip;
@@ -164,12 +136,10 @@ export function Line({id, markerEnd, style, data}) {
                     : html`<circle r="5"/>`}
             </g>
         </g>`}
-        ${data.tokens?.map((token, index) => html`<${LineToken} key=${token.key} token=${token} points=${points} back=${TOKEN_BACK + index * TOKEN_GAP}/>`)}
-        ${(data.points?.end || data.points?.start || data.atPort || data.counters?.length > 0) && html`<${EdgeLabelRenderer}>
+        ${(data.points?.end || data.points?.start || data.counters?.length > 0) && html`<${EdgeLabelRenderer}>
             ${data.counters?.map((counter, index) => html`<${Counter} key=${counter.key} counter=${counter} at=${pointAlong(points, .4, index * 22)}/>`)}
-            ${data.points?.end && html`<${Point} point=${data.points.end} at=${pointBefore(points, TOKEN_BACK)}/>`}
-            ${data.points?.start && html`<${Point} point=${data.points.start} start=${true} at=${points[0]}/>`}
-            ${data.atPort && html`<${PortToken} token=${data.atPort} at=${points[0]}/>`}<//>`}
+            ${data.points?.end && html`<${Point} point=${data.points.end} edge=${id} at=${pointBefore(points, POINT_BACK)}/>`}
+            ${data.points?.start && html`<${Point} point=${data.points.start} edge=${id} start=${true} at=${points[0]}/>`}<//>`}
         ${data.tag && html`<${EdgeLabelRenderer}><span className=${"ff-ptag" + (data.tag === ERROR ? " ff-ptag-error" : data.route.back ? " ff-ptag-back" : "")}
             style=${{transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`, opacity: style?.opacity}}>${data.route.back && icon("undo-2", 11)}${data.tag}</span><//>`}`;
 }

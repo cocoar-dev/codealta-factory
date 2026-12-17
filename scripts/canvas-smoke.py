@@ -13,9 +13,9 @@ the Steps tab of its run; that costs a few cents and up to a few minutes.
 Usage: scripts/canvas-smoke.py [--alta <path of alta>] [--keep] [--agent]
 Needs CodeAlta Desktop (alta on PATH, or --alta), the .NET SDK, git and python3. Takes about a minute.
 """
-import argparse, json, os, shutil, subprocess, sys, time
+import argparse, json, os, re, shutil, subprocess, sys, time
 
-from factory_window import CONNECTED, LOST, PREVIEW_READ, CanvasLost, Instance, drag, open_canvas
+from factory_window import CONNECTED, LOST, PREVIEW_READ, CanvasLost, Instance, drag, move, open_canvas, press, release
 
 TASK = "Smoke test: approve the release"
 LOST_NOTE = "CodeAlta lost the canvas on the plugin's side {times} time(s), and the tab was moved again"
@@ -107,6 +107,15 @@ ASKING = {
     "connections": [{"from": "start", "port": "next", "to": "ask"}, {"from": "ask", "port": "next", "to": "end"}]}
 
 
+# Two decisions one after the other: the mass of the token flows from the first to the second when the first is decided.
+RELAY = {
+    "version": 2, "displayName": "Relay", "worktree": False,
+    "layout": {"start": [0, 0], "first": [250, 0], "second": [600, 0], "end": [900, 0]},
+    "blocks": [{"id": "first", "type": "wait", "ports": ["next"], "agentDecides": True, "prompt": "Hand it on?"},
+               {"id": "second", "type": "wait", "ports": ["done"], "agentDecides": True, "prompt": "Done?"}],
+    "connections": [{"from": "start", "port": "next", "to": "first"}, {"from": "first", "port": "next", "to": "second"}, {"from": "second", "port": "done", "to": "end"}]}
+
+
 REPOS = {
     "version": 2, "displayName": "Library check", "worktree": False, "repos": [{"name": "lib", "label": "Library", "branch": "main"}],
     "blocks": [{"id": "log", "type": "command", "repo": "lib", "command": "git log --oneline -1"}],
@@ -145,6 +154,9 @@ def prepare(base, agent):
     subprocess.run(["git", "-c", "user.name=smoke", "-c", "user.email=smoke@example.invalid", "commit", "-q", "--allow-empty", "-m", "library"], cwd=library, check=True)
     subprocess.run(["git", "remote", "add", "origin", library + ".git"], cwd=library, check=True)
     subprocess.run(["git", "push", "-q", "origin", "main"], cwd=library, check=True)
+    os.makedirs(os.path.join(project, ".alta", "factory", "workflows", "relay"))
+    with open(os.path.join(project, ".alta", "factory", "workflows", "relay", "workflow.json"), "w") as f:
+        json.dump(RELAY, f, indent=2)
     os.makedirs(os.path.join(project, ".alta", "factory", "workflows", "repos"))
     with open(os.path.join(project, ".alta", "factory", "workflows", "repos", "workflow.json"), "w") as f:
         json.dump(REPOS, f, indent=2)
@@ -490,7 +502,8 @@ def run_steps(window, project, agent):
 
     def previews_continuing():
         # The preview of continuing the run that waits, before it is decided: the band and the token, the token moved by
-        # the pointer onto a point and back by the list "Go on at", a token added and taken away, and Escape gives the run
+        # the pointer onto a point and back by the list "Go on at", released beside a point and put there, released far from
+        # every point and put nowhere, a token added and taken away, and Escape gives the run
         # back as it was, with the focus on the button that opened the preview. Any error in the console fails the step it
         # came in: on 2026-12-15 the board threw a ReferenceError as soon as a token was moved, and nothing else renders it.
         known = len(window.console_errors())
@@ -501,7 +514,7 @@ def run_steps(window, project, agent):
             except AssertionError as failure:
                 # What the run showed instead: its head, and the tokens and points of the board.
                 shown_then = window.eval("""() => [document.querySelector('.ff-detail-head')?.innerText.replace(/\\s+/g, ' '),
-                    [...document.querySelectorAll('.ff-board .ff-token, .ff-board .ff-token-node, .ff-point')].map(t => t.getAttribute('class') + (t.dataset.place ? '@' + t.dataset.place : '')).join(' / '),
+                    [...document.querySelectorAll('.ff-board .ff-mass, .ff-point')].map(t => t.getAttribute('class') + (t.dataset.place ? '@' + t.dataset.place : '')).join(' / '),
                     document.querySelector('.ff-preview-band .ff-preview-why')?.innerText, document.querySelector('.ff-entries')?.innerText]""")
                 raise AssertionError(f"{failure}; the canvas showed: {json.dumps(shown_then)[:600]}") from None
             finally:
@@ -512,26 +525,59 @@ def run_steps(window, project, agent):
         entries = "[...document.querySelectorAll('.ff-entries .ff-entry-name')].map(e => e.textContent.trim()).sort().join(', ')"
         def goes_on_at(*places):
             return f"() => ({PREVIEW_READ})() && {entries} === {json.dumps(', '.join(sorted(places)))}"
-        sees("() => !!document.querySelector('[data-continue=\"head\"]') && !!document.querySelector('.ff-board .ff-token-waiting')",
+        sees("() => !!document.querySelector('[data-continue=\"head\"]') && !!document.querySelector('.ff-board .ff-mass-waiting[data-mass=\"round\"]')",
              "the run waits at approval, with Continue… in its head", 45)
         # A click of a person gives the button the focus, which the preview gives back when it ends.
         window.eval("() => { const b = document.querySelector('[data-continue=\"head\"]'); b.focus(); b.click(); return true; }")
-        sees(f"() => ({PREVIEW_READ})() && !!document.querySelector('.ff-preview-band h2') && !!document.querySelector('.ff-board-preview .ff-token-waiting')"
+        sees(f"() => ({PREVIEW_READ})() && !!document.querySelector('.ff-preview-band h2') && !!document.querySelector('.ff-board-preview .ff-mass-waiting[data-mass=\"before\"]')"
              " && !!document.querySelector('.ff-entries-none')", "the band of the preview, and the token where the run stood")
         click(window, ".ff-preview-band button", "Move token")
         sees("() => document.querySelectorAll('.ff-point').length >= 3 && !!document.querySelector('[data-place=\"approval\"]')", "the points of the connections")
-        drag(window, '[data-place="approval"]', '.ff-point-end[data-point="changes"]', "the token dragged before changes")
+        drag(window, '.ff-mass[data-place="approval"]', '.ff-point-end[data-point="changes"]', "the token dragged before changes")
         sees(goes_on_at("before changes"), 'the list "Go on at" follows the token moved before changes')
-        window.until("""() => { const s = document.querySelector('.ff-entries select'); if (!s) return false;
-            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'approval');
-            s.dispatchEvent(new Event('change', {bubbles: true})); return true; }""", 'the list "Go on at" of the token', 20)
-        sees(goes_on_at("before approval"), 'the token moved back before approval by the list "Go on at"')
+
+        def back_to_approval():
+            window.until("""() => { const s = document.querySelector('.ff-entries select'); if (!s) return false;
+                Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'approval');
+                s.dispatchEvent(new Event('change', {bubbles: true})); return true; }""", 'the list "Go on at" of the token', 20)
+            sees(goes_on_at("before approval"), 'the token moved back before approval by the list "Go on at"')
+        back_to_approval()
+        # Held beside the point before changes, outside its box and within its reach (REACH in line-gesture.js), as the page
+        # measures it: the point is meant, and the mass a token there would be reaches out for the drop at the pointer;
+        # released there, the token goes on before changes.
+        press(window, '.ff-mass[data-place="approval"]', "the token pressed")
+        move(window, '.ff-point-end[data-point="changes"]', "the token held beside the point before changes", (14, 20))
+        beside = window.eval("""() => { const at = factoryPointer.where(), box = document.querySelector('.ff-point-end[data-point="changes"]').getBoundingClientRect();
+            return {outside: at.x < box.left || at.x > box.right || at.y < box.top || at.y > box.bottom,
+                distance: Math.hypot(at.x - (box.left + box.width / 2), at.y - (box.top + box.height / 2))}; }""")
+        assert beside["outside"] and beside["distance"] <= 40, f"the pointer is not beside the point before changes, within its reach: {beside}"
+        sees("() => !!document.querySelector('.ff-point-over[data-point=\"changes\"]') && !!document.querySelector('.ff-masses [data-reach=\"before\"]')"
+             " && !!document.querySelector('.ff-mass-drop circle') && !!document.querySelector('.ff-mass-dragged[data-place=\"approval\"]')",
+             "the point before changes reaches out for the token held beside it", 10)
+        release(window)
+        sees(goes_on_at("before changes"), "the token released beside the point before changes goes on there")
+        back_to_approval()
+        # Held and released far from every point, on the board the mass was taken on: nothing is meant, and nothing is
+        # put, so that the preview is not asked again (it would read, and the board says so at once).
+        press(window, '.ff-mass[data-place="approval"]', "the token pressed")
+        move(window, '.react-flow__node[data-id="start"]', "the token held far from every point")
+        far = window.eval("""() => { const at = factoryPointer.where(), mass = document.querySelector('.ff-mass[data-place="approval"]');
+            const centres = [...document.querySelectorAll('.ff-point')].map(p => { const box = p.getBoundingClientRect(); return [box.left + box.width / 2, box.top + box.height / 2]; });
+            return {board: document.elementFromPoint(at.x, at.y)?.closest('.react-flow') === mass.closest('.react-flow'),
+                nearest: Math.min(...centres.map(([x, y]) => Math.hypot(x - at.x, y - at.y)))}; }""")
+        assert far["board"] and far["nearest"] > 40, f"the pointer is not on the board the token was taken on, farther than the reach from every point: {far}"
+        sees("() => !!document.querySelector('.ff-mass-drop circle') && !document.querySelector('.ff-point-over, .ff-masses [data-reach]')",
+             "no point reaches out for the token held far from every point", 10)
+        release(window)
+        asked = window.eval("() => ({reading: !!document.querySelector('.ff-board-reading'), busy: document.querySelector('.ff-continue-panel')?.getAttribute('aria-busy')})")
+        assert asked == {"reading": False, "busy": "false"}, f"the token released far from every point asked for a preview: {asked}"
+        sees(f"() => !document.querySelector('.ff-mass-drop') && ({goes_on_at('before approval')})()", "the token released far from every point stays where it was")
         click(window, ".ff-preview-band button", "Add token")
         sees(f"() => ({PREVIEW_READ})() && !!document.querySelector('.ff-board-adding .ff-point-end[data-point=\"changes\"]')", "the points take a token to add")
         drag(window, '.ff-point-end[data-point="changes"]', None, "a click on the point before changes")
         sees(f"() => ({goes_on_at('before approval', 'before changes')})() && !document.querySelector('.ff-board-adding')"
-             " && !!document.querySelector('.ff-board :is(.ff-token, .ff-token-node)[data-place=\"changes\"]')", "a token added before changes")
-        drag(window, '.ff-board :is(.ff-token, .ff-token-node)[data-place="changes"]', None, "a click on the token added")
+             " && !!document.querySelector('.ff-board .ff-mass[data-place=\"changes\"]')", "a token added before changes")
+        drag(window, '.ff-board .ff-mass[data-place="changes"]', None, "a click on the token added")
         sees(goes_on_at("before approval"), "the token added is taken away by a click")
         window.eval("() => { document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); return true; }")
         sees("() => !document.querySelector('.ff-preview-band, .ff-continue-panel, .ff-board-preview')"
@@ -796,6 +842,117 @@ def run_steps(window, project, agent):
         click(window, ".ff-dialog-foot button", "Remove")
         window.until("() => !document.querySelector('.ff-dialog') && document.querySelector('.ff-app').innerText.includes('No runs yet')", "the finished runs are gone")
 
+    def flows_and_rests():
+        # A decision moves the token of a run the board shows: its mass flows from the first block to the second. A flow is
+        # decoration: whatever ends it, the board holds the masses of now. Its animations are paused as they start, so
+        # that no frame ends them, and once the time of the flow is over the layer holds the mass round the second block,
+        # whole and seen, and nothing of the flow. Both need the page to draw: a page that draws no frames starts no flow.
+        window.drawing("a flow of the mass of a token")
+
+        def start(task):
+            records = [json.loads(line) for line in window.call("alta", {"args": ["factory", "start", "--workflow", "relay", "--project", project, "--stdin"],
+                                                                          "stdin": task}).splitlines() if line.startswith("{")]
+            return next(r["result"]["id"] for r in records if r.get("type") == "factory.start")
+
+        # First a real flow, nothing paused, on cards of their natural size: the card of second grows as it gets its state,
+        # in the change that makes the mass flow there, and the flow goes on along the card as it is measured then. So
+        # 120 ms after its start it still runs, and once the card is measured the frame it grows lies round the card as it
+        # is now. Then the card is made taller under the running flow: the frame follows it, and its animation is the same
+        # flow, of the same time and no earlier in it, not one begun again.
+        followed = start("Follow the token as it is handed on")
+        window.until("() => { const r = [...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes('Follow the token as it is handed on')); r?.click(); return !!r; }",
+                     "the row of the run whose flow is followed", 30)
+        window.until("() => !!document.querySelector('.ff-board .ff-mass[data-key=\"round:first:\"]')", "the mass at rest round first", 30)
+        window.eval("""() => { window.followSeen = null; const t0 = performance.now(), frame = () => new Promise(r => requestAnimationFrame(r));
+            const node = () => document.querySelector('.ff-board .react-flow__node[data-id="second"]'), flows = () => !!document.querySelector('.ff-board .ff-flow');
+            const card = () => { const n = node(), at = /translate\\(([-\\d.]+)px, ([-\\d.]+)px\\)/.exec(n.style.transform);
+                return [+at[1], +at[2], n.offsetWidth, n.offsetHeight].map(Math.round).join(','); };
+            const box = p => { const b = p.getBBox(); return [b.x, b.y, b.width, b.height].map(Math.round).join(','); };
+            const frames = () => [...document.querySelectorAll('.ff-board .ff-flow .ff-mass-frame')];
+            const round = () => frames().some(p => box(p) === card());
+            const growing = () => { const a = frames().find(p => box(p) === card())?.getAnimations()[0]; return a ? {at: Math.round(a.currentTime), time: a.effect.getTiming().duration} : null; };
+            const before = card();
+            (async () => {
+                while (!flows()) { if (performance.now() - t0 > 20000) { window.followSeen = {started: false}; return; } await frame(); }
+                const began = performance.now(), passed = () => Math.round(performance.now() - began);
+                const until = async (test, ms) => { while (!test() && passed() < ms) await frame(); };
+                await until(() => passed() >= 120, 120);
+                await until(() => !flows() || card() === before || round(), 400);
+                const natural = {after: passed(), running: flows(), grew: card() !== before, round: round(), card: card(), frames: frames().map(box)};
+                const first = growing();
+                node().style.minHeight = (node().offsetHeight + 24) + 'px';
+                const taller = card();
+                await frame();
+                await until(() => !flows() || round(), 2000);
+                const induced = {after: passed(), running: flows(), round: round(), card: taller, frames: frames().map(box), first, second: growing()};
+                node().style.minHeight = '';
+                window.followSeen = {started: true, natural, induced};
+            })(); return true; }""")
+        window.alta("factory", "decide", followed, "--block", "first", "--port", "next")
+        window.until("() => window.followSeen != null", "a flow starts when first is decided", 25)
+        follow = window.eval("() => window.followSeen")
+        assert follow.get("started"), "no flow started when first was decided"
+        natural, induced = follow["natural"], follow["induced"]
+        assert natural["running"] and (natural["round"] or not natural["grew"]), \
+            f"the flow to second does not run on along the card of second as it grew with its state: {follow}"
+        first, second = induced["first"], induced["second"]
+        assert induced["running"] and induced["round"] and first and second and second["time"] == first["time"] and second["at"] >= first["at"], \
+            f"the flow to second does not go on, where it was, along the card of second made taller under it: {follow}"
+        window.alta("factory", "decide", followed, "--block", "second", "--port", "done")
+        click(window, ".ff-app button", "All runs")
+
+        run = start("Relay the token")
+        window.until("() => { const r = [...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes('Relay the token')); r?.click(); return !!r; }",
+                     "the row of the relay run", 30)
+        mass = "() => [...document.querySelectorAll('.ff-board .ff-mass')].map(m => m.dataset.key + '=' + m.getAttribute('class')).join(' ')"
+        window.until(f"() => ({mass})() === 'round:first:=ff-mass ff-mass-waiting'", "the mass at rest round first, waiting", 30)
+        window.eval("""() => { const animate = window.unpausedAnimate = Element.prototype.animate; window.flowSeen = null;
+            Element.prototype.animate = function (...args) {
+                const animation = animate.apply(this, args);
+                if (!this.closest?.('.ff-masses')) return animation;
+                animation.pause();
+                if (!window.flowSeen) {
+                    window.flowSeen = {animations: 0};
+                    queueMicrotask(() => { const grows = document.querySelector('.ff-board .ff-mass[data-key="round:second:"]');
+                        Object.assign(window.flowSeen, {pieces: document.querySelectorAll('.ff-board .ff-flow').length,
+                            hidden: !!grows && grows.getAnimations().length > 0 && getComputedStyle(grows).opacity === '0'}); });
+                }
+                window.flowSeen.animations++;
+                return animation;
+            }; return true; }""")
+        try:
+            window.alta("factory", "decide", run, "--block", "first", "--port", "next")
+            window.until("() => window.flowSeen?.pieces != null", "a flow starts when first is decided", 20)
+            seen = window.eval("() => window.flowSeen")
+            assert seen["animations"] > 0 and seen["pieces"] > 0 and seen["hidden"], f"no whole flow started: {seen}"
+            window.until("""() => !document.querySelector('.ff-board .ff-flow') && document.getAnimations().every(a => a instanceof CSSAnimation
+                || !a.effect?.target?.closest?.('.ff-masses'))""", "nothing of the paused flow left once its time is over", 5)
+            rest = window.eval(f"() => [({mass})(), getComputedStyle(document.querySelector('.ff-board .ff-mass')).opacity]")
+            assert rest == ["round:second:=ff-mass ff-mass-waiting", "1"], f"the board does not hold the mass of now, whole: {rest}"
+            # The look of the mass at rest, as massLook (styles.js) says it: the filter of its layer makes the merged mass as
+            # opaque as its opacity and its glow a blur of 3 + 6 x glow, as strong as 1.1 x glow. The layer stands over every
+            # block, the selected one too, and leaves the pointer to the block: pressed on its frame, on the border of the
+            # card (2 pixels inside it, which the stroke covers, as a point on the very edge is the card's or not by rounding),
+            # the pointer meets the block.
+            with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugin", "factory", "ui", "styles.js")) as f:
+                opacity, glow = (float(n) for n in re.search(r"massLook = \{\s*opacity: ([\d.]+), glow: ([\d.]+)", f.read()).groups())
+            window.eval("() => { document.querySelector('.ff-board .react-flow__node[data-id=\"second\"]').dispatchEvent(new MouseEvent('click', {bubbles: true})); return true; }")
+            window.until("() => document.querySelector('.ff-board .react-flow__node[data-id=\"second\"]').classList.contains('selected')", "the block second selected", 5)
+            look = window.eval("""() => { const mass = document.querySelector('.ff-board .ff-mass[data-key="round:second:"]'), path = mass.querySelector('.ff-mass-frame');
+                const at = path.getPointAtLength(0).matrixTransform(path.getScreenCTM()), id = /url\\(#([^)]+)\\)/.exec(mass.closest('.ff-masses-merged').getAttribute('filter') ?? '')?.[1];
+                const card = document.querySelector('.ff-board .react-flow__node[data-id="second"]').getBoundingClientRect(), x = at.x + Math.sign(card.left + card.width / 2 - at.x) * 2;
+                const filter = id && document.getElementById(id), number = (selector, name) => Number(filter?.querySelector(selector)?.getAttribute(name));
+                const layer = Number(getComputedStyle(mass.closest('svg.ff-masses')).zIndex), blocks = [...document.querySelectorAll('.ff-board .react-flow__node')].map(n => Number(getComputedStyle(n).zIndex) || 0);
+                return {opacity: number('[result="mass"] feFuncA', 'slope'), glow: number('[result="glow"] feFuncA', 'slope'), spread: number('[result="spread"]', 'stdDeviation'),
+                    over: layer > Math.max(...blocks) && Math.max(...blocks) >= 1000, block: document.elementFromPoint(x, at.y)?.closest('.react-flow__node')?.dataset.id ?? null}; }""")
+            wanted = {"opacity": opacity, "glow": round(min(1, 1.1 * glow), 6), "spread": round(3 + 6 * glow, 6), "over": True, "block": "second"}
+            look = {key: round(value, 6) if isinstance(value, float) else value for key, value in look.items()}
+            assert look == wanted, f"the mass at rest does not look as massLook says, lies under a selected block, or takes the pointer from it: {look}, not {wanted}"
+        finally:
+            window.eval("() => { if (window.unpausedAnimate) Element.prototype.animate = window.unpausedAnimate; return true; }")
+        window.alta("factory", "decide", run, "--block", "second", "--port", "done")
+        return f"a real flow ran on round the card grown to {natural['card']} and made taller to {induced['card']}, from {first['at']} to {second['at']} of {first['time']} ms; {seen['animations']} animations and {seen['pieces']} pieces of a paused flow left the mass round second"
+
     def manages_the_plugin():
         # The settings page of the Factory, in the Settings of CodeAlta: the service runs, the samples install into the
         # shared folder of this test, and the skill of the plugin is there.
@@ -851,6 +1008,7 @@ def run_steps(window, project, agent):
             time.sleep(1)
 
     check("Clean up removes the finished runs", cleans_up_runs)
+    check("A decision makes the mass flow to the next block and on along its card as that grows, a flow no frame ends leaves the masses of now, and the mass at rest is translucent and glows as massLook says, over its block, a selected one too", flows_and_rests)
     check("The settings page shows the service, installs the samples and finds the skill", manages_the_plugin)
     if agent:
         check("An agent asks, the Steps tab answers, its result reads as Markdown, and its archived session opens", answers_a_question)

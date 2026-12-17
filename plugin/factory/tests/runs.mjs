@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import {actionOf, cancelNote, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, givenTo,
     placeOf, placesNamed, placesEditable, putAt, addAt, takeAway, dropCounts, pointsOf, placeChoices, countersOf, resetsOffered, resetsShown, resetAnswered, resetAsked, mapRows, mappedTo, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
     worktreesOf} from "../ui/runs.js";
-import {announcement, arrivals, pointBefore, rideOf, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
-import {viewOf} from "../ui/graph.js";
+import {announcement, flowsOf, massesOf, newTokens, pointBefore, pointMeant, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
+import {edgeKey, viewOf} from "../ui/graph.js";
 
 const block = (name, status, more = {}) => ({block: name, round: 0, status, ...more});
 const run = (id, status, blocks, more = {}) => ({id, status, blocks, workflow: "projects/shop/issue-fix", task: "Task " + id,
@@ -225,7 +225,7 @@ assert.equal(givenTo(preview([], [{from: "owner", to: "judge", round: 0, stood: 
 console.log("PASS where a run that continues goes on, and the results it gives to blocks of another id");
 
 
-// The tokens of a run on a board: on the connection shown they came by, else beside the input of their block.
+// The tokens of a run on a board: the block shown each is at, and the connection shown it came by.
 const forked = {blocks: [{id: "lead", type: "wait"}, {id: "a", type: "agent", label: "Security"}, {id: "b", type: "agent"}, {id: "j", type: "wait", join: "all", label: "Approval"},
     {id: "gates.look", type: "wait"}, {id: "gates.fix", type: "agent"}],
     connections: [{from: "start", port: "next", to: "lead"}, {from: "lead", port: "next", to: "a"}, {from: "lead", port: "next", to: "b"}, {from: "a", port: "pass", to: "j"},
@@ -277,14 +277,7 @@ assert.equal(tokenText(token("b", "lead", "next", "working"), forked, true), "Th
 assert.equal(tokenText(token("j", null, null, "waiting", 1), forked, true), "The new run would go on at Approval: it would wait for you · Round 2");
 assert.equal(tokenText(token("j", "a", "pass", "held"), forked, true), "Came from Security: would wait at Approval for the other branches");
 
-// A token rides when it is new: at another block, round or connection than the board showed for the run before; never
-// when the board shows the run first.
 const before = [token("b", "lead", "next", "waiting"), token("j", "a", "pass", "held")];
-assert.deepEqual([...arrivals(null, before)], []);
-assert.deepEqual([...arrivals(before.map(tokenKey), [token("j", "b", "pass", "waiting")])], ["j#0|b.pass"]);
-assert.deepEqual([...arrivals(before.map(tokenKey), [token("b", "lead", "next", "stopped"), token("j", "a", "pass", "stopped")])], []);
-assert.deepEqual([...arrivals([tokenKey(token("lead", null, null, "waiting"))], [token("lead", "j", "rework", "waiting", 1)])], ["lead#1|j.rework"]);
-
 // A screen reader is told where a token comes to rest at a person or where the run stands still; not each step of the
 // work, not what it was told before, and nothing when the board shows the run first.
 assert.equal(announcement(null, [token("j", null, null, "waiting")], forked), "");
@@ -296,15 +289,215 @@ assert.equal(announcement([token("j", "b", "pass", "waiting")], [token("j", "b",
 assert.equal(tokenText(token("j", "lead", "next", "waiting", 1), forked), "Approval waits for your decision · Round 2");
 assert.equal(announcement([token("j", "b", "pass", "waiting")], [token("j", "b", "pass", "waiting", 1)], forked), "Approval waits for your decision · Round 2");
 
-// It sits back from the end of its line, and rides there from the start of the line by its corners.
+// A point sits back from the end of its line, round its corners.
 const bent = [[0, 0], [100, 0], [100, 50]];
 assert.deepEqual(pointBefore(bent, 24), [100, 26]);
 assert.deepEqual(pointBefore(bent, 80), [70, 0]);
 assert.deepEqual(pointBefore([[0, 0], [10, 0]], 24), [0, 0]);
-assert.deepEqual(rideOf(bent, 24), [{transform: "translate(-100px, -26px)", offset: 0}, {transform: "translate(0px, -26px)", offset: 100 / 126},
-    {transform: "translate(0px, 0px)", offset: 1}]);
-assert.deepEqual(rideOf(bent, 80).map(f => f.offset), [0, 1]);
-console.log("PASS where the tokens of a run are drawn, what they say and when they ride");
+// The masses of a board, as the table of the plan has them: [kind, block, connections, colour, count]. In a preview the
+// points of the connections are those the canvas gives (pointsOf), by the connections of the workflow each stands for.
+const pointsFor = (definition, prefix, blocks) => {
+    const {definition: drawn, merged} = viewOf(definition);
+    const full = id => id === "start" || id === "end" ? id : prefix + id;
+    return pointsOf(drawn.connections.map(c => ({key: edgeKey(c), parts: (merged[edgeKey(c)] ?? [edgeKey(c)]).map(key => {
+        const [from, port, to] = key.split("|");
+        return {from: full(from), port, to: full(to)};
+    })})), blocks);
+};
+const readAt = (tokens, options = {}, definition = forked, prefix = "") => {
+    const {definition: drawn, merged} = viewOf(definition);
+    const blocks = options.blocks ?? forked.blocks;
+    return massesOf(tokens, drawn, merged, prefix, {definition: forked, blocks, points: options.preview ? pointsFor(definition, prefix, blocks) : {}, ...options});
+};
+const massesAt = (...args) => readAt(...args).masses;
+const shapes = (...args) => massesAt(...args).map(m => [m.kind, m.node, m.edges, m.tone, m.count]);
+// In a run a token that works, waits for a person or stands still is round its block; one held for other branches lies
+// at the end of the connection it came by; one that no connection shown led to is round its block as any other. Masses
+// round a block come after the others.
+assert.deepEqual(shapes([token("b", "lead", "next", "working"), token("a", "lead", "next", "waiting"), token("lead", null, null, "stopped"), token("j", "a", "pass", "held")]),
+    [["before", "j", ["a|pass|j"], "held", 1], ["round", "b", [], "working", 1], ["round", "a", [], "waiting", 1], ["round", "lead", [], "stopped", 1]]);
+assert.deepEqual(shapes([token("j", null, null, "held")]), [["round", "j", [], "held", 1]]);
+// The place of a held token is the end of its connection: two held on two connections into one block are two masses,
+// two on the same connection one with their count. A round of the block that waits beside one held before it is a mass
+// of its own: both are drawn, each with its count, the round last.
+assert.deepEqual(shapes([token("j", "a", "pass", "held"), token("j", "b", "pass", "held")]), [["before", "j", ["a|pass|j"], "held", 1], ["before", "j", ["b|pass|j"], "held", 1]]);
+assert.deepEqual(shapes([token("j", "a", "pass", "held"), token("j", "a", "pass", "held", 1)]), [["before", "j", ["a|pass|j"], "held", 2]]);
+assert.deepEqual(shapes([token("j", "b", "pass", "waiting", 1), token("j", "a", "pass", "held"), token("j", "a", "pass", "held", 2)]),
+    [["before", "j", ["a|pass|j"], "held", 2], ["round", "j", [], "waiting", 1]]);
+// The keys of two masses at one block differ, as React needs them to.
+assert.equal(new Set(massesAt([token("j", "a", "pass", "held"), token("j", "b", "pass", "held")]).map(m => m.key)).size, 2);
+// Several round one block take the colour of the most urgent: stopped, then waiting, then working, then held; the texts name all.
+const several = massesAt([token("gates.fix", "gates.look", "fail", "working"), token("gates.look", "j", "pass", "waiting"), token("gates.look", "gates.fix", "next", "stopped", 1)]);
+assert.deepEqual(several.map(m => [m.kind, m.node, m.tone, m.count]), [["round", "gates", "stopped", 3]]);
+assert.deepEqual(several[0].texts, ["gates.fix works", "gates.look waits for your decision", "The run stands still at gates.look · Round 2"]);
+// A subflow shown as one block is one block: two working inside it are one mass round it.
+assert.deepEqual(shapes([token("gates.fix", "gates.look", "fail", "working"), token("gates.look", "j", "pass", "working")]), [["round", "gates", [], "working", 2]]);
+// The board of the opened subflow has its own blocks; a token outside is not on it.
+assert.deepEqual(shapes([token("gates.look", "gates.fix", "next", "held"), token("gates.fix", "gates.look", "fail", "working"), token("j", "a", "pass", "held")], {}, sub, "gates."),
+    [["before", "look", ["fix|next|look"], "held", 1], ["round", "fix", [], "working", 1]]);
+
+// In a preview nothing is round a block. A token before one lies at the end of all the connections the service names for
+// its place, counted once, and holds its entry alone when none is shown; one behind a block lies at its port and on every
+// connection of that port, once for the place, wherever it crosses to.
+const put = (at, from, port, state, place, round = 0) => ({...token(at, from, port, state, round), place});
+assert.deepEqual(shapes([put("j", "a", "pass", "waiting", "j"), put("j", "b", "pass", "waiting", "j"), put("lead", null, null, "waiting", "lead"),
+    put("a", "lead", "next", "working", "lead.next"), put("b", "lead", "next", "working", "lead.next")], {preview: true}),
+    [["behind", "lead", ["lead|next|a", "lead|next|b"], "working", 1], ["before", "j", ["a|pass|j", "b|pass|j"], "waiting", 1], ["before", "lead", [], "waiting", 1]]);
+// Behind a block of the opened subflow whose connection leads outside, on that board.
+assert.deepEqual(shapes([put("end", "gates.look", "pass", "working", "gates.look.pass")], {preview: true}, sub, "gates."), [["behind", "look", ["look|pass|pass"], "working", 1]]);
+// Behind a block inside a subflow shown as one block: at the subflow, on the connection drawn for the one it leaves by.
+assert.deepEqual(shapes([put("end", "gates.look", "pass", "working", "gates.look.pass")], {preview: true}), [["behind", "gates", ["gates|pass|end"], "working", 1]]);
+// The block a token put behind another arrives at tells of it, with no mass of its own: also on a board that has not the
+// block it was put behind, as the opened subflow entered from outside, where nothing is drawn of it.
+assert.deepEqual(readAt([put("a", "lead", "next", "working", "lead.next"), put("b", "lead", "next", "working", "lead.next")], {preview: true}).arrivals,
+    [{node: "a", text: "The token put behind lead, at next, arrives here."}, {node: "b", text: "The token put behind lead, at next, arrives here."}]);
+assert.deepEqual(readAt([put("gates.look", "j", "pass", "waiting", "j.pass")], {preview: true}, sub, "gates."),
+    {masses: [], arrivals: [{node: "look", text: "The token put behind Approval, at pass, arrives here."}], held: null});
+
+// A port of a block inside a subflow: look leaves by fail to fix inside it, and fix by fail to after outside; the subflow
+// shown as one block has a port fail, which stands for fix only, and a port out, which both leave by to after.
+const boxed = {blocks: [{id: "lead", type: "wait"}, {id: "gates.look", type: "wait"}, {id: "gates.fix", type: "agent"}, {id: "after", type: "agent"}, {id: "gates", type: "flow"}],
+    connections: [{from: "start", port: "next", to: "lead"}, {from: "lead", port: "next", to: "gates.look"}, {from: "gates.look", port: "fail", to: "gates.fix"},
+        {from: "gates.fix", port: "next", to: "gates.look"}, {from: "gates.fix", port: "fail", to: "after"}, {from: "gates.look", port: "out", to: "after"},
+        {from: "gates.fix", port: "out", to: "after"}, {from: "gates.look", port: "pass", to: "end"}, {from: "after", port: "next", to: "end"}],
+    subflows: [{id: "gates", blocks: ["gates.look", "gates.fix"], definition: {blocks: [{id: "look", type: "wait"}, {id: "fix", type: "agent"},
+        {id: "fail", type: "exit"}, {id: "out", type: "exit"}, {id: "pass", type: "exit"}],
+        connections: [{from: "start", port: "next", to: "look"}, {from: "look", port: "fail", to: "fix"}, {from: "fix", port: "next", to: "look"},
+            {from: "fix", port: "fail", to: "fail"}, {from: "look", port: "out", to: "out"}, {from: "fix", port: "out", to: "out"}, {from: "look", port: "pass", to: "pass"}]}}]};
+const inBox = {preview: true, blocks: boxed.blocks};
+const behindLook = put("gates.fix", "gates.look", "fail", "working", "gates.look.fail");
+// Collapsed, the board has no port for look.fail, and not the outward fail of fix beside it: the token lies where the
+// service says it is, at the entry of the subflow. Opened, it lies at the port of look, and fix tells of it.
+assert.deepEqual(shapes([behindLook], inBox, boxed), [["before", "gates", [], "working", 1]]);
+assert.deepEqual(readAt([behindLook], inBox, boxed).arrivals, []);
+const opened = readAt([behindLook], inBox, boxed.subflows[0].definition, "gates.");
+assert.deepEqual(opened.masses.map(m => [m.kind, m.node, m.edges]), [["behind", "look", ["look|fail|fix"]]]);
+assert.deepEqual(opened.arrivals, [{node: "fix", text: "The token put behind gates.look, at fail, arrives here."}]);
+// The outward fail of fix has its port on the collapsed board.
+assert.deepEqual(shapes([put("after", "gates.fix", "fail", "working", "gates.fix.fail")], inBox, boxed), [["behind", "gates", ["gates|fail|after"], "working", 1]]);
+// Two places drawn at one spot, before after on the connection out of the subflow that stands for both, are one mass: it
+// counts both, is red when one is refused, is grabbed by neither on this board and says how to move one.
+const both = massesAt([put("after", "gates.look", "out", "working", "gates.look.out"), put("after", "gates.fix", "out", "waiting", "gates.fix.out")],
+    {...inBox, refused: ["gates.fix.out"], moving: true}, boxed);
+assert.deepEqual(both.map(m => [m.kind, m.node, m.edges, m.tone, m.faulty, m.count, m.place]), [["before", "after", ["gates|out|after"], "stopped", true, 2, null]]);
+assert.equal(both[0].texts.at(-1), "Several tokens lie here: open the subflow to move one of them.");
+// Two tokens put at the entry of the subflow, by two places inside it that the board has no port for, are one mass too.
+assert.deepEqual(shapes([behindLook, put("gates.look", "gates.fix", "next", "waiting", "gates.fix.next")], inBox, boxed), [["before", "gates", [], "waiting", 2]]);
+
+// A place the service refuses shows its mass red. While tokens are moved a mass of a place is grabbed by it, and says how;
+// one the service put of its own is not, and lies apart where it lies on other connections.
+const refused = massesAt([put("j", "a", "pass", "held", "j"), put("j", "b", "pass", "held", null)], {preview: true, refused: ["j"], moving: true, dragged: "j"});
+assert.deepEqual(refused.map(m => [m.node, m.tone, m.faulty, m.place, m.dragged]), [["j", "stopped", true, "j", true], ["j", "held", false, null, false]]);
+assert.equal(refused[0].texts[0], "Came from Security: would wait at Approval for the other branches · Drag it to a point to move it, or click it to take it away.");
+assert.deepEqual(massesAt([put("j", "a", "pass", "held", "j")], {preview: true}).map(m => m.place), [null]);
+assert.deepEqual(massesAt([put("a", "lead", "next", "working", "lead.next"), put("b", "lead", "next", "working", "lead.next")], {preview: true}).map(m => m.texts),
+    [["The token lies behind lead, at next; the new run crosses to Security, b."]]);
+
+// The point a pointer means while a token is dragged: the nearest within reach, on the screen, with the connection it lies
+// on, and how near; none beyond.
+const near = [{name: "j", edge: "a|pass|j", x: 100, y: 100}, {name: "lead.next", edge: "lead|next|a", x: 130, y: 100}];
+assert.deepEqual(pointMeant(near, [104, 103], 40), {name: "j", edge: "a|pass|j", near: 1 - 5 / 40});
+assert.deepEqual(pointMeant(near, [120, 100], 40), {name: "lead.next", edge: "lead|next|a", near: 0.75});
+assert.deepEqual(pointMeant(near, [100, 100], 40), {name: "j", edge: "a|pass|j", near: 1});
+assert.deepEqual(pointMeant(near, [100, 140], 40), {name: "j", edge: "a|pass|j", near: 0});
+assert.equal(pointMeant(near, [100, 141], 40), null);
+assert.equal(pointMeant([], [0, 0], 40), null);
+// Two points of one place, before j at the ends of two connections: the one nearer the pointer, by its connection.
+const ends = [{name: "j", edge: "a|pass|j", x: 100, y: 100}, {name: "j", edge: "b|pass|j", x: 100, y: 140}];
+assert.equal(pointMeant(ends, [100, 130], 40).edge, "b|pass|j");
+assert.equal(pointMeant(ends, [100, 108], 40).edge, "a|pass|j");
+// Two points at the same distance: the first of them. The point right under the pointer is meant before a nearer one,
+// also when its centre is cut off and not among the points seen; not while the pointer is over what covers the board
+// (covers), and a point whose centre lies under that is not seen.
+assert.deepEqual(pointMeant([{name: "a", x: 0, y: 0}, {name: "b", x: 20, y: 0}], [10, 0], 40), {name: "a", edge: null, near: 0.75});
+assert.deepEqual(pointMeant(near, [129, 100], 40, {under: {name: "j", edge: "a|pass|j"}}), {name: "j", edge: "a|pass|j", near: 1});
+assert.deepEqual(pointMeant([], [129, 100], 40, {under: {name: "j", edge: "b|pass|j"}}), {name: "j", edge: "b|pass|j", near: 1});
+const hint = {left: 110, top: 90, right: 200, bottom: 120};
+assert.deepEqual(pointMeant(near, [129, 100], 40, {under: {name: "lead.next", edge: "lead|next|a"}, covers: [hint]}), {name: "j", edge: "a|pass|j", near: 1 - 29 / 40});
+assert.equal(pointMeant(near, [129, 100], 40, {covers: [hint, {left: 90, top: 90, right: 105, bottom: 105}]}), null);
+// A token held: its colour, and the mass the point meant reaches out for it with, where the pointer puts it. Before a
+// block at the end of the connection of the point meant, alone, or of the first ending at that place where none is named;
+// behind one at its port and on every connection of that port; red where the service refuses the place, and nothing where
+// the board has no point of it.
+const holding = (to, refused = [], edge = null) => readAt([put("j", "a", "pass", "waiting", "j")], {preview: true, moving: true, dragged: "j", refused, holding: {from: "j", to, edge}}).held;
+const reached = held => held.reach && [held.tone, held.reach.kind, held.reach.node, held.reach.edges, held.reach.tone];
+assert.deepEqual(reached(holding("j", [], "b|pass|j")), ["waiting", "before", "j", ["b|pass|j"], "waiting"]);
+assert.deepEqual(reached(holding("j", [], "a|pass|j")), ["waiting", "before", "j", ["a|pass|j"], "waiting"]);
+assert.deepEqual(reached(holding("j")), ["waiting", "before", "j", ["a|pass|j"], "waiting"]);
+assert.deepEqual(reached(holding("lead.next", [], "lead|next|b")), ["waiting", "behind", "lead", ["lead|next|a", "lead|next|b"], "waiting"]);
+assert.deepEqual(reached(holding("lead.next", ["lead.next"])), ["waiting", "behind", "lead", ["lead|next|a", "lead|next|b"], "stopped"]);
+assert.deepEqual(reached(holding("j", ["j"], "b|pass|j")), ["stopped", "before", "j", ["b|pass|j"], "stopped"]);
+assert.deepEqual(holding(null), {tone: "waiting", reach: null});
+assert.deepEqual(holding("nowhere.else"), {tone: "waiting", reach: null});
+assert.equal(readAt([put("j", "a", "pass", "waiting", "j")], {preview: true}).held, null);
+// On the board of an opened subflow (a prefix): before a block of it, and behind one, by the points of its connections.
+const heldIn = (to, definition, prefix) => readAt([put("gates.look", "j", "pass", "waiting", "gates.look")], {preview: true, moving: true, holding: {from: "gates.look", to}}, definition, prefix).held.reach;
+assert.deepEqual([heldIn("gates.fix", sub, "gates.")].map(r => [r.kind, r.node, r.edges]), [["before", "fix", ["look|fail|fix"]]]);
+assert.deepEqual([heldIn("gates.look.fail", sub, "gates.")].map(r => [r.kind, r.node, r.edges]), [["behind", "look", ["look|fail|fix"]]]);
+// With the subflow shown as one block: before it, on the connection into it; a place inside it has no point there.
+assert.deepEqual([heldIn("gates.look", forked, "")].map(r => [r.kind, r.node, r.edges]), [["before", "gates", ["j|pass|gates"]]]);
+assert.equal(heldIn("gates.fix", forked, ""), null);
+// Holding leaves the masses of the tokens as they are, but for the one taken, faint: the layer has nothing to flow.
+const lying = [put("j", "a", "pass", "waiting", "j"), put("a", "lead", "next", "working", "lead.next")];
+const resting = massesAt(lying, {preview: true, moving: true}), holdingNow = massesAt(lying, {preview: true, moving: true, dragged: "j", holding: {from: "j", to: "lead.next"}});
+assert.deepEqual(holdingNow.map(m => [m.key, m.count, m.tone]), resting.map(m => [m.key, m.count, m.tone]));
+assert.deepEqual(flowsOf(resting, holdingNow), {flows: [], fades: []});
+// A place taken that no token stands for, as one the service refuses and draws no token at: red.
+assert.equal(readAt([], {preview: true, moving: true, refused: ["lead"], holding: {from: "lead", to: null}}).held.tone, "stopped");
+
+// The tokens new since the board showed the run last: none when it shows it first.
+assert.deepEqual([...newTokens(null, ["a#0|lead.next"])], []);
+assert.deepEqual([...newTokens(["a#0|lead.next"], ["a#0|lead.next", "j#0|a.pass"])], ["j#0|a.pass"]);
+// Each mass knows its tokens, the connection each came by and the block it leaves.
+assert.deepEqual(massesAt([token("j", "a", "pass", "held"), token("b", "lead", "next", "working")]).map(m => m.came),
+    [[{key: "j#0|a.pass", state: "held", edge: "a|pass|j", from: "a"}], [{key: "b#0|lead.next", state: "working", edge: "lead|next|b", from: "lead"}]]);
+// What flows from the masses a board showed to those it shows now: [mass, connection, from, block left, grows], and the
+// masses that fade. Nothing when the board shows the run first.
+const flowing = (before, now, ...args) => {
+    const {flows, fades} = flowsOf(before && massesAt(before, ...args), massesAt(now, ...args));
+    return [flows.map(f => [f.mass, f.edge, f.from, f.left, f.grows]), fades];
+};
+const leadWaits = [token("lead", "start", "next", "waiting")];
+assert.deepEqual(flowing(null, leadWaits), [[], []]);
+// A token on a connection shown from the start to its block: the mass comes along it, and its frame grows.
+assert.deepEqual(flowing([], leadWaits), [[["round:lead:", "start|next|lead", "line", null, true]], []]);
+// A port with two connections: the mass leaves the frame of lead and parts, one flow along each.
+const parted = [token("a", "lead", "next", "working"), token("b", "lead", "next", "working")];
+assert.deepEqual(flowing(leadWaits, parted), [[["round:a:", "lead|next|a", "line", "lead", true], ["round:b:", "lead|next|b", "line", "lead", true]], []]);
+// A token held before a join crosses its connection and comes to rest at its end; b still works and does not flow.
+const heldAtJ = [token("j", "a", "pass", "held"), token("b", "lead", "next", "working")];
+assert.deepEqual(flowing(parted, heldAtJ), [[["before:j:a|pass|j", "a|pass|j", "line", "a", true]], []]);
+// The join begins: the held mass grows round its block from where it held, and the token that completes it comes along
+// its own connection out of the frame of b.
+const joined = [token("j", "b", "pass", "waiting")];
+assert.deepEqual(flowing(heldAtJ, joined), [[["round:j:", "a|pass|j", "held", null, true], ["round:j:", "b|pass|j", "line", "b", true]], []]);
+// The same, when the token that begins the join came by the connection that was held: it grows from there, and b fades.
+assert.deepEqual(flowing(heldAtJ, [token("j", "a", "pass", "waiting")]), [[["round:j:", "a|pass|j", "held", null, true]], ["round:b:"]]);
+// A way back, on the board of the opened subflow: from fix back to look, a round later.
+assert.deepEqual(flowing([token("gates.fix", "gates.look", "fail", "working")], [token("gates.look", "gates.fix", "next", "waiting", 1)], {}, sub, "gates."),
+    [[["round:look:", "fix|next|look", "line", "fix", true]], []]);
+// A mass that stays takes in what is new in it: a second token held on the same connection comes along it; one that moves
+// inside a subflow shown as one block flows nowhere, and a change of colour alone flows nowhere.
+assert.deepEqual(flowing([token("j", "a", "pass", "held")], [token("j", "a", "pass", "held"), token("j", "a", "pass", "held", 1)]),
+    [[["before:j:a|pass|j", "a|pass|j", "line", null, false]], []]);
+assert.deepEqual(flowing([token("gates.look", "j", "pass", "working")], [token("gates.fix", "gates.look", "fail", "working")]), [[], []]);
+assert.deepEqual(flowing([token("b", "lead", "next", "working")], [token("b", "lead", "next", "stopped")]), [[], []]);
+// A block that keeps a mass round it is not left: a token that goes on from it while another works there leaves its frame whole.
+assert.deepEqual(flowing([token("a", "lead", "next", "working")], [token("a", "lead", "next", "working", 1), token("j", "a", "pass", "held")]),
+    [[["before:j:a|pass|j", "a|pass|j", "line", null, true], ["round:a:", "lead|next|a", "line", null, false]], []]);
+// No connection shown led the token to its block: its frame grows from the entry.
+assert.deepEqual(flowing([], [token("j", null, null, "waiting")]), [[["round:j:", null, "entry", null, true]], []]);
+// The run ends, or its token goes on into another board: the mass fades, and nothing flows into the end.
+assert.deepEqual(flowing(leadWaits, []), [[], ["round:lead:"]]);
+// Cancelled, as the service gives it: every token stands still where it was, and one held before the join is stopped round
+// it under the same name. Nothing flows, nothing fades: the masses appear as they are, and none says the run went on.
+assert.deepEqual(flowing(heldAtJ, [token("j", "a", "pass", "stopped"), token("b", "lead", "next", "stopped")]), [[], []]);
+// A block fails while a token is held before the join it leads to: its mass turns red where it is, the held one stays.
+assert.deepEqual(flowing(heldAtJ, [token("j", "a", "pass", "held"), token("b", "lead", "next", "stopped")]), [[], []]);
+// A token that arrives at a block that stands still at once comes along its line no more than one held there does.
+assert.deepEqual(flowing(parted, [token("j", "a", "pass", "stopped"), token("b", "lead", "next", "working")])[0], []);
+assert.deepEqual(flowing([token("gates.fix", "gates.look", "fail", "working")], [token("j", "a", "pass", "held")], {}, sub, "gates."), [[], ["round:fix:"]]);
+console.log("PASS where the tokens of a run are drawn and what they say");
 
 // The preview shown is the latest that was read, with what it was asked with; it stays while the next is read, and an
 // answer to a request asked before another is dropped.

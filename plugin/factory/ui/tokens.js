@@ -1,18 +1,19 @@
-// The tokens of a run on a board: where each is drawn, what it says, and which arrived since the board showed them
-// last. Where the tokens are is not worked out here: a run says it (run.tokens), and whatever else gives tokens of the
-// same form, as a preview of continuing a run would, is drawn the same way.
+// The tokens of a run on a board: where each lies, as a mass, and what it says. Where the tokens are is not worked out
+// here: a run says it (run.tokens), and whatever else gives tokens of the same form, as a preview of continuing a run
+// does, is drawn the same way.
 import {t} from "./i18n.js";
 import {edgeKey, START} from "./graph.js";
+import {placeOf} from "./runs.js";
 
 // What tells one token from another: the block it is at, the round it belongs to, and the connection it came by.
 export const tokenKey = token => `${token.at}#${token.round}|${token.from ?? ""}.${token.port ?? ""}`;
 
 // The tokens that are new since the board last showed tokens of the same run: their keys. None when the board shows
-// them first, so that opening a run replays no ride. before: the keys shown then, null for none.
-export function arrivals(before, now) {
+// them first, so that opening a run makes nothing flow. before: the keys shown then, null for none; now: the keys shown now.
+export function newTokens(before, now) {
     if (before == null) return new Set();
     const seen = new Set(before);
-    return new Set(now.map(tokenKey).filter(key => !seen.has(key)));
+    return new Set(now.filter(key => !seen.has(key)));
 }
 
 // The board's connection a token came by, by its key: prefix, the board shows the subflow of this prefix ("gates."),
@@ -25,8 +26,8 @@ export function tokenLine(token, prefix = "") {
     return inside(token.from) ? edgeKey({from: token.from.slice(prefix.length), port: token.port, to: at}) : edgeKey({from: START, port: "next", to: at});
 }
 
-// Where each token of a board is drawn: on the connection shown that it came by (edge: its key), else at the input
-// side of the block shown (node). prefix: as for tokenLine. A token in a collapsed subflow is at that subflow's block.
+// Where each token of a board is: the block shown it is at (node), and the connection shown it came by (edge: its key),
+// null where none shown led it there. prefix: as for tokenLine. A token in a collapsed subflow is at that subflow's block.
 // drawn: the definition shown; merged: for each connection shown, the keys of the connections of the run it stands
 // for (viewOf).
 export function tokenPlaces(tokens, drawn, merged, prefix = "") {
@@ -36,6 +37,178 @@ export function tokenPlaces(tokens, drawn, merged, prefix = "") {
         const edge = key == null ? null : Object.keys(merged).find(shown => merged[shown].includes(key)) ?? null;
         return {token, node: shownAs(token.at.slice(prefix.length)), edge};
     });
+}
+
+// The states of tokens, the most urgent first: the colour of a mass of several is that of the most urgent of them.
+const URGENCY = ["stopped", "waiting", "working", "held"];
+
+// The masses of a board: what is drawn of its tokens, one shape for all tokens drawn at one spot, and what the blocks
+// tokens arrive at say of them. kind: round, all round the block node, as a token there works, waits for a person or
+// stands still in a run, also one held there by no connection shown; before, at the end of the connections shown
+// (edges) and holding the block where they dock, as a token held for other branches, whose place is the end of the
+// connection it came by, and in a preview a token before a block, on all the connections the service names for its
+// place, or holding the entry of its block when none of them is shown (edges empty); behind, in a preview, at the port
+// of the block node and on the beginning of every connection shown of that port. In a preview nothing is round its block:
+// nothing runs yet. A token put behind a block lies at its port only where a connection shown has the point of that
+// place (points, as pointsOf gives them); where the board has the block and not that port, as inside a collapsed
+// subflow, it lies where the service says it is; where the board has not the block, it is not drawn. Either way the
+// block shown it arrives at tells of it (arrivals: {node, text}).
+// Several places of a request drawn at one spot are one mass, which no place is grabbed by on that board; tokens held on
+// two connections into one block are two masses. Masses round a block come last, so that their frame is whole and of
+// one colour. tone: the state of the most urgent of its tokens, stopped where the service refuses one of its places;
+// count: how many places lie there, a token no place names counting each; texts: what its tokens say; place: the place
+// of the request it is grabbed by while tokens are moved (moving), null where none is; came: each of its tokens, by its
+// key, with its state, the connection shown it came by (edge) and the block that connection leaves (from), each null
+// where none is shown. tokens: all of the run, also those
+// of other boards; drawn, merged, prefix: as for tokenPlaces. preview: the tokens are of a preview of continuing a run;
+// definition: the workflow whose labels name the blocks; blocks: those of the workflow the preview read, which name its
+// places; refused: the places the service refuses; dragged: the place of the token dragged now. holding: while a token is
+// dragged on this board, {from, to, edge}: the place it was taken from, the place of the point it would be put at now
+// (pointMeant), null for none, and the connection that point lies on. Then held says what is drawn of it: {tone, reach}, tone the colour of what is held, that of
+// the tokens of its place, red where the service refuses it; reach, the mass a token put at the point would be on this
+// board (kind, node, edges): before a block at the end of the connection of the point meant, where the pointer puts it;
+// behind a block at its port and on every connection of that port, as a token the service put there; red where the
+// service refuses that place and in the colour of what is held elsewhere; null where the board has no connection with
+// that point.
+export function massesOf(tokens, drawn, merged, prefix = "", {preview = false, definition = null, blocks = null, points = {}, refused = [], moving = false, dragged = null, holding = null} = {}) {
+    const labelOf = id => blocks?.find(b => b.id === id)?.label?.trim() || id;
+    const exitOf = token => preview && token.place ? placeOf(token.place, blocks) : null;
+    // The port of the board a place behind a block lies at: the connection shown with its point, and those beside it.
+    const portOf = place => {
+        const key = Object.keys(points).find(key => points[key]?.start === place);
+        const shown = key && drawn.connections.find(c => edgeKey(c) === key);
+        return shown ? {node: shown.from, edges: drawn.connections.filter(c => c.from === shown.from && c.port === shown.port).map(edgeKey)} : null;
+    };
+    const arrivals = [], placed = [], rest = [];
+    const arrives = (token, exit) => {
+        const at = tokenPlaces([token], drawn, merged, prefix)[0];
+        const text = t("The token put behind {block}, at {port}, arrives here.", {block: labelOf(exit.block), port: exit.port});
+        if (at && !arrivals.some(a => a.node === at.node && a.text === text)) arrivals.push({node: at.node, text});
+    };
+    for (const token of tokens) {
+        const exit = exitOf(token);
+        const port = exit?.port != null && exit.block.startsWith(prefix) ? portOf(token.place) : null;
+        if (port) placed.push({token, kind: "behind", node: port.node, edges: port.edges, place: token.place, came: {key: tokenKey(token), state: token.state, edge: null, from: null}});
+        if (port || exit?.port != null && !exit.block.startsWith(prefix)) arrives(token, exit);
+        else rest.push(token);
+    }
+    for (const {token, node, edge} of tokenPlaces(rest, drawn, merged, prefix)) {
+        const kind = preview || token.state === "held" && edge ? "before" : "round";
+        placed.push({token, kind, node, edges: kind === "before" && edge ? [edge] : [], place: token.place ?? null,
+            came: {key: tokenKey(token), state: token.state, edge, from: edge ? drawn.connections.find(c => edgeKey(c) === edge)?.from ?? null : null}});
+    }
+    // First what each place of a request is, on all its connections, and each token no place names; then those drawn at one
+    // spot together.
+    const units = new Map();
+    for (const {token, place, edges, came, ...at} of placed) {
+        const key = place ?? at.kind + ":" + at.node + ":" + edges.join(",") + ":" + tokenKey(token);
+        const unit = units.get(key) ?? units.set(key, {...at, place, edges: [], tokens: [], came: []}).get(key);
+        unit.tokens.push(token);
+        unit.came.push(came);
+        for (const edge of edges) if (!unit.edges.includes(edge)) unit.edges.push(edge);
+    }
+    const spots = new Map();
+    for (const unit of units.values()) {
+        const key = unit.kind + ":" + unit.node + ":" + [...unit.edges].sort().join(",");
+        (spots.get(key) ?? spots.set(key, []).get(key)).push(unit);
+    }
+    const hint = t("Drag it to a point to move it, or click it to take it away.");
+    const masses = [...spots].map(([key, here]) => {
+        const tokens = here.flatMap(unit => unit.tokens), places = [...new Set(here.map(unit => unit.place).filter(place => place != null))];
+        const texts = [...new Set(here.flatMap(unit => unit.kind === "behind"
+            ? [t("The token lies behind {block}, at {port}; the new run crosses to {blocks}.", {block: labelOf(placeOf(unit.place, blocks).block),
+                port: placeOf(unit.place, blocks).port, blocks: [...new Set(unit.tokens.map(token => labelOf(token.at)))].join(", ")})]
+            : unit.tokens.map(token => tokenText(token, definition, preview))))];
+        const grabbed = moving && places.length === 1 ? places[0] : null;
+        if (grabbed) texts[texts.length - 1] += " · " + hint;
+        else if (moving && places.length > 1) texts.push(t("Several tokens lie here: open the subflow to move one of them."));
+        const faulty = places.some(place => refused.includes(place));
+        return {kind: here[0].kind, node: here[0].node, edges: here[0].edges, key, faulty, came: here.flatMap(unit => unit.came),
+            tone: faulty ? "stopped" : URGENCY.find(state => tokens.some(token => token.state === state)) ?? "held",
+            count: here.reduce((sum, unit) => sum + (unit.place != null ? 1 : unit.tokens.length), 0), texts, place: grabbed, dragged: grabbed != null && grabbed === dragged};
+    });
+    return {masses: [...masses.filter(mass => mass.kind !== "round"), ...masses.filter(mass => mass.kind === "round")], arrivals,
+        held: holding && heldOf(holding, tokens, drawn, points, refused, portOf)};
+}
+
+// What is drawn of a token held while it is dragged (see massesOf, holding): the place of a point is before a block where
+// it ends connections shown, as pointsOf names their ends, and the mass lies at the end of the one meant (edge), or of
+// the first where none is named; behind one where portOf finds its port.
+function heldOf({from, to, edge = null}, tokens, drawn, points, refused, portOf) {
+    const toneAt = place => refused.includes(place) ? "stopped" : URGENCY.find(state => tokens.some(token => token.place === place && token.state === state)) ?? "working";
+    const tone = toneAt(from);
+    const ends = to == null ? [] : drawn.connections.filter(c => points[edgeKey(c)]?.end === to);
+    const port = to != null && ends.length === 0 ? portOf(to) : null;
+    const end = ends.find(c => edgeKey(c) === edge) ?? ends[0];
+    const at = end ? {kind: "before", node: end.to, edges: [edgeKey(end)]} : port ? {kind: "behind", ...port} : null;
+    return {tone, reach: at && {...at, key: "reach:" + to, tone: refused.includes(to) ? "stopped" : tone, place: null, dragged: false, texts: [], count: 1, came: []}};
+}
+
+// The point a pointer means while a token is dragged: the point right under it (under, {name, edge}), else the nearest of
+// the points within reach of it, by the distance on the screen, the first of them at the same distance: {name, edge,
+// near}, its place, the connection it lies on, and how near the pointer is, from 0 at the reach to 1 right on it. points:
+// {name, edge, x, y} each, where its centre is; at: where the pointer is,
+// [x, y], on the same screen; covers: the boxes {left, top, right, bottom} of what is drawn over the points without taking
+// the pointer, as the hint under the board: a point whose centre lies under one is not seen and not meant, nor is the
+// point under the pointer while the pointer is over one. Null when none is meant.
+export function pointMeant(points, [x, y], reach, {under = null, covers = []} = {}) {
+    const covered = ([px, py]) => covers.some(box => px >= box.left && px <= box.right && py >= box.top && py <= box.bottom);
+    if (under != null && !covered([x, y])) return {name: under.name, edge: under.edge ?? null, near: 1};
+    let best = null;
+    for (const point of points) {
+        const distance = Math.hypot(point.x - x, point.y - y);
+        if (distance <= reach && !covered([point.x, point.y]) && (best == null || distance < best.distance)) best = {name: point.name, edge: point.edge ?? null, distance};
+    }
+    return best && {name: best.name, edge: best.edge, near: reach > 0 ? 1 - best.distance / reach : 1};
+}
+
+// What flows when the masses of a board change, from those it showed before to those it shows now: the board draws
+// the masses now at once, and a flow only shows how they got there. Each flow is one way into a mass now (mass: its
+// key): along a connection shown (edge), from the start of the line (line), from the piece at its end where a token was
+// held for other branches and its block now begins (held), or, with no connection shown, from the entry of the block
+// (entry); left: the block that line leaves when a mass was round it and is no more, whose frame the mass leaves;
+// grows: the mass is new, and its frame grows from where the connection docks, or from the entry. A mass that was there
+// before takes in what is new in it: the tokens that came by a line and were not on the board before (newTokens). A
+// new mass takes in all its tokens, and the masses held before its block that are gone. A mass round a block none of
+// whose tokens begins there (works, or waits for a person) flows nowhere: its tokens stand still, as when a run is
+// cancelled and its held tokens are stopped round their block, and it appears where it is, taking in the masses held
+// before it without a fade. A port with several connections is a flow along each, all leaving the same block. fades:
+// the keys of the masses gone that nothing flows out of, as at the end of a run or a token that went on into another
+// board. before: the masses the board showed last, null when it shows these first: nothing flows then.
+export function flowsOf(before, now) {
+    if (before == null) return {flows: [], fades: []};
+    const keysOf = masses => masses.flatMap(mass => mass.came.map(came => came.key));
+    const fresh = newTokens(keysOf(before), keysOf(now));
+    const was = new Set(before.map(mass => mass.key)), is = new Set(now.map(mass => mass.key));
+    const gone = before.filter(mass => !is.has(mass.key)), roundNow = new Set(now.filter(mass => mass.kind === "round").map(mass => mass.node));
+    const used = new Set(), flows = [];
+    // The mass round the block a line leaves, when there was one and it is gone: the mass leaves it.
+    const leaving = node => {
+        const round = gone.find(mass => mass.kind === "round" && mass.node === node);
+        if (!round || roundNow.has(node)) return null;
+        used.add(round.key);
+        return node;
+    };
+    for (const mass of now) {
+        const grows = !was.has(mass.key), into = [];
+        const held = mass.kind === "round" && grows ? gone.filter(m => m.kind === "before" && m.node === mass.node) : [];
+        if (mass.kind === "round" && !mass.came.some(came => came.state === "working" || came.state === "waiting")) {
+            for (const m of held) used.add(m.key);
+            continue;
+        }
+        for (const m of held) {
+            used.add(m.key);
+            for (const edge of m.edges) into.push({mass: mass.key, edge, from: "held", left: null, grows});
+        }
+        const lines = new Map();
+        for (const came of mass.came) {
+            if (came.edge != null && (grows || fresh.has(came.key)) && !held.some(m => m.edges.includes(came.edge))) lines.set(came.edge, came.from);
+        }
+        for (const [edge, from] of lines) into.push({mass: mass.key, edge, from: "line", left: from == null ? null : leaving(from), grows});
+        if (grows && into.length === 0) into.push({mass: mass.key, edge: null, from: "entry", left: null, grows});
+        flows.push(...into);
+    }
+    return {flows, fades: gone.filter(mass => !used.has(mass.key)).map(mass => mass.key)};
 }
 
 // What a change of the tokens of a run says to a screen reader: the tokens that came to rest where a person is needed
@@ -76,7 +249,8 @@ const along = (piece, distance) => {
     return [piece.from[0] + (piece.to[0] - piece.from[0]) * share, piece.from[1] + (piece.to[1] - piece.from[1]) * share];
 };
 
-// Where a token sits on a line: back from its end, before its arrow; at its start when the line is shorter.
+// Where a point sits on a line back from its end, as the point before a block does, clear of its arrow; at its start
+// when the line is shorter.
 export function pointBefore(points, back) {
     const pieces = piecesOf(points);
     let left = Math.max(0, pieces.reduce((sum, p) => sum + p.length, 0) - back);
@@ -92,21 +266,3 @@ export const pointAlong = (points, share, more = 0) => {
     const total = piecesOf(points).reduce((sum, p) => sum + p.length, 0);
     return pointBefore(points, Math.max(0, total * (1 - share) - more));
 };
-
-// The ride of a token along a line to where it sits (pointBefore), as keyframes of a move that ends at its place:
-// one at the start of the line and at each corner on the way, timed by the length covered.
-export function rideOf(points, back) {
-    const [x, y] = pointBefore(points, back);
-    const pieces = piecesOf(points);
-    const total = Math.max(0, pieces.reduce((sum, p) => sum + p.length, 0) - back);
-    const frame = ([px, py], offset) => ({transform: `translate(${px - x}px, ${py - y}px)`, offset});
-    if (total === 0) return [frame([x, y], 0), frame([x, y], 1)];
-    const frames = [frame(points[0], 0)];
-    let covered = 0;
-    for (const piece of pieces) {
-        if (covered + piece.length >= total) break;
-        covered += piece.length;
-        frames.push(frame(piece.to, covered / total));
-    }
-    return [...frames, frame([x, y], 1)];
-}
