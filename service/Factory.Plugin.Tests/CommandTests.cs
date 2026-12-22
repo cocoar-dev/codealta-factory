@@ -21,9 +21,9 @@ public class CommandTests
         await using var bridge = await WithWorkflow();
         var formats = await bridge.Flow(null, "schema");
         Assert.Equal(0, formats.ExitCode);
-        Assert.Equal(3, formats.Result["current"]!.GetValue<int>());
-        Assert.Equal([2], formats.Result["migratable"]!.AsArray().Select(v => v!.GetValue<int>()));
-        foreach (var format in new[] { 2, 3 })
+        Assert.Equal(4, formats.Result["current"]!.GetValue<int>());
+        Assert.Equal([2, 3], formats.Result["migratable"]!.AsArray().Select(v => v!.GetValue<int>()));
+        foreach (var format in new[] { 2, 3, 4 })
         {
             var schema = await bridge.Flow(null, "schema", "--json-schema", format.ToString());
             Assert.Equal(0, schema.ExitCode);
@@ -31,10 +31,13 @@ public class CommandTests
         }
         Assert.Equal(1, (await bridge.Flow(null, "schema", "--json-schema", "99")).ExitCode);
         var project = bridge.Here.Id;
-        var current = await bridge.Flow(project, "migrate", "hold", "--dry-run");
-        Assert.Equal("current", current.Result[0]!["status"]!.GetValue<string>());
+        // The released file declares its format and uses a boolean worktree setting, not a null placeholder.
+        bridge.Workflow(bridge.Here, "hold", false, [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        var preview = await bridge.Flow(project, "migrate", "hold", "--dry-run");
+        Assert.Equal("preview", preview.Result[0]!["status"]!.GetValue<string>());
+        Assert.Equal(4, preview.Result[0]!["target"]!.GetValue<int>());
         Assert.Equal(1, (await bridge.Flow(project, "migrate", "hold")).ExitCode);
-        Assert.Equal(1, (await bridge.Flow(project, "migrate", "--all", "--confirm", "x", "--to", "3")).ExitCode);
+        Assert.Equal(1, (await bridge.Flow(project, "migrate", "--all", "--confirm", "x", "--to", "4")).ExitCode);
         var file = Path.Combine(bridge.Here.Path, ".alta", "factory", "workflows", "hold", "workflow.json");
         const string future = """{"version":99,"blocks":{"future":true}}""";
         File.WriteAllText(file, future);
@@ -45,6 +48,76 @@ public class CommandTests
         Assert.Equal(1, batch.ExitCode);
         Assert.Equal("unsupported", batch.Result[0]!["status"]!.GetValue<string>());
         Assert.Equal(future, File.ReadAllText(file));
+    }
+
+    [Fact]
+    public async Task Migration_accepts_a_manually_mapped_single_file_draft_only_with_its_own_fresh_confirmation()
+    {
+        await using var bridge = await Start();
+        var root = Path.Combine(bridge.Here.Path, ".alta", "factory", "workflows");
+        var child = Directory.CreateDirectory(Path.Combine(root, "child")).FullName;
+        var parent = Directory.CreateDirectory(Path.Combine(root, "caller")).FullName;
+        var childFile = Path.Combine(child, "workflow.json");
+        File.WriteAllText(childFile, """
+            {"version":4,"inputs":[{"name":"suite","required":true}],
+             "blocks":[{"id":"check","type":"command","command":"echo $INPUT_SUITE"},{"id":"done","type":"exit","returns":{"suite":"{input.suite}"}}],
+             "connections":[{"from":"start","port":"next","to":"check"},{"from":"check","port":"pass","to":"done"}]}
+            """);
+        var file = Path.Combine(parent, "workflow.json");
+        const string legacy = """
+            {"version":3,"blocks":[{"id":"call","type":"flow","flow":"child","ports":["done"]},{"id":"review","type":"agent","prompt":"Review."},{"id":"post","type":"comment","body":"{report}"}],
+             "connections":[{"from":"start","port":"next","to":"call"},{"from":"call","port":"done","to":"review"},{"from":"review","port":"next","to":"post"},{"from":"post","port":"next","to":"end"}]}
+            """;
+        const string draft = """
+            {"version":4,"blocks":[{"id":"call","type":"flow","flow":"child","ports":["done"],"arguments":{"suite":"smoke"}},
+             {"id":"review","type":"agent","prompt":"Review the selected suite.","reads":["call"]},{"id":"post","type":"comment","body":"{report}"}],
+             "connections":[{"from":"start","port":"next","to":"call"},{"from":"call","port":"done","to":"review"},{"from":"review","port":"next","to":"post"},{"from":"post","port":"next","to":"end"}]}
+            """;
+        File.WriteAllText(file, legacy);
+        var project = bridge.Here.Id;
+        var automatic = await bridge.Flow(project, "migrate", "caller", "--dry-run");
+        Assert.Equal(1, automatic.ExitCode);
+        Assert.Equal("invalid", automatic.Result[0]!["status"]!.GetValue<string>());
+        Assert.Equal(1, (await bridge.Session(project, draft, null, "migrate", "--all", "--dry-run", "--stdin")).ExitCode);
+        var outstanding = await bridge.Session(project, draft, null, "migrate", "caller", "--dry-run", "--stdin");
+        Assert.Equal(1, outstanding.ExitCode);
+        Assert.Null(outstanding.Result[0]!["confirmation"]);
+        var report = Site(outstanding, "report:post");
+        var environment = Site(outstanding, "input-env:call/check");
+        Assert.Equal(1, (await bridge.Session(project, draft, null, "migrate", "caller", "--dry-run", "--stdin", "--reviewed", report)).ExitCode);
+        string[] reviews = ["--reviewed", report, "--reviewed", environment];
+        var preview = await bridge.Session(project, draft, null, ["migrate", "caller", "--dry-run", "--stdin", .. reviews]);
+        Assert.Equal(0, preview.ExitCode);
+        Assert.Equal("preview", preview.Result[0]!["status"]!.GetValue<string>());
+        Assert.Contains("smoke", preview.Result[0]!["diff"]!.ToJsonString());
+        var token = preview.Result[0]!["confirmation"]!.GetValue<string>();
+        Assert.Equal(1, (await bridge.Flow(project, "migrate", "caller", "--confirm", token, "--to", "4")).ExitCode);
+        var stale = await bridge.Session(project, draft + "\n", null, ["migrate", "caller", "--stdin", "--confirm", token, "--to", "4", .. reviews]);
+        Assert.Equal(1, stale.ExitCode);
+        Assert.Equal("invalid", stale.Result[0]!["status"]!.GetValue<string>());
+        Assert.Equal(legacy, File.ReadAllText(file));
+        Assert.False(Directory.Exists(Path.GetFullPath(Path.Combine(bridge.Here.Path, "..", "..", "backups"))));
+
+        File.WriteAllText(childFile, File.ReadAllText(childFile).Replace("echo $INPUT_SUITE", "printf %s $INPUT_SUITE"));
+        var staleChild = await bridge.Session(project, draft, null, ["migrate", "caller", "--stdin", "--confirm", token, "--to", "4", .. reviews]);
+        Assert.Equal("invalid", staleChild.Result[0]!["status"]!.GetValue<string>());
+        Assert.Equal(legacy, File.ReadAllText(file));
+        Assert.False(Directory.Exists(Path.GetFullPath(Path.Combine(bridge.Here.Path, "..", "..", "backups"))));
+        var newSites = await bridge.Session(project, draft, null, "migrate", "caller", "--dry-run", "--stdin");
+        string[] currentReviews = ["--reviewed", Site(newSites, "report:post"), "--reviewed", Site(newSites, "input-env:call/check")];
+        var refreshed = await bridge.Session(project, draft, null, ["migrate", "caller", "--dry-run", "--stdin", .. currentReviews]);
+        Assert.Equal(0, refreshed.ExitCode);
+        var newToken = refreshed.Result[0]!["confirmation"]!.GetValue<string>();
+        Assert.NotEqual(token, newToken);
+        var applied = await bridge.Session(project, draft, null, ["migrate", "caller", "--stdin", "--confirm", newToken, "--to", "4", .. currentReviews]);
+        Assert.Equal(0, applied.ExitCode);
+        Assert.Equal("applied", applied.Result[0]!["status"]!.GetValue<string>());
+        Assert.Equal(legacy, File.ReadAllText(applied.Result[0]!["backup"]!.GetValue<string>()));
+        Assert.Equal(draft, File.ReadAllText(file));
+        Assert.Empty(Runs(await bridge.Flow(project, "list")));
+
+        static string Site(Output result, string kind) => Assert.Single(result.Result[0]!["errors"]!.AsArray()
+            .Select(e => e!.GetValue<string>()), e => e.Contains("--reviewed " + kind + "@")).Split("--reviewed ")[1].TrimEnd('.');
     }
 
     private static string[] Runs(Output list) => list.Result.AsArray().Select(r => r!["id"]!.GetValue<string>()).ToArray();

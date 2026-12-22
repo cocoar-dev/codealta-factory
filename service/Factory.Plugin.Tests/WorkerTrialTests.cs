@@ -1,7 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CodeAlta.CodeMode;
+using Factory.Contracts;
+using Factory.Service;
 using Factory.Tests;
+using Microsoft.EntityFrameworkCore;
 
 namespace Factory.Plugin.Tests;
 
@@ -13,15 +16,16 @@ public class WorkerTrialTests
         new("alta.automation.current"), new("alta.factory.start"), new("tools.factory_wait"),
         new("alta.automation.work.complete"), new("alta.automation.work.fail")]), new CodeModeScriptCache());
 
-    private sealed class Issue(Bridge bridge, int number, string port) : ICodeModeCallHandler
+    private sealed class Issue(Bridge bridge, int number, string port, bool scoped = false) : ICodeModeCallHandler
     {
         private string session = "";
         private readonly TaskCompletionSource waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private string Worker => $"worker-{number}";
-        private string Workflow => $"trial-{number}";
+        public string Workflow => $"trial-{number}";
         private string Url => $"https://github.com/acme/shop/issues/{number}";
         private string ReleaseFile => Path.Combine(bridge.Here.Path, $"release-{number}");
         public string? RunId { get; private set; }
+        public string? WaitedFor { get; private set; }
         public string? Settlement { get; private set; }
         public Task<CodeModeRunResult>? Script { get; private set; }
         public bool Ready { get; set; } = true;
@@ -30,6 +34,22 @@ public class WorkerTrialTests
         public void Prepare(bool withAgent = false)
         {
             bridge.Alta.Issues[number] = new JsonObject { ["url"] = Url, ["title"] = $"Trial {number}" };
+            if (scoped)
+            {
+                var workflows = Path.Combine(bridge.Here.Path, ".alta", "factory", "workflows");
+                Write("child", """
+                    {"version":4,"blocks":[{"id":"prepare","type":"command","command":"echo fixture"},{"id":"review","type":"wait","ports":["approve"]},{"id":"ok","type":"exit"}],
+                     "connections":[{"from":"start","port":"next","to":"prepare"},{"from":"prepare","port":"pass","to":"review"},{"from":"review","port":"approve","to":"ok"}]}
+                    """);
+                Write(Workflow, """
+                    {"version":4,"worktree":true,"keepWorktree":true,"blocks":[{"id":"one","type":"flow","flow":"child","ports":["ok"]},{"id":"two","type":"flow","flow":"child","ports":["ok"]}],
+                     "connections":[{"from":"start","port":"next","to":"one"},{"from":"start","port":"next","to":"two"},{"from":"one","port":"ok","to":"end"},{"from":"two","port":"ok","to":"end"}]}
+                    """);
+                return;
+
+                void Write(string name, string json) =>
+                    File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(workflows, name)).FullName, "workflow.json"), json);
+            }
             // Give each copy of the trial its own gate. Only the test can let work finish;
             // no time estimate and no manual decision determines which run finishes first.
             var flow = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "worker-trial.json")))!;
@@ -62,7 +82,7 @@ public class WorkerTrialTests
             var scripts = bridge.Plugin.GetScripts().ToDictionary(s => s.Name, s => CodeModeSource.Prepare(s.Content, "lib:" + s.Name));
             Script = Host.RunAsync(CodeModeSource.Prepare(code), this,
                 new CodeModeRunOptions { ResolveScript = (reference, _) => ValueTask.FromResult(scripts[reference.Name!]) }, cancellationToken: token);
-            await Bridge.Until(() => Script.IsCompleted || waiting.Task.IsCompleted && File.Exists(Path.Combine(bridge.Here.Path, $"started-{number}")),
+            await Bridge.Until(() => Script.IsCompleted || waiting.Task.IsCompleted && (scoped || File.Exists(Path.Combine(bridge.Here.Path, $"started-{number}"))),
                 $"controlled step and worker wait start for issue #{number}");
             Assert.False(Script.IsCompleted, Script.IsCompleted ? (await Script).Error?.Message : null);
             Assert.NotNull(RunId);
@@ -105,6 +125,7 @@ public class WorkerTrialTests
                     waiting.SetResult();
                     var end = await pending;
                     Assert.True(end.Success, end.Error);
+                    WaitedFor = end.Structured!.Value.GetProperty("id").GetString();
                     return CodeModeCallResult.Success(end.Structured!.Value.GetRawText());
                 case "alta.automation.work.complete" or "alta.automation.work.fail":
                     Assert.Null(Settlement);
@@ -113,6 +134,110 @@ public class WorkerTrialTests
                     return CodeModeCallResult.Success(JsonSerializer.Serialize(new { type = "alta.automation.work.ended", runId = Worker, status = Settlement }));
                 default: throw new InvalidOperationException(call.Path);
             }
+        }
+    }
+
+    [Theory]
+    [InlineData("finish")]
+    [InlineData("cancel")]
+    [InlineData("restart")]
+    [InlineData("continue")]
+    [InlineData("restart-scoped")]
+    [InlineData("continue-scoped")]
+    public async Task Parallel_subflows_keep_one_worker_claim_until_the_root_or_its_linked_successor_ends(string transition)
+    {
+        await using var bridge = await Bridge.Start();
+        bridge.IssueRepository("main");
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var issue = new Issue(bridge, 31, "approve", scoped: true);
+        issue.Prepare();
+        await issue.Take(limit.Token);
+        var engine = bridge.Core.Engine;
+        var original = issue.RunId!;
+        List<BlockRow> waiting = [];
+        await Bridge.Until(async () =>
+        {
+            await using var db = bridge.Core.Store.Open();
+            waiting = await db.Blocks.Where(b => b.RunId == original && b.BlockId == "review" && b.Status == BlockStatus.Waiting).ToListAsync();
+            return waiting.Count == 2;
+        }, "both private decisions wait on the same root");
+        await engine.DecideInvocation(BlockExecution.Of(waiting[0]), "approve");
+        await Bridge.Until(async () => (await engine.Get(original, false)).Blocks.Any(b => b.Status == BlockStatus.Done),
+            "one subflow returns but the remaining decision still holds the root");
+        Assert.False(issue.Script!.IsCompleted);
+        Assert.Null(issue.Settlement);
+        Assert.Single(await engine.List(bridge.Here.Id));
+        var terminal = original;
+
+        if (transition == "finish") await engine.DecideInvocation(BlockExecution.Of(waiting[1]), "approve");
+        else if (transition == "cancel")
+            Assert.Equal("confirmed", (await engine.Cancel(original)).Cancellation);
+        else
+        {
+            var restart = transition.StartsWith("restart", StringComparison.Ordinal);
+            var scopedSuccessor = transition.EndsWith("-scoped", StringComparison.Ordinal);
+            var workflow = restart || scopedSuccessor ? issue.Workflow : "successor";
+            if (!scopedSuccessor)
+                bridge.Workflow(bridge.Here, workflow, true, [Bridge.Wait("owner", "approve")], ["start.next -> owner", "owner.approve -> end"]);
+            var root = await engine.Get(original, true);
+            var address = $"projects/{bridge.Here.Slug}/{workflow}";
+            var definition = await bridge.Core.LoadWorkflow(address, bridge.Here.Path);
+            RunInfo next;
+            if (restart)
+            {
+                bridge.Workflow(bridge.Here, "independent", false, [Bridge.Wait("owner", "approve")], ["start.next -> owner", "owner.approve -> end"]);
+                var otherAddress = $"projects/{bridge.Here.Slug}/independent";
+                var other = await engine.Start(await bridge.Core.LoadWorkflow(otherAddress, bridge.Here.Path),
+                    new(otherAddress, bridge.Here.Id, bridge.Here.Path, "Independent"), await Connection(original));
+                var request = new StartRunRequest(address, bridge.Here.Id, bridge.Here.Path, "Replacement", Source: root.Source, RestartOf: original);
+                var connection = await Connection(original);
+                next = await engine.Restart(original, definition, request, connection);
+                Assert.Equal(next.Id, (await engine.Get(original, false)).RestartedBy);
+                Assert.Equal(RunStatus.Running, (await engine.Get(other.Id, false)).Status);
+            }
+            else
+            {
+                var folder = WorkflowFiles.FolderOf(bridge.Here.Path, workflow);
+                var preview = await engine.ContinuePreview(original, address, folder, definition, [], by: new("canvas"), migrate: true);
+                Assert.Null(preview.Refused);
+                Assert.Empty(preview.Faults);
+                next = await engine.Continue(new(original, address, "Take over", preview.Confirmation, preview.NeedsEffects, Origin: new("canvas"), Migrate: true),
+                    definition, folder, await Connection(original));
+                Assert.Equal(root.Worktree, next.Worktree);
+                Assert.Equal(next.Id, (await engine.Get(original, false)).ContinuedBy);
+            }
+            Assert.False(issue.Script!.IsCompleted);
+            Assert.Null(issue.Settlement);
+            terminal = next.Id;
+            if (!scopedSuccessor) await engine.Decide(next.Id, "owner", "approve", null, by: new("canvas"));
+            else
+            {
+                List<BlockRow> successors = [];
+                await Bridge.Until(async () =>
+                {
+                    await using var db = bridge.Core.Store.Open();
+                    successors = await db.Blocks.Where(b => b.RunId == next.Id && b.BlockId == "review" && b.Status == BlockStatus.Waiting).ToListAsync();
+                    return successors.Count == 2;
+                }, "the replacement runs its frozen subflows");
+                foreach (var wait in successors) await engine.DecideInvocation(BlockExecution.Of(wait), "approve");
+            }
+        }
+        var settled = await issue.Script!.WaitAsync(limit.Token);
+        Assert.True(settled.Status == CodeModeRunStatus.Completed, settled.Error?.Message);
+        Assert.Equal(transition == "cancel" ? "failed" : "completed", issue.Settlement);
+        Assert.Equal(terminal, issue.WaitedFor);
+        if (transition == "finish")
+        {
+            await Bridge.Until(async () => (await engine.Get(original, false)).Checkpoints is { Length: > 0 },
+                "the root keeps a checkpoint after the private leaves finish");
+            Assert.All((await engine.Get(original, false)).Checkpoints!,
+                checkpoint => Assert.True(checkpoint.AfterBlock is null or "one" or "two"));
+        }
+
+        async Task<string> Connection(string id)
+        {
+            await using var db = bridge.Core.Store.Open();
+            return (await db.Runs.SingleAsync(r => r.Id == id)).Connection;
         }
     }
 

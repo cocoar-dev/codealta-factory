@@ -607,17 +607,27 @@ public class PauseTests
     public async Task A_pause_holds_the_next_block_inside_a_subflow()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("inner", [Agent("work", "Build it.", "done"), Command("check", "exit 0"), new { id = "out", type = "exit" }],
-            ["start.next -> work", "work.done -> check", "check.pass -> out"]);
+        factory.Workflow("inner", [Agent("work", "Build it.", "done"), Wait("check", "go"), new { id = "out", type = "exit" }],
+            ["start.next -> work", "work.done -> check", "check.go -> out"]);
         factory.Workflow("outer", [new { id = "child", type = "flow", flow = "inner", ports = new[] { "out" } }], ["start.next -> child", "child.out -> end"]);
         var run = await factory.Start("outer");
         await factory.Until(() => factory.Alta.Ids.Length == 1, "the agent of the subflow works");
-        Assert.Equal("child.work", Assert.Single((await factory.Core.Engine.Pause(run.Id, null, Person)).Pause!.WaitsFor));
+        Assert.Equal("child", Assert.Single((await factory.Core.Engine.Pause(run.Id, null, Person)).Pause!.WaitsFor));
         factory.Alta.Say(factory.Alta.Ids.Single(), Result("done"));
         var held = await factory.Until(run.Id, r => r.Pause?.State == RunPause.Paused, "the check of the subflow is held");
-        Assert.Equal(["child.work#0:done", "child.check#0:paused"], Rounds(held));
-        Assert.Equal(new RunToken("child.check", 0, "child.work", "done", RunToken.Paused), Assert.Single(held.Tokens!));
+        Assert.Equal("child", Assert.Single(held.Blocks).Block);
+        Assert.Equal("child", Assert.Single(held.Tokens!).At);
+        Assert.Equal(RunToken.Paused, held.Tokens![0].State);
+        await factory.Until(() => factory.Alta.Notices.Any(n => n.Body.En == "Paused: no block works any more."), "the root announces its pause");
+        var scope = Assert.Single(held.Invocations!).Id;
+        var detail = await factory.Core.Engine.InvocationDetails(run.Id, scope, "alta-1");
+        Assert.Contains(detail.Steps, step => step.Block is { Block: "check", Status: BlockStatus.Paused });
         await factory.Core.Engine.Unpause(run.Id, Person);
+        await factory.Until(() => factory.Alta.Notices.Any(n => n.Body.En == "A subflow needs your decision."), "unpause announces the held child wait");
+        await using var db = factory.Core.Store.Open();
+        var row = await db.Blocks.AsNoTracking().SingleAsync(b => b.RunId == run.Id && b.InvocationId == scope && b.BlockId == "check");
+        Assert.Equal(BlockStatus.Waiting, row.Status);
+        await factory.Core.Engine.DecideInvocation(BlockExecution.Of(row), "go");
         await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the subflow goes on and ends");
     }
 
@@ -633,26 +643,33 @@ public class PauseTests
         Assert.Contains("waits in line", refused.Message);
     }
 
-    [Fact]
-    public async Task A_database_of_the_version_before_gets_the_pause()
+    [Theory]
+    [InlineData(16)]
+    [InlineData(17)]
+    public async Task A_main_database_keeps_its_wait_and_persons_pause_across_upgrade(int oldVersion)
     {
         await using var factory = new TestFactory();
         factory.Workflow("hold", [Wait("owner", "go"), Command("after", "exit 0")], ["start.next -> owner", "owner.go -> after", "after.pass -> end"]);
         var run = await factory.Start("hold");
+        if (oldVersion == 17) await factory.Core.Engine.Pause(run.Id, "before upgrade", Person);
         await using (var db = factory.Core.Store.Open())
         {
-            var version = db.Database.SqlQueryRaw<int>("SELECT user_version AS Value FROM pragma_user_version").AsEnumerable().Single();
-            Assert.Equal(18, version);
-            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Pause");
-            await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN NeverBegan");
-            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Cancellation");
-            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN RestartedBy");
-            await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 16");
+            await InvocationStoreTests.DropScopedLine(db);
+            if (oldVersion == 16)
+            {
+                await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Pause");
+                await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN NeverBegan");
+                await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 16");
+            }
+            else await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 17");
         }
         await factory.Restart();
 
-        Assert.Null((await factory.Core.Engine.Get(run.Id, false)).Pause);
-        Assert.All((await factory.Core.Engine.Get(run.Id, false)).Blocks, b => Assert.False(b.NeverBegan));
+        var after = await factory.Core.Engine.Get(run.Id, false);
+        Assert.Equal("owner", Assert.Single(after.Blocks).Block);
+        Assert.Equal(BlockStatus.Waiting, after.Blocks[0].Status);
+        Assert.Equal(oldVersion == 17 ? "before upgrade" : null, after.Pause?.Note);
+        Assert.All(after.Blocks, b => Assert.False(b.NeverBegan));
         Assert.Equal(RunPause.Paused, (await factory.Core.Engine.Pause(run.Id, null, Person)).Pause!.State);
         await factory.Core.Engine.Decide(run.Id, "owner", "go", null, by: Person);
         Assert.Equal(BlockStatus.Paused, (await factory.Core.Engine.Get(run.Id, false)).Blocks.Single(b => b.Block == "after").Status);

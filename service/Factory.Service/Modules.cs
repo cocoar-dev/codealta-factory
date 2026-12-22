@@ -212,6 +212,9 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         public string Write() => JsonSerializer.Serialize(this, Json);
     }
 
+    internal static string? WaitingTurn(string? state, string question) =>
+        WorkState.Read(state) is { Reply: null } work && work.Question == question ? work.After : null;
+
     // The agent block calls this with its own settings; a script reaches it through the function above.
     public static Task<AgentOutcome> Work(BlockContext block, AgentSettings settings) =>
         block.Recorded("agent.work", JsonSerializer.Serialize(settings, Json), async call =>
@@ -282,7 +285,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         if (state.Question == null) return state;
         if (toSource && block.Definition.QuestionsOnSource != false && block.Source is { Kind: "issue" or "pr" } source)
         {
-            var posted = await block.Agents.PostQuestion(block.Connection, source, block.Execution.RunId, block.Execution.BlockId, state.Question, block.Language, block.QuestionTag, block.Cancellation, block.WaitsForCodeAlta);
+            var posted = await block.Agents.PostQuestion(block.Connection, source, block.Execution.RunId, block.Execution.ScopedBlock, state.Question, block.Language, block.QuestionTag, block.Cancellation, block.WaitsForCodeAlta);
             state = state with { Posted = posted };
             if (posted == null)
                 hint ??= source.Kind == "pr"
@@ -382,10 +385,28 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         return (null, "", hint);
     }
 
-    // An output for a prompt: a long text in it keeps its end, where a tool says what failed.
+    // Prompt output keeps the end of long texts and shows a gate diagnostic only once.
     internal static string Shortened(string output)
     {
-        if (output.Length <= TextLength) return output;
+        var longOutput = output.Length > TextLength;
+        if (!longOutput && !output.Contains("\"failureDetail\"", StringComparison.Ordinal)) return output;
+        JsonNode? parsed;
+        try { parsed = JsonNode.Parse(output); }
+        catch (JsonException) when (!longOutput) { return output; }
+
+        static string? TextOf(JsonNode? node) =>
+            node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+        var duplicate = parsed is JsonObject result
+            && TextOf(result["failed"]) is { Length: > 0 } failed
+            && TextOf(result["summary"]) is { } summary
+            && TextOf(result["failureDetail"]) is { Length: > 0 } detail && detail != summary
+            && result["checks"] is JsonArray checks
+            && checks.OfType<JsonObject>().Any(check => TextOf(check["name"]) == failed
+                && TextOf(check["status"]) == "fail" && TextOf(check["output"]) == detail);
+        if (duplicate) ((JsonObject)parsed!).Remove("failureDetail");
+        if (!longOutput) return duplicate ? parsed!.ToJsonString(Json) : output;
+
         static JsonNode? Cut(JsonNode? node) => node switch
         {
             JsonObject fields => new JsonObject(fields.Select(field => KeyValuePair.Create(field.Key, Cut(field.Value)))),
@@ -393,7 +414,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             JsonValue value when value.TryGetValue<string>(out var text) && text.Length > TextLength => "…" + text[^TextLength..],
             _ => node?.DeepClone()
         };
-        return Cut(JsonNode.Parse(output))?.ToJsonString(Json) ?? "null";
+        return Cut(parsed)?.ToJsonString(Json) ?? "null";
     }
 
     // One independent acceptance turn. The agent is asked to inspect, not implement.
@@ -496,7 +517,8 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
     {
         var german = block.Language == "de";
         var text = new StringBuilder($"Factory {id}\n");
-        text.Append(Briefing.Of(block.Definition, block.WorkflowName, block.Execution.RunId, block.Execution.BlockId, block.Execution.Round, block.Language)).Append("\n\n");
+        text.Append(Briefing.Of(block.Definition, block.WorkflowName, block.Execution.InstanceId, block.Execution.BlockId, block.Execution.Round, block.Language,
+            block.RootRunsChecks)).Append("\n\n");
         if (followup) text.Append(german
             ? "Auftrag, Quelle und Kontext stehen in deinen früheren Prompts dieser Session; diese Runde bringt Folgendes dazu.\n"
             : "Your task, its source and the context are in your earlier prompts of this session; this round adds what follows.\n");
@@ -767,7 +789,7 @@ public sealed class SourceModule(BlockContext block) : IJsModule
         return block.Recorded("source.comment", JsonSerializer.Serialize(new { marker, body }), async _ =>
         {
             if (block.Source is not { Kind: not "text" } source) return null;
-            var fullMarker = string.IsNullOrWhiteSpace(marker) ? null : $"{marker.Trim()} run={block.Execution.RunId}";
+            var fullMarker = block.SourceMarker(marker);
             return await block.Agents.PostSourceComment(block.Connection, source, fullMarker, body, block.Cancellation, block.WaitsForCodeAlta);
         }, resumable: false);
     }

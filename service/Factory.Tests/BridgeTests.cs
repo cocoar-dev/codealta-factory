@@ -8,6 +8,32 @@ namespace Factory.Tests;
 
 public class BridgeTests
 {
+    [Fact]
+    public async Task Service_status_counts_a_paused_leaf_but_not_a_superseded_failure()
+    {
+        await using var factory = new TestFactory();
+        await using (var db = factory.Core.Store.Open())
+        {
+            db.Runs.AddRange(new RunRow { Id = "paused", Project = "test", Status = RunStatus.Running, Pause = "{}" },
+                new RunRow { Id = "working", Project = "test", Status = RunStatus.Running });
+            db.Invocations.AddRange(
+                new FlowInvocationRow { RunId = "paused", Id = "held", BlockId = "call", Status = RunStatus.Running },
+                new FlowInvocationRow { RunId = "working", Id = "old", BlockId = "call", Status = RunStatus.Blocked },
+                new FlowInvocationRow { RunId = "working", Id = "latest", BlockId = "call", Attempt = 1, Status = RunStatus.Running });
+            db.Blocks.AddRange(
+                new BlockRow { RunId = "paused", BlockId = "call", Status = BlockStatus.Running },
+                new BlockRow { RunId = "paused", InvocationId = "held", BlockId = "child", Status = BlockStatus.Paused },
+                new BlockRow { RunId = "working", BlockId = "call", CallAttempt = 1, Status = BlockStatus.Running },
+                new BlockRow { RunId = "working", InvocationId = "old", BlockId = "child", Status = BlockStatus.Failed },
+                new BlockRow { RunId = "working", InvocationId = "latest", BlockId = "child", Status = BlockStatus.Running });
+            await db.SaveChangesAsync();
+        }
+        IFactoryService api = new FactoryMethods(factory.Core, new ConnectionRegistry());
+        var result = Assert.Single((await api.Status()).Projects);
+        Assert.Equal(1, result.NeedsYou);
+        Assert.Equal(1, result.Running);
+    }
+
     private static AgentRequest Request(string id, string? after = null) =>
         new(id, "project-1", null, "Factory " + id, $"Factory {id}\nprompt", null, null, null, null, "", null, false, after);
 

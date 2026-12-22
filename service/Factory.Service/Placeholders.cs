@@ -59,7 +59,7 @@ public static partial class Placeholders
     public static string[]? FieldsOf(BlockDefinition block) => block.Type switch
     {
         "command" or "git" or "github" => ["exitCode", "stdout", "stderr"],
-        "checks" => ["summary", "failed", "checks", "revision"],
+        "checks" => ["summary", "failureDetail", "failed", "checks", "revision"],
         "merge" => ["pullRequest", "head", "mergeCommit", "checks", "branchDeleted", "failed", "summary", "reason", "verification"],
         "labels" => ["summary", "added", "removed"],
         "comment" => ["summary", "url"],
@@ -87,35 +87,65 @@ public static partial class Placeholders
         var parts = name.Split('.');
         var length = Enumerable.Range(1, parts.Length - 1).Reverse().FirstOrDefault(n => outputs.ContainsKey(string.Join('.', parts[..n])));
         if (length == 0 || !outputs.TryGetValue(string.Join('.', parts[..length]), out var json)) return null;
+        return Text(Member(json, parts.Skip(length)));
+    }
+
+    // Contract lookups use exactly one local block ID. Unlike the legacy reader they do not recognize dotted
+    // block IDs. The caller supplies only the inputs, published results and shared resources of this graph.
+    internal static JsonElement? ContractValue(WorkflowDefinition graph, string name, IReadOnlyDictionary<string, string> inputs, IReadOnlyDictionary<string, string> outputs,
+        RunSource? source = null, string? targetCommit = null, string? targetBranch = null, IReadOnlyDictionary<string, RunRepo>? repos = null)
+    {
+        var parts = name.Split('.');
+        if (parts.Length == 1) return AsJson(OfRunValue(name, source, targetCommit, targetBranch));
+        if (parts[0] == WorkflowDefinition.InputPrefix)
+            return parts.Length == 2 && graph.Inputs?.Any(i => i.Name == parts[1]) == true ? AsJson(inputs.GetValueOrDefault(parts[1])) : null;
+        if (WorkflowDefinition.RepoField(name) is var (repo, field) && graph.Repos?.Any(r => r.Name == repo) == true)
+            return repos?.GetValueOrDefault(repo) is { } known ? AsJson(OfRepo(known, field)) : null;
+        if (graph.Blocks.FirstOrDefault(b => b.Id == parts[0]) is not { } block) return null;
+        if (block.Type == "flow" && (graph.ResolvedFlows?.GetValueOrDefault(block.Id) is not { } flow
+            || !Subflows.Exits(flow.Definition).Any(exit => exit.Returns?.ContainsKey(parts[1]) == true))) return null;
+        return outputs.TryGetValue(parts[0], out var json) ? Member(json, parts.Skip(1)) : null;
+
+        static JsonElement? AsJson(string? text) => text == null ? null : JsonSerializer.SerializeToElement(text);
+    }
+
+    private static JsonElement? Member(string json, IEnumerable<string> path)
+    {
         using var document = JsonDocument.Parse(json);
         var value = document.RootElement;
-        foreach (var part in parts.Skip(length))
+        foreach (var part in path)
         {
             if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(part, out var next)) return null;
             value = next;
         }
-        return value.ValueKind switch
-        {
-            JsonValueKind.String => value.GetString()!.TrimEnd('\r', '\n'),
-            JsonValueKind.Null => "",
-            _ => value.GetRawText(),
-        };
+        return value.Clone();
     }
 
-    // The text of a block inside a subflow, as it reads once the subflow is put in place: a field of one of its blocks
-    // ({plan.plan}) names that block with the id of the flow block in front ({gates.plan.plan}).
-    public static string Rebase(string text, string prefix, IReadOnlyCollection<string> blocks) => Token().Replace(text, match =>
+    internal static string? Text(JsonElement? value) => value is not { } found ? null
+        : found.ValueKind switch
+        {
+            JsonValueKind.String => found.GetString()!.TrimEnd('\r', '\n'),
+            JsonValueKind.Null => "",
+            _ => found.GetRawText(),
+        };
+
+    internal static JsonElement Typed(string text, Func<string, JsonElement?> value)
     {
-        var name = match.Groups[1].Value;
-        return blocks.Any(block => name.StartsWith(block + ".", StringComparison.Ordinal)) ? "{" + prefix + name + "}" : match.Value;
-    });
+        var match = Token().Match(text);
+        return match.Success && match.Length == text.Length
+            ? value(match.Groups[1].Value)?.Clone() ?? throw MissingValue(match.Groups[1].Value)
+            : JsonSerializer.SerializeToElement(Fill(text, name => Text(value(name))));
+    }
 
     // Puts the values in. A name without a value stops the block: what it would run or post would be wrong.
     public static string Fill(string text, Func<string, string?> value) => Token().Replace(text, match =>
     {
         var name = match.Groups[1].Value;
-        return value(name) ?? throw new FactoryException(new($"Für {{{name}}} hat dieser Lauf keinen Wert.", $"This run has no value for {{{name}}}."));
+        return value(name) ?? throw MissingValue(name);
     });
+
+    private static FactoryException MissingValue(string name) =>
+        new(new($"Für {{{name}}} hat dieser Lauf keinen Wert.", $"This run has no value for {{{name}}}."));
 
     // The arguments of a git or gh block, as the program gets them: the text split into words as a shell splits it
     // (spaces part them, '…' and "…" keep them together, \ takes the next character as it is), each value put into

@@ -35,9 +35,10 @@ public sealed record BlockCrossing(string Block, string Port, string? Output, st
 public sealed record BlockResult(string Block, int Round, string? Port, string Output, string? CarriedFrom = null);
 
 public sealed partial class BlockContext(FactoryStore store, AgentGateway agents, IBlockResults results, ModelProfiles models, FactoryOptions options,
-    BlockExecution execution, RunRow run, WorkflowDefinition definition, IReadOnlyDictionary<string, string> outputs, CancellationToken cancellation,
-    BlockTrigger? trigger = null, IReadOnlyList<BlockResult>? done = null, IReadOnlyList<RunRepoRow>? repos = null, bool sentBack = false,
-    IReadOnlyList<BlockCrossing>? crossings = null)
+    RunRow root, bool useRootWorktree, IReadOnlyList<RunRepoRow> rootRepos,
+    BlockExecution execution, WorkflowDefinition definition, IReadOnlyDictionary<string, string> inputs,
+    IReadOnlyDictionary<string, string> outputs, BlockTrigger? trigger, IReadOnlyList<BlockResult> done, CancellationToken cancellation,
+    string? localWorkflow = null, bool rootRunsChecks = false, bool scopedRun = false, bool sentBack = false, IReadOnlyList<BlockCrossing>? crossings = null)
 {
     public BlockTrigger? Trigger => trigger;
     // The tokens a person put behind a block that came to this round (BlockCrossing).
@@ -47,7 +48,7 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     // a later round, such as the review after the reworked work.
     public bool SentBack => sentBack;
     // The latest result of every block that is done, in the order they ended.
-    public IReadOnlyList<BlockResult> Done => done ?? outputs.Select(o => new BlockResult(o.Key, 0, null, o.Value)).ToList();
+    public IReadOnlyList<BlockResult> Done => done;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private int calls;
 
@@ -57,34 +58,35 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     public ModelProfiles Models => models;
     public FactoryOptions Options => options;
     public WorkflowDefinition Definition => definition;
-    public string Task => run.Task;
-    public string Project => run.Project;
-    public string Directory => run.ProjectDirectory;
-    public string Connection => run.Connection;
+    internal bool RootRunsChecks => rootRunsChecks;
+    public string Task => root.Task;
+    public string Project => root.Project;
+    public string Directory => root.ProjectDirectory;
+    public string Connection => root.Connection;
     // What the gateway is given to tell that the block has to wait for the CodeAlta of its run, or that this one came or went.
     public void WaitsForCodeAlta() => _ = results.CodeAlta(execution);
-    public string? Space => run.Space;
-    public string Language => run.Language;
-    public string QuestionTag => string.IsNullOrWhiteSpace(run.QuestionTag) ? WorkflowDefinition.DefaultQuestionTag : run.QuestionTag;
+    public string? Space => root.Space;
+    public string Language => root.Language;
+    public string QuestionTag => string.IsNullOrWhiteSpace(root.QuestionTag) ? WorkflowDefinition.DefaultQuestionTag : root.QuestionTag;
     // Read again before an agent works, and when a question is answered there.
-    public RunSource? Source { get; private set; } = RunEngine.SourceOf(run);
+    public RunSource? Source { get; private set; } = RunEngine.SourceOf(root);
     // The name of the workflow, as the last part of its address: feature for projects/sandbox/feature.
-    public string WorkflowName => run.Workflow.Split('/')[^1];
-    public string? TargetBranch => run.TargetBranch;
-    public string? TargetCommit => run.TargetCommit;
+    public string WorkflowName => localWorkflow ?? root.Workflow.Split('/')[^1];
+    public string? TargetBranch => root.TargetBranch;
+    public string? TargetCommit => root.TargetCommit;
     // What the run this one continues handed over; null for a run that continues none.
-    public Handover? Handover { get; } = run.Handover == null ? null : JsonSerializer.Deserialize<Handover>(run.Handover, WorkflowDefinition.Json);
-    // The values of the inputs of the run, by name.
-    public IReadOnlyDictionary<string, string> Inputs { get; } = RunEngine.InputsOf(run);
-    public IReadOnlyDictionary<string, string> Outputs => inputs ?? outputs;
+    public Handover? Handover { get; } = !execution.IsRoot || root.Handover == null ? null : JsonSerializer.Deserialize<Handover>(root.Handover, WorkflowDefinition.Json);
+    // The bound inputs of the graph execution, by name.
+    public IReadOnlyDictionary<string, string> Inputs => inputs;
+    public IReadOnlyDictionary<string, string> Outputs => recordedOutputs ?? outputs;
     public CancellationToken Cancellation => cancellation;
 
     // The outputs a script started from, kept with its first call: after a restart it reads them as they were, also
     // when a block beside it ended meanwhile, so that it makes the same calls again.
-    private IReadOnlyDictionary<string, string>? inputs;
+    private IReadOnlyDictionary<string, string>? recordedOutputs;
 
     public async Task KeepInputs() =>
-        inputs = await Recorded("block.inputs", "", _ => System.Threading.Tasks.Task.FromResult(new Dictionary<string, string>(outputs)));
+        recordedOutputs = await Recorded("block.inputs", "", _ => System.Threading.Tasks.Task.FromResult(new Dictionary<string, string>(outputs)));
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();
@@ -100,25 +102,28 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     {
         { Kind: "issue", Title: { } title } issue => $"#{issue.Id} · {title}",
         { Kind: "workItem", Title: { } title } item => $"{item.Id} · {title}",
-        _ => run.Task
+        _ => Task
     }, 44);
 
     // The title is how a session is found again, so it names the run and the block, whole enough that two blocks of a
     // run never share one (a shorter cut let long ids with the same start meet). One block, one session.
     public string SessionTitle(string name) =>
-        $"{Label} · {Short(name.Length == 0 ? execution.BlockId : execution.BlockId + "/" + name, 64)} · {execution.RunId}";
+        $"{Label} · {Short(name.Length == 0 ? execution.BlockId : execution.BlockId + "/" + name, 64)} · {execution.InstanceId}";
+
+    internal string? SourceMarker(string? name) => string.IsNullOrWhiteSpace(name) ? null : $"{name.Trim()} run={execution.InstanceId}";
 
     public async Task SetSource(RunSource source)
     {
         Source = source;
-        await results.Source(execution.RunId, source);
+        await results.Source(root.Id, source);
     }
 
     // What the agent of the block asked last, while the block is asking.
     public async Task<string?> Question()
     {
         await using var db = store.Open();
-        return await db.Blocks.AsNoTracking().Where(b => b.RunId == execution.RunId && b.BlockId == execution.BlockId && b.Round == execution.Round)
+        return await db.RoundsIn(execution.RunId, execution.InvocationId).AsNoTracking()
+            .Where(b => b.BlockId == execution.BlockId && b.Round == execution.Round)
             .Select(b => b.Question).SingleOrDefaultAsync();
     }
 
@@ -126,26 +131,26 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     // on its way: the label of questions stays until the last of them is answered.
     public async Task<bool> OtherQuestionsOpen()
     {
-        if (run.SourceKey == null) return false;
+        if (root.SourceKey == null) return false;
         await using var db = store.Open();
-        var runs = db.Runs.Where(r => r.Project == run.Project && r.SourceKey == run.SourceKey && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked)).Select(r => r.Id);
+        var runs = db.Runs.Where(r => r.Project == root.Project && r.SourceKey == root.SourceKey && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked)).Select(r => r.Id);
         return await db.Blocks.AnyAsync(b => runs.Contains(b.RunId) && b.Status == BlockStatus.Asking && b.QuestionUrl != null
-            && !(b.RunId == execution.RunId && b.BlockId == execution.BlockId && b.Round == execution.Round));
+            && !(b.RunId == execution.RunId && b.InvocationId == execution.InvocationId && b.BlockId == execution.BlockId && b.Round == execution.Round));
     }
 
-    // The report of the steps of the run that are done, as Markdown.
+    // The report of this graph's finished steps, as Markdown.
     public async Task<string> ReportMarkdown()
     {
         await using var db = store.Open();
-        var rows = await db.Blocks.AsNoTracking().Where(b => b.RunId == execution.RunId && b.Status == BlockStatus.Done).OrderBy(b => b.Id).ToListAsync(cancellation);
-        return CompletionReport.Markdown(CompletionReport.Of(run, definition, rows.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.Id).ToList(), Repos), run.Language);
+        var rows = await db.RoundsIn(execution.RunId, execution.InvocationId).AsNoTracking().Where(b => b.Status == BlockStatus.Done).OrderBy(b => b.Id).ToListAsync(cancellation);
+        return CompletionReport.Markdown(CompletionReport.Of(root, definition, rows.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.Id).ToList(), Repos, Inputs), Language);
     }
 
     // The worktree of the run once an agent has created it, or null.
     public string? Worktree()
     {
         using var db = store.Open();
-        return db.Runs.AsNoTracking().Where(r => r.Id == execution.RunId).Select(r => r.Worktree).Single();
+        return db.Runs.AsNoTracking().Where(r => r.Id == root.Id).Select(r => r.Worktree).Single();
     }
 
     // The further repositories of the run, with the worktrees known to this block: those made before it started, and
@@ -157,7 +162,7 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
         get
         {
             lock (madeWorktrees)
-                return RunEngine.RunReposOf((repos ?? []).Select(r => madeWorktrees.TryGetValue(r.Name, out var made) ? new RunRepoRow
+                return RunEngine.RunReposOf(rootRepos.Select(r => madeWorktrees.TryGetValue(r.Name, out var made) ? new RunRepoRow
                     { Name = r.Name, Directory = r.Directory, TargetBranch = r.TargetBranch, TargetCommit = r.TargetCommit, Worktree = made } : r));
         }
     }
@@ -165,28 +170,28 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     // The branch the worktree of a further repository is on: the one its row records for a worktree there when the block
     // started, as one the run before handed over; factory/<run> for one this run makes.
     public string RepoBranch(string name) =>
-        (repos ?? []).FirstOrDefault(r => r.Name == name) is { Worktree: not null, WorktreeBranch: { } branch } ? branch : "factory/" + execution.RunId;
+        rootRepos.FirstOrDefault(r => r.Name == name) is { Worktree: not null, WorktreeBranch: { } branch } ? branch : "factory/" + execution.RunId;
 
     // The worktree of a further repository of the run, made by the first block that needs it: at the commit the run
     // pinned for that repository, on the branch factory/<run>, in the worktrees folder of the Factory. In the folder of
     // the repository only git worktree add runs.
     public async Task<string> RepoWorktree(string name)
     {
-        var repo = (repos ?? []).FirstOrDefault(r => r.Name == name)
+        var repo = rootRepos.FirstOrDefault(r => r.Name == name)
             ?? throw new FactoryException(new($"Der Lauf hat kein Repository '{name}'.", $"The run has no repository '{name}'."));
         var request = "factory-" + execution.Key.Replace('/', '-');
-        var claim = await results.Worktree(execution.RunId, request, cancellation, name);
+        var claim = await results.Worktree(root.Id, request, cancellation, name);
         if (claim == "new")
         {
-            var branch = "factory/" + execution.RunId;
-            claim = System.IO.Path.Combine(options.WorktreesRoot!, System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(repo.Directory)) + "-" + execution.RunId + "-" + name);
+            var branch = "factory/" + root.Id;
+            claim = System.IO.Path.Combine(options.WorktreesRoot!, System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(repo.Directory)) + "-" + root.Id + "-" + name);
             try { await Git.AddWorktree(repo.Directory, claim, branch, repo.TargetCommit); }
             catch (Exception)
             {
-                await results.ReleaseWorktree(execution.RunId, request, name);
+                await results.ReleaseWorktree(root.Id, request, name);
                 throw;
             }
-            await results.WorktreeMade(execution.RunId, request, claim, branch, name);
+            await results.WorktreeMade(root.Id, request, claim, branch, name);
         }
         lock (madeWorktrees) madeWorktrees[name] = claim;
         return claim;
@@ -196,7 +201,7 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     // folders, in the environment of its commands or in the prompt of its agent.
     public async Task RepoWorktrees()
     {
-        foreach (var repo in repos ?? []) await RepoWorktree(repo.Name);
+        foreach (var repo in rootRepos) await RepoWorktree(repo.Name);
     }
 
     // The value of a placeholder in a text of the block. The worktrees the texts name are made first, so that their
@@ -204,9 +209,11 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     public async Task<Func<string, string?>> Values(bool comment, params string?[] texts)
     {
         foreach (var name in texts.SelectMany(Placeholders.Names).Select(WorkflowDefinition.RepoField).Where(f => f is (_, "worktree")).Select(f => f!.Value.Repo).Distinct())
-            if (!comment && (repos ?? []).Any(r => r.Name == name)) await RepoWorktree(name);
+            if (!comment && rootRepos.Any(r => r.Name == name)) await RepoWorktree(name);
         var known = Repos.ToDictionary(r => r.Name, r => comment ? r with { Worktree = null } : r);
-        return name => Placeholders.Of(name, Inputs, Outputs, Source, TargetCommit, TargetBranch, known);
+        return name => definition.Version >= 4
+            ? Placeholders.Text(Placeholders.ContractValue(definition, name, Inputs, Outputs, Source, TargetCommit, TargetBranch, known))
+            : Placeholders.Of(name, Inputs, Outputs, Source, TargetCommit, TargetBranch, known);
     }
 
     // Where the commands of the block run: in the worktree of the further repository it names, else in the worktree of a
@@ -216,19 +223,19 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     public async Task<string> WorkDirectory(string? repo = null)
     {
         if (repo != null) return await RepoWorktree(repo);
-        if (definition.Worktree != true) return run.ProjectDirectory;
+        if (!useRootWorktree) return Directory;
         var request = "factory-" + execution.Key.Replace('/', '-');
-        var claim = await results.Worktree(execution.RunId, request, cancellation);
+        var claim = await results.Worktree(root.Id, request, cancellation);
         if (claim != "new") return claim;
-        var branch = "factory/" + execution.RunId;
-        var path = System.IO.Path.Combine(options.WorktreesRoot!, System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(run.ProjectDirectory)) + "-" + execution.RunId);
-        try { await Git.AddWorktree(run.ProjectDirectory, path, branch, run.TargetCommit); }
+        var branch = "factory/" + root.Id;
+        var path = System.IO.Path.Combine(options.WorktreesRoot!, System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(Directory)) + "-" + root.Id);
+        try { await Git.AddWorktree(Directory, path, branch, TargetCommit); }
         catch (Exception)
         {
-            await results.ReleaseWorktree(execution.RunId, request);
+            await results.ReleaseWorktree(root.Id, request);
             throw;
         }
-        await results.WorktreeMade(execution.RunId, request, path, branch);
+        await results.WorktreeMade(root.Id, request, path, branch);
         return path;
     }
 
@@ -253,7 +260,7 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
             foreach (var (name, value) in own) values[name] = value;
             return (values, []);
         }
-        var answer = await agents.ResolveEnvironment(run.Connection, run.Project, run.Space, own, $"Factory run {execution.RunId} · {execution.BlockId}", cancellation, WaitsForCodeAlta);
+        var answer = await agents.ResolveEnvironment(Connection, Project, Space, own, $"Factory run {execution.RunId} · {execution.BlockId}", cancellation, WaitsForCodeAlta);
         if (answer?.Values == null)
             throw new FactoryException(new($"Die Umgebung von '{execution.BlockId}' ließ sich nicht auflösen: {answer?.Problem ?? "CodeAlta hat nicht geantwortet."}",
                 $"The environment of '{execution.BlockId}' could not be resolved: {answer?.Problem ?? "CodeAlta did not answer."}"));
@@ -282,17 +289,29 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
     // The intent is saved before the call and the result after it. When the block runs again after a
     // restart, a call that has a result returns it; one without a result is taken up again when that is
     // safe (resumable), and stops the block otherwise.
-    public async Task<T> Recorded<T>(string name, string argument, Func<Call, Task<T>> action, bool resumable = false)
+    public async Task<T> Recorded<T>(string name, string argument, Func<Call, Task<T>> action, bool resumable = false) =>
+        await (await PrepareCall(name, argument, action, resumable))();
+
+    // Reserve the journal position without starting the effect. Merge admission does this under
+    // the transition gate, then invokes the returned operation after releasing the gate.
+    internal async Task<Func<Task<T>>> PrepareCall<T>(string name, string argument, Func<Call, Task<T>> action, bool resumable = false,
+        MergeModule.Verification? admittedEvidence = null)
     {
         var index = Interlocked.Increment(ref calls) - 1;
         var key = $"{execution.Key}/{index}";
         DateTime started;
         await using (var db = store.Open())
         {
+            var engine = results as RunEngine;
+            await using var admission = (scopedRun || admittedEvidence != null) && engine != null
+                ? await db.Database.BeginTransactionAsync(cancellation) : null;
+            var round = admission == null ? null : await engine!.CheckCallExecution(db, execution, cancellation);
             var known = await db.Calls.FindAsync(key);
             if (known == null)
             {
-                known = new CallRow { Key = key, RunId = execution.RunId, Name = name, Argument = argument, StartedAt = DateTime.UtcNow };
+                known = new CallRow { Key = key, RunId = execution.RunId, InvocationId = execution.InvocationId, Name = name, Argument = argument, StartedAt = DateTime.UtcNow };
+                if (round != null && admittedEvidence != null)
+                    round.MergeEvidence = JsonSerializer.Serialize(admittedEvidence, WorkflowDefinition.Json);
                 db.Calls.Add(known);
                 await db.SaveChangesAsync();
             }
@@ -300,43 +319,52 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
                 throw new FactoryException(new($"Der Baustein lief nach einem Neustart erneut, und sein Aufruf Nummer {index + 1} weicht vom aufgezeichneten ab ({known.Name}). Ein Skript muss dieselben Aufrufe in derselben Reihenfolge machen.",
                     $"The block ran again after a restart and its call number {index + 1} differs from the recorded one ({known.Name}). A script must make the same calls in the same order."));
             else if (known.Result != null)
-                return JsonSerializer.Deserialize<T>(known.Result, Json)!;
+            {
+                var result = JsonSerializer.Deserialize<T>(known.Result, Json)!;
+                return () => System.Threading.Tasks.Task.FromResult(result);
+            }
             else if (!resumable)
                 throw new InterruptedException(new($"Der Service endete, während '{name}' lief, und es gibt kein Ergebnis. Prüfen, was der Aufruf hinterlassen hat, dann den Baustein erneut ausführen.",
                     $"The service ended while '{name}' was running, and there is no result. Check what it left behind, then retry the block."));
             started = known.StartedAt;
+            if (admission != null) await admission.CommitAsync(cancellation);
         }
-        T result;
-        try { result = await action(new Call(key, $"{key.Replace('/', '-')}-{started.Ticks:x}")); }
-        catch (OperationCanceledException) when (name == "cli.run" && cancellation.IsCancellationRequested)
+        return async () =>
         {
-            // Cli waits for process exit before propagating cancellation. Record the end,
-            // not a result a retry could reuse. An agent watch gives no such guarantee.
-            await using var db = store.Open();
-            await db.Calls.Where(c => c.Key == key).ExecuteUpdateAsync(set => set.SetProperty(c => c.EndedAt, DateTime.UtcNow));
-            throw;
-        }
-        await using (var db = store.Open())
-        {
-            var row = (await db.Calls.FindAsync(key))!;
+            T result;
+            try
+            {
+                cancellation.ThrowIfCancellationRequested();
+                result = await action(new Call(key, $"{key.Replace('/', '-')}-{started.Ticks:x}"));
+            }
+            catch (OperationCanceledException) when (name == "cli.run" && cancellation.IsCancellationRequested)
+            {
+                // Cli waits for process exit before propagating cancellation. Record the end,
+                // not a result a retry could reuse. An agent watch gives no such guarantee.
+                await using var db = store.Open();
+                await db.Calls.Where(c => c.Key == key).ExecuteUpdateAsync(set => set.SetProperty(c => c.EndedAt, DateTime.UtcNow));
+                throw;
+            }
+            await using var journal = store.Open();
+            var row = (await journal.Calls.FindAsync(key))!;
             row.Result = JsonSerializer.Serialize(result, Json);
             row.EndedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync();
-        }
-        return result;
+            await journal.SaveChangesAsync();
+            return result;
+        };
     }
 
     // How far a call that is still open has come.
     public async Task<string?> CallState(Call call)
     {
         await using var db = store.Open();
-        return (await db.Calls.FindAsync(call.Key))?.State;
+        return (await db.CallsIn(execution.RunId, execution.InvocationId).SingleOrDefaultAsync(c => c.Key == call.Key))?.State;
     }
 
     public async Task CallState(Call call, string? state)
     {
         await using var db = store.Open();
-        if (await db.Calls.FindAsync(call.Key) is not { } row) return;
+        if (await db.CallsIn(execution.RunId, execution.InvocationId).SingleOrDefaultAsync(c => c.Key == call.Key) is not { } row) return;
         row.State = state;
         await db.SaveChangesAsync();
     }
@@ -375,13 +403,22 @@ public sealed class ScriptHost : IAsyncDisposable
 }
 
 // Does the work of a block beside Elsa and reports its port and output when it is done.
-public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGateway agents, ModelProfiles models, IBlockResults results, FactoryOptions options) : IBlockRunner, IAsyncDisposable
+public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGateway agents, ModelProfiles models, RunEngine results, FactoryOptions options) : IBlockRunner, IAsyncDisposable
 {
     private readonly ConcurrentDictionary<string, (Task Work, CancellationTokenSource Stop)> active = new();
+    // The production transport is the local gh executable. Tests may supply an isolated
+    // process or a deterministic transport without changing admission or execution modes.
+    internal Func<BlockExecution, string[], Task<CliResult>>? MergeCli { get; set; }
     private readonly CancellationTokenSource stopping = new();
 
-    public void Start(BlockExecution execution)
+    public void Start(BlockExecution execution) => Dispatch(execution, true);
+
+    public void Resume(BlockExecution execution) => Dispatch(execution, false);
+    public bool IsActive(BlockExecution execution) => active.ContainsKey(execution.Key);
+
+    private void Dispatch(BlockExecution execution, bool afterCurrent)
     {
+        if (stopping.IsCancellationRequested) return;
         var work = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // Ends with the service, or when the run of the block is cancelled.
         var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
@@ -390,7 +427,8 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             // The block's last work is still ending, as after a quick Retry of a failure: this start follows it, and
             // the work checks then whether its block is still to be done.
             stop.Dispose();
-            if (active.TryGetValue(execution.Key, out var ending)) _ = ending.Work.ContinueWith(_ => Start(execution), TaskScheduler.Default);
+            if (afterCurrent && active.TryGetValue(execution.Key, out var ending))
+                _ = ending.Work.ContinueWith(_ => Start(execution), TaskScheduler.Default);
             return;
         }
         _ = Task.Run(async () =>
@@ -423,9 +461,20 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         return Task.WhenAll(ending.Select(e => e.Work));
     }
 
+    public async Task<bool> Drain(IReadOnlyCollection<BlockExecution> executions)
+    {
+        var ending = executions.Select(e => active.TryGetValue(e.Key, out var entry) ? entry : default).Where(e => e.Work != null).ToArray();
+        foreach (var entry in ending) entry.Stop.Cancel();
+        await Task.WhenAll(ending.Select(e => e.Work));
+        return true;
+    }
+
     private async Task Run(BlockExecution execution, CancellationToken cancellation)
     {
-        RunRow run;
+        cancellation.ThrowIfCancellationRequested();
+        RunRow root;
+        WorkflowDefinition rootDefinition;
+        FlowInvocationRow? invocation;
         Dictionary<string, string> outputs;
         List<BlockResult> latest;
         WorkflowDefinition definition;
@@ -436,13 +485,18 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         List<BlockRow> history;
         await using (var db = store.Open())
         {
-            run = await db.Runs.AsNoTracking().SingleAsync(r => r.Id == execution.RunId);
+            root = await db.Runs.AsNoTracking().SingleAsync(r => r.Id == execution.RunId);
+            rootDefinition = RunEngine.Definition(root);
+            if (!RunEngine.CanDispatch(root, rootDefinition)) return;
+            invocation = execution.IsRoot ? null : await RunEngine.ActiveInvocation(db, root.Id, execution.InvocationId);
+            if (!execution.IsRoot && (invocation == null || rootDefinition.ResolvedFlows is not { Count: > 0 })) return;
+            if (invocation != null && results.DeadlinePassed(invocation)) return;
             // A run cancelled, or a block ended, before this work came to it: there is nothing to do. The work is in the
             // list of active work by now, so a cancel that comes later stops it.
-            history = await db.Blocks.AsNoTracking().Where(b => b.RunId == execution.RunId).OrderBy(b => b.Id).ToListAsync();
+            history = await db.RoundsIn(execution.RunId, execution.InvocationId).AsNoTracking().OrderBy(b => b.Id).ToListAsync();
             var row = history.SingleOrDefault(b => b.BlockId == execution.BlockId && b.Round == execution.Round);
-            if (run.Status is RunStatus.Cancelled or RunStatus.Finished || row?.Status is not (BlockStatus.Running or BlockStatus.Waiting or BlockStatus.Asking)) return;
-            definition = JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
+            if (row == null || !execution.Matches(row) || row.Status is not (BlockStatus.Running or BlockStatus.Waiting or BlockStatus.Asking)) return;
+            definition = invocation != null ? RunEngine.Definition(invocation) : rootDefinition;
             // An escalation is final for this round, including after a restart.
             if (row.Status == BlockStatus.Waiting && !definition.Block(execution.BlockId).ManualDecision) return;
             var done = history.Where(b => b.Status == BlockStatus.Done && b.Output != null).ToList();
@@ -450,37 +504,57 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             latest = done.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.EndedAt ?? b.StartedAt).ThenBy(b => b.Id)
                 .Select(b => new BlockResult(b.BlockId, b.Round, b.Port, b.Output!, b.CarriedFrom)).ToList();
             repos = await db.RunRepos.AsNoTracking().Where(r => r.RunId == execution.RunId).ToListAsync();
-            // Why the round runs is the round its cause names, as the facts of the run have it, which Insights count: the
-            // cause the run recorded, or for a run kept before rounds said so the one they infer.
-            var fact = Facts.Of(run, history, []);
-            var here = fact.Blocks[history.Where(b => b.CarriedFrom == null).ToList().IndexOf(row!)];
-            var came = here is { CauseBlock: { } by, CauseRound: { } round } ? done.SingleOrDefault(b => b.BlockId == by && b.Round == round) : null;
-            // A carried one is told only to a block that may read its block, as what its block was when it gave it.
-            var reads = definition.Blocks.FirstOrDefault(b => b.Id == execution.BlockId && b.Type is "agent" or "wait")?.Reads;
-            if (came?.CarriedFrom != null && reads != null && !reads.Any(read => came.BlockId == read || came.BlockId.StartsWith(read + ".", StringComparison.Ordinal))) came = null;
-            string? TypeOf(BlockRow? row, string block) => (row == null ? null : RunEngine.MadeOf(row)?.Type) ?? definition.Blocks.FirstOrDefault(b => b.Id == block)?.Type;
-            // Behind a block a person named with a port, the crossing is why the round runs, with what that block gave by
-            // that port, and nothing it gave by another.
-            sentBack = RunEngine.SentBackRounds(run, history, fact).Contains(row!.Id);
-            // The tokens put behind a block that came to this round, each told as what it is, all of them: those the walk
-            // crossed into its block, for its first round in the run, whichever token the engine took first, and the one
-            // its open round in the run before came by (its cause, as that round came back or not). What the block before
-            // gave is the round the run carried of it, fixed when the run began, and told only when it took that port.
-            var first = history.FirstOrDefault(b => b.BlockId == execution.BlockId && b.CarriedFrom == null)?.Id == row.Id;
-            var origin = run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json);
-            var was = sentBack;
-            crossings = (first ? RunEngine.WalkOf(run)?.Crossed ?? [] : []).Where(c => c.To == execution.BlockId).Select(c => (c.From, c.Port, c.Back))
-                .Concat(here is { Crossed: true, CauseBlock: { } from, CausePort: { } port } ? [(from, port, was)] : []).DistinctBy(c => (c.From, c.Port))
-                .Select(c => (c.From, c.Port, c.Back, Gave: done.FirstOrDefault(b => b.BlockId == c.From && b.CarriedFrom != null) is { } gave && gave.Port == c.Port
-                    && (reads == null || reads.Any(read => gave.BlockId == read || gave.BlockId.StartsWith(read + ".", StringComparison.Ordinal))) ? gave : null))
-                .Select(c => new BlockCrossing(c.From, c.Port, c.Gave?.Output, c.Gave?.CarriedFrom, TypeOf(c.Gave, c.From), RunEngine.IsPerson(origin) ? null : origin?.Kind ?? "", c.Back))
-                .ToList();
-            trigger = here.Crossed == true || came == null ? null : new BlockTrigger(came.BlockId, came.Port!, came.Round, came.Output!, came.CarriedFrom, TypeOf(came, came.BlockId));
+            if (execution.IsRoot)
+            {
+                // Why the round runs is the round its cause names, as the facts of the root have it, which Insights count: the
+                // cause the run recorded, or for a root kept before rounds said so the one they infer.
+                var fact = Facts.Of(root, history, []);
+                var here = fact.Blocks[history.Where(b => b.CarriedFrom == null).ToList().IndexOf(row!)];
+                var came = here is { CauseBlock: { } by, CauseRound: { } round } ? done.SingleOrDefault(b => b.BlockId == by && b.Round == round) : null;
+                // A carried one is told only to a block that may read its block, as what its block was when it gave it.
+                var reads = definition.Blocks.FirstOrDefault(b => b.Id == execution.BlockId && b.Type is "agent" or "wait")?.Reads;
+                if (came?.CarriedFrom != null && reads != null && !reads.Any(read => came.BlockId == read || came.BlockId.StartsWith(read + ".", StringComparison.Ordinal))) came = null;
+                string? TypeOf(BlockRow? row, string block) => (row == null ? null : RunEngine.MadeOf(row)?.Type) ?? definition.Blocks.FirstOrDefault(b => b.Id == block)?.Type;
+                // Behind a block a person named with a port, the crossing is why the round runs, with what that block gave by
+                // that port, and nothing it gave by another.
+                sentBack = RunEngine.SentBackRounds(root, history, fact).Contains(row!.Id);
+                // The tokens put behind a block that came to this round, each told as what it is, all of them: those the walk
+                // crossed into its block, for its first round in the root, whichever token the engine took first, and the one
+                // its open round in the root before came by (its cause, as that round came back or not). What the block before
+                // gave is the round the root carried of it, fixed when the root began, and told only when it took that port.
+                var first = history.FirstOrDefault(b => b.BlockId == execution.BlockId && b.CarriedFrom == null)?.Id == row.Id;
+                var origin = root.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(root.Origin, WorkflowDefinition.Json);
+                var was = sentBack;
+                crossings = (first ? RunEngine.WalkOf(root)?.Crossed ?? [] : []).Where(c => c.To == execution.BlockId).Select(c => (c.From, c.Port, c.Back))
+                    .Concat(here is { Crossed: true, CauseBlock: { } from, CausePort: { } port } ? [(from, port, was)] : []).DistinctBy(c => (c.From, c.Port))
+                    .Select(c => (c.From, c.Port, c.Back, Gave: done.FirstOrDefault(b => b.BlockId == c.From && b.CarriedFrom != null) is { } gave && gave.Port == c.Port
+                        && (reads == null || reads.Any(read => gave.BlockId == read || gave.BlockId.StartsWith(read + ".", StringComparison.Ordinal))) ? gave : null))
+                    .Select(c => new BlockCrossing(c.From, c.Port, c.Gave?.Output, c.Gave?.CarriedFrom, TypeOf(c.Gave, c.From), RunEngine.IsPerson(origin) ? null : origin?.Kind ?? "", c.Back))
+                    .ToList();
+                trigger = here.Crossed == true || came == null ? null : new BlockTrigger(came.BlockId, came.Port!, came.Round, came.Output!, came.CarriedFrom, TypeOf(came, came.BlockId));
+            }
+            else
+            {
+                // A nested execution sees only its local rows and the exact local cause, never a root crossing.
+                var cause = Facts.Cause(row);
+                var came = cause == null ? null : done.SingleOrDefault(b => b.BlockId == cause.Block && b.Round == cause.Round && b.Port == cause.Port);
+                trigger = came == null ? null : new BlockTrigger(came.BlockId, came.Port!, came.Round, came.Output!);
+                sentBack = cause != null && RunEngine.Back(row.BlockId, cause.Block, RunEngine.Ways.None.First(history));
+                crossings = [];
+            }
         }
         var block = definition.Block(execution.BlockId);
-        var context = new BlockContext(store, agents, results, models, options, execution, run, definition, outputs, cancellation, trigger, latest, repos, sentBack, crossings);
-        var held = block.Lock is { } name ? await Lock(run.Project, name, execution, cancellation) : null;
-        try
+        var context = new BlockContext(store, agents, results, models, options, root, rootDefinition.Worktree == true, repos,
+            execution, definition, invocation != null ? RunEngine.InputsOf(invocation) : RunEngine.InputsOf(root), outputs, trigger, latest, cancellation,
+            invocation?.BlockId, rootDefinition.RunsChecks == true, RunEngine.FrozenInvocations(rootDefinition), sentBack, crossings);
+        if (block.Type == "flow")
+        {
+            // Prepare named repository worktrees outside the run gate. Binding reads their pinned values on entry.
+            await context.Values(false, block.Arguments?.Values.ToArray() ?? []);
+            await results.EnterInvocation(execution, cancellation);
+            return;
+        }
+        await using var held = block.Lock is { } name ? await results.AcquireBlockLock(root.Project, name, execution, cancellation) : null;
         {
             switch (block.Type)
             {
@@ -519,10 +593,19 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                     var program = block.Type == "git" ? "git" : "gh";
                     var arguments = Placeholders.Arguments(block.Args!, await context.Values(false, block.Args));
                     var ran = await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend(program)),
-                        async _ => await context.RunProgram(await context.WorkDirectory(block.Repo), program, arguments, block.TimeLimit));
+                        async _ => await context.RunProgram(await context.WorkDirectory(block.Repo),
+                            program == "gh" ? options.GitHubExecutable : program, arguments, block.TimeLimit));
                     await results.Completed(execution, ran.ExitCode == 0 ? "pass" : "fail", JsonSerializer.SerializeToElement(ran, WorkflowDefinition.Json));
                     return;
                 case "merge":
+                    // A merge may already have taken effect before the block result was committed. Do not let a
+                    // fresh gate verdict (or changed inputs) turn that into rework or another external operation.
+                    if (await RecoverMerge(execution, cancellation) is { } recorded)
+                    {
+                        await results.Completed(execution, recorded.Port,
+                            JsonSerializer.SerializeToElement(recorded.Output, recorded.Output.GetType(), WorkflowDefinition.Json));
+                        return;
+                    }
                     // gh runs without a shell, each call recorded; the checks are waited for up to the time limit, an hour by default.
                     // gh takes the repository from origin of the folder it runs in: the worktree of the block's repository.
                     var directory = await context.WorkDirectory(block.Repo);
@@ -535,13 +618,55 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                     }
                     var limit = block.TimeLimit ?? TimeSpan.FromHours(1);
                     var head = Value(block.Head);
-                    var (mergePort, landed) = await MergeModule.Land(Value(block.PullRequest)!, head, block.Method ?? "merge", block.DeleteBranch ?? true,
-                        async arguments => await context.Recorded("cli.run", JsonSerializer.Serialize(arguments.Prepend("gh")),
-                            async _ => await context.RunProgram(directory, "gh", arguments, arguments is ["pr", "checks", _, "--watch", ..] ? limit : null)),
+                    var pullRequest = Value(block.PullRequest)!;
+                    await PreservePriorMerges(root, block.Repo, pullRequest, cancellation);
+                    var scopedMerge = rootDefinition.ResolvedFlows is { Count: > 0 };
+                    var verification = await VerifyCurrentGates();
+                    var (mergePort, landed) = await MergeModule.Land(pullRequest, head, block.Method ?? "merge", block.DeleteBranch ?? true,
+                        arguments => context.Recorded("cli.run", GhArguments(arguments), _ => ExecuteGh(arguments)),
                         span => Task.Delay(span, context.Cancellation),
-                        verification: await MergeModule.Verify(directory, head, definition, execution, history, cancellation, RunEngine.WalkOf(run)?.SkippedGates));
-                    await results.Completed(execution, mergePort, JsonSerializer.SerializeToElement(landed, landed.GetType(), WorkflowDefinition.Json));
+                        verification: verification, admitMerge: args => results.AdmitMerge(execution, head, VerifyCurrentGates,
+                            async evidence =>
+                            {
+                                // A sibling may have landed the same PR while this block was watching CI.
+                                await PreservePriorMerges(root, block.Repo, pullRequest, cancellation);
+                                return await context.PrepareCall("cli.run", GhArguments(args), _ => ExecuteGh(args), admittedEvidence: evidence);
+                            }, cancellation));
+                    if (scopedMerge)
+                    {
+                        // Keep the accepted or rejected evidence with the merge round, never in the value that an exit
+                        // could export. Use the actual verdict's evidence, which may have changed during remote CI.
+                        (object Value, MergeModule.Verification? Evidence) exposed = landed switch
+                        {
+                            MergeModule.Merged m => (m with { Verification = null }, m.Verification),
+                            MergeModule.ChecksFailed f => (f with { Verification = null }, f.Verification),
+                            MergeModule.Refused r => (r with { Verification = null }, r.Verification),
+                            _ => throw new InvalidOperationException("Unknown merge result.")
+                        };
+                        await results.CompleteInvocationMerge(execution, mergePort,
+                            JsonSerializer.SerializeToElement(exposed.Value, exposed.Value.GetType(), WorkflowDefinition.Json), exposed.Evidence);
+                    }
+                    else await results.Completed(execution, mergePort, JsonSerializer.SerializeToElement(landed, landed.GetType(), WorkflowDefinition.Json));
                     return;
+
+                    static string GhArguments(string[] arguments) => JsonSerializer.Serialize(arguments.Prepend("gh"));
+                    Task<CliResult> ExecuteGh(string[] arguments) => MergeCli is { } transport ? transport(execution, arguments)
+                        : context.RunProgram(directory, options.GitHubExecutable, arguments,
+                            arguments is ["pr", "view", ..] or ["api", "-X", "DELETE", ..] ? TimeSpan.FromMinutes(2) : limit);
+
+                    async Task<MergeModule.Verification?> VerifyCurrentGates()
+                    {
+                        List<BlockRow> rounds;
+                        List<FlowInvocationRow> attempts;
+                        await using (var db = store.Open())
+                        {
+                            await using var consistent = await db.Database.BeginTransactionAsync(cancellation);
+                            rounds = await db.Blocks.AsNoTracking().Where(b => b.RunId == root.Id).ToListAsync(cancellation);
+                            attempts = await db.Invocations.AsNoTracking().Where(i => i.RunId == root.Id).ToListAsync(cancellation);
+                        }
+                        return scopedMerge ? await MergeModule.VerifyInvocations(directory, head, rootDefinition, execution, rounds, attempts, cancellation)
+                            : await MergeModule.Verify(directory, head, definition, execution, rounds, cancellation, RunEngine.WalkOf(root)?.SkippedGates);
+                    }
                 case "labels":
                     await results.Completed(execution, "next", JsonSerializer.SerializeToElement(await Labels(context, block), WorkflowDefinition.Json));
                     return;
@@ -573,7 +698,40 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
                     return;
             }
         }
-        finally { held?.Release(); }
+    }
+
+    private async Task<(string Port, object Output)?> RecoverMerge(BlockExecution execution, CancellationToken cancellation)
+    {
+        await using var db = store.Open();
+        var prefix = execution.Key + "/";
+        var calls = await db.CallsIn(execution.RunId, execution.InvocationId).AsNoTracking()
+            .Where(c => c.Key.StartsWith(prefix)).ToListAsync(cancellation);
+        return MergeModule.Recover(calls.Where(c => RunEngine.IsCurrentCall(c, execution)).ToArray());
+    }
+
+    private async Task PreservePriorMerges(RunRow run, string? repository, string pullRequest, CancellationToken cancellation)
+    {
+        await using var db = store.Open();
+        var seen = new HashSet<string>();
+        while (seen.Add(run.Id))
+        {
+            var calls = await db.Calls.AsNoTracking().Where(c => c.RunId == run.Id && c.Name == "cli.run").ToListAsync(cancellation);
+            foreach (var call in calls.Where(c => MergeModule.IsMergeIntent(c, pullRequest) && MergeModule.BlocksAnotherMerge(c)))
+            {
+                var prefix = call.InvocationId.Length == 0 ? run.Id + "/" : $"{run.Id}/{call.InvocationId}/";
+                if (!call.Key.StartsWith(prefix, StringComparison.Ordinal)) throw MergeModule.EarlierMerge();
+                var block = call.Key[prefix.Length..].Split('/')[0];
+                var scope = call.InvocationId.Length == 0 ? null : await db.Invocations.FindAsync([run.Id, call.InvocationId], cancellation);
+                if (scope == null && call.InvocationId.Length > 0) throw MergeModule.EarlierMerge();
+                var graph = scope == null ? RunEngine.Definition(run) : RunEngine.Definition(scope);
+                if (graph.Blocks.FirstOrDefault(b => b.Id == block) is not { } previous || previous.Repo == repository)
+                    throw MergeModule.EarlierMerge();
+            }
+            var prior = run.Continues ?? run.RestartOf;
+            if (prior == null) return;
+            run = await db.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == prior, cancellation) ?? throw MergeModule.EarlierMerge();
+        }
+        throw MergeModule.EarlierMerge();
     }
 
     private async Task DelegateDecision(BlockContext context, BlockDefinition block)
@@ -595,21 +753,6 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             await results.Decision(context.Execution, decision.Port, decision.Note, new RunOrigin("delegated", decision.Session));
     }
 
-    // Blocks of one project that name the same lock run one after the other, such as tests that need a fixed port:
-    // a block waits for the lock with a note that says so, and the note goes once it has it.
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> locks = new();
-
-    private async Task<SemaphoreSlim> Lock(string project, string name, BlockExecution execution, CancellationToken cancellation)
-    {
-        var gate = locks.GetOrAdd(project + "\n" + name, _ => new SemaphoreSlim(1, 1));
-        if (await gate.WaitAsync(0, cancellation)) return gate;
-        await results.Note(execution, new Message($"Wartet auf die Sperre '{name}': ein anderer Baustein des Projekts hält sie.",
-            $"Waits for the lock '{name}': another block of the project holds it."));
-        await gate.WaitAsync(cancellation);
-        await results.Note(execution, null);
-        return gate;
-    }
-
     // A check that ran, as it is kept: its exit code, how long it took, and what it printed.
     private sealed record CheckRun(int? ExitCode, double Seconds, string Output, CheckedRevision? Revision = null, string? SnapshotError = null);
 
@@ -619,14 +762,16 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
 
     internal static string CheckOutput(CliResult result)
     {
-        static string Tail(string text, int room) => text.Length <= room ? text : "…" + text[^room..];
+        static string Tail(string text, int room) => text.Length <= room ? text : "…" + text[^(room - 1)..];
         var (stdout, stderr) = (result.Stdout.TrimEnd(), result.Stderr.TrimEnd());
         if (stderr.Length == 0) return Tail(stdout, FailedOutput);
         if (stdout.Length == 0) return Tail(stderr, FailedOutput);
-        // Each stream gets half, and what one does not need goes to the other.
-        var errRoom = Math.Max(FailedOutput / 2, FailedOutput - stdout.Length);
-        var outRoom = Math.Max(FailedOutput / 2, FailedOutput - stderr.Length);
-        return "stderr:\n" + Tail(stderr, Math.Min(errRoom, stderr.Length)) + "\n\nstdout:\n" + Tail(stdout, Math.Min(outRoom, stdout.Length));
+        // Split the space after the labels; what one stream does not need goes to the other.
+        const string errorLabel = "stderr:\n", outputLabel = "\n\nstdout:\n";
+        var room = FailedOutput - errorLabel.Length - outputLabel.Length;
+        var errRoom = Math.Max(room / 2, room - stdout.Length);
+        var outRoom = room - Math.Min(errRoom, stderr.Length);
+        return errorLabel + Tail(stderr, errRoom) + outputLabel + Tail(stdout, outRoom);
     }
 
     // What a check that passed keeps of its output, for the blocks that read the gate: its end, where a tool says what it
@@ -650,6 +795,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         var directory = await context.WorkDirectory(block.Repo);
         var checks = new List<object>();
         string? failed = null;
+        string? failureDetail = null;
         var passed = 0;
         CheckedRevision? revision = null;
         string? snapshotError = null;
@@ -691,7 +837,11 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             }
             else
             {
-                failed ??= check.Name;
+                if (failed == null)
+                {
+                    failed = check.Name;
+                    failureDetail = run.Output.Length == 0 ? null : run.Output;
+                }
                 checks.Add(new { name = check.Name, status = "fail", seconds = run.Seconds, exitCode = run.ExitCode, output = run.Output });
             }
         }
@@ -700,14 +850,15 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             ? new Message($"{passed} von {total} Prüfungen bestanden.", $"{passed} of {total} checks passed.")
             : new Message($"{passed} von {total} Prüfungen bestanden; {failed} ist gescheitert.", $"{passed} of {total} checks passed; {failed} failed.");
         if (snapshotError != null)
-            return (false, new { summary = snapshotError, failed, checks });
+            return (false, new { summary = snapshotError, failureDetail = failureDetail ?? snapshotError, failed, checks });
         if (revision?.Changed == true)
         {
             var hint = new Message("Der Git-Stand hat sich während der Prüfungen geändert. Formatierer vorher ausführen und generierte Dateien über .gitignore ausschließen. Danach erneut prüfen.",
                 "Git changed during checks. Run formatters before the gate and exclude generated files with .gitignore, then rerun the checks.");
             summary = failed == null ? hint : new Message(summary.De + " " + hint.De, summary.En + " " + hint.En);
         }
-        return (failed == null && revision?.Changed != true, new { summary = summary.In(context.Language), failed, revision, checks });
+        var ok = failed == null && revision?.Changed != true;
+        return (ok, new { summary = summary.In(context.Language), failureDetail = ok ? null : failureDetail ?? summary.In(context.Language), failed, revision, checks });
     }
 
     private static readonly Message NoSource = new("Der Lauf hat kein Issue und keinen Pull Request: nichts geändert.",
@@ -735,7 +886,7 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         var report = block.Body!.Contains("{" + Placeholders.Report + "}") ? await context.ReportMarkdown() : null;
         var values = await context.Values(true, block.Body);
         var body = Placeholders.Fill(block.Body!, name => name == Placeholders.Report ? report : values(name));
-        var marker = string.IsNullOrWhiteSpace(block.Marker) ? null : $"{block.Marker.Trim()} run={context.Execution.RunId}";
+        var marker = context.SourceMarker(block.Marker);
         var url = await context.Recorded("source.comment", JsonSerializer.Serialize(new { marker, body }),
             async _ => await context.Agents.PostSourceComment(context.Connection, source, marker, body, context.Cancellation, context.WaitsForCodeAlta)
                 ?? throw new FactoryException(new($"Der Kommentar auf {source.Url} ließ sich nicht schreiben.", $"The comment on {source.Url} could not be posted.")));

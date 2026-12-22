@@ -85,15 +85,19 @@ internal sealed class TestState : IPluginStateStore
 internal sealed class TestUi : IPluginUiService
 {
     public readonly ConcurrentQueue<PluginNotification> Notifications = new();
-    public bool HasInteractiveUi => false;
+    public Func<string, Task<bool>>? Confirm { get; set; }
+    public string? ReviewReason { get; set; }
+    public bool HasInteractiveUi => Confirm != null;
     public ValueTask NotifyAsync(string message, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
     public ValueTask NotifyAsync(PluginNotification notification, CancellationToken cancellationToken = default)
     {
         Notifications.Enqueue(notification);
         return ValueTask.CompletedTask;
     }
-    public ValueTask<bool> ConfirmAsync(string title, string message, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    public ValueTask<string?> InputAsync(string title, string? initialText = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public ValueTask<bool> ConfirmAsync(string title, string message, CancellationToken cancellationToken = default) =>
+        new(Confirm?.Invoke(message) ?? throw new NotSupportedException());
+    public ValueTask<string?> InputAsync(string title, string? initialText = null, CancellationToken cancellationToken = default) =>
+        HasInteractiveUi ? ValueTask.FromResult(ReviewReason) : throw new NotSupportedException();
     public ValueTask<string?> EditTextAsync(string title, string text, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     public ValueTask<T?> SelectAsync<T>(string title, IReadOnlyList<PluginSelectItem<T>> items, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     public ValueTask ShowDialogAsync(PluginDialogRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -141,7 +145,7 @@ internal sealed class Bridge : IAsyncDisposable
         // The commands answer in the language of the host; the tests read them in English, whatever this computer speaks.
         System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = System.Globalization.CultureInfo.CurrentUICulture =
             System.Globalization.CultureInfo.GetCultureInfo("en");
-        var app = FactoryApp.Create(home, 0);
+        var app = FactoryApp.Create(home, 0, Path.Combine(home, "missing-fixture-gh"));
         await app.StartAsync();
         var bridge = new Bridge(home, app);
         await bridge.Connected();
@@ -236,7 +240,7 @@ internal sealed class Bridge : IAsyncDisposable
         Plugin.AutoStartEnabled = false;
         await app.StopAsync();
         await app.DisposeAsync();
-        app = FactoryApp.Create(home, 0);
+        app = FactoryApp.Create(home, 0, Path.Combine(home, "missing-fixture-gh"));
         await offline(app.Services.GetRequiredService<FactoryCore>().Engine);
         await app.StartAsync();
         await Connected();
@@ -250,6 +254,15 @@ internal sealed class Bridge : IAsyncDisposable
     }
 
     private async Task Connected() => await Until(async () => (await Flow(Here.Id, "list")).ExitCode == 0, "the plugin connects to the service");
+
+    internal FactoryCore Core => app.Services.GetRequiredService<FactoryCore>();
+
+    internal async Task<RunInfo> StartInvocationTrial(string name)
+    {
+        var started = await Session(Here.Id, "Trial", null, "start", "--workflow", name, "--stdin");
+        Assert.True(started.ExitCode == 0, started.Stderr);
+        return await Core.Engine.Get(started.Result["id"]!.ToString(), false);
+    }
 
     // connections: "from.port -> to", with start and end as the ends of the workflow.
     public void Workflow(FakeCodeAlta.Project project, string name, object[] blocks, string[] connections) => Workflow(project, name, null, blocks, connections);
@@ -283,13 +296,16 @@ internal sealed class Bridge : IAsyncDisposable
     // of the MCP server of CodeAlta would; Session also with standard input and the id of that session.
     public async Task<Output> Flow(string? caller, params string[] args) => await Session(caller, null, null, args);
 
-    public async Task<Output> Session(string? caller, string? stdin, string? session, params string[] args)
+    public Task<Output> Session(string? caller, string? stdin, string? session, params string[] args) =>
+        Command(caller, stdin, session, null, args);
+
+    public async Task<Output> Command(string? caller, string? stdin, string? session, string? agent, params string[] args)
     {
         using StringWriter stdout = new(), stderr = new();
         var contribution = Plugin.GetAltaCommands().Single();
         var context = new PluginAltaCommandContext
         {
-            Plugin = Plugin.Describe()!, CorrelationId = Guid.NewGuid().ToString("N"), Services = services, SourceProjectId = caller, SourceSessionId = session,
+            Plugin = Plugin.Describe()!, CorrelationId = Guid.NewGuid().ToString("N"), Services = services, SourceProjectId = caller, SourceSessionId = session, SourceAgentId = agent,
             Stdin = new StringReader(stdin ?? ""), Stdout = stdout, Stderr = stderr, CancellationToken = CancellationToken.None
         };
         var command = (XenoAtom.CommandLine.Command)contribution.CreateCommandNode(context);

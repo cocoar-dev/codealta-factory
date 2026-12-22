@@ -77,17 +77,22 @@ public class OutcomeTests
     }
 
     [Fact]
-    public async Task The_error_port_of_a_subflow_is_that_of_each_of_its_blocks()
+    public async Task The_error_connection_belongs_to_the_call_not_to_each_of_its_child_blocks()
     {
         await using var factory = new TestFactory();
         factory.Workflow("steps", [Script("fragile"), Exit("done")], ["start.next -> fragile", "fragile.next -> done"],
             ("fragile.ts", "throw new Error('broken');"));
         factory.Workflow("outer", [Flow("check", "steps", "done"), Command("cleanup", "exit 0")],
             ["start.next -> check", "check.done -> end", "check.error -> cleanup", "cleanup.pass -> end"]);
-        var run = await factory.Start("outer");
-        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the failure inside leads out");
-        Assert.Equal("error", run.Blocks.Single(b => b.Block == "check.fragile").Port);
-        Assert.Equal("done", run.Blocks.Single(b => b.Block == "cleanup").Status);
+        var snapshot = factory.Load("outer");
+        Assert.Contains(snapshot.Connections, c => c is { From: "check", Port: "error", To: "cleanup" });
+        Assert.DoesNotContain(snapshot.ResolvedFlows!["check"].Definition.Connections, c => c.Port == "error" || c.To == "cleanup");
+        var started = await factory.Start("outer");
+        var run = await factory.Until(started.Id, r => r.Status == RunStatus.Finished, "the failed invocation reaches the caller's cleanup");
+        var call = run.Blocks.Single(b => b.Block == "check");
+        Assert.Equal("error", call.Port);
+        Assert.DoesNotContain("broken", call.Output);
+        Assert.Equal(BlockStatus.Done, run.Blocks.Single(b => b.Block == "cleanup").Status);
     }
 
     [Fact]

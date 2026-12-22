@@ -103,6 +103,8 @@ Renaming or deleting a workflow does not touch its runs: each keeps the definiti
 
 A run keeps the workflow it started with. **Continue…** in the head of a run that ended, **Manipulate…** in the head of one that stands, or `alta factory continue` goes on with the work as a new run, **in the worktree of the run**, **at the blocks where the run stood**, with what its blocks gave, and the run ends with the outcome `continued`. Nothing has to be committed first.
 
+For a run with genuine format-4 subflow invocations, **Continue…** takes over the worktree but begins at the start; it does not carry tokens, results or return counters across invocation boundaries. Its preview accounts for effects in child attempts without disclosing their private data. Saved flattened runs still continue with their own dotted graph without reloading or expanding it; switching to a new workflow uses the normal format checks.
+
 The new run goes on **with the version of the workflow the run has**, whatever its file says now, and also when the file no longer loads. When a run shows that the workflow itself has to change, change it, then **migrate**: **Migrate to it** in the row *Workflow* of the preview, or `--migrate`, takes the workflow as it is now instead. The notice of a run whose workflow has a newer version leads there with **Manipulate…**.
 
 - **When:** while no block of the run works or asks: it stands at its wait blocks, stopped at a failed block, paused, finished or was cancelled, and its worktree is still there; [pause](#the-life-of-a-run) one whose block works. A run without a worktree of its own has nothing to hand over; start that one again. In a project with one run at a time, the new run takes the place of a run on its way, and the runs that wait in line behind it go on waiting.
@@ -190,9 +192,10 @@ When a clean-up removes a run that is past its days, its **facts** stay for a ye
 | --- | --- |
 | `counts` | The runs and how they ended (`outcomes`), the verdicts on their results, how often work was sent back and in how many runs (`sentBack`, `runsWithRework`), what a person had to do that the workflow did not plan (`unplanned`: questions, retries, cancels, restarts, round limits, failures), the median time of a run and of its waiting for a person, and tokens and cost. |
 | `blocks` | Per block: the runs that reached it, its rounds, how often its first round was its last (`firstPass`), its time, its failures, and where its agents saw the fault that brought work back (`faults`). A round a pause holds has no time and is no round of its block until it begins, and one the run ended before it began (`neverBegan` in `alta factory show`) never is; the way back that sent the work there counts all the same, in `sentBack` and `rework` as at the counter of the connection. |
-| `rework` | Which block and port sent work back to which block, in how many rounds and runs; where the agents saw the fault (`faults`); which checks had failed when a Quality gates block sent it back (`failedChecks`); and what the agents said the problem was (`problems`, the latest eight, each with its run and the block that said it). The sentences are the agents' words and come from the runs that are still kept: the facts of a run that was cleaned up hold none. |
-| `checks` | Per check of a Quality gates block: how often it ran and failed, and how often in the first round. |
-| `decisions` | Per wait block: the ports chosen, how many with a note, by whom, and how often the latest choice was made in a row. |
+| `rework` | Which block and port sent work back to which block, in how many rounds and runs; where the agents saw the fault (`faults`); which checks sent it back (`failedChecks`); and what the agents said the problem was (`problems`, the latest eight, each with its run and the block that said it). A subflow contributes failed checks only when the exact returned attempt links its exit directly to a failed checks round. The sentences come from the runs that are still kept, not from retained facts. |
+| `checks` | Per check of a Quality gates block recorded at the root: how often it ran and failed, and how often in the first round. |
+| `decisions` | Per wait block recorded at the root: the ports chosen, how many with a note, by whom, and how often the latest choice was made in a row. |
+| `invocations[].checks` | Separate counts per saved subflow workflow and fingerprint, from defined checks with rounds local to each attempt. Check names, status and duration contribute to counts; output and returns do not. Older facts may not have these counts. |
 | `versions` | The same counts per version of the workflow. The fingerprint of a version follows what a run does (blocks, connections, subflows, presets, scripts, the commands of checks), not where the canvas draws a block or what the workflow is called. |
 | `groups` | The same counts per label of the source (`label:bug`), per kind of source (`source:issue`), and per value of an input that has `choices` (`input:environment=staging`). |
 
@@ -210,11 +213,15 @@ alta factory start --workflow bugfix --work-item h474                       From
 alta factory start --workflow shared/feature-plan --issue 1 --project my-app
 alta factory list [--project my-app]                                        The runs, newest first
 alta factory show <run-id>                                                  Where it stands, the output of every block
+alta factory show <run-id> --invocation <id>                                Detail of one saved subflow attempt
 alta factory answer <run-id> --block <id> --stdin                           Answer the question of a block
 alta factory decide <run-id> --block approval --port merge --note "…"       Decide at a wait block
 alta factory start --workflow release --input version=1.2.0 --stdin        With the inputs of the workflow
 alta factory start --workflow release --repo service=/src/service --stdin   With the folder of a further repository (or a project: --repo service=my-service)
-alta factory retry <run-id> --block gates.checks [--from-start]             Run a failed block again, from the failure or the start
+alta factory retry <run-id> --block build [--from-start]                    Run a failed root block again, from the failure or the start
+alta factory retry <run-id> --invocation <id> --preview                     Review repeating a failed invocation
+alta factory review-stop <run-id> [--invocation <id>] --preview             Inspect an uncertain stop
+alta factory review-merge <run-id>                                          List merge attempts that need review
 alta factory cancel <run-id> [--note "…"]                                   End it; the note says why, for whoever reads its record later
 alta factory pause <run-id> [--note "…"]                                    Nothing new begins; what works finishes; the run keeps its place in the line
 alta factory resume <run-id>                                                The blocks a pause held begin
@@ -236,9 +243,10 @@ alta factory stats --from 2026-12-11 --to 2026-12-14 | --run <run-id>           
 alta factory verdict <run-id> --as good|acceptable|bad [--note "…"]         How the result of a run turned out
 alta factory schema                                                        The installed version and supported workflow formats
 alta factory schema --workflow issue-to-merge                              Format capabilities for this file
-alta factory schema --json-schema 3                                        The offline JSON Schema, without a result wrapper
+alta factory schema --json-schema 4                                        The offline JSON Schema, without a result wrapper
 alta factory migrate issue-to-merge --dry-run                              Preview one local file (shared/<name> for a shared file)
 alta factory migrate --all --dry-run                                       Preview each local file, never shared files
+alta factory migrate issue-to-merge --dry-run --stdin < reviewed.json       Validate and preview a manually reconciled draft
 alta factory check issue-to-merge                                           The faults of a workflow: ok and faults
 alta factory samples list | install [--presets] [--workflows] [--automation] [--update] [--project …] [--label …]
 alta factory models list                                                    The model profiles of this computer
@@ -253,21 +261,47 @@ alta factory models delete fast
 - The target branch is the default branch of the project for an issue, and the base branch for a pull request. The Factory fetches it from `origin` and pins its commit for the run.
 - `--concurrency-key` gives a run another [concurrency key](automations.md#concurrency-keys).
 - `models` changes the [model profiles](workflow-reference.md#model-profiles) of this computer for every project; a profile that is deleted or renamed is a fault of the workflows that still name it.
-- `check` prints the name of the workflow, `ok` and its `faults`, and ends with 1 when there are faults, so that a command or a Quality gates block that runs it fails on a workflow that cannot start. `retry` takes the id of a block that failed, such as `gates.checks` for the Quality gates block inside the subflow `gates`.
-- `decide` is for a person: from the session of an agent it is refused, unless the block is manual and has `agentDecides`. A delegated decision that needs a person always waits for one (see [Decisions](workflow-reference.md#decisions)). So is `resume` of a run a person paused. The run keeps who decided, retried, paused, let it go on and cancelled: `canvas`, `agent` with its session, or `alta` for a terminal or a script of an automation. Decisions can also record `delegated` or `skip`.
+- `check` prints the name of the workflow, `ok` and its `faults`, and ends with 1 when there are faults, so that a command or a Quality gates block that runs it fails on a workflow that cannot start. `retry` takes the id of a block that failed. Dotted ids like `gates.checks` belong to older, flattened runs.
+- `decide` is for a person: from the session of an agent it is refused, unless the block is manual and has `agentDecides`. A delegated decision that needs a person always waits for one (see [Decisions](workflow-reference.md#decisions)). The run keeps who decided, retried and cancelled: `canvas`, `agent` with its session, or `alta` for a terminal or a script of an automation. A person must also lift their own pause; an agent cannot retry a round held by its limit. Decisions can also record `delegated` or `skip`.
 - `stats` and `verdict` are described under [What a run leaves behind](#what-a-run-leaves-behind) and [Counting the runs](#counting-the-runs).
 
+### Reviewing uncertain work
+
+New subflow calls require format 4 and resolved child workflows. Old formatted callers must be migrated explicitly; saved flat runs still resume without migration. `show <run-id>` lists the root's invocation attempts; `show <run-id> --invocation <id>` shows one attempt and its children. To address a step with `decide`, `answer`, or `retry`, give `--invocation`, `--block`, and the displayed `--round`, `--attempt`, and `--generation` (all zero-based; generation defaults to zero). An escalated or human-only invocation decision requires confirmation in the CodeAlta window.
+
+For an invocation retry, use `--preview`, then pass the returned token to `--confirm` with the same target. Name just the invocation to repeat the whole failed call, or add the step coordinates to retry that block in the same attempt. An obsolete preview cannot start work.
+
+`review-stop <run-id> --preview` lists unsettled work. Review each unsettled descendant before its parent (`--invocation <id>`), then the root. Without `--preview`, CodeAlta asks a person to confirm the exact stop in its window and record what they checked. The review does not choose a port, repeat the stopped work, mark it successful, or settle a worker. Confirming the root stop releases its hold on the project queue, so the next eligible run can start. Calls from an agent or agent session cannot request the confirmation, and no CLI command can supply it as a flag or JSON value.
+
+`review-merge <run-id>` lists uncertain merge calls. Inspect the exact PR and whether anything is queued or still pending. If you can establish what happened, use `--call <key> --outcome applied|not-applied` and record the evidence in the CodeAlta window. Resolve an uncertain merge before reviewing its stop; the merge review itself does not run or repeat a merge.
+
+If delivery of an invocation answer is uncertain, check the exact session's turns and pending prompts. Do not send the answer again. If it is proven not to have been delivered or queued, use `review-answer <run-id>` with the same invocation and step coordinates and confirm in the CodeAlta window. If submission was definitely rejected, no review is needed before trying again.
+
 ### Workflow compatibility and migration
+
+Read [Updating to Format 4 subflows](format-4-upgrade.md) before upgrading an installation with saved runs or legacy callers.
+
+Before deploying support for format-4 calls, review the update inventory for legacy `flow` callers. A file can be readable and writable but still need migration before a **new** run. The update preview flags legacy callers even when the target release supports their format number; it does not migrate them.
 
 **Before an update:** **Update now** fetches the exact release’s `workflow-formats.json` from GitHub. The check runs locally on saved workflows in the projects known to this CodeAlta profile and on shared workflows, including subflows as individual files. It checks format support, not block behavior, unsaved edits or historical run snapshots. It sends no project names or workflow contents to GitHub. The check runs again after the package download, before stopping the service.
 
 If the manifest is unavailable, invalid or for another release, or the inventory cannot be read, the settings update stops. A workflow must remain readable, writable and executable. Otherwise the page lists affected files and distinguishes an advertised migration path from a manual review or unknown format. Choose **Postpone update** and consult the release notes. A migration path is not a guarantee that a particular file can be converted. The updater never rewrites workflows. Preview and approve migrations separately with a Factory version that supports the path.
 
-`schema` without a workflow needs no project. Its result lists `factoryVersion`, `current`, `readable`, `writable`, `executable` and `migratable` (source formats with a complete path to current). With `--workflow`, the additional `workflow` object describes only the format: version, allowed actions, reason and possible target. An unsupported version is a successful inspection, not a successful check. Use `check` to validate the workflow itself.
+If Settings identifies a legacy subflow caller that this installation can migrate, postpone the update and use the migration notice in the current Factory canvas or the `codealta-factory-migrate` skill. You do not need to install the blocked update to review or apply that migration.
 
-`migrate` takes the project of the session or `--project`. Unlike `check`, a bare name **never falls back to a shared workflow**. A preview returns an array with the name, source, target, status, SHA-256 hash of the original bytes, steps, a diff of changed top-level fields and errors for each file. A file already in format 3 reports `current` without a rewrite. **The one migration path is from format 2 to format 3**, which changes the limit of loops (see [Format 2](workflow-reference.md#format-2)); a file of format 2 needs no migration to be read, run or saved. A file of another format reports `unsupported`. Errors, including a failed item in a batch, give exit code 1.
+`schema` without a workflow needs no project. Its result lists `factoryVersion`, `current`, `readable`, `writable`, `executable` and `migratable` (source formats with a complete path to current). With `--workflow`, the `workflow` object adds the version, allowed actions, possible target and any execution restriction due to `flow`. This inspection does not validate the graph; use `check` for that.
 
-When a path exists, review the diff before using `alta factory migrate <name> --confirm <confirmation> --to <target>`. Only a valid single-file transformation can be confirmed. The token binds the path, original bytes and resulting file, including its target format. A change requires a fresh preview. No bulk write, downgrade or automatic migration on open, save or start. Validate subflows separately first; the operation changes only the named JSON file, not scripts, subflows or snapshots of runs.
+`alta factory migrate --needed` lists saved local and shared workflows that need format 4 in this project under `needed`, with their current format and callers. It includes a legacy child even if its caller is already format 4. Unqualified calls look in the project first; `shared/` calls bypass local files. If any roots or files could not be inspected, `unchecked` lists them and the command exits with 1. Fix those before starting migration. The list does not validate workflows or change them.
+
+`migrate` takes the project of the session or `--project`. Unlike `check`, a bare name **never falls back to a shared workflow**. A preview lists the source and target formats, the source hash, steps, a diff and any errors. Formats 2 and 3 migrate to format 4; format 2 first gets the format-3 loop limit (see [Format 2](workflow-reference.md#format-2)). Format 4 reports `current` without a rewrite. Errors, including a failed item in a batch, give exit code 1.
+
+Workflows in formats 2 and 3 without `flow` can still start. Existing flat runs keep their stored graph and can resume. New subflow calls run in format 4 once the caller and its children are migrated and the graph passes validation. First migrate the referenced workflows, then preview the caller. The migrator rejects ambiguous uses such as a script that could read inline outputs, a prompt or report that used inline history, or unset child arguments. It never guesses an input or a return. A changed dependency invalidates a prior confirmation when it changes the resolved definition.
+
+When a path exists, review the diff before using `alta factory migrate <name> --confirm <confirmation> --to <target>`. The migration agent can ask for approval of several proposed diffs together, but each CLI confirmation still requires a valid single-file preview. For a caller that depends on a legacy child, a draft can show its diff before it can be validated; validate it again after migrating the child. The token binds the path, original bytes and resulting file, including its target format. A change requires a fresh preview. No bulk write, downgrade or automatic migration on open, save or start. The operation changes only the named JSON file, not scripts, subflows or snapshots of runs.
+
+If automatic migration cannot determine the data boundary, make a **separate, complete format-4 draft**. Review script accesses, reports and prompts; set `arguments` on each call (`{}` for no arguments), `returns` on exits that publish values, and `reads` on agents and decisions that use an agent or a summary (`[]` for no additional block results). A draft must match the format-4 schema, including its permitted fields, and pass the same reference checks. The preview shows additions, edits and removals; the migrator neither merges the draft with the old file nor invents mappings.
+
+First run `alta factory migrate <name> --dry-run --stdin < reviewed.json`. It lists scripts, `{report}` placeholders and possible inherited `INPUT_*` use by child blocks that need individual review. After checking each site, repeat the preview with one `--reviewed <site-id>` for each item listed. A missing, unknown or stale ID prevents a confirmation token; a site review cannot make a broken reference valid. Then confirm with `alta factory migrate <name> --confirm <confirmation> --to 4 --stdin --reviewed <site-id> … < reviewed.json`, repeating the same IDs and sending the same draft, including whitespace. Site IDs and the confirmation bind the original file, draft and resolved dependencies, including children, scripts and presets. If any changes, preview again. A successful confirmation backs up the old file and writes only the named workflow; it does not start a run.
 
 The service saves the original bytes under `$FACTORY_HOME/backups/migrations/`, checks the file again and replaces it atomically. The result names the backup. To restore, stop editing, verify that the file has no newer changes to keep, and copy that backup over the named `workflow.json`. Use a Factory that supports the restored format. Backups and previews may contain the workflow's private text.
 
@@ -339,6 +373,7 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 | `factory-editor-delegated`, `factory-editor-skipped` | The Agent and Skip badges and the settings of each mode |
 | `factory-editor-automations` | The settings of a workflow, with the form of a new automation |
 | `factory-editor-retrospective` | The sample retrospective in the Editor |
+| `factory-workflow-migration` | The format-4 migration notice, showing a legacy caller and child |
 | `factory-model-profiles` | The model profiles of the computer |
 | `factory-runs-waiting` | The list of the runs: one asks a question, two wait for a decision, one runs, and the finished ones with their cost, how often work was sent back, and their verdict |
 | `factory-run-running` | A run while its Quality gates run |
@@ -349,7 +384,8 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 | `factory-run-waiting` | The decision at the approval block, with what it is about |
 | `factory-run-finished` | A finished run with its verdict and its cost, at the step that ran because the review sent the work back |
 | `factory-run-step` | A step of that run opened to read: the review that sent the work back |
-| `factory-run-checks` | The result of a Quality gates block that failed |
+| `factory-run-checks` | A failed Quality gates result inside a subflow attempt, with its diagnostic visible |
+| `factory-run-invocation` | The exact Format-4 attempt opened from its caller card |
 | `factory-run-changed` | A run whose workflow has a newer version while it waits: the notice that it goes on with its own, with the two ways on |
 | `factory-run-continue` | The view *Manipulate* of the waiting run with **Migrate to it** ticked, on its graph: the new and changed blocks, what it carries, where its token would stand, the band that says a new run takes over, and beside it what else happens |
 | `factory-run-token-move` | The view *Manipulate* opened from the head of the waiting run, with **Move token** on: the points of the connections, the token put behind the review, at its port, on its way back to implement, and the counter of that connection |
@@ -359,8 +395,8 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 | `factory-cancel-dialog` | The dialog that cancels a run, with a field for why |
 | `factory-clean-up` | The Clean up dialog |
 | `factory-insights` | The Insights view over the runs of two weeks, on two versions of the workflow |
-| `factory-insights-more` | Its lower half: checks, decisions and versions |
-| `factory-insights-run` | Insights for one run, of those that started between two moments |
+| `factory-insights-more` | Its lower half: root checks and decisions, subflow checks and versions |
+| `factory-insights-run` | Insights with the selected single-run filter and time range visible |
 | `factory-start-dialog` | The Start a run dialog |
 | `factory-start-inputs` | The Start a run dialog of a workflow with inputs |
 | `factory-overview` | The three views in one picture, for the README: Runs in front, the Editor and Insights behind it, each with its name. It is joined from `factory-editor`, `factory-runs-waiting` and `factory-insights` |
@@ -372,7 +408,7 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 
 A release is the tool `Cocoar.CodeAlta.Factory` on nuget.org and a GitHub release with its notes. **The tag is the version:** a tag `v<version>` on `main` releases that version, and nothing in the repository holds it. `FactoryVersion` in [`Contracts.cs`](../plugin/factory/Contracts.cs), which the plugin, the service and the package share, says `0.0.0-dev` there, the version of a build from a checkout; the release run writes the version of its tag into it before it packs.
 
-The release notes include the workflow format capabilities; the attached `workflow-formats.json` records them for that exact tag. Both come from the service built after stamping the version. The release job downloads the uploaded manifest and compares it with the original. If the upload or verification fails, rerun the release job for the same tag; the NuGet push skips duplicates. CI checks the packaged service, embedded schema and editor together. For the earlier tags `v0.1.0`, `v0.1.1`, `v0.1.2` and `v0.2.0`, the editor creates format 2 and the service validates only format 2 (see each tag’s `ui/graph.js` and `Definitions.cs`). This does not mean those editors preserve optional fields added later.
+The release notes include the workflow format capabilities and the [upgrade cautions](format-4-upgrade.md). The attached `workflow-formats.json` records the capabilities, including `subflowFormat`, for that exact tag. Both come from the service built after stamping the version. The release job downloads the uploaded manifest and compares it with the original. If the upload or verification fails, rerun the release job for the same tag; the NuGet push skips duplicates. CI checks the packaged service, embedded schema and editor together. For the earlier tags `v0.1.0`, `v0.1.1`, `v0.1.2` and `v0.2.0`, the editor creates format 2 and the service validates only format 2 (see each tag’s `ui/graph.js` and `Definitions.cs`). This does not mean those editors preserve optional fields added later.
 
 The project's `release` workflow checks the main commit and runs the quality gates. The read-only `release-preview` workflow can also use an unmerged branch. Both analyze **committed changes only**, between the previous tag and the exact commit printed by preflight. They use three agent blocks with the same model profile:
 

@@ -38,11 +38,11 @@ public sealed partial class RunEngine
 
     // The pause of a run as the canvas and alta show it: requested while a block still works or asks, paused once none
     // does. A run that is not paused, or no longer on its way, has none.
-    internal static RunPause? PauseOf(RunRow run, List<BlockRow> rows)
+    internal static RunPause? PauseOf(RunRow run, List<BlockRow> rows, string[]? invocationWork = null)
     {
         if (run.Pause == null || run.ContinuedBy != null || run.Status is not (RunStatus.Running or RunStatus.Blocked)) return null;
         var mark = MarkOf(run)!;
-        var busy = rows.Where(r => Works(r.Status)).OrderBy(r => r.Id).Select(r => r.BlockId).Distinct().ToArray();
+        var busy = invocationWork ?? rows.Where(r => Works(r.Status)).OrderBy(r => r.Id).Select(r => r.BlockId).Distinct().ToArray();
         return new RunPause(busy.Length > 0 ? RunPause.Requested : RunPause.Paused, mark.By, mark.At, mark.Note, busy);
     }
 
@@ -50,8 +50,12 @@ public sealed partial class RunEngine
     // change) has ended, and the run stands. Not when the change also stopped the run: that is told already.
     private static void TookHold(RunRow run, bool worked, List<BlockRow> rows, List<(RunRow Run, string Block, Message Body)> told)
     {
-        if (run.Pause != null && worked && !Working(rows) && told.All(t => t.Block != ""))
-            told.Add((run, "", M("Pausiert: Kein Baustein arbeitet mehr.", "Paused: no block works any more.")));
+        if (run.Pause != null && worked && !Working(rows)) ToldPaused(run, told);
+    }
+
+    private static void ToldPaused(RunRow run, List<(RunRow Run, string Block, Message Body)> told)
+    {
+        if (told.All(t => t.Block != "")) told.Add((run, "", M("Pausiert: Kein Baustein arbeitet mehr.", "Paused: no block works any more.")));
     }
 
     // Pauses a run on its way: no new round of it begins. Anyone pauses, as anyone cancels. A run paused already stays
@@ -80,6 +84,7 @@ public sealed partial class RunEngine
             }
         }
         finally { gate.Release(); }
+        WakeLockWaiters();
         return await Get(runId, true);
     }
 
@@ -103,23 +108,35 @@ public sealed partial class RunEngine
                     $"A person paused the run: a person lets it run again, with Let it run in the Factory canvas or `alta factory resume {runId}` in a terminal. The session of an agent does not lift the pause of a person."));
             var definition = Definition(run);
             var rows = await db.Blocks.Where(b => b.RunId == runId).ToListAsync();
+            var inside = new List<(RunRow, string, Message)>();
             var now = DateTime.UtcNow;
             // Their time begins now: until then they had not begun.
             foreach (var row in rows.Where(r => r.Status == BlockStatus.Paused).OrderBy(r => r.Id))
             {
-                row.Status = Idle(definition, row.BlockId);
+                var local = definition;
+                if (row.InvocationId != "")
+                {
+                    if (await ActiveInvocation(db, runId, row.InvocationId) is not { } scope) continue;
+                    local = Definition(scope);
+                }
+                row.Status = Idle(local, row.BlockId);
                 row.StartedAt = now;
-                started.Add(new BlockExecution(runId, row.BlockId, row.Round));
+                started.Add(BlockExecution.Of(row));
+                if (row.InvocationId != "" && row.Status == BlockStatus.Waiting)
+                    inside.Add((run, "", M("Ein Subflow wartet auf deine Entscheidung.", "A subflow needs your decision.")));
             }
             run.Pause = null;
             Record(db, runId, "resume", by: by);
             // The run keeps its status and its error: a round that begins changes no round that failed.
-            waits = Owns(run) && started.Any(next => definition.Block(next.BlockId).ManualDecision);
+            waits = Owns(run) && rows.Any(row => row.Status == BlockStatus.Waiting &&
+                started.Any(next => next.InvocationId == row.InvocationId && next.BlockId == row.BlockId && next.Round == row.Round));
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
-            attention = Attention(run, definition, started, run.Status);
+            attention = Attention(run, definition, started.Where(next => next.IsRoot).ToList(), run.Status);
+            attention.AddRange(inside.Distinct());
         }
         finally { gate.Release(); }
+        WakeLockWaiters();
         foreach (var next in started) Runner.Start(next);
         // As when a wait block begins to wait after a result: the files a person is asked to decide on are kept.
         if (waits) Background(async () => await Checkpoint(runId, "wait"));

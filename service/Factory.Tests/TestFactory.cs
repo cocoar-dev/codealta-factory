@@ -238,6 +238,7 @@ internal sealed class TestFactory : IAsyncDisposable
     public string Project => Path.Combine(folder, "project");
 
     private readonly TimeProvider? clock;
+    private readonly string gitHubExecutable;
 
     // The first TypeScript a process transpiles loads the compiler JsEval embeds into Jint; every later one, also of
     // another ScriptHost, is quick. Measured on 2026-12-15 on 11 cores: 1.7 s at a load of 6, 8.7 s under 33 busy loops
@@ -253,27 +254,31 @@ internal sealed class TestFactory : IAsyncDisposable
             .Transpile("export const warm: number = 1;");
     });
 
-    public TestFactory(TimeProvider? clock = null)
+    public TestFactory(TimeProvider? clock = null, string? ghExecutable = null)
     {
         _ = Transpiler.Value;
         this.clock = clock;
         Directory.CreateDirectory(Project);
         Alta.WorktreeRoot = folder;
+        // A test that forgets its fake must never run the developer's authenticated gh.
+        gitHubExecutable = ghExecutable ?? Path.Combine(folder, "missing-fixture-gh");
         Core = Open();
     }
 
     private FactoryCore Open()
     {
-        var core = new FactoryCore(Path.Combine(folder, "factory.db"), Alta, new FactoryOptions(QuestionPoll: TimeSpan.FromMilliseconds(50)), clock);
+        var core = new FactoryCore(Path.Combine(folder, "factory.db"), Alta,
+            new FactoryOptions(QuestionPoll: TimeSpan.FromMilliseconds(50)) { GitHubExecutable = gitHubExecutable }, clock);
         Alta.Gateway = core.Agents;
         return core;
     }
 
     // The service ends and starts again: what it had in memory is gone, the database stays.
-    public async Task Restart()
+    public async Task Restart(Action<FactoryCore>? beforeResume = null)
     {
         await Core.DisposeAsync();
         Core = Open();
+        beforeResume?.Invoke(Core);
         await Core.Engine.ResumeAll();
     }
 

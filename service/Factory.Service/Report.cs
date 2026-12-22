@@ -31,7 +31,8 @@ public static class CompletionReport
     }).Where(line => !string.IsNullOrWhiteSpace(line)).Select(line => line!).ToArray();
 
     // rows: the latest finished execution of every block, in the order they ended. repos: the further repositories of the run.
-    public static RunReport Of(RunRow run, WorkflowDefinition definition, IReadOnlyList<BlockRow> rows, IReadOnlyList<RunRepo>? repos = null)
+    public static RunReport Of(RunRow run, WorkflowDefinition definition, IReadOnlyList<BlockRow> rows, IReadOnlyList<RunRepo>? repos = null,
+        IReadOnlyDictionary<string, string>? inputs = null, Func<BlockRow, InvocationMeasure?>? invocation = null)
     {
         var source = RunEngine.SourceOf(run);
         var sections = new List<ReportSection>();
@@ -48,7 +49,7 @@ public static class CompletionReport
         Add(M("Workflow", "Workflow"), definition.DisplayName ?? run.Workflow);
         if (source is { Kind: not "text" }) Add(M("Quelle", "Source"), source.Url == null ? $"{source.Id} · {source.Title}" : $"{source.Title} ({source.Url})");
         Add(M("Auftrag", "Task"), run.Task);
-        Add(M("Eingaben", "Inputs"), RunEngine.InputsOf(run).Where(i => i.Value.Length > 0).Select(i => $"{i.Key} = {i.Value}").ToArray());
+        Add(M("Eingaben", "Inputs"), (inputs ?? RunEngine.InputsOf(run)).Where(i => i.Value.Length > 0).Select(i => $"{i.Key} = {i.Value}").ToArray());
         if (run.Outcome is "stopped" or "failed") Add(M("Ergebnis", "Outcome"), run.Outcome == "stopped" ? M("angehalten", "stopped").In(run.Language) : M("gescheitert", "failed").In(run.Language));
         if (run.TargetCommit != null) Add(M("Basis", "Base"), $"{run.TargetBranch} · {run.TargetCommit}");
         if (run.Worktree != null) Add(WorktreeHeading, run.Worktree);
@@ -67,6 +68,33 @@ public static class CompletionReport
             var type = made?.Type ?? block.Type;
             using var output = JsonDocument.Parse(row.Output ?? "null");
             var result = output.RootElement;
+            if (block.Type == "flow" && invocation?.Invoke(row) is { } measure)
+            {
+                var elapsed = measure.Seconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+                var human = measure.HumanWaitSeconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+                var locked = measure.LockWaitSeconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+                var lines = new List<string>
+                {
+                    M($"{elapsed} s gesamt · {human} s auf Menschen · {locked} s auf Sperren",
+                      $"{elapsed} s elapsed · {human} s awaiting people · {locked} s awaiting locks").In(run.Language)
+                };
+                if (row.Port != null) lines.Add($"→ {row.Port}");
+                if (measure.Usage is { } usage)
+                {
+                    lines.Add(M($"{usage.InputTokens} Eingabe- und {usage.OutputTokens} Ausgabe-Tokens",
+                        $"{usage.InputTokens} input and {usage.OutputTokens} output tokens").In(run.Language));
+                    lines.AddRange(InvocationMeasurements.Costs([usage]).Select(cost =>
+                        $"{cost.Value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)} {cost.Key}"));
+                }
+                if (result.ValueKind == JsonValueKind.Object)
+                {
+                    if (result.TryGetProperty("summary", out var returned)) lines.AddRange(Lines(returned));
+                    foreach (var (field, heading) in Facts)
+                        if (result.TryGetProperty(field, out var fact)) lines.AddRange(Lines(fact).Select(line => $"{heading.In(run.Language)}: {line}"));
+                }
+                Add(At(M("Subflow", "Subflow"), row), lines.ToArray());
+                continue;
+            }
             if (type is "command" or "git" or "github")
             {
                 var code = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("exitCode", out var exit) ? exit.GetRawText() : "?";

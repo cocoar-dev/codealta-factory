@@ -14,8 +14,7 @@ public class ExampleWorkflowTests
         return Path.Combine(dir!.FullName, "plugin", "factory", "samples");
     }
 
-    // A project with the samples installed in it: the workflows to .alta/factory/workflows and the presets to
-    // .alta/factory/agents. Its shared root is empty, so only the project counts.
+    // Copy only the checked-in JSON and presets to a local fixture. No plugin, service or profile is installed.
     private sealed class ExampleProject : IDisposable
     {
         public readonly string Directory = TestFolders.New("examples");
@@ -110,23 +109,102 @@ public class ExampleWorkflowTests
     }
 
     [Fact]
-    public void Every_example_workflow_loads_without_errors_and_its_presets_are_resolved()
+    public void Every_sample_and_project_workflow_resolves_without_a_legacy_exception()
     {
         using var project = new ExampleProject();
         var folders = Directory.GetDirectories(project.Workflows).Order().ToArray();
         Assert.NotEmpty(folders);
+        var used = new HashSet<string>();
         foreach (var folder in folders)
         {
-            var (_, errors, _, _) = WorkflowFiles.Read(folder, null, project.Shared, project.Workflows);
+            var (read, errors, _, _) = WorkflowFiles.Read(folder, null, project.Shared, project.Workflows);
             Assert.True(errors.Length == 0, $"{Path.GetFileName(folder)} has errors: {string.Join("; ", errors.Select(e => e.En))}");
-            var expanded = WorkflowFiles.Load(folder, null, project.Shared, project.Workflows);
-            Assert.NotEmpty(expanded.Blocks);
-            Assert.All(expanded.Blocks.Where(b => b.Use != null), b => Assert.False(string.IsNullOrWhiteSpace(b.UseVersion), $"{b.Id} has no preset version"));
+            var workflow = WorkflowFiles.Load(folder, null, project.Shared, project.Workflows);
+            Assert.NotEmpty(workflow.Blocks);
+            Assert.Null(WorkflowFormatsPolicy.StartFault(workflow));
+            foreach (var b in read.Blocks.Where(b => b.Use != null))
+            {
+                Assert.False(string.IsNullOrWhiteSpace(b.UseVersion), $"{b.Id} has no preset version");
+                used.Add(b.Use!);
+            }
         }
         // Every example preset is used by an example, and each reads without fault.
         var presets = Presets.List(Presets.ForProject(project.Directory, project.Shared));
         Assert.Equal(["implement", "improve", "plan", "publish", "retrospect", "review", "summarize", "triage"], presets.Select(p => p.Name).Order());
-        var used = folders.SelectMany(folder => WorkflowFiles.Load(folder, null, project.Shared, project.Workflows).Blocks).Select(b => b.Use).OfType<string>().ToHashSet();
         Assert.Equal(presets.Select(p => p.Name).Order(), used.Order());
+        var workflows = ProjectWorkflows();
+        foreach (var folder in Directory.GetDirectories(workflows))
+        {
+            if (!File.Exists(Path.Combine(folder, "workflow.json"))) continue;
+            // The project workflows use the shipped presets as shared defaults.
+            var workflow = WorkflowFiles.Load(folder, null, project.Workflows, workflows);
+            Assert.NotEmpty(workflow.Blocks);
+            Assert.Null(WorkflowFormatsPolicy.StartFault(workflow));
+        }
+    }
+
+    [Theory]
+    [InlineData("issue-to-merge", true)]
+    [InlineData("bugfix", false)]
+    [InlineData("feature", false)]
+    public async Task Packaged_gate_rework_supplies_only_public_details_to_the_next_implementation_turn(string name, bool sample)
+    {
+        await using var factory = new TestFactory();
+        using var example = new ExampleProject();
+        var directory = sample ? example.Workflows : ProjectWorkflows();
+        var shipped = WorkflowFiles.Load(Path.Combine(directory, name), null, sample ? example.Shared : example.Workflows, directory);
+        foreach (var profile in new[] { "analyze", "build", "review", "routine" })
+            await factory.Core.Models.Save(new(profile, "fake:model", null, null), null);
+        var qualityGates = shipped.ResolvedFlows!["gates"];
+        Assert.Equal(4, shipped.Version);
+        Assert.Equal(4, qualityGates.Definition.Version);
+        Assert.Equal(new[] { "detail", "summary" }, qualityGates.Definition.Block("fail").Returns!.Keys.Order());
+        Assert.Equal("summary", Assert.Single(qualityGates.Definition.Block("pass").Returns!).Key);
+        // Keep the shipped caller, ports and return contract. The two fixture commands cannot
+        // install, run CI or access GitHub. Stop before publishing or any approval.
+        var child = qualityGates.Definition with
+        {
+            Blocks = qualityGates.Definition.Blocks.Select(b => b.Type != "checks" ? b : b with
+            {
+                Checks = [
+                    new CheckDefinition { Name = "setup", Command = "echo PRIVATE_PASS_OUTPUT" },
+                    new CheckDefinition { Name = "fixture-test", Command = TestShell.Of(
+                        "test -f fixed || { echo public-test-failure >&2; exit 1; }",
+                        "if not exist fixed (echo public-test-failure 1>&2 & exit /b 1) else (exit /b 0)") }
+                ]
+            }).ToArray()
+        };
+        var workflow = shipped with
+        {
+            Worktree = false,
+            ResolvedFlows = new(shipped.ResolvedFlows) { ["gates"] = qualityGates with { Definition = child } }
+        };
+        var implementations = 0;
+        factory.Alta.Answer = request =>
+        {
+            if (request.Title.Contains(" · triage · ", StringComparison.Ordinal)) return TestFactory.Result(name == "bugfix" ? "fix" : "build");
+            if (!request.Title.Contains(" · implement · ", StringComparison.Ordinal)) return null;
+            if (Interlocked.Increment(ref implementations) == 2) File.WriteAllText(factory.File("fixed"), "fixture fix");
+            return TestFactory.Result("next");
+        };
+        var source = new RunSource("issue", "11", "Fixture", "https://example.invalid/issues/11", null, [], []);
+        var run = await factory.Core.Engine.Start(workflow, factory.Request(name) with { Source = source }, "alta-1");
+        var ready = await factory.Until(run.Id, current => current.Status == RunStatus.Blocked || current.Blocks.Any(b => b.Block == "gates" && b.Port == "pass"),
+            "a new gate attempt passes after rework");
+        Assert.NotEqual(RunStatus.Blocked, ready.Status);
+        var gates = ready.Blocks.Where(b => b.Block == "gates").OrderBy(b => b.Round).ToArray();
+        Assert.Equal(new[] { "fail", "pass" }, gates.Select(b => b.Port));
+        using var failure = JsonDocument.Parse(gates[0].Output!);
+        Assert.Contains("fixture-test", failure.RootElement.GetProperty("summary").GetString());
+        Assert.Contains("public-test-failure", failure.RootElement.GetProperty("detail").GetString());
+        Assert.DoesNotContain("PRIVATE_PASS_OUTPUT", gates[0].Output);
+        Assert.False(failure.RootElement.TryGetProperty("checks", out _));
+        Assert.False(failure.RootElement.TryGetProperty("revision", out _));
+        var second = Assert.Single(factory.Alta.Sent, s => s.Request.Title.Contains(" · implement · ", StringComparison.Ordinal) &&
+            s.Request.Prompt.Contains("You run in round 2", StringComparison.Ordinal));
+        Assert.Contains("public-test-failure", second.Request.Prompt);
+        Assert.DoesNotContain("PRIVATE_PASS_OUTPUT", second.Request.Prompt);
+        Assert.Equal(2, implementations);
+        Assert.DoesNotContain(factory.Alta.Sent, s => s.Request.Title.Contains(" · publish · ", StringComparison.Ordinal));
     }
 }

@@ -69,15 +69,16 @@ public sealed partial class FactoryPlugin
         finally { updateCheck.Release(); }
     }
 
-    internal sealed record FormatIssue(string Name, int? Version, string Reason);
-    internal sealed record UpdatePreview(string Version, int Target, int Count, List<FormatIssue> Issues);
+    internal sealed record FormatIssue(string Name, int? Version, string Reason, bool NeedsCurrentMigration = false);
+    internal sealed record UpdatePreview(string Version, int Target, int Count, List<FormatIssue> Issues, int? SubflowFormat = null);
 
     internal static WorkflowFormats TargetFormats(string version, string json)
     {
         var target = JsonSerializer.Deserialize<WorkflowFormats>(json, Web);
         if (target == null || target.FactoryVersion != version || target.Current <= 0 ||
             target.Readable?.Contains(target.Current) != true || target.Executable?.Contains(target.Current) != true ||
-            target.Writable?.Contains(target.Current) != true || target.Migratable == null)
+            target.Writable?.Contains(target.Current) != true || target.Migratable == null ||
+            target.SubflowFormat is { } calls && (calls > target.Current || !target.Executable.Contains(calls)))
             throw new JsonException("Invalid release format manifest.");
         return target;
     }
@@ -89,6 +90,16 @@ public sealed partial class FactoryPlugin
             target.Writable.Contains(version.Value)) return null;
         return target.Migratable.Contains(version.Value) ? "migration" : "manual";
     }
+
+    internal static string? FileFormatRisk(WorkflowFormats target, WorkflowFormat file) =>
+        file.Reason == "migration-required"
+            ? file.Version is { } version && target.Migratable.Contains(version) ? "migration" : "manual"
+            : FormatRisk(target, file.Version);
+
+    internal static FormatIssue? UpdateIssue(WorkflowFormats target, WorkflowFormat file, string prefix) =>
+        FileFormatRisk(target, file) is { } reason
+            ? new(prefix + file.Name, file.Version, reason, file.Reason == "migration-required" && file.MigrationTarget != null)
+            : null;
 
     private async Task<UpdatePreview> PreviewUpdate(string? requested, CancellationToken token)
     {
@@ -114,13 +125,13 @@ public sealed partial class FactoryPlugin
             var files = await factory.ListWorkflowFormats(directory);
             count += files.Length;
             foreach (var file in files)
-                if (FormatRisk(target, file.Version) is { } reason)
-                    issues.Add(new(prefix + file.Name, file.Version, reason));
+                if (UpdateIssue(target, file, prefix) is { } issue)
+                    issues.Add(issue);
         }
         await Inspect(null, "");
         foreach (var project in (await Projects(token)).DistinctBy(p => p.Directory))
             await Inspect(project.Directory, project.Name + " / ");
-        return new(requested, target.Current, count, issues);
+        return new(requested, target.Current, count, issues, target.SubflowFormat);
     }
 
     internal static bool ActiveRuns(ServiceStatus status) => status.AgentRequests > 0 || status.Projects.Any(p => p.Running + p.NeedsYou > 0);

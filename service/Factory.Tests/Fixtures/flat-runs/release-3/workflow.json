@@ -1,0 +1,12 @@
+{
+  "version": 3,
+  "maxReturns": 5,
+  "inputs": [{ "name": "suite", "required": true }],
+  "blocks": [
+    { "id": "gates", "type": "flow", "flow": "approval", "ports": ["approved"] }
+  ],
+  "connections": [
+    { "from": "start", "port": "next", "to": "gates" },
+    { "from": "gates", "port": "approved", "to": "end" }
+  ]
+}

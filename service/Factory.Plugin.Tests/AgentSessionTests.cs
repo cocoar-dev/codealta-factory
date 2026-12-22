@@ -114,18 +114,53 @@ public class AgentSessionTests
         Assert.Single(bridge.Alta.Sessions);
     }
 
-    [Fact]
-    public async Task A_request_with_a_title_the_Factory_does_not_give_fails_and_reaches_no_session_of_the_person()
+    [Theory]
+    [InlineData("Meine Session")]
+    [InlineData("Meine Session · 0123456789ab/0123456789abcdef0123456789abcdef")]
+    [InlineData("Meine Session · agent · 0123456789ab/0123456789abcdef")]
+    [InlineData("Meine Session · no block ID · 0123456789ab/0123456789abcdef0123456789abcdef")]
+    public async Task A_request_with_a_title_the_Factory_does_not_give_fails_and_reaches_no_session_of_the_person(string title)
     {
         var bridge = await Start();
         await using var _ = bridge;
-        var own = bridge.Alta.Add(bridge.Here.Id, "Meine Session");
+        var own = bridge.Alta.Add(bridge.Here.Id, title);
 
         var turn = await bridge.Ask(new Factory.Contracts.AgentRequest("r-1", bridge.Here.Id, null, own.Title, "Factory r-1\nprompt", null, null, null, null, "", null, false, null));
         Assert.False(turn.Ok);
-        Assert.Contains("a title the Factory does not give its sessions: Meine Session", turn.Error);
+        Assert.Contains("a title the Factory does not give its sessions: " + title, turn.Error);
         Assert.Empty(own.Turns);
         Assert.Empty(bridge.Alta.Sent(own.Id));
+    }
+
+    [Fact]
+    public async Task Namesake_agents_in_parallel_calls_get_distinct_sessions_and_the_root_archives_both()
+    {
+        await using var bridge = await Start();
+        bridge.Alta.Answer = _ => Result("next", "published");
+        var workflowRoot = Path.Combine(bridge.Here.Path, ".alta", "factory", "workflows");
+        Workflow("leaf", """
+            {"version":4,"blocks":[{"id":"same","type":"agent","prompt":"Child work."},{"id":"done","type":"exit"}],
+             "connections":[{"from":"start","port":"next","to":"same"},{"from":"same","port":"next","to":"done"}]}
+            """);
+        Workflow("outer", """
+            {"version":4,"blocks":[{"id":"first","type":"flow","flow":"leaf","ports":["done"]},{"id":"second","type":"flow","flow":"leaf","ports":["done"]}],
+             "connections":[{"from":"start","port":"next","to":"first"},{"from":"start","port":"next","to":"second"},
+              {"from":"first","port":"done","to":"end"},{"from":"second","port":"done","to":"end"}]}
+            """);
+        var run = await bridge.StartInvocationTrial("outer");
+        await Until(bridge, run.Id, "finished");
+        await Bridge.Until(() => bridge.Alta.Sessions.Count == 2 && bridge.Alta.Sessions.All(s => s.Archived), "the root archives both child sessions");
+        var sessions = bridge.Alta.Sessions.ToArray();
+        Assert.Equal(2, sessions.Select(s => s.Title).Distinct().Count());
+        Assert.All(sessions, session =>
+        {
+            Assert.Matches(@"^Trial · same · " + run.Id + @"/[0-9a-f]{32}$", session.Title);
+            Assert.Single(bridge.Alta.Sent(session.Id));
+            Assert.Contains("Child work.", Assert.Single(session.Turns).Prompt);
+        });
+
+        void Workflow(string name, string json) =>
+            File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(workflowRoot, name)).FullName, "workflow.json"), json);
     }
 
     [Fact]

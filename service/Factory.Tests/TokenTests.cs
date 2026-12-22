@@ -1,5 +1,6 @@
 using Factory.Contracts;
 using Factory.Service;
+using Microsoft.EntityFrameworkCore;
 using static Factory.Tests.TestFactory;
 
 namespace Factory.Tests;
@@ -318,14 +319,20 @@ public class TokenTests
     }
 
     [Fact]
-    public async Task A_token_in_a_subflow_is_at_its_block_by_the_dotted_id()
+    public async Task A_token_waiting_in_a_subflow_is_projected_to_its_public_caller()
     {
         await using var factory = new TestFactory();
         factory.Workflow("review", [Wait("look", "pass"), Exit("pass")], ["start.next -> look", "look.pass -> pass"]);
         factory.Workflow("outer", [Flow("gates", "review", "pass"), Wait("owner", "ok")], ["start.next -> gates", "gates.pass -> owner", "owner.ok -> end"]);
         var run = await factory.Start("outer");
-        Assert.Equal(["gates.look#0:waiting"], Shown(await Checked(factory, run.Id)));
-        Assert.Equal(["gates.look.pass -> owner#0:waiting"], Shown(await Decide(factory, run.Id, "gates.look", "pass")));
+        var waiting = await factory.Until(run.Id, r => r.Invocations is [{ InputStatus: "waiting" }], "the private decision waits");
+        Assert.Equal(["gates#0:waiting"], Shown(waiting));
+        await using var db = factory.Core.Store.Open();
+        var scope = Assert.Single(waiting.Invocations!).Id;
+        var row = await db.Blocks.AsNoTracking().SingleAsync(b => b.RunId == run.Id && b.InvocationId == scope && b.BlockId == "look");
+        await factory.Core.Engine.DecideInvocation(BlockExecution.Of(row), "pass");
+        await factory.Until(run.Id, r => r.Waiting.Contains("owner"), "the root takes the returned port");
+        Assert.Equal(["gates.pass -> owner#0:waiting"], Shown(await Checked(factory, run.Id)));
     }
 
     // A run that continues another: a token at its entry, which came as the open round of the run before did, one at the

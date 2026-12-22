@@ -74,20 +74,21 @@ public sealed class Retention(FactoryStore store, RunEngine engine, IClientTrans
             token.ThrowIfCancellationRequested();
             var keep = days ?? (keeps.TryGetValue((run.ProjectDirectory, run.Workflow), out var known) ? known : keeps[(run.ProjectDirectory, run.Workflow)] = KeepOf(run));
             if (days == null && keep == 0 || (run.EndedAt ?? run.CreatedAt).AddDays(keep) > now) continue;
-            if (await engine.HasWorktree(run))
+            try
             {
-                try { await engine.CleanupWorktree(run.Id); }
-                catch (Exception error) when (error is not OperationCanceledException)
-                {
-                    kept.Add(run.Id);
-                    reasons[run.Id] = error is IHasText said ? said.Text : Message.Same(error.Message);
-                    continue;
-                }
+                // This guard matters even without a worktree: a private outstanding call must not
+                // be archived or lose its audit rows when a cancelled root is swept.
+                await using (var db = store.Open()) await RunEngine.KeepUnconfirmedInvocationWork(db, run);
+                if (await engine.HasWorktree(run)) await engine.CleanupWorktree(run.Id);
+                if (run.ArchivePending) await Archive(run);
+                await engine.DeleteRun(run.Id, keepFacts: true);
+                removed.Add(run.Id);
             }
-            // Its sessions are archived a last time before the record of them goes.
-            if (run.ArchivePending) await Archive(run);
-            await engine.DeleteRun(run.Id, keepFacts: true);
-            removed.Add(run.Id);
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                kept.Add(run.Id);
+                reasons[run.Id] = error is IHasText said ? said.Text : Message.Same(error.Message);
+            }
         }
         if (keepFacts > 0)
         {

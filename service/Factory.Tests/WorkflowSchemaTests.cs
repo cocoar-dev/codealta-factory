@@ -14,6 +14,7 @@ public class WorkflowSchemaTests
     [Theory]
     [InlineData(2, "maxReturns")]
     [InlineData(3, "maxRounds")]
+    [InlineData(4, "maxRounds")]
     public void Schema_has_exactly_the_writable_file_fields_before_resolution(int format, string ofAnotherFormat)
     {
         using var document = JsonDocument.Parse(ReadSchema(format));
@@ -23,8 +24,8 @@ public class WorkflowSchemaTests
 
         var options = new JsonSerializerOptions(WorkflowDefinition.FileJson);
         options.MakeReadOnly(populateMissingResolver: true);
-        Fields<WorkflowDefinition>(root, "subflows", ofAnotherFormat);
-        Fields<BlockDefinition>(definitions.GetProperty("block"), "script", "useVersion", "outputs");
+        Fields<WorkflowDefinition>(root, "subflows", "resolvedFlows", ofAnotherFormat);
+        Fields<BlockDefinition>(definitions.GetProperty("block"), format == 4 ? ["script", "useVersion", "outputs"] : ["script", "useVersion", "outputs", "arguments", "returns"]);
         Fields<BlockAppearance>(definitions.GetProperty("appearance"));
         Fields<CheckDefinition>(definitions.GetProperty("check"));
         Fields<ConnectionDefinition>(definitions.GetProperty("connection"), ofAnotherFormat);
@@ -43,6 +44,7 @@ public class WorkflowSchemaTests
     [Theory]
     [InlineData(2)]
     [InlineData(3)]
+    [InlineData(4)]
     public void Only_a_wait_can_choose_a_decision_mode_and_skip_needs_a_port(int format)
     {
         var schema = JsonSchema.FromText(ReadSchema(format));
@@ -71,10 +73,9 @@ public class WorkflowSchemaTests
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root != null && !Directory.Exists(Path.Combine(root.FullName, "plugin", "factory", "samples"))) root = root.Parent;
         Assert.NotNull(root);
-        var schema = JsonSchema.FromText(ReadSchema());
+        var schemas = new Dictionary<int, JsonSchema>();
         Check("plugin/factory/samples/workflows", "workflow.json");
         // Unmodified plugin/factory/samples/workflows/<name>/workflow.json from the tag in each filename.
-        schema = JsonSchema.FromText(ReadSchema(2));
         Check("service/Factory.Tests/Fixtures/workflow-2", "*.json");
 
         void Check(string folder, string pattern)
@@ -84,6 +85,8 @@ public class WorkflowSchemaTests
             foreach (var file in files)
             {
                 using var document = JsonDocument.Parse(File.ReadAllText(file));
+                var version = document.RootElement.GetProperty("version").GetInt32();
+                if (!schemas.TryGetValue(version, out var schema)) schemas[version] = schema = JsonSchema.FromText(ReadSchema(version));
                 Assert.True(schema.Evaluate(document.RootElement).IsValid, file);
             }
         }
@@ -95,7 +98,7 @@ public class WorkflowSchemaTests
         var schema = JsonSchema.FromText(ReadSchema());
         var workflow = JsonNode.Parse("""
             {
-              "version": 3,
+              "version": 4,
               "inputs": [{"name":"target", "choices":["test","prod"]}],
               "repos": [{"name":"docs", "branch":"main"}],
               "blocks": [{"id":"plan", "use":"planner", "appearance":{"width":300,"icon":"search"}}],
@@ -119,6 +122,7 @@ public class WorkflowSchemaTests
         Reject(workflow, "version", "2");
         Reject(workflow, "maxRounds", "3");
         Reject(workflow, "subflows", "[]");
+        Reject(workflow, "resolvedFlows", "{}");
         Reject(workflow["layout"]!, "plan", "[1]");
         var connection = workflow["connections"]![0]!;
         Reject(connection, "fromOffset", "0.2");
@@ -140,5 +144,22 @@ public class WorkflowSchemaTests
         Assert.False(Valid());
         block["ports"] = new JsonArray("ok");
         Assert.True(Valid());
+    }
+
+    [Theory]
+    [InlineData("""{"id":"call","type":"flow","flow":"shared/check","ports":["pass"],"arguments":{"suite":"{input.suite}"},"timeout":"00:20:00","lock":"check"}""", true)]
+    [InlineData("""{"id":"call","type":"flow","flow":"check","ports":["error"]}""", false)]
+    [InlineData("""{"id":"call","type":"flow","flow":"../check","ports":["pass"]}""", false)]
+    [InlineData("""{"id":"call","type":"flow","flow":"check","ports":["pass"],"arguments":{"suite":2}}""", false)]
+    [InlineData("""{"id":"out","type":"exit","returns":{"details":"{checks.checks}"}}""", true)]
+    [InlineData("""{"id":"error","type":"exit"}""", false)]
+    [InlineData("""{"id":"out","type":"exit","returns":{"not.a.name":"result"}}""", false)]
+    [InlineData("""{"id":"out","type":"exit","arguments":{}}""", false)]
+    [InlineData("""{"id":"out","type":"wait","ports":["approve"],"returns":{}}""", false)]
+    public void The_schema_checks_contract_field_kinds_and_the_reserved_error_port(string block, bool valid)
+    {
+        var schema = JsonSchema.FromText(ReadSchema(4));
+        using var document = JsonDocument.Parse($$"""{"version":4,"blocks":[{{block}}],"connections":[{"from":"start","port":"next","to":"out"}]}""");
+        Assert.Equal(valid, schema.Evaluate(document.RootElement).IsValid);
     }
 }

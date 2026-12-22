@@ -345,14 +345,12 @@ public class ContinueTests
         var changes = WorkflowDefinition.Changes(before, factory.Load("product"));
         Assert.Equal(["play"], changes.Added);
         Assert.Equal(["old"], changes.Removed);
-        // The preset changed its prompt, the script its file, the subflow the command of its block, which comes with the
-        // blocks the subflow became, after those of the workflow.
-        Assert.Equal(["lead: prompt, tier, reads", "triage: prompt, use", "probe: file", "gate: checks", "owner: ports", "gates.lint: command"],
+        // Changes to a saved child are reported at its public caller, not by exposing private block names.
+        Assert.Equal(["lead: prompt, tier, reads", "triage: prompt, use", "probe: file", "gate: checks", "gates: subflow", "owner: ports"],
             changes.Changed.Select(c => $"{c.Block}: {string.Join(", ", c.What)}"));
         // A connection is named with its limit, so that another limit reads as one connection gone and one come.
-        // The way out of the subflow is named by the block in it that leads there, as the run follows it.
-        Assert.Equal(["gates.lint.pass -> play", "owner.rework -> lead (maxReturns 2)", "owner.stop -> end", "play.next -> owner"], changes.ConnectionsAdded.Order(StringComparer.Ordinal));
-        Assert.Equal(["gates.lint.pass -> old", "old.pass -> owner", "owner.rework -> lead (maxReturns 1)"], changes.ConnectionsRemoved.Order(StringComparer.Ordinal));
+        Assert.Equal(["gates.ok -> play", "owner.rework -> lead (maxReturns 2)", "owner.stop -> end", "play.next -> owner"], changes.ConnectionsAdded.Order(StringComparer.Ordinal));
+        Assert.Equal(["gates.ok -> old", "old.pass -> owner", "owner.rework -> lead (maxReturns 1)"], changes.ConnectionsRemoved.Order(StringComparer.Ordinal));
         Assert.Equal(["maxReturns", "inputs"], changes.Settings);
         // A time limit is a field of the file, and only that.
         factory.Workflow("timed", [new { id = "work", type = "command", command = "exit 0", timeout = "60" }], ["start.next -> work", "work.pass -> end"]);
@@ -1287,7 +1285,7 @@ public class ContinueTests
         var same = await Shipped(factory, merges);
         Assert.Equal("merged", same.Port);
         Assert.Equal(["gate:0:pass", "owner:0:approve", "publish:0:pass"], same.Proof.Path.Select(p => $"{p.Block}:{p.Round}:{p.Port}"));
-        Assert.Equal(["pr checks 42 --watch --fail-fast", $"pr merge 42 --merge --match-head-commit {same.Proof.Head}", "pr view 42 --json mergeCommit,headRefName"], same.Calls);
+        Assert.Equal(["pr checks 42 --watch --fail-fast", $"pr merge 42 --merge --match-head-commit {same.Proof.Head}", "pr view 42 --json state,mergeCommit,headRefName"], same.Calls);
         // A gate that only got another id, mapped to it, is the same gate: the merge takes it, by the path of its rounds.
         var renamed = await Shipped(factory, merges, renamed: "checks");
         Assert.Equal("merged", renamed.Port);
@@ -1489,10 +1487,8 @@ public class ContinueTests
         await using (var db = factory.Core.Store.Open())
         {
             // The database as schema 15 left it: nothing carried, no walk kept, no repository that says it was handed over, and no pause.
-            foreach (var column in new[] { "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk", "run_repos DROP COLUMN HandedTo", "runs DROP COLUMN Pause", "outputs DROP COLUMN NeverBegan", "runs DROP COLUMN Cancellation", "runs DROP COLUMN RestartedBy" })
-#pragma warning disable EF1003 // The names are written here.
-                await db.Database.ExecuteSqlRawAsync("ALTER TABLE " + column);
-#pragma warning restore EF1003
+            await InvocationStoreTests.DropScopedLine(db);
+            await InvocationStoreTests.DropMainLine(db);
             await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 15");
         }
         await factory.Restart();
@@ -1710,6 +1706,7 @@ public class ContinueTests
         var preview = await Preview(factory, second.Id, "twice", migrate: true);
         Assert.Equal([new CarriedResult("work", 0, "pass", true, first.Id, Type: "command"), new CarriedResult("note", 0, "next", true, first.Id, Type: "agent")], preview.Carried);
         Assert.Empty(preview.Done);
+        Assert.Contains("note", preview.UnclearRan); // Its carried result was made by an agent, not by today's comment block.
         Assert.False(preview.NeedsEffects);
         var third = await Continue(factory, second.Id, "twice", "", preview);
         await factory.Core.Engine.Decide(third.Id, "owner", "approve", null, by: Person);
@@ -2332,9 +2329,9 @@ public class ContinueTests
         Assert.Equal(["lead#0:done:carried", "lead#1:done", "owner#0:waiting"], Rounds(next));
     }
 
-    // A block of a subflow whose id changed maps by its dotted id.
+    // A genuine invocation is not a flat block that can be carried into another scope.
     [Fact]
-    public async Task A_block_of_a_subflow_whose_id_changed_is_mapped_by_its_dotted_id()
+    public async Task A_changed_subflow_can_begin_afresh_but_cannot_map_its_internal_results()
     {
         await using var factory = new TestFactory();
         RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
@@ -2346,10 +2343,12 @@ public class ContinueTests
         await factory.Core.Engine.Settled();
         factory.Workflow("gates", [Command("style", "exit 0"), new { id = "ok", type = "exit" }], ["start.next -> style", "style.pass -> ok"]);
         var preview = await Preview(factory, run.Id, "outer", map: Map("gates.lint=gates.style"), migrate: true);
-        Assert.Empty(preview.Faults);
-        Assert.Contains(new CarriedResult("gates.style", 0, "pass", false, run.Id, false, "gates.lint", "command"), preview.Carried);
-        var next = await Continue(factory, run.Id, "outer", "", preview);
-        Assert.Equal("gates.lint", next.Blocks.Single(b => b.Block == "gates.style").CarriedWas);
+        Assert.Contains("scoped subflows", preview.Refused!.En);
+        Assert.Empty(preview.Carried);
+        var fresh = await Preview(factory, run.Id, "outer", fresh: true, migrate: true);
+        Assert.Null(fresh.Refused);
+        Assert.Empty(fresh.Carried);
+        Assert.Contains(fresh.Changes!.Changed, change => change.Block == "gates" && change.What.Contains("subflow"));
     }
 
     [Fact]
@@ -2364,8 +2363,10 @@ public class ContinueTests
         {
             // The database as the version before the checkpoints left it: no checkpoints, runs that know of no other run,
             // and no round carried over or worktree handed over.
+            await InvocationStoreTests.DropScopedLine(db);
+            await InvocationStoreTests.DropMainLine(db);
             await db.Database.ExecuteSqlRawAsync("DROP TABLE checkpoints");
-            foreach (var column in new[] { "runs DROP COLUMN Continues", "runs DROP COLUMN ContinuedBy", "runs DROP COLUMN Handover", "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk", "run_repos DROP COLUMN HandedTo", "runs DROP COLUMN Pause", "outputs DROP COLUMN NeverBegan", "runs DROP COLUMN Cancellation", "runs DROP COLUMN RestartedBy" })
+            foreach (var column in new[] { "runs DROP COLUMN Continues", "runs DROP COLUMN ContinuedBy", "runs DROP COLUMN Handover" })
 #pragma warning disable EF1003 // The names are written here.
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE " + column);
 #pragma warning restore EF1003
@@ -3051,9 +3052,9 @@ public class ContinueTests
         Assert.Equal([new CrossedLine("owner", "rework", "build", true, 2, 3)], (await Preview(factory, second.Id, "loop", from: "owner.rework", migrate: true)).Crossed);
     }
 
-    // A block of a subflow is named by its dotted id, with a port as for any block, and so is the port of a reset.
+    // A genuine subflow does not make dotted root ports or counters available.
     [Fact]
-    public async Task A_block_of_a_subflow_is_left_by_a_port_and_its_counter_reset_by_its_dotted_id()
+    public async Task A_new_subflow_does_not_allow_a_dotted_port_crossing_or_counter_reset()
     {
         await using var factory = new TestFactory();
         RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
@@ -3065,9 +3066,9 @@ public class ContinueTests
         var run = await Waits(factory, (await factory.Start("outer")).Id, "owner", "the run waits");
         await factory.Core.Engine.Settled();
         var preview = await Preview(factory, run.Id, "outer", reset: ["gates.fix.pass"], from: "gates.check.fail");
-        Assert.Empty(preview.Faults);
-        Assert.Equal([new CrossedLine("gates.check", "fail", "gates.fix", false)], preview.Crossed);
-        Assert.StartsWith("'gates.check' has no port 'nothere'", Assert.Single((await Preview(factory, run.Id, "outer", reset: ["gates.check.nothere"])).Faults).En);
+        Assert.Contains("scoped subflows", preview.Refused!.En);
+        Assert.Empty(preview.Crossed);
+        await Assert.ThrowsAsync<FactoryException>(() => factory.Core.Engine.ResetReturns(run.Id, "gates.check.fail", Person));
     }
 
     // The word for a gate holds for that continue: a gate the new run runs again is checked by its merge as any, and a

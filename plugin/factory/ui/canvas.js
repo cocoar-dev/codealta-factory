@@ -18,6 +18,7 @@ import {Masses} from "./mass.js";
 import {WorkflowSettings, ModelProfiles, SubflowMaker, EndsPanel, Inspector} from "./inspector.js";
 import {Palette} from "./palette.js";
 import {RunsOverview, RunHead, StepView, RunPanel} from "./runview.js";
+import {invocationNode, recordedEdge} from "./graph.js";
 import {StartDialog, CancelDialog, CleanupDialog} from "./dialogs.js";
 import {ContinuePanel, PreviewBand, counterLine, counterText, placeName, useContinuePreview} from "./continue.js";
 import {Insights} from "./insights.js";
@@ -89,6 +90,7 @@ export default function FactoryFlow() {
     useSyncExternalStore(watchLanguage, language);
 
     const state = useRpc("state", {});
+    const migration = useRpc("migration.needed", {});
     const updates = useRpc("updates.status", {});
     const updateTitle = updates.data?.available ? t("Factory {version} available · Open settings", {version: updates.data.latest}) : null;
     // Where the canvas of this project was: the view, the workflow, the run and how the runs are grouped. It comes back
@@ -127,6 +129,7 @@ export default function FactoryFlow() {
     const [marked, setMarked] = useState([]);
     // In a run, the subflows open over the board, each inside the one before; in the editor, the workflows to go back to.
     const [layers, setLayers] = useState([]);
+    const [attemptView, setAttemptView] = useState(null);
     const [trail, setTrail] = useState([]);
     // The clipboard of the canvas outlives a change of workflow, so blocks move between workflows and subflows.
     const [clipboard, setClipboard] = useState(null);
@@ -186,8 +189,11 @@ export default function FactoryFlow() {
     // The service announces a change; a run that is in progress is read again at intervals too.
     const reload = useRef(null);
     reload.current = () => { runs.reload(); run.reload(); };
+    const reworkflows = useRef(null);
+    reworkflows.current = () => { state.reload(); document.reload(); migration.reload(); };
     const restate = useRef(null);
-    restate.current = () => { state.reload(); models.reload(); presets.reload(); };
+    restate.current = () => { reworkflows.current(); models.reload(); presets.reload(); };
+    useEffect(() => { if (visible) reworkflows.current(); }, [visible, view]);
     useEffect(() => {
         let stop = [], gone = false, turn = 0, retry;
         const listen = async () => {
@@ -196,11 +202,13 @@ export default function FactoryFlow() {
             try {
                 const offs = [await alta.rpc.subscribe("run.changed", () => reload.current()),
                     await alta.rpc.subscribe("updates.changed", () => updates.reload()),
+                    await alta.rpc.subscribe("workflows.changed", () => reworkflows.current()),
                     await alta.rpc.subscribe("state.changed", () => { restate.current(); reload.current(); })];
                 if (gone || mine !== turn) { offs.forEach(off => off()); return; }
                 stop.forEach(off => off());
                 stop = offs;
                 reload.current();   // what was announced while nobody listened
+                reworkflows.current();
             } catch {
                 if (!gone && mine === turn) retry = setTimeout(listen, 1000);
             }
@@ -249,7 +257,21 @@ export default function FactoryFlow() {
 
     const app = useRef(null);
     const typing = useRef(null);
+    const extracting = useRef(false);
+    const openingMigration = useRef(false);
+    const [migrationDetails, setMigrationDetails] = useState(false);
+    const needsMigration = migration.data?.needed ?? [];
+    const uncheckedMigration = migration.data?.unchecked ?? [];
+    const openMigration = async () => {
+        if (openingMigration.current || draft?.dirty || conflict || migration.error || uncheckedMigration.length > 0) return;
+        openingMigration.current = true;
+        try {
+            const session = await invoke("migration.open", {language: language(), dirty: !!draft?.dirty}, false);
+            if (session) alta.host.openSession(session);
+        } finally { openingMigration.current = false; }
+    };
     const edit = (change, group = null) => {
+        if (extracting.current) return;
         const field = globalThis.document.activeElement;
         if (!group && field?.matches("textarea, input:not([type=checkbox]):not([type=radio])") && app.current?.contains(field)) {
             const now = Date.now();
@@ -270,8 +292,7 @@ export default function FactoryFlow() {
         setConflict(false);
         // What was changed while the save was on its way is still unsaved.
         setDraft(current => current?.name === draft.name ? {...current, version: result.version, errors: result.errors, saved: sent, group: null, dirty: current.definition !== sent, fresh: false} : current);
-        state.reload();
-        document.reload();
+        reworkflows.current();
     };
 
     // Back to what the file says. A workflow that was never saved is gone with it.
@@ -293,7 +314,10 @@ export default function FactoryFlow() {
     };
 
     // A run is shown on the board in place of the editor.
-    const openRun = id => { setRunId(id); setView("runs"); select(null); setMarked([]); setManaging(false); };
+    const openRun = (id, attempt = null) => {
+        setRunId(id); setAttemptView(attempt ? {run: id, path: [attempt]} : null);
+        setView("runs"); select(null); setMarked([]); setManaging(false);
+    };
     // The step of a run closes when another run is shown.
     useEffect(() => { if (viewing && runId && viewing.id !== runId) setViewing(null); }, [runId]);
     const readStep = (id, block) => setViewing({id, block, round: null});
@@ -344,7 +368,10 @@ export default function FactoryFlow() {
     // workflow, chosen or changed; opening and ending a preview close and give back the layers themselves.
     useEffect(() => { setLayers([]); }, [name, runId]);
     useEffect(() => { if (previewing) setLayers([]); }, [previewing ? continuation.name : null, previewing ? boardRun?.definition : null]);
-    const ranSubflows = ran?.subflows ?? [];
+    const frozen = boardRun != null && ran?.version >= 4 && ran.blocks.some(block => block.type === "flow");
+    const invocationPath = shown && attemptView?.run === shown.id ? attemptView.path : [];
+    const openAttempt = (id, append = true) => setAttemptView({run: shown.id, path: [...(append ? invocationPath : []), id]});
+    const ranSubflows = frozen ? [] : ran?.subflows ?? [];
     const latestUnder = prefix => Object.fromEntries(Object.entries(latest).filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k.slice(prefix.length), v]));
     // What a board shows: the workflow, in a run with every subflow as one block, and over it, one above the other, the
     // subflows that were opened, each with the states of its blocks. The workflow below never moves.
@@ -570,6 +597,10 @@ export default function FactoryFlow() {
             if (!boardRun) return {};
             if (id === START) return {status: "done"};
             if (id === END) return {status: ended ? "done" : undefined};
+            if (block?.type === "flow" && frozen) {
+                const invocation = invocationNode(shown, id, latestHere[id]);
+                return {status: invocation?.status, invocation};
+            }
             if (block?.type === "flow") {
                 // A subflow stands where the most urgent of its blocks stands, and names that block unless all are done.
                 const sub = subflowOf(id);
@@ -622,12 +653,16 @@ export default function FactoryFlow() {
         }
         const nodes = ids.map(id => {
             const block = drawn.blocks.find(b => b.id === id);
-            const {status, inner, named} = stateOf(id, block);
+            const {status, inner, named, invocation} = stateOf(id, block);
             const edgeAt = h => drawn.connections.find(c => h.target ? "in-" + edgeKey(c) === h.id : c.from === id && c.port === h.id);
             // A subflow whose rounds were all carried over shows as carried, as a block of its own would; a block the walk
             // passed without a result was reached, and did not run.
             const rounds = subflowOf(id)?.blocks.map(b => latest[b]).filter(Boolean) ?? [];
-            const stands = !boardRun ? undefined : block?.type === "flow" ? {reached: inner != null || subflowOf(id)?.blocks.some(passed), round: 0, block: named, since: null,
+            const stands = !boardRun ? undefined : block?.type === "flow" ? frozen
+                ? {...invocation, reached: invocation?.reached ?? false, block: invocation?.status === "queued" ? t("Waiting for a lock") : undefined,
+                    since: invocation?.seconds != null ? span(0, invocation.seconds * 1000)
+                    : latestHere[id]?.startedAt ? span(at(latestHere[id].startedAt), latestHere[id].endedAt ? at(latestHere[id].endedAt) : now) : null}
+                : {reached: inner != null || subflowOf(id)?.blocks.some(passed), round: 0, block: named, since: null,
                     carried: rounds.length > 0 && rounds.every(b => b.carriedFrom)}
                 : {reached: status != null || passed(full(id)), passed: status == null && passed(full(id)),
                     port: block?.type === "end" ? undefined : latestHere[id]?.port, round: latestHere[id]?.round ?? 0,
@@ -652,9 +687,11 @@ export default function FactoryFlow() {
                     portHints: portHints(id),
                     open, tip: id === firstOpen, pending: pending?.from === id ? pending.port : undefined,
                     connectFrom: editable ? port => setPending({from: id, port}) : undefined,
-                    peek: boardRun && subflowOf(id) ? () => { setLayers(current => [...current, id]); select(null); } : undefined,
+                    invocation: invocation?.invocation,
+                    peek: !previewing && invocation?.invocation ? () => { openAttempt(invocation.invocation, false); select(id); }
+                        : boardRun && subflowOf(id) ? () => { setLayers(current => [...current, id]); select(null); } : undefined,
                     // The block selected in a run that can be continued goes on from there; a subflow from a block of its own.
-                    resume: shown && !previewing && prefix + id === selected && block && !["flow", "exit"].includes(block.type) && continuable(shown)
+                    resume: shown && !frozen && !previewing && prefix + id === selected && block && !["flow", "exit"].includes(block.type) && continuable(shown)
                         ? () => openPreview(shown, [full(id)], runStands(shown)) : undefined,
                     faulty: wrong === 0 ? undefined : wrong === 1 ? t("1 problem") : t("{count} problems", {count: wrong}),
                     change: boardRun?.preview ? previewChange(full(id), boardRun.changes, subflowOf(id)?.blocks) : null}};
@@ -690,7 +727,8 @@ export default function FactoryFlow() {
             if (!route) return null;
             // A connection of a subflow in a run stands for the connections of its blocks it merges.
             const parts = (merged[key] ?? [key]).map(k => originals[k]).filter(Boolean);
-            const taken = parts.some(takenOf);
+            const recorded = frozen ? recordedEdge(boardRun, c, latestHere, ended) : null;
+            const taken = recorded?.taken || parts.some(p => frozen ? lies(p) : takenOf(p));
             const error = c.port === ERROR;
             const highlight = focus && (focus.edge === key || focus.node === c.from || focus.node === c.to);
             // A connection back to a block nearer the start is dashed and orange; the way of a failure dashed and red.
@@ -722,6 +760,7 @@ export default function FactoryFlow() {
     const above = overlay ? drawBoard(overlay, false, tokens) : null;
     // In a run a subflow opens over the board; in the editor a click selects.
     const clicked = (ctx, node) => {
+        if (shown && node.data.invocation) { openAttempt(node.data.invocation, false); select(node.id); return; }
         if (shown && ranSubflows.some(s => s.id === ctx.prefix + node.id)) { setLayers(current => [...current, node.id]); select(null); return; }
         if (pending && editing && node.id !== pending.from && node.id !== START) { edit(d => connect(d, pending.from, pending.port, node.id)); setPending(null); return; }
         // A block of a subflow is selected by its whole id, apart from a block of the same id outside it.
@@ -848,18 +887,27 @@ export default function FactoryFlow() {
         return () => globalThis.document.removeEventListener("keydown", listen);
     }, [visible]);
 
-    // Moves the marked blocks into a new workflow, which is saved at once; the workflow shown gets the Subflow block
-    // in their place and is saved by the person.
+    // Both definitions are one save, against the saved parent's version. Local history
+    // must not undo just one file of that change.
     const moveOut = async (flow, label) => {
+        if (extracting.current) return;
+        if (draft.dirty || !draft.version) { setFailure(t("Save the workflow first.")); return; }
+        if (draft.definition.version !== 4) { setFailure(t("Migrate this workflow to format 4 before extracting a subflow.")); return; }
         const result = extract(draft.definition, markedBlocks, flow, label || null, sizeFor(""));
         if (result.error) { setFailure(t(result.error, result.params)); return; }
-        const saved = await invoke("workflow.save", {name: flow, definition: JSON.stringify(result.inner), expectedVersion: "", force: false}, false);
+        extracting.current = true;
+        let saved;
+        try {
+            saved = await invoke("workflow.extract", {name: draft.name, newName: flow, definition: JSON.stringify(result.outer),
+                childDefinition: JSON.stringify(result.inner), expectedVersion: draft.version}, false);
+        } finally { extracting.current = false; }
         if (!saved) return;
-        if (saved.conflict) { setFailure(t("There is a workflow {name} already.", {name: flow})); return; }
-        edit(() => result.outer);
+        if (saved.conflict) { setConflict(true); return; }
+        setDraft(current => current?.name === draft.name ? {name: draft.name, version: saved.version, definition: result.outer,
+            errors: saved.errors, saved: result.outer, dirty: false, fresh: false} : current);
         setMarked([]);
         select(result.id);
-        state.reload();
+        reworkflows.current();
     };
 
     // React Flow emits many position/dimension changes for one drag or resize.
@@ -950,7 +998,8 @@ export default function FactoryFlow() {
         const was = {selected, marked, layers};
         viewBefore.current = null;
         const viewport = board.current?.getViewport();
-        setContinuing({runId: run.id, entries, moving, key: ++openings.current, back, way: back?.closest?.("[data-continue]")?.dataset.continue, was,
+        const scoped = own?.version >= 4 && own.blocks.some(block => block.type === "flow");
+        setContinuing({runId: run.id, entries: scoped ? [] : entries, moving: !scoped && moving, key: ++openings.current, back, way: back?.closest?.("[data-continue]")?.dataset.continue, was,
             view: viewport ? {viewport, auto: autoFit.current} : null});
         setLayers([]);
     };
@@ -994,6 +1043,27 @@ export default function FactoryFlow() {
     const notices = [
         !connected && state.data && html`<${Callout} key="service" compact intent="warning"><div className="ff-notice-row">${t("The Factory service is not running.")}
             <${Action} symbol="settings" onClick=${openSettings} text=${t("Factory settings…")}/></div><//>`,
+        // An incomplete inventory can still have verified results in the other root.
+        (migration.error || uncheckedMigration.length > 0) && html`<${Callout} key="migration-error" className="ff-migration-error" compact intent="warning" role="alert">
+            <div className="ff-notice-row">${migration.error ? t("Could not check which workflows need migration.")
+                : t("The migration check is incomplete. Check the unreadable entries before starting.")}
+                <${Action} variant="minimal" symbol="rotate-cw" disabled=${migration.loading} onClick=${() => migration.reload()} text=${t("Retry")}/></div>
+            ${uncheckedMigration.length > 0 && html`<ul>${uncheckedMigration.map(item => html`<li key=${item}>${item === "." ? t("Project workflows")
+                : item === "shared/" ? t("Shared workflows") : html`<code>${item}</code>`}</li>`)}</ul>`}<//>`,
+        needsMigration.length > 0 && html`<div key="migration" className="ff-migration"><${Callout} compact intent="warning" role="status">
+            <div className="ff-notice-row"><b>${needsMigration.length === 1 ? t("1 workflow needs migration to format 4")
+                : t("{count} workflows need migration to format 4", {count: needsMigration.length})}</b>
+                <${Action} symbol="bot" disabled=${!connected || busy || draft?.dirty || !!conflict || !!migration.error || uncheckedMigration.length > 0}
+                    onClick=${openMigration} text=${t("Start migration with an agent")}/>
+                <${Action} variant="minimal" aria-expanded=${migrationDetails} onClick=${() => setMigrationDetails(!migrationDetails)}
+                    text=${t(migrationDetails ? "Hide migration details" : "Show migration details")}/></div>
+            <p className="ff-hint">${draft?.dirty || conflict ? t("Save or discard the draft before starting migration.")
+                : t("The agent first inspects only and may use tokens. Approve all proposed diffs together before any workflow changes.")}</p>
+            ${migrationDetails && html`<ul>${needsMigration.map(item => html`<li key=${item.name}><code>${item.name}</code>
+                ${" · " + t("Format {version}", {version: item.version})}
+                ${item.legacyCaller && html`<span> · ${t("Calls a subflow in the old format")}</span>`}
+                ${item.requiredBy.length > 0 && html`<span> · ${t("Called by {workflows}", {workflows: item.requiredBy.join(", ")})}</span>`}</li>`)}</ul>`}
+        <//></div>`,
         connected && versionsApart(state.data) && html`<${Callout} key="versions" compact intent="warning" role="alert"><div className="ff-notice-row">${t("The Factory service is version {service}, the plugin {plugin}: what only one of them knows fails. Restart the service; if that does not help, install the Factory again.",
             {service: state.data.serviceVersion, plugin: state.data.pluginVersion})}
             <${Action} symbol="settings" onClick=${openSettings} text=${t("Factory settings…")}/></div><//>`,
@@ -1010,9 +1080,9 @@ export default function FactoryFlow() {
         ${name && !readOnly && !draft?.fresh && html`<${WorkflowMenu} name=${name} popup=${["menu", "rename", "delete"].includes(popup) ? popup : null} setPopup=${setPopup}
             settings=${openSettings} create=${() => setCreating("")}
             ready=${connected && !draft?.dirty} busy=${busy}
-            rename=${async newName => { if (!await invoke("workflow.rename", {name, newName}, false)) return; setPopup(null); setName(newName); setDraft(null); state.reload(); }}
-            duplicate=${async () => { const copy = await invoke("workflow.duplicate", {name}, false); if (!copy) return; select(null); setName(copy); setDraft(null); state.reload(); }}
-            remove=${async () => { if (!await invoke("workflow.delete", {name}, false)) return; setPopup(null); select(null); setName(null); setDraft(null); state.reload(); }}/>`}
+            rename=${async newName => { if (!await invoke("workflow.rename", {name, newName}, false)) return; setPopup(null); setName(newName); setDraft(null); reworkflows.current(); }}
+            duplicate=${async () => { const copy = await invoke("workflow.duplicate", {name}, false); if (!copy) return; select(null); setName(copy); setDraft(null); reworkflows.current(); }}
+            remove=${async () => { if (!await invoke("workflow.delete", {name}, false)) return; setPopup(null); select(null); setName(null); setDraft(null); reworkflows.current(); }}/>`}
         ${creating == null ? (!name || draft?.fresh || readOnly) && html`<${Action} symbol="plus" variant="minimal" disabled=${!connected || draft?.dirty} onClick=${() => setCreating("")} text=${t("New workflow")}/>`
             : html`<${Text} size="small" autoFocus value=${creating} change=${setCreating} placeholder=${t("Letters, digits, - and _")} aria-label=${t("Name of the new workflow")}
                 onKeyDown=${e => { if (e.key === "Enter") create(); if (e.key === "Escape") setCreating(null); }}/>
@@ -1183,6 +1253,7 @@ export default function FactoryFlow() {
             </main>
             ${previewing ? html`<${ContinuePanel} preview=${continuation} workflows=${workflows}/>`
                 : shown ? html`<${RunPanel} run=${shown} definition=${own} workflows=${workflows} highlight=${selected} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} view=${block => setViewing({id: shown.id, block: block.block, round: block.round})}
+                invocations=${invocationPath} openInvocation=${openAttempt} closeInvocation=${() => setAttemptView({run: shown.id, path: invocationPath.slice(0, -1)})}
                 reading=${step ? step.block + "#" + step.round : null} now=${now} openSession=${openSession} open=${openRun}/>`
                 : !editing || !sides.panel ? null
                 : managing === "models" ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}

@@ -17,7 +17,7 @@ public class SharedWorkflowTests
         Directory.CreateDirectory(folder);
         var definition = new JsonObject
         {
-            ["version"] = 2,
+            ["version"] = 4,
             ["blocks"] = JsonSerializer.SerializeToNode(blocks),
             ["connections"] = JsonSerializer.SerializeToNode(connections.Select(c => c.Split(' ', StringSplitOptions.RemoveEmptyEntries))
                 .Select(p => new { from = p[0].Split('.')[0], port = p[0].Split('.')[1], to = p[2] }))
@@ -65,20 +65,23 @@ public class SharedWorkflowTests
 
         // Without local quality-gates, falls back to shared.
         var expanded = WorkflowFiles.Load(WorkflowFiles.Folder("projects/test/bugfix", factory.Project, shared), null, shared);
-        Assert.Equal("echo from-shared", expanded.Block("gates.build").Command);
+        Assert.Equal("shared/quality-gates", expanded.ResolvedFlows!["gates"].Source);
+        Assert.Equal("echo from-shared", expanded.ResolvedFlows["gates"].Definition.Block("build").Command);
 
         // Local quality-gates overrides the shared one when referenced without "shared/".
         factory.Workflow("quality-gates",
             [Command("build", "echo from-project"), Exit("pass"), Exit("fail")],
             ["start.next -> build", "build.pass -> pass", "build.fail -> fail"]);
         var overridden = WorkflowFiles.Load(WorkflowFiles.Folder("projects/test/bugfix", factory.Project, shared), null, shared);
-        Assert.Equal("echo from-project", overridden.Block("gates.build").Command);
+        Assert.Equal("quality-gates", overridden.ResolvedFlows!["gates"].Source);
+        Assert.Equal("echo from-project", overridden.ResolvedFlows["gates"].Definition.Block("build").Command);
 
         // Explicit "shared/quality-gates" still targets the shared copy.
         factory.Workflow("explicit",
             [Command("fix", "echo fixed"), Flow("gates", "shared/quality-gates", "pass", "fail")],
             ["start.next -> fix", "fix.pass -> gates", "gates.pass -> end", "gates.fail -> fix"]);
         var explicitShared = WorkflowFiles.Load(WorkflowFiles.Folder("projects/test/explicit", factory.Project, shared), null, shared);
-        Assert.Equal("echo from-shared", explicitShared.Block("gates.build").Command);
+        Assert.Equal("shared/quality-gates", explicitShared.ResolvedFlows!["gates"].Source);
+        Assert.Equal("echo from-shared", explicitShared.ResolvedFlows["gates"].Definition.Block("build").Command);
     }
 }

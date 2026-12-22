@@ -1030,11 +1030,16 @@ def run_steps(window, project, agent):
 
     def shows_output_to_read():
         click(window, ".ff-tabs button", "Steps")
-        window.eval("""() => { const step = [...document.querySelectorAll('.ff-step')].find(s => s.querySelector('header strong')?.textContent === 'changes');
-            [...step.querySelectorAll('button')].find(b => b.textContent.trim() === 'Show output').click(); return true; }""")
-        window.until("""() => { const out = document.querySelector('.ff-stepview .ff-output');
-            return !!out && out.innerText.includes('init') && out.innerText.includes('exit code 0') && !out.innerText.includes('"exitCode"'); }""",
-                     "the output of the command shows as text with its exit code, not as JSON")
+        window.until("""() => { const step = [...document.querySelectorAll('.ff-step')].find(s => s.querySelector('header strong')?.textContent === 'changes');
+            const show = step && [...step.querySelectorAll('button')].find(b => b.textContent.trim() === 'Show output');
+            if (!show) return false; show.click(); return true; }""", "the changes step is visible after switching tabs")
+        try:
+            window.until("""() => { const out = document.querySelector('.ff-stepview .ff-output');
+                return !!out && out.innerText.includes('init') && out.innerText.includes('exit code 0') && !out.innerText.includes('"exitCode"'); }""",
+                         "the output of the command shows as text with its exit code, not as JSON")
+        except AssertionError as error:
+            shown = window.eval("() => document.querySelector('.ff-stepview')?.innerText.slice(0, 1000) ?? '(no step dialog)'")
+            raise AssertionError(f"{error}; rendered step: {shown!r}") from error
         click(window, ".ff-stepview-head button[aria-label=\"Close\"]", "", "the close button of the step")
 
     def judges():
@@ -1190,6 +1195,176 @@ def run_steps(window, project, agent):
     def moves_back():
         lost = move_canvas(window, "main", "the canvas connects again in the main window")
         return LOST_NOTE.format(times=lost) if lost else None
+
+    def opens_the_same_invocation_as_cli():
+        # A local fixture: no provider, repository, merge or native approval is used.
+        # The manual wait explicitly allows `decide` from a command.
+        noise = "x" * 5000
+        bad_format = (f"echo {noise} & echo local-format-diagnostic & exit /b 1" if os.name == "nt"
+                      else f"echo {noise}; echo local-format-diagnostic; exit 1")
+        files = {
+            "fixture-child": {
+                "version": 4,
+                "blocks": [{"id": "owner", "type": "wait", "agentDecides": True, "ports": ["accept"]},
+                           {"id": "checks", "type": "checks", "checks": [
+                               {"name": "build", "command": "echo built"},
+                               {"name": "format", "command": bad_format},
+                               {"name": "tests", "command": "echo not reached"},
+                           ]},
+                           {"id": "done", "type": "exit", "returns": {"summary": "Local fixture accepted."}}],
+                "connections": [{"from": "start", "port": "next", "to": "owner"},
+                                {"from": "owner", "port": "accept", "to": "checks"},
+                                {"from": "checks", "port": "pass", "to": "done"},
+                                {"from": "checks", "port": "fail", "to": "done"}]
+            },
+            "fixture-caller": {
+                "version": 4,
+                "blocks": [{"id": "nested", "type": "flow", "flow": "fixture-child", "ports": ["done"]}],
+                "connections": [{"from": "start", "port": "next", "to": "nested"}, {"from": "nested", "port": "done", "to": "end"}]
+            }
+        }
+        for name, definition in files.items():
+            folder = os.path.join(project, ".alta", "factory", "workflows", name)
+            os.makedirs(folder)
+            with open(os.path.join(folder, "workflow.json"), "w") as f:
+                json.dump(definition, f)
+        text = window.call("alta", {"args": ["factory", "start", "--workflow", "fixture-caller", "--project", project, "--stdin"],
+                                    "stdin": "Inspect the local invocation fixture."})
+        run = next(json.loads(line)["result"]["id"] for line in text.splitlines() if line.startswith('{"type":"factory.start"'))
+        click(window, ".ff-seg button", "Runs")
+        window.eval(f"""() => {{
+            const all = [...document.querySelectorAll('.ff-app button')].find(button => button.textContent.trim() === 'All runs');
+            all?.click(); return true;
+        }}""")
+        window.until(f"""() => {{
+            const row = [...document.querySelectorAll('.ff-row')].find(item => item.innerText.includes('{run}'));
+            if (!row) return false; row.click(); return true;
+        }}""", "the locally started invocation appears as one run", 20)
+        window.until("""() => {
+            const card = document.querySelector('.react-flow__node[data-id="nested"] .ff-node');
+            if (!card || card.classList.contains('ff-idle')) return false; card.click(); return true;
+        }""", "open the actual subflow from the caller card", 20)
+        window.until("() => document.querySelector('[data-invocation]')?.innerText.includes('owner')", "the child decision renders", 20)
+        invocation = window.eval("() => document.querySelector('[data-invocation]').dataset.invocation")
+        detail = next(row["result"] for row in window.alta("factory", "show", run, "--invocation", invocation) if row.get("type") == "factory.show")
+        assert detail["invocation"]["id"] == invocation and detail["invocation"]["needsInput"]
+        block = next(step for step in detail["steps"] if step["block"]["block"] == "owner")
+        window.alta("factory", "decide", run, "--invocation", invocation, "--block", "owner",
+                    "--round", str(block["block"]["round"]), "--attempt", str(detail["invocation"]["attempt"]),
+                    "--generation", str(block["generation"]), "--port", "accept")
+        window.until(f"""() => {{
+            const panel = document.querySelector('[data-invocation="{invocation}"]');
+            return panel && panel.innerText.includes('accept') && !panel.innerText.includes('Needs input');
+        }}""", "the CLI decision updates the same attempt in the canvas", 20)
+        window.until("""() => {
+            const panel = document.querySelector('[data-invocation]');
+            const checks = panel?.querySelector('.ff-checks-run');
+            const error = checks?.querySelector('.ff-crun-fail pre');
+            return checks?.querySelector('.ff-crun-pass b')?.textContent === 'build'
+                && checks.querySelector('.ff-crun-skip b')?.textContent === 'tests'
+                && error?.innerText.includes('local-format-diagnostic')
+                && error.scrollWidth <= error.clientWidth && checks.innerText.includes('The output is shortened.')
+                && !checks.innerText.includes('runs again, round');
+        }""", "the invocation shows bounded check rows and the failure tail, not a parent follow-up", 20)
+        click(window, "[data-invocation] button", "Back")
+        click(window, ".ff-app button", "All runs")
+        return run
+
+    def counts_checks_at_their_own_level():
+        click(window, ".ff-seg button", "Insights")
+        window.until(f"""() => {{
+            const s = document.querySelectorAll('.ff-ins-tools select')[2];
+            const value = 'run:{invocation_run}';
+            if (!s || ![...s.options].some(o => o.value === value)) {{
+                const workflow = document.querySelector('.ff-ins-tools select');
+                const fixture = [...(workflow?.options ?? [])].find(o => o.value.endsWith('fixture-caller'));
+                if (fixture && workflow.value !== fixture.value) {{
+                    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(workflow, fixture.value);
+                    workflow.dispatchEvent(new Event('change', {{bubbles:true}}));
+                }}
+                return false;
+            }}
+            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, value);
+            s.dispatchEvent(new Event('change', {{bubbles:true}}));
+            return true;
+        }}""", "select the single run with checks and a decision only in its subflow", 20)
+        window.until("""() => {
+            const boxes = [...document.querySelectorAll('.ff-ins-box')];
+            const section = name => boxes.find(box => box.querySelector('h2')?.firstChild?.textContent === name);
+            const checks = section('Checks'), decisions = section('Decisions'), child = section('Subflow checks');
+            return checks?.innerText.includes('Root runs only') && checks.innerText.includes('No checks recorded at the root level')
+                && decisions?.innerText.includes('Root runs only') && decisions.innerText.includes('No decisions recorded at the root level')
+                && child?.innerText.includes('fixture-child') && child.innerText.includes('format')
+                && !child.innerText.includes('local-format-diagnostic');
+        }""", "root checks and decisions stay empty while the child checks are counted separately", 20)
+
+    def suggests_migration_without_running_an_agent():
+        click(window, ".ff-seg button", "Editor")
+        window.until("() => document.querySelector('.ff-bar select') && !document.querySelector('.ff-migration')",
+                     "a legacy flat workflow by itself needs no migration")
+        files = {
+            "migration-child": {
+                "version": 3, "blocks": [{"id": "done", "type": "exit"}],
+                "connections": [{"from": "start", "port": "next", "to": "done"}]
+            },
+            "migration-caller": {
+                "version": 4,
+                "blocks": [{"id": "call", "type": "flow", "flow": "migration-child", "ports": ["done"], "arguments": {}}],
+                "connections": [{"from": "start", "port": "next", "to": "call"}, {"from": "call", "port": "done", "to": "end"}]
+            }
+        }
+        for name, definition in files.items():
+            folder = os.path.join(project, ".alta", "factory", "workflows", name)
+            os.makedirs(folder)
+            with open(os.path.join(folder, "workflow.json"), "w") as f:
+                json.dump(definition, f)
+        # A visible Canvas rechecks its files; a CLI migration later refreshes it while it is open.
+        click(window, ".ff-seg button", "Runs")
+        click(window, ".ff-seg button", "Editor")
+        window.until("() => document.querySelector('.ff-migration')?.innerText.includes('1 workflow needs migration to format 4')",
+                     "the current caller requires its older child")
+        click(window, ".ff-migration button", "Show migration details")
+        window.until("() => document.querySelector('.ff-migration li')?.innerText.includes('migration-child · Format 3 · Called by migration-caller')",
+                     "the notice describes the exact child and caller")
+
+        # Never click the migration action in a real host, including a disposable profile. A Fake-Host tests the send.
+        choose = SELECT.replace(".ff-dialog select", ".ff-bar select")
+        window.until(f"() => ({choose})('release')", "select the existing editable workflow")
+        click(window, ".ff-layouts button", "Vertical")
+        window.until("""() => document.querySelector('.ff-unsaved') &&
+            [...document.querySelectorAll('.ff-migration button')].some(button => button.textContent.trim() === 'Start migration with an agent' && button.disabled)""",
+                     "a dirty draft disables opening a migration session")
+        click(window, ".ff-bar button", "Discard")
+        window.until("""() => {
+            const notice = document.querySelector('.ff-migration');
+            return notice?.innerText.includes('may use tokens') && [...notice.querySelectorAll('button')]
+                .some(button => button.textContent.trim() === 'Start migration with an agent' && !button.disabled);
+        }""", "the explicit agent action is offered with its cost and review notice")
+        broken = os.path.join(project, ".alta", "factory", "workflows", "migration-broken")
+        os.makedirs(broken)
+        with open(os.path.join(broken, "workflow.json"), "w") as f:
+            f.write("{")
+        click(window, ".ff-seg button", "Runs")
+        click(window, ".ff-seg button", "Editor")
+        window.until("""() => document.querySelector('.ff-migration-error')?.innerText.includes('migration-broken') &&
+            [...document.querySelectorAll('.ff-migration button')].some(button => button.textContent.trim() === 'Start migration with an agent' && button.disabled)""",
+                     "an incomplete inventory shows the unreadable file and preserves the verified migration need")
+        shutil.rmtree(broken)
+        click(window, ".ff-migration-error button", "Retry")
+        window.until("() => !document.querySelector('.ff-migration-error') && !!document.querySelector('.ff-migration')",
+                     "Retry clears the incomplete check, but not the verified migration need")
+        skill = window.call("alta", {"args": ["skill", "show", "codealta-factory-migrate"]})
+        assert "codealta-factory-migrate" in skill and "Factory workflow migration" in skill, skill[:600]
+
+        def result(*args):
+            return next(row["result"][0] for row in window.alta("factory", "migrate", "migration-child", "--project", project, *args)
+                        if row.get("type") == "factory.migrate")
+        # A synthetic workflow in this disposable project, not a user migration or a human approval.
+        preview = result("--dry-run")
+        assert preview["confirmation"] and preview["diff"], preview
+        applied = result("--confirm", preview["confirmation"], "--to", "4")
+        assert applied["backup"], applied
+        window.until("() => !document.querySelector('.ff-migration')", "the CLI migration clears the notice without reopening the Canvas")
 
     check("The canvas opens, connects and shows the workflow", opens)
     check("Theme, undo and redo work in the open editor", theme_and_history)
@@ -1412,6 +1587,16 @@ def run_steps(window, project, agent):
     check("The settings page shows the service, installs the samples and finds the skill", manages_the_plugin)
     if agent:
         check("An agent asks, the Steps tab answers, its result reads as Markdown, and its archived session opens", answers_a_question)
+    # The additional fixture workflows and run must not change the legacy editor/list checks.
+    invocation_run = None
+
+    def invocation_details():
+        nonlocal invocation_run
+        invocation_run = opens_the_same_invocation_as_cli()
+
+    check("The caller card and CLI show the same invocation and decision, with structured check output", invocation_details)
+    check("Insights separates root checks and decisions from subflow check counts", counts_checks_at_their_own_level)
+    check("Factory detects a legacy child, offers the migration skill and refreshes after migration", suggests_migration_without_running_an_agent)
     check("The canvas works in a window of its own, in the view it was in", moves_to_its_own_window)
     check("The canvas works again when moved back to the main window", moves_back)
 

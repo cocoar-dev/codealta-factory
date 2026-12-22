@@ -12,6 +12,7 @@ public sealed record FactoryOptions(TimeSpan QuestionPoll)
     // The shared workflows of the computer, which a script checks a workflow against.
     public string? SharedWorkflowsRoot { get; init; }
     public int KeepFacts { get; init; } = 365;
+    internal string GitHubExecutable { get; init; } = "gh";
 
     public static readonly FactoryOptions Default = new(TimeSpan.FromMinutes(3));
 }
@@ -40,7 +41,7 @@ public sealed class FactoryCore : IAsyncDisposable
         Store = new FactoryStore(databasePath);
         Agents = new AgentGateway(transport);
         Models = new ModelProfiles(Store);
-        Engine = new RunEngine(Store, Flow, transport.RunChanged, transport.IsConnected);
+        Engine = new RunEngine(Store, Flow, transport.RunChanged, transport.IsConnected, clock);
         Runner = new BlockRunner(Store, Scripts, Agents, Models, Engine, Options);
         Engine.Runner = Runner;
         Retention = new Retention(Store, Engine, transport, SharedWorkflowsRoot, clock ?? TimeProvider.System, Options.KeepFacts);
@@ -73,6 +74,7 @@ public sealed class FactoryCore : IAsyncDisposable
     internal static string NoticeTitle(string task, string block)
     {
         var what = string.Join(' ', task.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (block.Length > 54) block = "…" + block[^53..];
         var room = 60 - (block.Length > 0 ? block.Length + 3 : 0);
         if (what.Length > room) what = what[..Math.Max(1, room - 1)] + "…";
         return block.Length > 0 ? $"{what} · {block}" : what;
@@ -80,6 +82,7 @@ public sealed class FactoryCore : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        Engine.CloseDeadlines();
         await Engine.Settled();
         await Runner.DisposeAsync();
         await Scripts.DisposeAsync();

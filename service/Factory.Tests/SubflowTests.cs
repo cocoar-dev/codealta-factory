@@ -1,5 +1,7 @@
+using System.Text.Json;
 using Factory.Contracts;
 using Factory.Service;
+using Microsoft.EntityFrameworkCore;
 using static Factory.Tests.TestFactory;
 
 namespace Factory.Tests;
@@ -17,7 +19,7 @@ public class SubflowTests
     }
 
     [Fact]
-    public async Task A_subflow_works_in_the_repositories_of_the_workflow_that_uses_it()
+    public async Task A_subflow_names_repositories_owned_by_the_root_workflow()
     {
         await using var factory = new TestFactory();
         var svc = RepoTests.Repo(factory, "svc");
@@ -36,9 +38,18 @@ public class SubflowTests
         var errors = Assert.Throws<WorkflowException>(() => factory.Load("lacking")).Message;
         Assert.Contains("gates: the subflow 'build' works in the repository 'svc', which this workflow does not have.", errors);
 
-        var run = await factory.Core.Engine.Start(factory.Load("having"), factory.Request("having") with { Repos = new() { ["svc"] = svc } }, "alta-1");
-        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
-        Assert.Equal(RepoTests.Output(svc, "rev-parse", "main"), System.Text.Json.JsonDocument.Parse(run.Blocks.Single(b => b.Block == "gates.build").Output!).RootElement.GetProperty("stdout").GetString()!.Trim());
+        var snapshot = factory.Load("having");
+        Assert.Equal("svc", Assert.Single(snapshot.Repos!).Name);
+        Assert.Equal("svc", snapshot.ResolvedFlows!["gates"].Definition.Block("build").Repo);
+        Assert.Equal("rev-parse {repos.svc.target}", snapshot.ResolvedFlows["gates"].Definition.Block("build").Args);
+        var run = await factory.Core.Engine.Start(snapshot,
+            factory.Request("having") with { Repos = new() { ["svc"] = svc } }, "alta-1");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the child uses the root's pinned repository");
+        var repo = Assert.Single(run.Repos!);
+        Assert.Equal("svc", repo.Name);
+        await using var db = factory.Core.Store.Open();
+        var block = await db.Blocks.SingleAsync(b => b.RunId == run.Id && b.InvocationId != "" && b.BlockId == "build");
+        Assert.Contains(RepoTests.Output(svc, "rev-parse", "main"), block.Output);
     }
 
     [Fact]
@@ -62,17 +73,15 @@ public class SubflowTests
         Assert.Contains("gates: the workflow 'plain' has no exit and cannot be a subflow", Errors("no-exit"));
         Assert.Contains("the subflows come back to themselves: loop-a → loop-b → loop-a", Errors("loop-a"));
         Assert.Contains("gates: choose the workflow that runs as the subflow", Errors("unnamed"));
-        // The subflow is put in place of its block, so neither a join nor a line back to itself has a block to stay on.
-        Assert.Contains("gates: a subflow cannot wait for all incoming branches", Errors("joined"));
-        Assert.Contains("gates.fail → gates: a subflow cannot lead straight back to itself", Errors("self"));
+        Assert.Equal("all", factory.Load("joined").Block("gates").Join);
+        Assert.Contains(factory.Load("self").Connections, c => c is { From: "gates", Port: "fail", To: "gates" });
 
         string Errors(string name) => Assert.Throws<WorkflowException>(() => factory.Load(name)).Message;
     }
 
     [Fact]
-    public void A_comment_inside_a_subflow_names_the_outputs_of_its_own_blocks()
+    public void A_legacy_placeholder_can_still_read_a_flat_block_id()
     {
-        Assert.Equal("{child.plan.stdout} {url} {report} {other.x}", Placeholders.Rebase("{plan.stdout} {url} {report} {other.x}", "child.", ["plan", "post"]));
         var outputs = new Dictionary<string, string> { ["child.plan"] = """{"stdout":"inner"}""", ["plan"] = """{"stdout":"outer"}""" };
         Assert.Equal("inner", Placeholders.OfOutput("child.plan.stdout", outputs));
         Assert.Equal("outer", Placeholders.OfOutput("plan.stdout", outputs));
@@ -80,36 +89,62 @@ public class SubflowTests
     }
 
     [Fact]
-    public async Task A_subflow_put_in_place_keeps_its_comments_on_its_own_blocks()
+    public async Task A_subflow_keeps_its_comments_on_its_own_blocks()
     {
         await using var factory = new TestFactory();
         factory.Workflow("inner", [Command("plan", "echo inner"), new { id = "post", type = "comment", body = "{plan.stdout}" }, Exit("done")],
             ["start.next -> plan", "plan.pass -> post", "post.next -> done"]);
         factory.Workflow("outer", [Command("plan", "echo outer"), Flow("child", "inner", "done")], ["start.next -> plan", "plan.pass -> child", "child.done -> end"]);
 
-        var expanded = factory.Load("outer");
-        Assert.Equal("{child.plan.stdout}", expanded.Block("child.post").Body);
+        var snapshot = factory.Load("outer");
+        Assert.Equal("{plan.stdout}", snapshot.ResolvedFlows!["child"].Definition.Block("post").Body);
+        Assert.DoesNotContain(snapshot.Blocks, b => b.Id == "child.post");
+        var source = new RunSource("issue", "11", "Fixture", "https://example.invalid/issues/11", null, [], []);
+        var run = await factory.Core.Engine.Start(snapshot, factory.Request("outer") with { Source = source }, "alta-1");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the scoped comment reaches the fake source");
+        var comment = Assert.Single(factory.Alta.Comments);
+        Assert.Equal("inner", comment.Body.Trim());
+        Assert.DoesNotContain("outer", comment.Body);
     }
 
     [Fact]
     public async Task A_nested_merge_uses_the_pull_request_and_head_published_in_its_own_subflow()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("inner", [Agent("publish", "Publish"), new { id = "land", type = "merge",
+        factory.Workflow("inner", [Agent("publish", "Publish from the child."), new { id = "land", type = "merge",
             pullRequest = "{publish.pullRequest}", head = "{publish.head}" }, Exit("done")],
             ["start.next -> publish", "publish.next -> land", "land.merged -> done"]);
         factory.Workflow("middle", [Flow("child", "inner", "done"), Exit("done")],
             ["start.next -> child", "child.done -> done"]);
-        factory.Workflow("outer", [Agent("publish", "Publish"), Flow("ship", "middle", "done")],
+        factory.Workflow("outer", [Agent("publish", "Publish from the root."), Flow("ship", "middle", "done")],
             ["start.next -> publish", "publish.next -> ship", "ship.done -> end"]);
 
-        var merge = factory.Load("outer").Block("ship.child.land");
-        Assert.Equal("{ship.child.publish.pullRequest}", merge.PullRequest);
-        Assert.Equal("{ship.child.publish.head}", merge.Head);
+        var merge = factory.Load("outer").ResolvedFlows!["ship"].Definition.ResolvedFlows!["child"].Definition.Block("land");
+        Assert.Equal("{publish.pullRequest}", merge.PullRequest);
+        Assert.Equal("{publish.head}", merge.Head);
+        const string innerPr = "https://example.invalid/pull/22", outerPr = "https://example.invalid/pull/44";
+        var innerHead = new string('b', 40);
+        factory.Alta.Answer = r =>
+        {
+            var inner = r.Prompt.Contains("Publish from the child.", StringComparison.Ordinal);
+            return "```json\n" + System.Text.Json.JsonSerializer.Serialize(new
+                { port = "next", pullRequest = inner ? innerPr : outerPr, head = inner ? innerHead : new string('a', 40) }) + "\n```";
+        };
+        var calls = new System.Collections.Concurrent.ConcurrentQueue<string[]>();
+        factory.Core.Runner.MergeCli = (_, args) =>
+        {
+            calls.Enqueue(args);
+            return Task.FromResult(new CliResult(0, """{"state":"MERGED","mergeCommit":{"oid":"fixture"}}""", ""));
+        };
+        var run = await factory.Start("outer");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "only the child's pull request lands via fake gh");
+        Assert.Equal(["pr", "merge", innerPr, "--merge", "--match-head-commit", innerHead],
+            Assert.Single(calls, args => args is ["pr", "merge", ..]));
+        Assert.DoesNotContain(calls.SelectMany(args => args), word => word == outerPr);
     }
 
     [Fact]
-    public async Task A_subflow_is_put_in_where_its_block_stands()
+    public async Task The_parent_retains_its_call_block_and_graph_metadata()
     {
         await using var factory = new TestFactory();
         Gates(factory);
@@ -127,18 +162,18 @@ public class SubflowTests
         var definition = factory.Load("fix");
         Assert.All(definition.Connections.Where(c => c.Port == "fail"), c => Assert.Equal(35, c.Waypoints![0][1]));
 
-        Assert.Equal(["implement", "gates.format", "gates.build"], definition.Blocks.Select(b => b.Id));
+        Assert.Equal(["implement", "gates"], definition.Blocks.Select(b => b.Id));
         Assert.Equal(
-            ["start.next -> implement", "implement.pass -> gates.format", "gates.format.pass -> gates.build", "gates.format.fail -> implement", "gates.build.pass -> end", "gates.build.fail -> implement"],
+            ["start.next -> implement", "implement.pass -> gates", "gates.pass -> end", "gates.fail -> implement"],
             definition.Connections.Select(c => $"{c.From}.{c.Port} -> {c.To}"));
-        var group = Assert.Single(definition.Subflows!);
+        var group = Assert.Single(definition.ResolvedFlows!).Value;
+        var call = definition.Block("gates");
         Assert.Equal(original, Facts.Fingerprint(definition));
-        Assert.Equal("Verify", group.DisplayLabel);
-        Assert.Equal("Check formatting and build.", group.Description);
-        Assert.Equal(new BlockAppearance(310, 120), group.Appearance);
-        Assert.Equal(("gates", "Quality gates", "quality-gates"), (group.Id, group.Label, group.Flow));
-        Assert.Equal(["gates.format", "gates.build"], group.Blocks);
-        Assert.Equal(["format", "build", "pass", "fail"], group.Definition!.Blocks.Select(b => b.Id));
+        Assert.Equal("Verify", call.Label);
+        Assert.Equal("Check formatting and build.", call.Description);
+        Assert.Equal(new BlockAppearance(310, 120), call.Appearance);
+        Assert.Equal(("Quality gates", "quality-gates"), (group.Definition.DisplayName, group.Source));
+        Assert.Equal(["format", "build", "pass", "fail"], group.Definition.Blocks.Select(b => b.Id));
         // The editor reads the file as it is.
         Assert.Equal(["implement", "gates"], WorkflowFiles.Read(WorkflowFiles.Folder("projects/test/fix", factory.Project)).Definition.Blocks.Select(b => b.Id));
     }
@@ -157,39 +192,155 @@ public class SubflowTests
 
         var definition = factory.Load("outer");
 
-        Assert.Equal(["fix", "all.judge", "all.gates.format", "all.gates.build"], definition.Blocks.Select(b => b.Id));
-        Assert.Contains("start.next -> all.judge", Text(definition));
-        Assert.Contains("fix.pass -> all.judge", Text(definition));
-        Assert.Contains("all.gates.build.pass -> end", Text(definition));
-        Assert.Contains("all.gates.format.fail -> fix", Text(definition));
+        Assert.Equal(["skip", "all", "fix"], definition.Blocks.Select(b => b.Id));
+        Assert.Contains("skip.ok -> all", Text(definition));
+        Assert.Contains("fix.pass -> all", Text(definition));
+        Assert.Contains("all.ok -> end", Text(definition));
+        Assert.Contains("all.bad -> fix", Text(definition));
+        Assert.Equal(["start.next -> ok"], Text(definition.ResolvedFlows!["skip"].Definition));
         // What the subflow tells its agents, and its model, stay with its agents.
-        var judge = definition.Block("all.judge");
-        Assert.Equal("Keep the checks quick.\n\nJudge the result.", judge.Prompt);
-        Assert.Equal("fast", judge.ModelProfile);
-        Assert.Equal(["all.gates", "all"], definition.Subflows!.Select(g => g.Id));
+        var checks = definition.ResolvedFlows["all"].Definition;
+        Assert.Equal("Judge the result.", checks.Block("judge").Prompt);
+        Assert.Equal("Keep the checks quick.", checks.Context);
+        Assert.Equal("fast", checks.DefaultModelProfile);
+        Assert.Equal(["gates"], checks.ResolvedFlows!.Keys);
+        await factory.Core.Models.Save(new("fast", "fake:model", null, null), null);
+        factory.Alta.Answer = _ => Result("next");
+        var run = await factory.Start("outer");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the direct exit and the nested checks both return");
+        Assert.Equal(["ok", "ok"], run.Blocks.Select(b => b.Port));
+        Assert.DoesNotContain(run.Blocks, b => b.Block == "fix");
+        await using var saved = factory.Core.Store.Open();
+        Assert.Equal(3, await saved.Invocations.CountAsync(i => i.RunId == run.Id && i.Status == RunStatus.Finished));
 
         static string[] Text(WorkflowDefinition d) => d.Connections.Select(c => $"{c.From}.{c.Port} -> {c.To}").ToArray();
     }
 
     [Fact]
-    public async Task A_failing_gate_in_a_subflow_leads_back_to_the_block_outside()
+    public async Task A_workflow_with_its_own_calls_gets_terminal_edges_only_when_loaded_as_the_root()
     {
         await using var factory = new TestFactory();
-        Gates(factory, build: TestShell.Exists("fixed.txt"));
-        factory.Workflow("fix", [Command("implement", TestShell.Of("if [ -f tried.txt ]; then touch fixed.txt; else touch tried.txt; fi", "if exist tried.txt (type nul > fixed.txt) else (type nul > tried.txt)")), Flow("gates", "quality-gates", "pass", "fail")],
-            ["start.next -> implement", "implement.pass -> gates", "gates.pass -> end", "gates.fail -> implement"]);
+        factory.Workflow("leaf", [Exit("out")], ["start.next -> out"]);
+        factory.Workflow("middle", [Flow("child", "leaf", "out"), Exit("done")], ["start.next -> child", "child.out -> done"]);
+        factory.Workflow("outer", [Flow("call", "middle", "done")], ["start.next -> call", "call.done -> end"]);
 
-        var run = await factory.Start("fix");
-        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
-
-        Assert.Equal(["implement#0", "gates.format#0", "gates.build#0=fail", "implement#1", "gates.format#1", "gates.build#1=pass"],
-            run.Blocks.Select(b => $"{b.Block}#{b.Round}" + (b.Block == "gates.build" ? "=" + b.Port : "")));
-        var report = await factory.Core.Engine.Report(run.Id);
-        Assert.Contains(report.Sections, s => s.Heading.En == "Command · gates.build");
+        var standalone = factory.Load("middle");
+        Assert.Single(standalone.Connections, c => c is { From: "done", Port: "next", To: WorkflowDefinition.End });
+        var called = factory.Load("outer").ResolvedFlows!["call"].Definition;
+        Assert.Equal(["start.next -> child", "child.out -> done"], called.Connections.Select(c => $"{c.From}.{c.Port} -> {c.To}"));
+        Assert.DoesNotContain(standalone.ResolvedFlows!["child"].Definition.Connections, c => c.To == WorkflowDefinition.End);
     }
 
     [Fact]
-    public async Task A_block_of_a_subflow_is_retried_survives_a_restart_and_keeps_its_definition()
+    public async Task Case_aliases_are_cycles_only_when_they_name_the_same_directory()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("Audit", [Flow("again", "audit", "done"), Exit("done")], ["start.next -> again", "again.done -> done"]);
+        if (Directory.Exists(WorkflowFiles.FolderOf(factory.Project, "audit")))
+        {
+            var fault = Assert.Throws<WorkflowException>(() => factory.Load("Audit")).Message;
+            Assert.Contains("again: the subflows come back to themselves: Audit → audit", fault);
+        }
+        else
+        {
+            factory.Workflow("audit", [Exit("done")], ["start.next -> done"]);
+            Assert.Equal(["done"], factory.Load("Audit").ResolvedFlows!["again"].Definition.Blocks.Select(b => b.Id));
+        }
+    }
+
+    [Fact]
+    public async Task An_ancestor_alias_is_a_cycle_but_a_link_in_the_workflows_folder_is_rejected()
+    {
+        if (OperatingSystem.IsWindows()) return; // Windows developer mode or elevated privileges can be required to create symlinks.
+        await using var factory = new TestFactory();
+        factory.Workflow("cycle", [Flow("again", "cycle", "done"), Exit("done")], ["start.next -> again", "again.done -> done"]);
+        // An alias above the protected folders is permitted (like macOS /var). It must not hide an immediate cycle.
+        var alias = TestFolders.New("workflow-ancestor-alias");
+        Directory.CreateSymbolicLink(alias, factory.Project);
+        var source = WorkflowFiles.FolderOf(factory.Project, "cycle");
+        try
+        {
+            var error = Assert.Throws<WorkflowException>(() => WorkflowFiles.Load(source, sharedRoot: factory.Core.SharedWorkflowsRoot, localRoot: WorkflowFiles.Root(alias)));
+            Assert.Contains("again: the subflows come back to themselves: cycle → cycle", error.Message);
+            Assert.DoesNotContain("again/again", error.Message);
+            if (OperatingSystem.IsMacOS() && (source.StartsWith("/var/", StringComparison.Ordinal) || source.StartsWith("/private/var/", StringComparison.Ordinal)))
+            {
+                var otherSpelling = source.StartsWith("/var/", StringComparison.Ordinal) ? "/private" + source : source["/private".Length..];
+                var mac = Assert.Throws<WorkflowException>(() => WorkflowFiles.Load(otherSpelling, sharedRoot: factory.Core.SharedWorkflowsRoot, localRoot: WorkflowFiles.Root(factory.Project)));
+                Assert.Contains("again: the subflows come back to themselves: cycle → cycle", mac.Message);
+            }
+        }
+        finally { Directory.Delete(alias); }
+
+        var linked = WorkflowFiles.FolderOf(factory.Project, "linked");
+        Directory.CreateSymbolicLink(linked, source);
+        try
+        {
+            factory.Workflow("caller", [Flow("call", "linked", "done")], ["start.next -> call", "call.done -> end"]);
+            Assert.Contains("is a link; the Factory does not follow it", Assert.Throws<WorkflowException>(() => factory.Load("caller")).Message);
+        }
+        finally { Directory.Delete(linked); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Gate_rework_uses_the_public_call_result_as_the_parent_agents_trigger(bool hasOutput)
+    {
+        await using var factory = new TestFactory();
+        const string stderr = "stderr-diagnostic";
+        var stdout = "stdout-start-" + new string('x', 1800) + "-stdout-end";
+        var command = hasOutput
+            ? TestShell.Of($"if test -f fixed.txt; then exit 0; fi; echo {stdout}; echo {stderr} >&2; exit 1",
+                $"if exist fixed.txt (exit /b 0) else (echo {stdout}&echo {stderr} 1>&2&exit /b 1)")
+            : TestShell.Exists("fixed.txt");
+        factory.Workflow("quality-gates",
+            [new { id = "build", type = "checks", checks = new[] { new { name = "build-check", command } } },
+                Exit("pass"), new { id = "fail", type = "exit", returns = new { summary = "Needs rework", detail = "{build.failureDetail}" } }],
+            ["start.next -> build", "build.pass -> pass", "build.fail -> fail"]);
+        factory.Workflow("fix", [Agent("implement", "Implement.", "next"), Flow("gates", "quality-gates", "pass", "fail")],
+            ["start.next -> implement", "implement.next -> gates", "gates.pass -> end", "gates.fail -> implement max=1"]);
+        factory.Alta.Answer = request =>
+        {
+            if (request.Prompt.Contains("You run in round 2")) File.WriteAllText(factory.File("fixed.txt"), "fixed");
+            return Result("next");
+        };
+        var started = await factory.Core.Engine.Start(factory.Load("fix"), factory.Request("fix"), "alta-1");
+        var run = await factory.Until(started.Id, r => r.Status == RunStatus.Finished, "the parent reworks and calls the gate again");
+        Assert.Equal(["fail", "pass"], run.Blocks.Where(b => b.Block == "gates").Select(b => b.Port));
+        var failed = Assert.Single(run.Blocks, b => b is { Block: "gates", Port: "fail" });
+        using var published = JsonDocument.Parse(failed.Output!);
+        var callerDetail = published.RootElement.GetProperty("detail").GetString();
+        var attempt = Assert.Single(run.Invocations!, i => i.Block == "gates" && i.Round == failed.Round);
+        var child = await factory.Core.Engine.InvocationDetails(run.Id, attempt.Id, "alta-1");
+        using var gate = JsonDocument.Parse(Assert.Single(child.Steps, step => step.Block.Block == "build").Block.Output!);
+        var checkOutput = gate.RootElement.GetProperty("checks")[0].GetProperty("output").GetString();
+        if (hasOutput)
+        {
+            Assert.Equal($"stderr:\n{stderr}\n\nstdout:\n{stdout}", checkOutput);
+            Assert.Equal(checkOutput, callerDetail);
+        }
+        else
+        {
+            Assert.Equal("", checkOutput);
+            Assert.Equal("0 of 1 checks passed; build-check failed.", callerDetail);
+        }
+        var rework = Assert.Single(factory.Alta.Sent, s => s.Request.Prompt.Contains("You run in round 2")).Request.Prompt;
+        Assert.Contains("'gates' chose 'fail'", rework);
+        Assert.Contains("Needs rework", rework);
+        if (hasOutput)
+        {
+            Assert.Contains(stderr, rework);
+            Assert.Contains(stdout, rework);
+            Assert.DoesNotContain("build-check", rework); // Only the explicit return, not the check's private metadata.
+        }
+        else Assert.Contains("0 of 1 checks passed; build-check failed.", rework);
+        await using var db = factory.Core.Store.Open();
+        Assert.Equal(2, await db.Invocations.CountAsync(i => i.RunId == run.Id && i.Status == RunStatus.Finished));
+    }
+
+    [Fact]
+    public async Task A_frozen_subflow_keeps_its_script_and_its_wait_after_the_source_changes()
     {
         await using var factory = new TestFactory();
         factory.Workflow("approved", [Script("fragile"), Wait("approval", "approve"), Exit("done")],
@@ -201,18 +352,21 @@ public class SubflowTests
                 """));
         factory.Workflow("release", [Flow("check", "approved", "done")], ["start.next -> check", "check.done -> end"]);
 
-        var run = await factory.Start("release");
-        run = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "the script in the subflow fails");
-        File.WriteAllText(factory.File("ready.txt"), "");
-        await factory.Core.Engine.Retry(run.Id, "check.fragile");
-        await factory.Until(run.Id, r => r.Waiting.Contains("check.approval"), "the subflow waits for a person");
-
-        // A change of the subflow does not reach a run that started before it.
+        var frozen = System.Text.Json.JsonSerializer.Serialize(factory.Load("release"), WorkflowDefinition.Json);
         factory.Workflow("approved", [Exit("done")], ["start.next -> done"]);
-        await factory.Restart();
-        await factory.Core.Engine.Decide(run.Id, "check.approval", "approve", null, by: Person);
-        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
-        Assert.Equal(["check.fragile", "check.approval"], run.Blocks.Where(b => b.Status == BlockStatus.Done).Select(b => b.Block).Distinct());
+        File.Delete(Path.Combine(WorkflowFiles.FolderOf(factory.Project, "approved"), "fragile.ts"));
+        var saved = System.Text.Json.JsonSerializer.Deserialize<WorkflowDefinition>(frozen, WorkflowDefinition.Json)!.ResolvedFlows!["check"].Definition;
+        Assert.Contains("not ready", saved.Block("fragile").Script);
+        Assert.Equal("wait", saved.Block("approval").Type);
+        Assert.Single(factory.Load("release").ResolvedFlows!["check"].Definition.Blocks);
+        File.WriteAllText(factory.File("ready.txt"), "fixture");
+        var snapshot = System.Text.Json.JsonSerializer.Deserialize<WorkflowDefinition>(frozen, WorkflowDefinition.Json)!;
+        var started = await factory.Core.Engine.Start(snapshot, factory.Request("release"), "alta-1");
+        await factory.Until(started.Id, r => r.Invocations is [{ InputStatus: "waiting" }], "the captured script still runs and reaches the captured wait");
+        await using var db = factory.Core.Store.Open();
+        var approval = await db.Blocks.AsNoTracking().SingleAsync(b => b.RunId == started.Id && b.InvocationId != "" && b.BlockId == "approval");
+        await factory.Core.Engine.DecideInvocation(BlockExecution.Of(approval), "approve");
+        await factory.Until(started.Id, r => r.Status == RunStatus.Finished, "the saved wait advances the caller");
     }
 
     [Fact]
@@ -236,16 +390,22 @@ public class SubflowTests
     {
         await using var factory = new TestFactory();
         factory.Alta.Answer = _ => Result("next");
-        factory.Workflow("quality", [Command("gate", "echo gate-inside"), Reader("review", "gate"), Exit("pass")],
-            ["start.next -> gate", "gate.pass -> review", "review.next -> pass"]);
+        factory.Workflow("quality", [Command("gate", "echo gate-inside"), Command("prepare", "echo ready"), Reader("review", "gate"), Exit("pass")],
+            ["start.next -> gate", "gate.pass -> prepare", "prepare.pass -> review", "review.next -> pass"]);
         factory.Workflow("outer", [Command("gate", "echo gate-outside"), Flow("quality", "quality", "pass")],
             ["start.next -> gate", "gate.pass -> quality", "quality.pass -> end"]);
-        Assert.Equal(["quality.gate"], factory.Load("outer").Blocks.Single(b => b.Id == "quality.review").Reads);
+        var graph = factory.Load("outer");
+        Assert.Equal(["gate", "quality"], graph.Blocks.Select(b => b.Id));
+        Assert.Equal(["gate"], graph.ResolvedFlows!["quality"].Definition.Block("review").Reads);
 
         var run = await factory.Start("outer");
-        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
-        var prompt = factory.Alta.Sent.Select(s => s.Request).First(r => r.Title.Contains(" · quality.review · ")).Prompt;
-        Assert.Contains("- quality.gate (round 1, pass): ", prompt);
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal(["gate", "quality"], run.Blocks.Select(b => b.Block));
+        var scope = Assert.Single(run.Invocations!);
+        var detail = await factory.Core.Engine.InvocationDetails(run.Id, scope.Id, "alta-1");
+        Assert.Contains(detail.Steps, step => step.Block is { Block: "gate", Port: "pass" } && step.Block.Output!.Contains("gate-inside"));
+        var prompt = Assert.Single(factory.Alta.Sent).Request.Prompt;
+        Assert.Contains("- gate (round 1, pass): ", prompt);
         Assert.Contains("gate-inside", prompt);
         Assert.DoesNotContain("gate-outside", prompt);
     }
@@ -260,25 +420,51 @@ public class SubflowTests
             ["start.next -> build", "build.pass -> quality", "quality.pass -> end"]);
 
         Assert.Contains("review: 'reads' names 'build', which there is not.", Assert.Throws<WorkflowException>(() => factory.Load("quality")).Message);
-        Assert.Contains("quality: the subflow 'quality' has faults.", Assert.Throws<WorkflowException>(() => factory.Load("outer")).Message);
+        Assert.Contains("quality (quality): review: 'reads' names 'build', which there is not.",
+            Assert.Throws<WorkflowException>(() => factory.Load("outer")).Message);
     }
 
     [Fact]
     public async Task A_subflow_in_a_subflow_reads_its_own_blocks_at_every_level()
     {
         await using var factory = new TestFactory();
-        factory.Workflow("inner", [Command("gate", "echo inner"), Reader("review", "gate"), Exit("pass")],
-            ["start.next -> gate", "gate.pass -> review", "review.next -> pass"]);
-        // The middle one reads its own gate, and the subflow it puts in whole by the name of its block.
-        factory.Workflow("middle", [Command("gate", "echo middle"), Flow("sub", "inner", "pass"), Reader("check", "sub", "gate"), Exit("pass")],
-            ["start.next -> gate", "gate.pass -> sub", "sub.pass -> check", "check.next -> pass"]);
-        factory.Workflow("outer", [Command("gate", "echo outer"), Flow("q", "middle", "pass"), Reader("last", "gate", "q")],
-            ["start.next -> gate", "gate.pass -> q", "q.pass -> last", "last.next -> end"]);
+        factory.Alta.Answer = _ => Result("next");
+        factory.Workflow("inner", [Command("gate", "echo PRIVATE-INNER-GATE"), Command("ready", "echo ready"), Reader("review", "gate"),
+                new { id = "pass", type = "exit", returns = new { summary = "PUBLIC-INNER-RETURN" } }],
+            ["start.next -> gate", "gate.pass -> ready", "ready.pass -> review", "review.next -> pass"]);
+        factory.Workflow("middle", [Command("gate", "echo PRIVATE-MIDDLE-GATE"), Flow("sub", "inner", "pass"), Command("ready", "echo ready"),
+                Reader("check", "sub", "gate"), new { id = "pass", type = "exit", returns = new { summary = "PUBLIC-MIDDLE-RETURN" } }],
+            ["start.next -> gate", "gate.pass -> sub", "sub.pass -> ready", "ready.pass -> check", "check.next -> pass"]);
+        factory.Workflow("outer", [Command("gate", "echo ROOT-GATE"), Flow("q", "middle", "pass"), Command("ready", "echo ready"), Reader("last", "gate", "q")],
+            ["start.next -> gate", "gate.pass -> q", "q.pass -> ready", "ready.pass -> last", "last.next -> end"]);
 
-        var blocks = factory.Load("outer").Blocks;
-        Assert.Equal(["q.sub.gate"], blocks.Single(b => b.Id == "q.sub.review").Reads);
-        Assert.Equal(["q.sub", "q.gate"], blocks.Single(b => b.Id == "q.check").Reads);
-        Assert.Equal(["gate", "q"], blocks.Single(b => b.Id == "last").Reads);
+        var root = factory.Load("outer");
+        var middle = root.ResolvedFlows!["q"].Definition;
+        var inner = middle.ResolvedFlows!["sub"].Definition;
+        Assert.Equal(["gate"], inner.Block("review").Reads);
+        Assert.Equal(["sub", "gate"], middle.Block("check").Reads);
+        Assert.Equal(["gate", "q"], root.Block("last").Reads);
+
+        var run = await factory.Start("outer");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "nested reads finish in their own scopes");
+        Assert.Equal(["gate", "q", "ready", "last"], run.Blocks.Select(b => b.Block));
+        var prompts = factory.Alta.Sent.Select(s => s.Request.Prompt).ToArray();
+        Assert.Equal(3, prompts.Length);
+        Assert.Contains("- gate (round 1, pass): ", prompts[0]);
+        Assert.Contains("PRIVATE-INNER-GATE", prompts[0]);
+        Assert.DoesNotContain("PRIVATE-MIDDLE-GATE", prompts[0]);
+        Assert.DoesNotContain("ROOT-GATE", prompts[0]);
+        Assert.Contains("- sub (round 1, pass): ", prompts[1]);
+        Assert.Contains("PUBLIC-INNER-RETURN", prompts[1]);
+        Assert.Contains("PRIVATE-MIDDLE-GATE", prompts[1]);
+        Assert.DoesNotContain("PRIVATE-INNER-GATE", prompts[1]);
+        Assert.DoesNotContain("ROOT-GATE", prompts[1]);
+        Assert.Contains("- q (round 1, pass): ", prompts[2]);
+        Assert.Contains("PUBLIC-MIDDLE-RETURN", prompts[2]);
+        Assert.Contains("ROOT-GATE", prompts[2]);
+        Assert.DoesNotContain("PUBLIC-INNER-RETURN", prompts[2]);
+        Assert.DoesNotContain("PRIVATE-INNER-GATE", prompts[2]);
+        Assert.DoesNotContain("PRIVATE-MIDDLE-GATE", prompts[2]);
     }
 
     [Fact]
@@ -286,12 +472,27 @@ public class SubflowTests
     {
         await using var factory = new TestFactory();
         factory.Workflow("empty", [Exit("out")], ["start.next -> out"]);
-        factory.Workflow("quality", [Flow("skip", "empty", "out"), Reader("review", "skip"), Exit("pass")],
-            ["start.next -> skip", "skip.out -> review", "review.next -> pass"]);
+        factory.Alta.Answer = _ => Result("next");
+        factory.Workflow("quality", [Flow("skip", "empty", "out"), Command("ready", "echo ready"), Reader("review", "skip"), Exit("pass")],
+            ["start.next -> skip", "skip.out -> ready", "ready.pass -> review", "review.next -> pass"]);
         factory.Workflow("outer", [Command("skip", "echo outside"), Flow("quality", "quality", "pass")],
             ["start.next -> skip", "skip.pass -> quality", "quality.pass -> end"]);
 
-        Assert.Equal(["quality.skip"], factory.Load("outer").Blocks.Single(b => b.Id == "quality.review").Reads);
+        var quality = factory.Load("outer").ResolvedFlows!["quality"].Definition;
+        Assert.Equal(["skip"], quality.Block("review").Reads);
+        Assert.Equal("out", Assert.Single(quality.ResolvedFlows!["skip"].Definition.Blocks).Id);
+        var run = await factory.Start("outer");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the empty child returns its public empty result");
+        var outer = Assert.Single(run.Invocations!);
+        var details = await factory.Core.Engine.InvocationDetails(run.Id, outer.Id, "alta-1");
+        Assert.Contains(details.Steps, step => step.Block is { Block: "skip", Port: "out", Output: "{}" });
+        var empty = Assert.Single(details.Children);
+        Assert.Equal("skip", empty.Block);
+        var emptyDetail = await factory.Core.Engine.InvocationDetails(run.Id, empty.Id, "alta-1");
+        Assert.Equal("out", Assert.Single(emptyDetail.Steps).Block.Block);
+        var prompt = Assert.Single(factory.Alta.Sent).Request.Prompt;
+        Assert.Contains("- skip (round 1, out): {}", prompt);
+        Assert.DoesNotContain("outside", prompt);
     }
 
     [Fact]
