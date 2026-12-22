@@ -256,6 +256,30 @@ public class EvidenceTests
         Assert.DoesNotContain("AC-2", fact);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData(""", "reasons": null""")]
+    [InlineData(""", "reasons": []""")]
+    [InlineData(""", "reasons": "unmet" """)]
+    [InlineData(""", "reasons": {"why": "unmet"}""")]
+    [InlineData(""", "reasons": [null, 3, "unmet", [], {}, {"why": null}, {"why": 7}, {"why": ["unmet"]}, {"criterion": "AC-1"}]""")]
+    public async Task Reasons_that_are_left_out_or_make_no_sense_do_not_hold_up_a_run(string reasons)
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("review", [Agent("work", "Do it."), Agent("review", "Check it.", "pass", "rework")],
+            ["start.next -> work", "work.next -> review", "review.rework -> work", "review.pass -> end"]);
+        var rounds = 0;
+        factory.Alta.Answer = request => !request.Title.Contains("review") ? Result("next") : Interlocked.Increment(ref rounds) == 1
+            ? "Done.\n```json\n{\"port\": \"rework\", \"summary\": \"Not yet.\"" + reasons + "}\n```" : Result("pass");
+        var run = await factory.Start("review");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the work goes back and passes the second review");
+
+        Assert.All((await factory.Core.Engine.Get(run.Id, false)).Blocks, b => Assert.Null(b.Reasons));
+        var counted = Of(await Stats(factory), "review");
+        Assert.Equal(1, counted["counts"]!["sentBack"]!.GetValue<int>());
+        Assert.Null(counted["rework"]!.AsArray().Single()!["reasons"]);
+    }
+
     [Fact]
     public async Task A_block_reports_a_verdict_and_numbers_and_a_person_can_judge_a_run_afterwards()
     {
