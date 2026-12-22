@@ -100,7 +100,16 @@ internal sealed class FakeCodeAlta : IClientTransport
     // A person deletes the session of a request.
     public void Delete(string request)
     {
-        lock (sessions) sessions.Remove(requests[request].Title);
+        var title = Known(request).Title;
+        lock (sessions) sessions.Remove(title);
+    }
+
+    // A request that was sent, once its session is there: a test sees it in Sent a moment before that.
+    private AgentRequest Known(string request)
+    {
+        AgentRequest? known = null;
+        SpinWait.SpinUntil(() => { lock (sessions) return requests.TryGetValue(request, out known); }, TimeSpan.FromSeconds(10));
+        return known ?? throw new KeyNotFoundException("The request " + request + " was not sent.");
     }
 
     // The prompts the sessions were sent, by session.
@@ -209,10 +218,9 @@ internal sealed class FakeCodeAlta : IClientTransport
     {
         Session session;
         Turn turn;
-        AgentRequest asked;
+        var asked = Known(request);
         lock (sessions)
         {
-            asked = requests[request];
             session = sessions[asked.Title];
             var first = !session.Turns.Any(t => t.Request == request);
             turn = new Turn("turn-" + ++counter, first ? request : null, ok, text, first ? asked.Prompt : prompt, first ? null : from);
