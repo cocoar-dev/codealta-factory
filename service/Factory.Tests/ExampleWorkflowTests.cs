@@ -40,6 +40,27 @@ public class ExampleWorkflowTests
         }
     }
 
+    private static string ProjectWorkflows() =>
+        Path.GetFullPath(Path.Combine(ExamplesRoot(), "..", "..", "..", ".alta", "factory", "workflows"));
+
+    [Theory]
+    [InlineData("pass", "success")]
+    [InlineData("fail", "failed")]
+    [InlineData("stop", "stopped")]
+    public async Task Worker_trial_waits_for_a_person_and_reports_the_chosen_outcome(string port, string outcome)
+    {
+        await using var factory = new TestFactory();
+        var root = ProjectWorkflows();
+        var workflow = WorkflowFiles.Load(Path.Combine(root, "worker-trial"), null, factory.Core.SharedWorkflowsRoot, root);
+        var issue = new RunSource("issue", "7", "Trial", "https://github.com/acme/shop/issues/7", null, [], []);
+        var run = await factory.Core.Engine.Start(workflow, factory.Request("worker-trial") with { Source = issue }, "alta-1");
+        await factory.Until(run.Id, r => r.Waiting.Contains("decision"), "waiting for the trial decision");
+        await factory.Core.Engine.Decide(run.Id, "decision", port, null, by: new("canvas"));
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the trial ends");
+        Assert.Equal(outcome, run.Outcome);
+        Assert.Empty(factory.Alta.Sent);
+    }
+
     [Theory]
     [InlineData("release", "tour", "pass")]
     [InlineData("release", "patch", "blocked")]
@@ -48,7 +69,7 @@ public class ExampleWorkflowTests
     public async Task Release_notes_are_checked_again_after_rework(string name, string kind, string verdict)
     {
         await using var factory = new TestFactory();
-        var root = Path.GetFullPath(Path.Combine(ExamplesRoot(), "..", "..", "..", ".alta", "factory", "workflows"));
+        var root = ProjectWorkflows();
         var workflow = WorkflowFiles.Load(Path.Combine(root, name), null, factory.Core.SharedWorkflowsRoot, root);
         var release = name == "release";
         Assert.Equal("inventory", Assert.Single(workflow.Connections, c => c.From == (release ? "gates" : "preflight") && c.Port == "pass").To);

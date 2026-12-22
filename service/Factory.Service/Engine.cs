@@ -209,7 +209,8 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         {
             // Keep the original same-workflow behavior for callers using the implicit source key.
             // On a named key, only an equivalent manual start reuses the active run, with the same folders too.
-            if (active.Workflow == request.Workflow
+            // A restart needs its own successor, never a run that happened to acquire the key first.
+            if (request.RestartOf == null && active.Workflow == request.Workflow
                 && (configuredKey == null || ((active.Task, active.TargetBranch, active.Space, active.Language, active.Inputs) == (request.Task, branch, request.Space, language, inputsJson)
                     && FoldersKey((await ReposOf(active.Id)).ToDictionary(r => r.Name, r => r.Directory)) == FoldersKey(folders))))
                 return await Get(active.Id, true);
@@ -998,8 +999,16 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     // The sessions of its agents and its worktree stay as they are. The pause of a person ends with the cancel of a
     // person; cancelled by anyone else, the run keeps it, and only a person continues it (NotContinued).
     // note: why, for whoever reads the record of the run later; by: who cancels.
-    public async Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null)
+    public Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null) =>
+        StopRun(runId, note, by, null);
+
+    public Task<RunInfo> Restart(string runId, WorkflowDefinition definition, StartRunRequest replacement, string connection) =>
+        StopRun(runId, "restart", replacement.Origin, (definition, replacement, connection));
+
+    private async Task<RunInfo> StopRun(string runId, string? note, RunOrigin? by,
+        (WorkflowDefinition Definition, StartRunRequest Request, string Connection)? restart)
     {
+        string project;
         var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
         try
@@ -1008,10 +1017,16 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
             if (run.Status is RunStatus.Finished or RunStatus.Cancelled)
                 throw new FactoryException(M("Der Lauf ist schon beendet.", "The run has ended already."));
+            project = run.Project;
+            if (restart?.Request is { } replacement && (replacement.RestartOf != runId || replacement.Project != project ||
+                replacement.Workflow != run.Workflow || SourceKeyOf(replacement.Source) != run.SourceKey ||
+                replacement.Source?.Id != SourceOf(run)?.Id))
+                throw new FactoryException(M("Der Neustart gehört nicht zu diesem Lauf.", "The restart does not belong to this run."));
             var now = DateTime.UtcNow;
             foreach (var row in await db.Blocks.Where(b => b.RunId == runId && b.Status != BlockStatus.Done && b.Status != BlockStatus.Failed).ToListAsync())
                 CancelRound(row, now);
             run.Status = RunStatus.Cancelled;
+            run.Cancellation = "pending";
             run.EndedAt = now;
             if (!PausedByPerson(run) || IsPerson(by)) run.Pause = null;
             Record(db, runId, "cancel", by: by, detail: string.IsNullOrWhiteSpace(note) ? null : note.Trim());
@@ -1021,15 +1036,41 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             changed?.Invoke(run.Connection, run.Id, run.Project);
         }
         finally { gate.Release(); }
-        // The concurrency key is free once the work of the run has ended, not before: a run started meanwhile on it waits.
-        var stopped = Runner.Stop(runId);
-        stopping[runId] = stopped;
-        try { await stopped.WaitAsync(StopWait); }
-        catch (TimeoutException) { }
-        finally { stopping.TryRemove(runId, out _); }
-        var info = await Get(runId, true);
-        await StartNext(info.Project);
-        return await Get(runId, true);
+        // A cancelled row stops further blocks. It does not yet prove the current ones have stopped.
+        var state = "uncertain";
+        RunInfo? successor = null;
+        try
+        {
+            var stopped = Runner.Stop(runId);
+            stopping[runId] = stopped;
+            var drained = false;
+            try
+            {
+                await stopped.WaitAsync(StopWait);
+                // Stopping the watch of an agent is not stopping its session. An interrupted or
+                // otherwise unanswered call may still be working outside the service.
+                await using var db = store.Open();
+                drained = !await db.Calls.AnyAsync(c => c.RunId == runId && c.EndedAt == null);
+            }
+            catch (TimeoutException) { }
+            finally { stopping.TryRemove(runId, out _); }
+
+            await StartNext(project);
+            if (restart is { } next) successor = await Start(next.Definition, next.Request, next.Connection);
+            if (drained) state = successor == null ? "confirmed" : "restarted";
+        }
+        finally
+        {
+            await using var db = store.Open();
+            if (await db.Runs.FindAsync(runId) is { } run)
+            {
+                run.Cancellation = state;
+                run.RestartedBy = state == "restarted" ? successor!.Id : null;
+                await db.SaveChangesAsync();
+                changed?.Invoke(run.Connection, run.Id, run.Project);
+            }
+        }
+        return successor ?? await Get(runId, true);
     }
 
     // Ends a round that has not ended, as the run it belongs to ends: one a pause held never ran.
@@ -1193,6 +1234,8 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         List<BlockExecution> running;
         await using (var db = store.Open())
         {
+            // The previous process cannot confirm a stop or a handover it did not finish.
+            await db.Runs.Where(r => r.Cancellation == "pending").ExecuteUpdateAsync(set => set.SetProperty(r => r.Cancellation, "uncertain"));
             // That a block waits for its CodeAlta was true for the service that ended: a block that still waits says so anew.
             foreach (var row in await db.Blocks.Where(b => b.Reason == WaitsForCodeAlta).ToListAsync()) row.Reason = null;
             await db.SaveChangesAsync();
@@ -1295,7 +1338,8 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             e.By == null ? null : JsonSerializer.Deserialize<RunOrigin>(e.By, WorkflowDefinition.Json), e.Detail)).ToArray(),
         Continues: run.Continues, ContinuedBy: run.ContinuedBy, Checkpoints: checkpoints?.Select(Describe).ToArray(), Walk: WalkOf(run),
         Tokens: TokensOf(run, blocks, ran.ToDictionary(r => r.Key, r => r.Value.Cause), engine), Returns: ReturnsOf(Definition(run), blocks, Ways.Of(run, events)),
-        Pause: PauseOf(run, blocks));
+        Pause: PauseOf(run, blocks),
+        Cancellation: run.Cancellation, RestartedBy: run.RestartedBy);
 
     // The rounds of a run that ran because work was sent back to them, by the id of their rows, as a prompt is told it:
     // those of the one rule of the limits and Insights (Stats.SentBack), the round at each entry whose open round in the

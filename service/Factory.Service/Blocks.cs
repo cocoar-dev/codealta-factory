@@ -306,7 +306,16 @@ public sealed partial class BlockContext(FactoryStore store, AgentGateway agents
                     $"The service ended while '{name}' was running, and there is no result. Check what it left behind, then retry the block."));
             started = known.StartedAt;
         }
-        var result = await action(new Call(key, $"{key.Replace('/', '-')}-{started.Ticks:x}"));
+        T result;
+        try { result = await action(new Call(key, $"{key.Replace('/', '-')}-{started.Ticks:x}")); }
+        catch (OperationCanceledException) when (name == "cli.run" && cancellation.IsCancellationRequested)
+        {
+            // Cli waits for process exit before propagating cancellation. Record the end,
+            // not a result a retry could reuse. An agent watch gives no such guarantee.
+            await using var db = store.Open();
+            await db.Calls.Where(c => c.Key == key).ExecuteUpdateAsync(set => set.SetProperty(c => c.EndedAt, DateTime.UtcNow));
+            throw;
+        }
         await using (var db = store.Open())
         {
             var row = (await db.Calls.FindAsync(key))!;

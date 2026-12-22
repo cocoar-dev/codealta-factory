@@ -642,9 +642,11 @@ public class PauseTests
         await using (var db = factory.Core.Store.Open())
         {
             var version = db.Database.SqlQueryRaw<int>("SELECT user_version AS Value FROM pragma_user_version").AsEnumerable().Single();
-            Assert.Equal(17, version);
+            Assert.Equal(18, version);
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Pause");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN NeverBegan");
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Cancellation");
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN RestartedBy");
             await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 16");
         }
         await factory.Restart();

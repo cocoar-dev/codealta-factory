@@ -167,7 +167,7 @@ public sealed partial class FactoryPlugin
     // show the arguments of its script.
     private sealed record FactoryAutomation(string Id, string Name, bool Enabled, string[] Triggers, string? File);
 
-    private static readonly string[] StartScripts = ["factory/start", "factory-start"];
+    private static readonly string[] StartScripts = ["factory/start", "factory/worker", "factory-start"];
 
     private async Task<FactoryAutomation[]> AutomationsOf(string project, CancellationToken token) =>
         (await Alta(project, "alta.automation", ["automation", "list"], null, token))
@@ -178,14 +178,15 @@ public sealed partial class FactoryPlugin
                     ? triggers.EnumerateArray().Select(t => t.GetString() ?? "").ToArray() : [], Field(row, "file")))
             .OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToArray();
 
-    // when: issue or pr (a label starts it) or schedule (a cron expression, with a task). shared: written to the
-    // .alta/config.toml of the project, for everyone of its repository. It is made off: only a person switches it on.
+    // A worker is local: each computer picks its own capacity. Other automations may be kept
+    // in the project. All start disabled; only a person switches them on.
     private async Task<FactoryAutomation[]> CreateAutomation(string project, string workflow, string when, string? label, string? cron, string? task,
         bool shared, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(workflow)) throw Refused("Den Workflow nennen.", "Name the workflow.");
         string trigger, name;
         object arguments;
+        var worker = when == "worker";
         if (when == "schedule")
         {
             if (string.IsNullOrWhiteSpace(cron)) throw Refused("Einen Cron-Ausdruck eingeben, etwa 0 9 * * 1-5.", "Enter a cron expression, such as 0 9 * * 1-5.");
@@ -197,13 +198,20 @@ public sealed partial class FactoryPlugin
         else
         {
             if (string.IsNullOrWhiteSpace(label)) throw Refused("Das Label eingeben.", "Enter the label.");
-            trigger = (when == "pr" ? "pull_request" : "issue") + "@labeled:" + label.Trim();
-            name = $"Factory: {workflow} on the label {label.Trim()}" + (when == "pr" ? " (pull requests)" : "");
+            if (worker && label.Trim().EndsWith("+anyone", StringComparison.OrdinalIgnoreCase))
+                throw Refused("Ein Worker-Label darf nicht mit +anyone enden.", "A worker label must not end with +anyone.");
+            trigger = (worker ? "issue@ready:" : when == "pr" ? "pull_request@labeled:" : "issue@labeled:") + label.Trim();
+            name = $"Factory: {workflow} on " + (worker ? "ready issues with " : "the label ") + label.Trim() + (when == "pr" ? " (pull requests)" : "");
             arguments = new { workflow };
         }
-        List<string> create = ["automation", "create", "--name", name, "--project", project, "--trigger", trigger, "--script", "factory/start",
-            "--script-args", JsonSerializer.Serialize(arguments), "--script-mode", "direct", "--disabled"];
-        if (shared) create.AddRange(["--store", "project"]);
+        List<string> create = ["automation", "create", "--name", name, "--project", project, "--trigger", trigger,
+            "--script", worker ? "factory/worker" : "factory/start", "--script-args", JsonSerializer.Serialize(arguments), "--disabled"];
+        if (worker) create.AddRange(["--model", "factory-worker:worker"]);
+        else
+        {
+            create.AddRange(["--script-mode", "direct"]);
+            if (shared) create.AddRange(["--store", "project"]);
+        }
         await Alta(project, "alta.automation", create.ToArray(), null, token);
         return await AutomationsOf(project, token);
     }
@@ -271,7 +279,7 @@ public sealed partial class FactoryPlugin
                     return true;
                 });
                 // The gates the AGENTS.md of the project lists in a table of gates and commands, as checks to start from.
-                // The automations of CodeAlta that start a workflow of this project: they run the script factory/start.
+                // The automations of CodeAlta that start a workflow of this project.
                 Local("automations.list", (_, token) => AutomationsOf(project, token));
                 Local("automations.create", (request, token) => CreateAutomation(project, request.Name ?? "", request.When ?? "issue",
                     request.Label, request.Cron, request.Task, request.Shared, token));

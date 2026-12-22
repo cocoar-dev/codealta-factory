@@ -173,13 +173,16 @@ public sealed record DialogEntry(string Question, string? QuestionUrl, string As
 // went (its target was visited before its source), how often it sent work back, counted
 // across the runs this one continues since the last that began at the start or the last reset of its port; for a
 // workflow of format 3 on. Pause: the run is paused and on its way; null otherwise.
+// Cancellation: pending until the runner drains, then confirmed, restarted (only with a verified RestartedBy), or uncertain.
+// A missing value is never confirmation.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
     string CreatedAt, string Task, string? Definition, RunSource? Source = null, string? Worktree = null,
     string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null, string? QuestionTag = null,
     RunOrigin? Origin = null, string? Outcome = null, Dictionary<string, string>? Inputs = null, bool WorkflowChanged = false, RunRepo[]? Repos = null,
     string? RestartOf = null, RunVerdict? Verdict = null, RunEvent[]? Events = null,
     string? Continues = null, string? ContinuedBy = null, Checkpoint[]? Checkpoints = null, RunWalk? Walk = null, RunToken[]? Tokens = null, LineCount[]? Returns = null,
-    RunPause? Pause = null);
+    RunPause? Pause = null,
+    string? Cancellation = null, string? RestartedBy = null);
 
 // A pause of a run: no new round of it begins; what works finishes, and its result moves the run on as always, to the
 // rounds that come next, which wait (BlockInfo.Status paused). State: requested while a block of the run still works or
@@ -498,7 +501,8 @@ public interface IFactoryService
     // null for the round that failed while it ran, else the one its limit stopped, which a person retries.
     Task<RunInfo> Retry(string runId, string block, bool fromStart = false, RunOrigin? by = null, int? round = null);
     // note: why the run is ended, for whoever reads its record later.
-    Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null);
+    // With a replacement, returns the new run instead. The note is never a restart instruction.
+    Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null, StartRunRequest? replacement = null);
     // No new round of a run on its way begins: what works finishes, and the rounds that come next wait. note: why. by: who
     // pauses; a caller that does not say is taken for the session of an agent.
     Task<RunInfo> Pause(string runId, string? note = null, RunOrigin? by = null);

@@ -383,7 +383,9 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         Answer(() => core.Engine.Decide(runId, block, port, note, round, by ?? new RunOrigin("agent")));
     public Task<RunInfo> Retry(string runId, string block, bool fromStart = false, RunOrigin? by = null, int? round = null) =>
         Answer(() => core.Engine.Retry(runId, block, fromStart, by, round));
-    public Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null) => Answer(() => core.Engine.Cancel(runId, note, by));
+    public Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null, StartRunRequest? replacement = null) =>
+        Answer(async () => replacement == null ? await core.Engine.Cancel(runId, note, by)
+            : await core.Engine.Restart(runId, await core.LoadWorkflow(replacement.Workflow, replacement.ProjectDirectory), replacement, Instance));
     // A caller that does not say who it is is taken for the session of an agent, which does not lift the pause of a person.
     public Task<RunInfo> Pause(string runId, string? note = null, RunOrigin? by = null) => Answer(() => core.Engine.Pause(runId, note, by ?? new RunOrigin("agent")));
     public Task<RunInfo> Unpause(string runId, RunOrigin? by = null) => Answer(() => core.Engine.Unpause(runId, by ?? new RunOrigin("agent")));

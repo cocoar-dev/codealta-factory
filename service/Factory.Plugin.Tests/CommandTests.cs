@@ -1,5 +1,4 @@
 using Factory.Tests;
-using System.Diagnostics;
 using System.Text.Json.Nodes;
 using static Factory.Plugin.Tests.Bridge;
 
@@ -100,15 +99,6 @@ public class CommandTests
         Git(folder, "push", "--quiet", "origin", "main");
         Git(origin, "symbolic-ref", "HEAD", "refs/heads/main");
         return folder;
-
-        static void Git(string directory, params string[] args)
-        {
-            var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var arg in args) start.ArgumentList.Add(arg);
-            using var git = Process.Start(start)!;
-            git.WaitForExit();
-            Assert.True(git.ExitCode == 0, "git " + string.Join(' ', args) + ": " + git.StandardError.ReadToEnd());
-        }
     }
 
     [Fact]
@@ -334,33 +324,18 @@ public class CommandTests
     public async Task A_start_from_an_issue_takes_the_default_branch_the_project_has_now()
     {
         await using var bridge = await WithWorkflow();
-        // origin is a GitHub address, as the plugin requires; a stand-in for ssh serves it from a repository here that
-        // has only the branch develop.
-        var remote = Path.Combine(bridge.Here.Path, "..", "remote-" + Guid.NewGuid().ToString("N")[..8]);
-        Git(bridge.Here.Path, "init", "-q", "-b", "develop");
-        Git(bridge.Here.Path, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "first");
-        Git(bridge.Here.Path, "clone", "-q", "--bare", ".", remote);
-        Git(bridge.Here.Path, "remote", "add", "origin", "git@github.com:acme/shop.git");
-        var ssh = Path.Combine(remote, "ssh.sh");
-        // sh reads a backslash as an escape: on Windows the paths go to it with forward slashes.
-        File.WriteAllText(ssh, $"#!/bin/sh\nexec git-upload-pack '{Path.GetFullPath(remote).Replace('\\', '/')}'\n");
-        var before = Environment.GetEnvironmentVariable("GIT_SSH_COMMAND");
-        Environment.SetEnvironmentVariable("GIT_SSH_COMMAND", "sh " + ssh.Replace('\\', '/'));
-        try
-        {
-            bridge.Alta.Issues[7] = new JsonObject { ["url"] = "https://github.com/acme/shop/issues/7", ["title"] = "Erstes" };
-            bridge.Alta.Issues[8] = new JsonObject { ["url"] = "https://github.com/acme/shop/issues/8", ["title"] = "Zweites" };
-            var first = await bridge.Flow(bridge.Here.Id, "start", "--workflow", "hold", "--issue", "7");
-            Assert.Equal(1, first.ExitCode);
-            Assert.Contains("refs/heads/main", first.Error);
+        bridge.IssueRepository("develop");
+        bridge.Alta.Issues[7] = new JsonObject { ["url"] = "https://github.com/acme/shop/issues/7", ["title"] = "Erstes" };
+        bridge.Alta.Issues[8] = new JsonObject { ["url"] = "https://github.com/acme/shop/issues/8", ["title"] = "Zweites" };
+        var first = await bridge.Flow(bridge.Here.Id, "start", "--workflow", "hold", "--issue", "7");
+        Assert.Equal(1, first.ExitCode);
+        Assert.Contains("refs/heads/main", first.Error);
 
-            // The default branch of the project changes in CodeAlta while the plugin stays loaded.
-            bridge.Alta.Projects[bridge.Alta.Projects.IndexOf(bridge.Here)] = bridge.Here with { DefaultBranch = "develop" };
-            var second = await bridge.Flow(bridge.Here.Id, "start", "--workflow", "hold", "--issue", "8");
-            Assert.Equal(0, second.ExitCode);
-            Assert.Equal("develop", second.Result["targetBranch"]!.GetValue<string>());
-        }
-        finally { Environment.SetEnvironmentVariable("GIT_SSH_COMMAND", before); }
+        // The default branch of the project changes in CodeAlta while the plugin stays loaded.
+        bridge.Alta.Projects[bridge.Alta.Projects.IndexOf(bridge.Here)] = bridge.Here with { DefaultBranch = "develop" };
+        var second = await bridge.Flow(bridge.Here.Id, "start", "--workflow", "hold", "--issue", "8");
+        Assert.Equal(0, second.ExitCode);
+        Assert.Equal("develop", second.Result["targetBranch"]!.GetValue<string>());
     }
 
     [Fact]
@@ -397,7 +372,8 @@ public class CommandTests
             ["start.next -> work", "work.pass -> owner", "owner.approve -> end"]);
         Git(here, "add", "--all");
         Git(here, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-m", "base");
-        var run = (await bridge.Session(bridge.Here.Id, "Build it.", null, "start", "--workflow", "build", "--stdin")).Result["id"]!.GetValue<string>();
+        var worker = bridge.Alta.Add(bridge.Here.Id, "Worker");
+        var run = (await bridge.Session(bridge.Here.Id, "Build it.", worker.Id, "start", "--workflow", "build", "--stdin")).Result["id"]!.GetValue<string>();
         await Until(async () => (await bridge.Show(run))["waiting"]!.AsArray().Any(w => w!.GetValue<string>() == "owner"), "the run waits for its owner");
         var worktree = (await bridge.Show(run))["worktree"]!.GetValue<string>();
         File.WriteAllText(Path.Combine(worktree, "product.txt"), "the product");
@@ -435,6 +411,8 @@ public class CommandTests
         var byAgent = await bridge.Session(bridge.Here.Id, null, "session-1", "continue", run, "--dry-run");
         Assert.StartsWith("A person decides at 'owner'", byAgent.Result["refused"]!.GetValue<string>());
 
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var pending = WorkerProviderTests.Wait(bridge.Plugin, worker.Id, run, limit.Token);
         var next = await bridge.Session(null, "Go on with the product.", null, "continue", run, "--confirm", preview.Result["confirmation"]!.GetValue<string>(), "--stdin");
         Assert.Equal(0, next.ExitCode);
         Assert.Equal((run, worktree, "Go on with the product."), (next.Result["continues"]!.GetValue<string>(), next.Result["worktree"]!.GetValue<string>(), next.Result["task"]!.GetValue<string>()));
@@ -442,6 +420,15 @@ public class CommandTests
         Assert.Equal(("finished", "continued", next.Result["id"]!.GetValue<string>()), (Status(ended), ended["outcome"]!.GetValue<string>(), ended["continuedBy"]!.GetValue<string>()));
         Assert.Equal(["wait", "manual", "continue"], ended["checkpoints"]!.AsArray().Select(c => c!["kind"]!.GetValue<string>()));
         Assert.Equal("the product", File.ReadAllText(Path.Combine(worktree, "product.txt")));
+
+        // The worker still holds the issue after a handover. Only the successor's end counts.
+        var successor = next.Result["id"]!.GetValue<string>();
+        await Until(async () => (await bridge.Show(successor))["waiting"]!.AsArray().Any(w => w!.GetValue<string>() == "owner"), "the successor waits");
+        Assert.False(pending.IsCompleted);
+        Assert.Equal(0, (await bridge.Flow(null, "decide", successor, "--block", "owner", "--port", "approve")).ExitCode);
+        var finished = (await pending).Structured!.Value;
+        Assert.Equal(successor, finished.GetProperty("id").GetString());
+        Assert.Equal("success", finished.GetProperty("outcome").GetString());
     }
 
     // The counts of one workflow are of that workflow only.
@@ -743,14 +730,5 @@ public class CommandTests
         var missing = await bridge.Flow(bridge.Here.Id, "retry", id);
         Assert.Equal(1, missing.ExitCode);
         Assert.Equal("Give the block with --block.", missing.Error);
-    }
-
-    private static void Git(string directory, params string[] args)
-    {
-        var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var arg in args) start.ArgumentList.Add(arg);
-        using var git = Process.Start(start)!;
-        git.WaitForExit();
-        Assert.Equal(0, git.ExitCode);
     }
 }

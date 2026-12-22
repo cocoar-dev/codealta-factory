@@ -219,7 +219,10 @@ A workflow with `exit` blocks runs as a subflow of others, such as the sample `q
 
 ## Agents
 
-An agent block sends its prompt to a CodeAlta session: first a paragraph of the Factory, then the `context` of the workflow, the task of the block, and what the run is about: its task, its source with its comments, the base commit, and the latest outputs of the blocks done. Every such session gets the label `factory`, so the window groups them and an archive policy of CodeAlta can name them.
+An agent block sends its prompt to a CodeAlta session: first a paragraph of the Factory, then the `context` of the workflow, the task of the block, and what the run is about: its task, its source with its comments, the base commit, and the latest outputs of the blocks done. Each of these sessions gets the label `factory`, which you can also use in a CodeAlta archive policy.
+
+> [!TIP]
+> In the Explorer, open the **⋯** menu beside the project and choose **Group sessions by labels**. Collapse the `factory` group to keep new agent sessions together in a single row. This groups sessions **within that project**, not projects in the space.
 
 **What the Factory tells the agent.** That it works in a workflow of the CodeAlta Factory, which workflow, run, block and round, and that the workflow decides what happens before and after it: do its part, no more. The inspector of an agent block shows the paragraph.
 

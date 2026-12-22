@@ -5,6 +5,7 @@
 #:include "Samples.cs"
 #:include "Settings.cs"
 #:include "Updates.cs"
+#:include "Worker.cs"
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
@@ -139,6 +140,7 @@ public sealed partial class FactoryPlugin : PluginBase
                 try { serviceVersion = (await methods.Status()).Version; }
                 catch (Exception error) when (error is not OperationCanceledException) { serviceVersion = null; }
                 service = methods;
+                workerChanged?.Invoke(null);
                 state = "connected to " + file.Url;
                 Announce("state.changed", null, new { });
                 await closed.Task.WaitAsync(token);
@@ -370,6 +372,7 @@ public sealed partial class FactoryPlugin : PluginBase
     {
         public Task RunChanged(string runId, string project)
         {
+            bridge.workerChanged?.Invoke(runId);
             bridge.Announce("run.changed", project, new { runId });
             return Task.CompletedTask;
         }
@@ -694,6 +697,7 @@ public sealed partial class FactoryPlugin : PluginBase
     public override IEnumerable<PluginScriptContribution> GetScripts()
     {
         yield return new PluginScriptContribution { Name = "factory/start", Content = StartScript };
+        yield return new PluginScriptContribution { Name = "factory/worker", Content = WorkerScript };
     }
 
     public override IEnumerable<PluginCommandContribution> GetCommands()
@@ -877,7 +881,7 @@ public sealed partial class FactoryPlugin : PluginBase
 
     private async Task<RunInfo> StartRun(IFactoryService factory, string project, string? space, string language, string workflow,
         string? kind, string? id, string? task, string? targetBranch, string? concurrencyKey, RunOrigin origin, CancellationToken token, Dictionary<string, string>? inputs = null,
-        Dictionary<string, string>? repos = null, string? restartOf = null)
+        Dictionary<string, string>? repos = null, string? restartOf = null, bool replaceActive = false)
     {
         var directory = await ProjectDirectory(project, token);
         var name = Path.GetFileName(directory);
@@ -887,8 +891,9 @@ public sealed partial class FactoryPlugin : PluginBase
         var source = await Source(project, kind, id, task, targetBranch, language, token);
         var named = WorkflowName(directory, workflow);
         var address = named.Contains('/') ? named : $"projects/{name}/{named}";
-        return await factory.StartRun(new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch, concurrencyKey, origin, inputs,
-            await RepoFolders(project, repos, token), restartOf));
+        var request = new StartRunRequest(address, project, directory, source.Task, space, language, source.Source, source.TargetBranch, concurrencyKey, origin, inputs,
+            await RepoFolders(project, repos, token), restartOf);
+        return replaceActive ? await factory.Cancel(restartOf!, replacement: request) : await factory.StartRun(request);
     }
 
     // Cancels a run on its way and starts its workflow again, as the workflow is now, from the same source, with the
@@ -899,12 +904,12 @@ public sealed partial class FactoryPlugin : PluginBase
     {
         var run = await factory.GetRun(runId, false);
         if (run.Project != project) throw Refused("Der Lauf gehört zu einem anderen Projekt.", "The run belongs to another project.");
-        if (run.Status is "running" or "blocked") await factory.Cancel(runId, "restart", origin);
         var kind = run.Source?.Kind ?? "text";
         // The new run says which one it replaces.
         return await StartRun(factory, project, space, language, run.Workflow, kind, run.Source?.Id, run.Task,
             kind is "issue" or "pr" ? null : run.TargetBranch, null, origin, token, run.Inputs is { Count: > 0 } inputs ? inputs : null,
-            run.Repos is { Length: > 0 } repos ? repos.ToDictionary(r => r.Name, r => r.Directory) : null, runId);
+            run.Repos is { Length: > 0 } repos ? repos.ToDictionary(r => r.Name, r => r.Directory) : null, runId,
+            replaceActive: run.Status is "running" or "blocked" or "queued");
     }
 
     private static string Markdown(RunReport report, string language)
@@ -1345,7 +1350,7 @@ public sealed partial class FactoryPlugin : PluginBase
     private static object Shown(RunInfo run) => new
     {
         run.Id, run.Workflow, run.Project, run.Status, run.Outcome, Error = run.Error?.In(HostLanguage), run.WorkflowChanged, run.Waiting, run.Task, run.Inputs, run.CreatedAt, run.EndedAt, run.ConcurrencyKey, run.Origin,
-        run.RestartOf, run.Verdict, run.Events, run.Continues, run.ContinuedBy, run.Walk, run.Tokens, run.Returns, run.Pause,
+        run.RestartOf, run.RestartedBy, run.Cancellation, run.Verdict, run.Events, run.Continues, run.ContinuedBy, run.Walk, run.Tokens, run.Returns, run.Pause,
         Checkpoints = run.Checkpoints?.Select(Shown).ToArray(),
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree, run.Repos,
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief,

@@ -206,7 +206,8 @@ def main():
     args = options.parse_args()
 
     # Claude Code signs in through the claude CLI: the profile names the provider, and holds no credential.
-    config = '[providers.claude-code]\ntype = "claude-code"\n' if args.agent else None
+    config = '[providers.claude-code]\ntype = "claude-code"\n' if args.agent else ""
+    config += '[providers.factory-worker]\ntype = "factory-worker"\nmodel = "worker"\n'
     instance = Instance(args.alta, lambda base: prepare(base, args.agent), config, args.keep)
     with instance:
         run_steps(instance.window, instance.project, args.agent)
@@ -1145,6 +1146,16 @@ def run_steps(window, project, agent):
         shown = window.eval("() => [...document.querySelectorAll('.ff-bar select')][0]?.value")
         made = [r for r in window.alta("automation", "list") if r.get("type") == "alta.automation" and r.get("name") == f"Factory: {shown} on the label release-me"]
         assert made and made[0].get("script") == "factory/start" and not made[0].get("enabled"), f"the automation is not as made: {made}"
+
+        click(window, ".ff-app button", "New automation…")
+        window.eval(f"() => ({TYPE.replace('HTMLTextAreaElement', 'HTMLInputElement')})('.ff-auto-form input', 'ready-for-test')")
+        click(window, ".ff-auto-form label", "Take ready issues as a worker")
+        window.until("() => document.querySelector('.ff-auto-form')?.innerText.includes('factory-worker:worker')", "worker mode")
+        click(window, ".ff-auto-form button", "Create")
+        window.until("() => [...document.querySelectorAll('.ff-auto')].some(a => a.innerText.includes('ready-for-test'))", "worker listed")
+        workers = [r for r in window.alta("automation", "list") if r.get("script") == "factory/worker"]
+        assert len(workers) == 1 and workers[0]["triggers"] == ["issue@ready:ready-for-test"] and not workers[0]["enabled"], workers
+        assert workers[0]["model"] == "factory-worker:worker", workers
 
     def starts_a_run_with_a_repository():
         click(window, ".ff-seg button", "Runs")

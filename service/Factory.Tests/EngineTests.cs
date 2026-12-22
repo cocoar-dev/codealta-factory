@@ -74,7 +74,7 @@ public class EngineTests
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Inputs");
             await db.Database.ExecuteSqlRawAsync("DROP TABLE run_repos");
             foreach (var column in new[] { "runs DROP COLUMN RestartOf", "runs DROP COLUMN Verdict", "outputs DROP COLUMN Cause", "outputs DROP COLUMN Usage", "outputs DROP COLUMN NotRun",
-                         "runs DROP COLUMN Continues", "runs DROP COLUMN ContinuedBy", "runs DROP COLUMN Handover", "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk", "runs DROP COLUMN Pause", "outputs DROP COLUMN NeverBegan" })
+                         "runs DROP COLUMN Continues", "runs DROP COLUMN ContinuedBy", "runs DROP COLUMN Handover", "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk", "runs DROP COLUMN Pause", "outputs DROP COLUMN NeverBegan", "runs DROP COLUMN Cancellation", "runs DROP COLUMN RestartedBy" })
 #pragma warning disable EF1003 // The names are written here.
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE " + column);
 #pragma warning restore EF1003
@@ -115,6 +115,99 @@ public class EngineTests
             Assert.Equal(999, db.Database.SqlQueryRaw<int>("SELECT user_version AS Value FROM pragma_user_version").AsEnumerable().Single());
     }
 
+    private sealed class ControlledStop : IBlockRunner
+    {
+        public readonly TaskCompletionSource Stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Start(BlockExecution execution) { }
+        public void Stop(BlockExecution execution) { }
+        public Task Stop(string runId) => Stopped.Task;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_cancel_is_confirmed_only_after_a_successful_stop(bool success)
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("hold", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        var engine = factory.Core.Engine;
+        var runner = new ControlledStop();
+        engine.Runner = runner;
+        var run = await factory.Start("hold");
+        var cancelling = engine.Cancel(run.Id);
+        await factory.Until(run.Id, r => r is { Status: "cancelled", Cancellation: "pending" }, "the stop is requested");
+        if (success) runner.Stopped.SetResult();
+        else runner.Stopped.SetException(new TimeoutException());
+        var expected = success ? "confirmed" : "uncertain";
+        Assert.Equal(expected, (await cancelling).Cancellation);
+        await factory.Restart();
+        Assert.Equal(expected, (await factory.Core.Engine.Get(run.Id, false)).Cancellation);
+    }
+
+    [Fact]
+    public async Task After_a_crash_an_open_command_is_neither_repeated_nor_assumed_stopped()
+    {
+        await using var factory = new TestFactory();
+        const string command = "echo repeated > repeated.txt";
+        factory.Workflow("crash", [Command("work", command)], ["start.next -> work", "work.pass -> end"]);
+        factory.Core.Engine.Runner = new ControlledStop();
+        var run = await factory.Start("crash");
+        // A killed service leaves the intent on disk. Its command may still be running.
+        var execution = new BlockExecution(run.Id, "work", run.Blocks.Single().Round);
+        await using (var db = factory.Core.Store.Open())
+        {
+            db.Calls.Add(new CallRow
+            {
+                Key = execution.Key + "/0", RunId = run.Id, Name = "cli.run", Argument = command, StartedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await factory.Restart();
+        var blocked = await factory.Until(run.Id, r => r.Status == RunStatus.Blocked, "a missing command result needs review");
+        Assert.Contains("ended while 'cli.run' was running", Assert.Single(blocked.Blocks).Reason!.En);
+        Assert.False(File.Exists(factory.File("repeated.txt")));
+        Assert.Equal("uncertain", (await factory.Core.Engine.Cancel(run.Id)).Cancellation);
+    }
+
+    [Fact]
+    public async Task A_service_interrupted_before_confirmation_leaves_the_stop_uncertain()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("hold", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        var run = await factory.Start("hold");
+        await factory.Core.Engine.Cancel(run.Id);
+        // Only the first save of the cancellation made it to disk.
+        await using (var db = factory.Core.Store.Open())
+            await db.Runs.Where(r => r.Id == run.Id).ExecuteUpdateAsync(set => set.SetProperty(r => r.Cancellation, "pending"));
+        await factory.Restart();
+        var after = await factory.Core.Engine.Get(run.Id, false);
+        Assert.Equal("uncertain", after.Cancellation);
+        Assert.Null(after.RestartedBy);
+    }
+
+    [Fact]
+    public async Task Restart_cannot_take_over_another_issue_or_reuse_an_existing_run()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("hold", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        var engine = factory.Core.Engine;
+        var definition = factory.Load("hold");
+        var request = factory.Request("hold") with { Source = Issue };
+        var first = await engine.Start(definition, request, "alta-1");
+        var restart = request with { RestartOf = first.Id };
+        await Assert.ThrowsAsync<FactoryException>(() => engine.Restart(first.Id, definition,
+            restart with { Source = Issue with { Id = "43" } }, "alta-1"));
+        Assert.Equal("running", (await engine.Get(first.Id, false)).Status);
+        var other = await engine.Start(definition, request with { ConcurrencyKey = "other" }, "alta-1");
+        await Assert.ThrowsAsync<FactoryException>(() => engine.Restart(first.Id, definition,
+            restart with { ConcurrencyKey = "other" }, "alta-1"));
+        var old = await engine.Get(first.Id, false);
+        Assert.Equal("uncertain", old.Cancellation);
+        Assert.Null(old.RestartedBy);
+        Assert.Equal("running", (await engine.Get(other.Id, false)).Status);
+    }
+
     // A database as the service of schema 16 left it: the columns of the pause are not there yet.
     private static async Task<string> DatabaseOfSchema16()
     {
@@ -126,6 +219,8 @@ public class EngineTests
             await db.Database.ExecuteSqlRawAsync("INSERT INTO model_profiles (Name, Model) VALUES ('kept', 'some-model')");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Pause");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN NeverBegan");
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Cancellation");
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN RestartedBy");
             await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 16");
         }
         store.Release();
@@ -152,7 +247,7 @@ public class EngineTests
 
         new FactoryStore(path).Release();
 
-        Assert.Equal(17, Read<long>(path, "PRAGMA user_version"));
+        Assert.Equal(18, Read<long>(path, "PRAGMA user_version"));
         var kept = Directory.GetFiles(copies).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray();
         Assert.Equal(3, kept.Length);
         Assert.Equal(earlier[1..], kept[..2]);

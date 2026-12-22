@@ -1489,7 +1489,7 @@ public class ContinueTests
         await using (var db = factory.Core.Store.Open())
         {
             // The database as schema 15 left it: nothing carried, no walk kept, no repository that says it was handed over, and no pause.
-            foreach (var column in new[] { "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk", "run_repos DROP COLUMN HandedTo", "runs DROP COLUMN Pause", "outputs DROP COLUMN NeverBegan" })
+            foreach (var column in new[] { "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk", "run_repos DROP COLUMN HandedTo", "runs DROP COLUMN Pause", "outputs DROP COLUMN NeverBegan", "runs DROP COLUMN Cancellation", "runs DROP COLUMN RestartedBy" })
 #pragma warning disable EF1003 // The names are written here.
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE " + column);
 #pragma warning restore EF1003
@@ -2365,7 +2365,7 @@ public class ContinueTests
             // The database as the version before the checkpoints left it: no checkpoints, runs that know of no other run,
             // and no round carried over or worktree handed over.
             await db.Database.ExecuteSqlRawAsync("DROP TABLE checkpoints");
-            foreach (var column in new[] { "runs DROP COLUMN Continues", "runs DROP COLUMN ContinuedBy", "runs DROP COLUMN Handover", "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk", "run_repos DROP COLUMN HandedTo", "runs DROP COLUMN Pause", "outputs DROP COLUMN NeverBegan" })
+            foreach (var column in new[] { "runs DROP COLUMN Continues", "runs DROP COLUMN ContinuedBy", "runs DROP COLUMN Handover", "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk", "run_repos DROP COLUMN HandedTo", "runs DROP COLUMN Pause", "outputs DROP COLUMN NeverBegan", "runs DROP COLUMN Cancellation", "runs DROP COLUMN RestartedBy" })
 #pragma warning disable EF1003 // The names are written here.
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE " + column);
 #pragma warning restore EF1003

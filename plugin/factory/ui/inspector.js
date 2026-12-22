@@ -134,6 +134,8 @@ export function automationTrigger(trigger) {
     const code = value => html`<code>${value}</code>`;
     const label = /^(issue|pull_request)@labeled:(.+)$/.exec(trigger);
     if (label) return rich(label[1] === "issue" ? "an issue gets the label {label}" : "a pull request gets the label {label}", {label: code(label[2])});
+    const ready = /^issue@ready:(.+)$/.exec(trigger);
+    if (ready) return rich("a worker takes an issue with {label}", {label: code(ready[1])});
     const cron = /^cron[:@](.+)$/.exec(trigger);
     return cron ? rich("the schedule {cron}", {cron: code(cron[1])}) : code(trigger);
 }
@@ -145,7 +147,8 @@ export function Automations({name, list, invoke, busy, changed}) {
     useEffect(() => { setForm(null); setMade(false); }, [name]);
     const mine = (list ?? []).filter(a => automationWorkflows(a.name).includes(name));
     const create = async () => {
-        if (await invoke("automations.create", {name, when: form.when, label: form.label, cron: form.cron, task: form.task, shared: form.shared}, false)) {
+        const when = form.when === "issue" && form.worker ? "worker" : form.when;
+        if (await invoke("automations.create", {name, when, label: form.label, cron: form.cron, task: form.task, shared: form.shared}, false)) {
             setForm(null); setMade(true); changed();
         }
     };
@@ -164,8 +167,10 @@ export function Automations({name, list, invoke, busy, changed}) {
                     <${Field} label=${t("Cron expression")}><${Text} className="ff-mono" value=${form.cron} placeholder="0 9 * * 1-5" change=${cron => setForm({...form, cron})}/><//>
                     <${Field} label=${t("Task of the run")}><${TextArea} fill className="ff-prose" value=${form.task} onChange=${e => setForm({...form, task: e.target.value})}/><//>`
                 : html`<${Field} label=${t("Label")}><${Text} className="ff-mono" value=${form.label} placeholder="factory" change=${label => setForm({...form, label})}/><//>`}
-                <div className="ff-switch"><${Switch} checked=${form.shared} label=${t("Keep it in the repository")} onChange=${e => setForm({...form, shared: e.target.checked})}/>
-                    <small>${t("In .alta/config.toml of the project, for everyone who works in it; otherwise only on this computer.")}</small></div>
+                ${form.when === "issue" && html`<div className="ff-switch"><${Switch} checked=${!!form.worker} label=${t("Take ready issues as a worker")} onChange=${e => setForm({...form, worker: e.target.checked})}/>
+                    ${form.worker && html`<small>${t("Local GitHub worker. Configure factory-worker:worker in Providers and set the limit in Automations.")}</small>`}</div>`}
+                ${!(form.when === "issue" && form.worker) && html`<div className="ff-switch"><${Switch} checked=${form.shared} label=${t("Keep it in the repository")} onChange=${e => setForm({...form, shared: e.target.checked})}/>
+                    <small>${t("In .alta/config.toml of the project, for everyone who works in it; otherwise only on this computer.")}</small></div>`}
                 <div className="ff-actions"><${Action} intent="primary" disabled=${busy || !ready} onClick=${create} text=${t("Create")}/>
                     <${Action} variant="minimal" onClick=${() => setForm(null)} text=${t("Cancel")}/></div></div>`
             : html`<div className="ff-actions"><${Action} symbol="zap" onClick=${() => { setMade(false); setForm({when: "issue", label: "", cron: "", task: "", shared: false}); }} text=${t("New automation…")}/></div>`}
