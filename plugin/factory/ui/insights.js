@@ -16,6 +16,18 @@ const Faults = ({faults}) => parts(faults).map(([fault, count]) => html`<span ke
 
 const Box = ({title, hint, children}) => html`<section className="ff-ins-box"><h2>${title}${hint && html`<small>${hint}</small>`}</h2>${children}</section>`;
 
+function CheckTable({checks, scoped = false}) {
+    return html`<table className="ff-table">
+        <thead><tr>${scoped && html`<th>${t("Workflow")}</th>`}<th>${t("Check")}</th><th className="ff-num">${t("Ran")}</th>
+            <th className="ff-num">${t("Failed")}</th><th className="ff-num">${t("In round 1")}</th><th className="ff-num">${t("Median")}</th></tr></thead>
+        <tbody>${checks.map(check => html`<tr key=${JSON.stringify([check.workflow, check.fingerprint, check.block, check.check])}>
+            ${scoped && html`<td>${check.workflow} <small className="ff-mono">${check.fingerprint}</small></td>`}
+            <td><b>${check.check}</b>${(scoped || checks.some(other => other.check === check.check && other.block !== check.block))
+                && html` <span className="ff-hint">${check.block}</span>`}</td>
+            <td className="ff-num">${check.ran}</td><td className=${"ff-num" + (check.failed > 0 ? " ff-bad" : "")}>${check.failed}</td>
+            <td className="ff-num">${check.failedInFirstRound}</td><td className="ff-num">${duration(check.medianSeconds)}</td></tr>`)}</tbody></table>`;
+}
+
 // What the agents said the problem was: their words, each with the block that said it, its run and its round. A click
 // opens the run.
 function Said({problems, open}) {
@@ -83,6 +95,8 @@ export function Insights({workflows, runs, preferred, open, ask, busy}) {
             action=${choice ? html`<${Action} onClick=${() => setChoice("")} text=${t("Show all runs")}/>` : undefined}/></div></div>`;
 
     const counts = shown.counts;
+    const subflowChecks = (stats.data.invocations ?? []).flatMap(({workflow, fingerprint, checks}) =>
+        (checks ?? []).map(check => ({...check, workflow, fingerprint})));
     const waiting = Object.fromEntries((shown.decisions ?? []).map(d => [d.block, d]));
     const unplanned = unplannedOf(counts);
     const verdicts = counts.verdicts;
@@ -95,14 +109,24 @@ export function Insights({workflows, runs, preferred, open, ask, busy}) {
                 <small>${[["questions", "questions"], ["retries", "retries"], ["cancels", "cancels"], ["restarts", "restarts"], ["roundLimits", "round limits"]]
                     .filter(([key]) => counts.unplanned?.[key] > 0).map(([key, name]) => counts.unplanned[key] + " " + t(name)).join(" · ") || t("nothing a person had to do")}</small></div>
             <div className="ff-tile"><b>${counts.medianMinutes == null ? "–" : duration(counts.medianMinutes * 60)}</b><span>${t("Median run")}</span>
-                <small>${counts.medianWaitedMinutes > 0 ? t("{time} waiting for a person", {time: duration(counts.medianWaitedMinutes * 60)}) : t("no waiting for a person")}</small></div>
+                <small>${[counts.medianWaitedMinutes > 0 ? t("{time} waiting for a person", {time: duration(counts.medianWaitedMinutes * 60)}) : t("no waiting for a person"),
+                    counts.medianLockWaitedMinutes > 0 ? t("{time} waiting for a lock", {time: duration(counts.medianLockWaitedMinutes * 60)}) : ""].filter(Boolean).join(" · ")}</small></div>
             <div className="ff-tile"><b>${spent(counts.usage) ?? "–"}</b><span>${t("Cost")}</span>
                 <small>${!counts.usage ? t("not recorded for these runs")
                     : counts.usage.cost != null ? t("{each} a run · {tokens} tokens", {each: money(counts.usage.cost / counts.runs, counts.usage.costUnit), tokens: tokens(usedTokens(counts.usage))})
-                    : t("the provider reports no cost")}</small></div>
+                    : Object.keys(counts.usage.costs ?? {}).length > 1 ? t("Separate cost units") : t("the provider reports no cost")}</small></div>
             ${verdicts && html`<div className="ff-tile ff-tile-ok"><b>${verdicts.good ?? 0} / ${verdicts.bad ?? 0}</b><span>${t("Good / bad")}</span>
                 <small>${t("verdicts on {some} of {all} runs", {some: Object.values(verdicts).reduce((sum, n) => sum + n, 0), all: counts.runs})}</small></div>`}
         </div>
+
+        ${stats.data.invocations?.length > 0 && html`<${Box} title=${t("Subflow attempts")} hint=${t("In this project, not additional root runs")}>
+            <table className="ff-table"><thead><tr><th>${t("Workflow")}</th><th>${t("Attempts")}</th><th>${t("Median")}</th>
+                <th>${t("Waiting for people")}</th><th>${t("Waiting for locks")}</th><th>${t("Direct cost")}</th></tr></thead>
+                <tbody>${stats.data.invocations.map(call => html`<tr key=${call.workflow + "@" + call.fingerprint}>
+                    <td>${call.workflow} <small className="ff-mono">${call.fingerprint}</small></td>
+                    <td title=${endings(call.outcomes)}>${call.attempts}</td><td>${duration(call.medianSeconds)}</td>
+                    <td>${duration(call.medianHumanWaitSeconds)}</td><td>${duration(call.medianLockWaitSeconds)}</td><td>${spent(call.usage) ?? "–"}</td></tr>`)}</tbody></table>
+        <//>`}
 
         <${Box} title=${t("Where work goes back")} hint=${shown.rework.length === 0 ? null : t("the block that sent it, and where it went")}>
             ${shown.rework.length === 0 ? html`<p className="ff-ins-none">${t("No block sent work back in these runs.")}</p>` : html`<table className="ff-table">
@@ -136,16 +160,12 @@ export function Insights({workflows, runs, preferred, open, ask, busy}) {
         <//>
 
         <div className="ff-ins-two">
-            <${Box} title=${t("Checks")} hint=${t("of the Quality gates")}>
-                ${shown.checks.length === 0 ? html`<p className="ff-ins-none">${t("These runs ran no Quality gates.")}</p>` : html`<table className="ff-table">
-                    <thead><tr><th>${t("Check")}</th><th className="ff-num">${t("Ran")}</th><th className="ff-num">${t("Failed")}</th><th className="ff-num">${t("In round 1")}</th><th className="ff-num">${t("Median")}</th></tr></thead>
-                    <tbody>${shown.checks.map(check => html`<tr key=${check.block + "|" + check.check}>
-                        <td><b>${check.check}</b>${shown.checks.some(other => other.check === check.check && other.block !== check.block) && html` <span className="ff-hint">${check.block}</span>`}</td>
-                        <td className="ff-num">${check.ran}</td><td className=${"ff-num" + (check.failed > 0 ? " ff-bad" : "")}>${check.failed}</td>
-                        <td className="ff-num">${check.failedInFirstRound}</td><td className="ff-num">${duration(check.medianSeconds)}</td></tr>`)}</tbody></table>`}
+            <${Box} title=${t("Checks")} hint=${t("Root runs only")}>
+                ${shown.checks.length === 0 ? html`<p className="ff-ins-none">${t("No checks recorded at the root level in this selection. Subflow checks are not counted here.")}</p>`
+                    : html`<${CheckTable} checks=${shown.checks}/>`}
             <//>
-            <${Box} title=${t("Decisions")} hint=${t("at the wait blocks")}>
-                ${shown.decisions.length === 0 ? html`<p className="ff-ins-none">${t("Nobody decided at a wait block in these runs.")}</p>` : html`<table className="ff-table">
+            <${Box} title=${t("Decisions")} hint=${t("Root runs only")}>
+                ${shown.decisions.length === 0 ? html`<p className="ff-ins-none">${t("No decisions recorded at the root level in this selection. Subflow decisions are not counted here.")}</p>` : html`<table className="ff-table">
                     <thead><tr><th>${t("Block")}</th><th>${t("Chosen")}</th><th>${t("By")}</th><th className="ff-num">${t("Waited")}</th></tr></thead>
                     <tbody>${shown.decisions.map(decision => html`<tr key=${decision.block}>
                         <td><b>${decision.block}</b></td>
@@ -156,6 +176,10 @@ export function Insights({workflows, runs, preferred, open, ask, busy}) {
                         <td className="ff-num">${decision.medianWaitedMinutes == null ? "–" : duration(decision.medianWaitedMinutes * 60)}</td></tr>`)}</tbody></table>`}
             <//>
         </div>
+
+        ${subflowChecks.length > 0 && html`<${Box} title=${t("Subflow checks")} hint=${t("By workflow and version in this project")}>
+            <${CheckTable} checks=${subflowChecks} scoped=${true}/>
+        <//>`}
 
         <${Box} title=${t("Versions of the workflow")} hint=${t("the same counts before and after a change")}>
             <table className="ff-table">

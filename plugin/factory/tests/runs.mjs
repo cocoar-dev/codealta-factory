@@ -3,7 +3,36 @@ import {actionOf, versionsApart, cancelNote, cleanupText, continueAsked, continu
     heldOf, manipulation, needsYou, filters, groupOf, placeOf, placesNamed, placesEditable, putAt, stands, addAt, takeAway, dropCounts, pointsOf, placeChoices, countersOf, resetsOffered, resetsShown, resetAnswered, resetAsked, mapRows, mappedTo, decisionActor, decisionOf, escalationOf, manualSummary, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
     worktreesOf} from "../ui/runs.js";
 import {announcement, flowsOf, massesOf, newTokens, pointBefore, pointMeant, standsAt, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
-import {edgeKey, viewOf} from "../ui/graph.js";
+import {edgeKey, invocationNode, recordedEdge, viewOf} from "../ui/graph.js";
+
+const projected = usageOf([
+    {usage: {costs: {USD: 0.35, EUR: 0.12}, cost: null}},
+    {usage: {cost: 1, costUnit: null}},
+    {usage: {cost: 0.5, costUnit: "usd", costs: {USD: 0.5}}}
+]);
+assert.deepEqual(projected.costs, {USD: 1.85, EUR: 0.12});
+assert.equal(projected.cost, null);
+assert.equal(usageOf([{usage: {cost: 0.5, costUnit: null}}]).costUnit, "USD");
+
+const caller = {block: "flow", round: 1, status: "running", cause: {block: "prepare", round: 0, port: "pass"}, invocation: {seconds: 24}};
+const graphRun = {status: "running", blocks: [caller], invocations: [
+    {block: "flow", round: 0, attempt: 9, id: "superseded-round", needsInput: false},
+    {block: "flow", round: 1, attempt: 0, id: "previous", needsInput: false},
+    {block: "flow", round: 1, attempt: 1, id: "current", needsInput: true, inputStatus: "waiting"}
+]};
+assert.deepEqual(invocationNode(graphRun, "flow", caller),
+    {invocation: "current", reached: true, status: "waiting", round: 1, port: undefined, seconds: 24});
+assert.equal(runState(graphRun), "waiting");
+assert.deepEqual(actionOf(graphRun), {kind: "invocation", invocation: "current"});
+assert.deepEqual(recordedEdge(graphRun, {from: "prepare", port: "pass", to: "flow"}, {flow: caller}, false),
+    {taken: true, active: true});
+assert.deepEqual(recordedEdge(graphRun, {from: "parallel", port: "pass", to: "flow"}, {flow: caller}, false),
+    {taken: false, active: false});
+const returned = {...caller, status: "done", port: "passed"};
+const next = {block: "next", round: 0, status: "done", cause: {block: "flow", port: "passed", round: 1}};
+assert.equal(invocationNode(graphRun, "flow", returned).port, "passed");
+assert.deepEqual(recordedEdge({...graphRun, blocks: [returned, next]}, {from: "flow", port: "passed", to: "next"}, {flow: returned, next}, false),
+    {taken: true, active: false});
 
 const block = (name, status, more = {}) => ({block: name, round: 0, status, ...more});
 const run = (id, status, blocks, more = {}) => ({id, status, blocks, workflow: "projects/shop/issue-fix", task: "Task " + id,

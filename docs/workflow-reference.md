@@ -7,9 +7,9 @@ A workflow is a folder with a `workflow.json` and one file per script block:
 
 A bare name is the project's workflow when it has one, else the shared one of that name. Files are UTF-8; a byte order mark at the start is ignored.
 
-The integer `version` describes the file format, not the Factory release or the content hash used to detect conflicting edits. Check support with [`alta factory schema`](operations.md#workflow-compatibility-and-migration). For completion and structural checks, save the output of `alta factory schema --json-schema 3` locally and associate that file with `**/workflows/*/workflow.json` in your editor. The [format 3 schema](../service/Factory.Service/workflow-3.schema.json) describes files, not expanded runs.
+The integer `version` describes the file format, not the Factory release or the content hash used to detect conflicting edits. Check support with [`alta factory schema`](operations.md#workflow-compatibility-and-migration). For completion and structural checks, save the output of `alta factory schema --json-schema 4` locally and associate that file with `**/workflows/*/workflow.json` in your editor. The [format 4 schema](../service/Factory.Service/workflow-4.schema.json) describes files, not resolved run snapshots.
 
-This page describes format 3. A file of [format 2](#format-2) is still read, run and saved as it is.
+This page describes format 4. A file of [format 2](#format-2) or 3 without `flow` is still read, run and saved as it is.
 
 When changing the format, document the compatibility decision in the pull request. Optional additions can keep the number only if omission preserves behavior and older readers may safely ignore them. Older editors may still discard fields they do not recognize. Incompatible structures or execution semantics need a new format and a tested migration path.
 
@@ -19,7 +19,7 @@ A run keeps the workflow as it was when the run started: its blocks and connecti
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "displayName": "Fix and review",
   "worktree": true,
   "runsChecks": true,
@@ -43,7 +43,7 @@ A run keeps the workflow as it was when the run started: its blocks and connecti
 
 | Property | Meaning |
 | --- | --- |
-| `version` | Required format version: `3`. The Factory checks both the draft and the existing file before saving. A missing, ambiguous or unsupported version prevents saving and starting a run. Changing the number alone is not a migration. |
+| `version` | Current format version: `4`. The Factory checks both the draft and the existing file before saving. A missing, ambiguous or unsupported version prevents saving and starting a run. Changing the number alone is not a migration. |
 | `displayName` | The title in the canvas and the completion report. |
 | `context` | What every agent of the workflow is told before its task, such as the rules of the repository. |
 | `defaultModelProfile` | The [model profile](#model-profiles) of the agent blocks that choose no model of their own. |
@@ -84,15 +84,19 @@ Unknown colors and icons fall back to the block type.
 | `merge` (Merge pull request) | `pullRequest`: its number or address, such as `{publish.pullRequest}` or `{number}`; `head`: the approved commit, such as `{publish.head}` (GitHub refuses when the branch has moved past it); `method`: `merge` (default), `squash` or `rebase`; `deleteBranch`: `false` keeps the branch on GitHub; `timeout`: how long it waits for the checks, an hour by default; `repo`: a [further repository](#repositories) whose pull request it merges, as `gh` there reads it from `origin`. It waits for the checks of the pull request (for a while also when GitHub has not made them yet; a pull request that gets none merges), then merges with `gh`. Output: `pullRequest`, `head`, `mergeCommit`, `checks` (`passed` or `none`), `branchDeleted`; on `checks-failed` `failed` (name, state, link of each) and `summary`; on `refused` `reason` | `merged`, `checks-failed`, `refused`; only `merged` must be connected |
 | `labels` | `add`, `remove`: labels of the issue or pull request of the run, on GitHub; both at once replace a label | `next`. A run without an issue or pull request goes on unchanged; when GitHub cannot be reached, the block fails and can be retried |
 | `comment` | `body`: Markdown posted on the issue or pull request of the run, with placeholders; `marker`: optional, writes `<!-- factory:<marker> run=<id> -->` at its top, so that a later run finds it | `next`, as for `labels` |
-| `flow` | `flow`: another workflow, run as a [subflow](#subflows) (`<name>` or `shared/<name>`); `ports`: its exits | The `exit` blocks of the subflow |
-| `exit` | none; its `id` is the port of the subflow | none |
+| `flow` | `flow`: another [workflow](#subflows) (`<name>` or `shared/<name>`); `arguments`: child inputs; `ports`: its exits; optional `lock` and `timeout` | The `exit` blocks of the subflow |
+| `exit` | `returns`: public results of this exit; its `id` is the port of the caller | none |
 | `end` | `outcome`: `success` (the default), `stopped` or `failed`, what the run ended as (see [How a run ends](#how-a-run-ends)) | none |
 
 **Which code passed?** In Git, each round of a Quality gates block records `revision.head` (the base commit, if any) and `revision.tree` (the Git tree of the files on disk). A private index and temporary object directory let the Factory include staged, unstaged and new non-ignored files without changing what is staged. This is Git content, not a byte-for-byte image of the build environment: Git filters apply, ignored build products are not included and submodules are represented by their commit. If the revision differs between checks or before and after a command, `revision.changed` is true and the gate takes `fail` even if every command exited with zero. Run formatters **before** the gate. A check that rewrites a tracked file or generates different unignored output each time will fail on every retry. Inspect `git status` and exclude only disposable, untracked build output in `.gitignore`. On a manual retry, the gate reuses a successful check only when its saved Git tree and HEAD still match. Outside a repository there is no `revision`, so all checks run again. Git must still be installed and on the service’s `PATH` to distinguish a project outside Git from an inaccessible repository.
 
+On failure, `failureDetail` carries the first failed check's retained output (up to 7,600 characters, preserving tails from both stderr and stdout), or the snapshot error or gate summary if the check printed nothing.
+
 **If the Git snapshot fails:** each snapshot has its own time limit (`timeout` of the block, otherwise one minute). The gate takes `fail` without claiming a checked tree and skips remaining commands even with `runAll`. If the command already ran, inspect its effects before retrying. Check worktree access, index conflicts and generated files. If **Retry** cannot verify a previous success, the run stays blocked until you fix the problem; cancelling the run interrupts the snapshot.
 
-**Before merging**, when Quality gates have run for the same repository, give `merge.head` the full PR head SHA, available locally. The Factory compares that commit's tree with the latest round of each such gate, including checks inside subflows. A failed gate, missing proof, unknown head or different tree takes `checks-failed` before calling GitHub. Connect that port back through the checks, review and approval. A commit made after testing can pass if it has exactly the checked tree. GitHub still checks the head itself at merge time. This verifies the PR input, not the resulting merge commit. With no local gates for that repository the merge works as before.
+**Before merging**, when Quality gates have run for the same repository, give `merge.head` the full PR head SHA, available locally. The Factory compares that commit's tree with the latest relevant gate rounds for that repository. In a subflow graph this excludes unchosen alternatives and checks that can only follow the merge; a gate that a live parallel branch can still reach is required. A failed gate, missing or superseded proof, unknown head or different tree takes `checks-failed` before calling GitHub. Connect that port back through the checks, review and approval. A commit made after testing can pass if it has exactly the checked tree. GitHub still checks the head itself at merge time. This verifies the PR input, not the resulting merge commit. With no local gates for that repository the merge works as before.
+
+**After an interruption**, a merge whose success was already verified in the journal resumes at `merged` with `checks: "recorded"`, even if the gate evidence has since changed. A definite refusal such as a merge conflict takes `refused` and permits a new attempt after a fix. An exit code of zero can mean that GitHub queued the merge; Factory checks the PR state before reporting it merged or deleting the branch. Without a recorded result that establishes what happened, it stops for [human review](operations.md#reviewing-uncertain-work), not `checks-failed` or another merge.
 
 The merge output's `verification` records the head and tree, the gate ids, rounds and trees (`gates`), the transitions leading to the merge (`path`, including review and approval ports), and whether the local evidence matches (`matches`). Rounds in these fields start at zero. The path follows the recorded cause of each step back to the nearest gate for that repository; at a join it follows the triggering branch, not every parallel branch.
 
@@ -107,7 +111,7 @@ A `command`, `checks`, `git`, `github` or `script` block may set `env`, the envi
 ### Ports and connections
 
 - Every port of a block must lead somewhere, except `fail` of a `checks`, `command`, `git` or `github` block: one that fails with no `fail` connection stops the run with the reason, and keeps what it found.
-- **The error port:** every block but `wait`, `end` and `exit` may connect the port `error`. A block that fails, or chooses a port without a connection, then goes on there instead of stopping the run; its output is `{ summary }` with the reason (and `port` and `output` for a port without a connection), and the agent it leads to is told that it handles that failure. A service that ended while a call was under way still stops the run, for a person to look at. The `error` of a `flow` block is that of every block of its subflow without one of its own.
+- **The error port:** every block but `wait`, `end` and `exit` may connect the port `error`. A block that fails, or chooses a port without a connection, then goes on there instead of stopping the run; its output is `{ summary }` with the reason (and `port` and `output` for a port without a connection), and the agent it leads to is told that it handles that failure. A service that ended while a call was under way still stops the run, for a person to look at. In format 4 the `flow.error` connection belongs to the call, not to the child blocks.
 - Optional `fromSide` and `toSide` on a connection fix the output and input on the canvas (`left`, `right`, `top` or `bottom`). Omit a side to let the editor choose it. With a side set, `fromOffset` or `toOffset` gives the fraction along the side (0–1, from the left or top). All branches of one output share its side and offset. Optional `waypoints` holds just the internal bends as `[[x, y], …]` in the same coordinates as `layout`. For example: `{"from":"review","port":"changes","to":"edit","fromSide":"left","fromOffset":0.4,"waypoints":[[230,130],[230,40]],"toSide":"right"}`. Omit drawing fields for automatic routing. They do not change what runs.
 - Two connections from one port run both blocks at the same time. Where branches meet again at a block without `join`, the block waits while a block that leads straight to it still runs or waits, and then runs once. A branch that is further back (none of its blocks that lead to the block has begun) does not hold it: the block runs with what the other branch gave, and runs again when the longer branch reaches it, also while its first round is still open. `"join": "all"` makes a block wait for all its incoming branches, whatever their length: give it to a block that must run once with the results of all of them, such as a review after two builds that run side by side.
 - `start` and `end` are reserved ids, `input` in a workflow with inputs, and `repos` in a workflow with repositories.
@@ -127,7 +131,7 @@ A loop that does not end by itself stops at a limit: `maxReturns` says how often
 
 A file with `"version": 2` has `maxRounds` instead: how often one **block** may run in a run (default `3`, `0` for no limit), whatever led to it. All the ways back to a block share that number, and a block that runs again as part of a loop counts too. Such a file is read, run and saved as it is, and the canvas shows its limit as **Round limit of a block**; `maxReturns` is a fault in it, as `maxRounds` is in format 3. A block at its round limit goes round once more by a person's **Retry**, as at the limit of a connection.
 
-`alta factory migrate <name> --dry-run` previews the change to format 3 (see [Workflow compatibility and migration](operations.md#workflow-compatibility-and-migration)): `maxRounds: n` becomes `maxReturns: n - 1`, since the first run of a block is no return (`0` stays no limit; `1`, which let nothing come back, becomes `1`). Nothing else changes. The limit then holds for each way back, where it held for all of them together: a workflow with several ways back to one block may run that block more often than before.
+`alta factory migrate <name> --dry-run` previews both steps to format 4 (see [Workflow compatibility and migration](operations.md#workflow-compatibility-and-migration)). In the first step, `maxRounds: n` becomes `maxReturns: n - 1`, since the first run of a block is no return (`0` stays no limit; `1`, which let nothing come back, becomes `1`). The limit then holds for each way back rather than all of them together.
 
 ### Placeholders
 
@@ -205,15 +209,12 @@ A run that reaches `end` ended as `success`. An `end` block ends it as its `outc
 
 ## Subflows
 
-A workflow with `exit` blocks runs as a subflow of others, such as the sample `quality-gates` with the exits `pass` and `fail`: change its checks once, and every workflow that runs it checks the same way. When a run starts, the service puts its subflows in place:
+Format 4 keeps a `flow` block in the caller's graph. The referenced graph is resolved separately, recursively, with its scripts and presets. New calls use that saved definition on start, retry and recovery. Formats 2 and 3 with `flow` require explicit migration before new starts, restarts or continuations into those definitions. Already-stored flat runs retain IDs such as `gates.build`, along with the old outputs, history and retry behavior.
 
-- The ids of the blocks inside get the id of the `flow` block in front: `build` inside `gates` becomes `gates.build`, in the state of the run, the report, `run.Outputs` and `alta factory retry <run-id> --block gates.build`.
-- Use the local block id in placeholders and in `reads` inside a subflow. For example, a merge after `publish` uses `{publish.pullRequest}` and `{publish.head}`, and a review after the gate `gate` reads `["gate"]`. Each refers to that subflow's own block, even when the parent has a block of the same name, and the id of a `flow` block in it to all blocks of that subflow. A block outside the subflow cannot be named: the check of the subflow refuses the name as one that is not there, and so the workflow that runs it, as one whose subflow has faults. Nor can an exit, of which there is nothing to read: the check refuses a placeholder or a `reads` that names one.
-- The connections into the `flow` block lead to the entry block of the subflow; one that reaches an `exit` block goes on from the port of the same name of the `flow` block.
-- `worktree`, the format with its limit of loops (`maxReturns`; a connection inside the subflow keeps a number of its own), `runsChecks` and `repos` are the outer workflow's: a subflow whose blocks name a repository works in that repository of the workflow that runs it, and naming one that workflow does not have is a fault of it. The subflow declares its `repos` for its own check and to run on its own. With `runsChecks` there, the agents inside the subflow are told too, with the checks of its Quality gates blocks; the subflow's own `runsChecks` counts only where it runs as a workflow of its own. Its `context` and `defaultModelProfile` apply to its own agent blocks.
-- Subflows nest up to 5 levels; a cycle is a fault.
-- A run keeps the definition it started with: changing a subflow later reaches only new runs.
-- A subflow started on its own ends at its `exit` block as at `end`, and the report names the exit.
+- If the caller sets `"arguments": { "suite": "{input.suite}" }`, the child receives `suite` under its own `inputs` declaration. Check reports unknown names, missing required arguments and invalid literal values.
+- A child's `exit` declares the public result at its port. `"returns": { "details": "{checks.checks}" }` keeps the JSON value of `checks.checks`; surrounding text makes it a string. An exit without `returns` publishes `{}`. `error` is reserved for technical failures, not an exit.
+- Outside the call, `{gates.details}` and `reads: ["gates"]` refer to the public result. They cannot name the child's blocks. Inside the call, use local IDs: `{publish.head}` refers to the child's own `publish` step.
+- Each child uses repositories declared by the root and names the ones it needs in its own definition. The root's restriction against putting questions on the source also applies to the child. Subflows nest up to five levels; cycles and locks inside an already locked call are invalid. A child started on its own still ends at its `exit`.
 
 `"flow": "quality-gates"` takes the project's `quality-gates` and else the shared one; `"flow": "shared/quality-gates"` always the shared one (see [Shared workflows](samples.md#shared-workflows)).
 
@@ -235,7 +236,7 @@ An agent block sends its prompt to a CodeAlta session: first a paragraph of the 
 What a role needs differs: an implementer needs the acceptance criteria, the plan and the answers in the comments; a block that publishes, merges or sums up a decision needs to know what the source is, not its whole discussion.
 
 - **`source`:** `full` (the default) gives the source with its text, labels and comments; `summary` only what it is and where: its kind, number, title, address, labels and branches. A preset can set it too (the sample `publish` does).
-- **`reads`:** the blocks whose latest result the agent reads, such as `["publish", "approval"]`; the id of a `flow` block stands for all of its blocks. Without it the agent reads the latest result of every block that is done.
+- **`reads`:** the local blocks whose latest result the agent reads, such as `["publish", "approval"]`. In format 4 a `flow` ID names just its public result. Without `reads` the agent reads the latest result of every finished block in its graph.
 - **The results** come as one line each, the newest last, with the block, its round and the port it chose: `- review (round 2, rework): {…}`. For a result carried into a continued run, the line names the earlier run. A long text in a result keeps its end (8 KiB); all results together keep about 24 KiB, and what does not fit is left out from the oldest on and named. The result that is the reason the agent runs is in that reason and not repeated.
 - `reads` and `source` also apply to a **Human decision**. For delegated acceptance, the direct inputs shown to the person are always included, with the same per-output display limit as in the canvas. `reads` selects additional results. Leave `source` at `full` when the requirement is in the issue body or comments.
 
@@ -383,7 +384,7 @@ What the script knows of its run, to read:
 | `run.Source` | `{ kind, id, title, url, body, labels, comments }` with `kind` `text`, `workItem`, `issue` or `pr`, or `null` |
 | `run.Inputs` | The values of the [inputs](#inputs) of the run, by name |
 | `run.Repos` | The [further repositories](#repositories) of the run, by name: `{ targetBranch, targetCommit, worktree }`; their worktrees are made before the script starts |
-| `run.Outputs` | The latest output of every block done, by id (`run.Outputs["gates.test"]` inside a subflow) |
+| `run.Outputs` | The latest output by local block ID. Existing flat runs still use dotted IDs such as `gates.test`. |
 
 ### `source`
 

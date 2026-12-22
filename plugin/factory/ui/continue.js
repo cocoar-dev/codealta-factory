@@ -480,9 +480,9 @@ export function useContinuePreview(open, run, workflows, read, invoke) {
     // (placesEditable), and what a screen reader is told of a change (moved) is said once more for each (told).
     const blocks = shown?.blocks;
     const places = placesNamed(where, current);
-    const editable = placesEditable({where, current, name, blocks, sending});
+    const editable = !current?.scopedFresh && placesEditable({where, current, name, blocks, sending});
     // The graph shows its points while the switch is on and a workflow is read that does not begin from the start.
-    const moving = form.moving && !!name && !!blocks && !where.fresh && !sending;
+    const moving = form.moving && !!name && !!blocks && !where.fresh && !current?.scopedFresh && !sending;
     const tell = text => ({moved: text, told: told + 1});
     const moveTo = (next, text) => set(next && editable ? {where: next, adding: false, ...tell(text)}
         : tell(t("Nothing was changed: the preview is read again first.")));
@@ -500,7 +500,7 @@ export function useContinuePreview(open, run, workflows, read, invoke) {
     // From the start nothing is moved on the graph: it disarms the switch and a token to add.
     return {own, name, chosen, setName, migrate, setMigrate, newer, where, setWhere: next => set({where: next, moved: null, ...(next.fresh ? {moving: false, adding: false} : {})}), task, setTask: next => set({task: next}), sending,
         places, editable, moving, setMoving: on => set({moving: on && !where.fresh, adding: false}), adding: moving && adding, setAdding: on => set({adding: on && moving}), moved, told,
-        resetsOffered: resetsOffered(where, current),
+        resetsOffered: current?.scopedFresh ? [] : resetsOffered(where, current),
         put, take, add, reset,
         // The box shows the word as given for the preview shown; it is given for the preview of what is asked, and only then.
         allowed: !!shown && shown.confirmation === agreedFor, canAllow: !!current && !sending,

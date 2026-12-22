@@ -174,12 +174,14 @@ export const styles = `
 .ff-gr {display:inline-flex;align-items:center;gap:2px;font-weight:600}
 .ff-gr-ok {color:var(--green)}.ff-gr-bad {color:var(--red)}.ff-gr-skip {color:var(--sub)}
 .ff-checks-run {display:flex;flex-direction:column}
-.ff-crun {display:grid;grid-template-columns:20px 1fr auto;gap:4px 8px;align-items:center;padding:6px 4px;border-bottom:1px solid var(--line)}
+.ff-crun {display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:4px 8px;align-items:center;padding:6px 4px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .ff-crun:last-of-type {border-bottom:0}
 .ff-crun-pass .ff-crun-ico {color:var(--green)}.ff-crun-fail .ff-crun-ico {color:var(--red)}.ff-crun-skip {color:var(--sub)}
 .ff-crun-ico {display:grid;place-items:center}
 .ff-crun-out {grid-column:1/4;min-width:0}
 details.ff-crun-out>summary {cursor:pointer}
+.ff-app .ff-result-text {max-width:100%;margin:4px 0;padding:6px 8px;background:var(--panel2);border-radius:4px;white-space:pre-wrap;overflow-wrap:anywhere}
+.ff-run-panel[data-invocation] .ff-checks-run {overflow-wrap:anywhere}
 .ff-outline-row .ff-bad {margin-left:auto;display:inline-flex;align-items:center;gap:3px;color:var(--red);font-size:11px;flex:none}
 .ff-panel {width:352px;flex:none;padding:12px 14px;border-left:1px solid var(--line);background:var(--sheet);overflow:auto}
 .ff-panel-head {display:flex;align-items:center;gap:8px;margin:10px 0 4px}

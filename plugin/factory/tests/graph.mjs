@@ -24,7 +24,8 @@ assert.deepEqual(updateWorkflow(settings, {questionsOnSource: null}), emptyWorkf
     const loop = {version: 3, maxReturns: 4, blocks: [], connections: [{from: "review", port: "rework", to: "work", toSide: "top"}, {from: "work", port: "next", to: "review"}]};
     assert.equal(limitsReturns(loop), true);
     assert.equal(limitsReturns({version: 2}), false);
-    assert.equal(emptyWorkflow().version, 3);
+    assert.equal(emptyWorkflow().version, 4);
+    assert.equal(limitsReturns(emptyWorkflow()), true);
     const limited = limitReturns(loop, "review|rework|work", 0);
     assert.deepEqual(limited.connections[0], {from: "review", port: "rework", to: "work", toSide: "top", maxReturns: 0});
     assert.deepEqual([returnLimit(limited, limited.connections[0]), returnLimit(limited, limited.connections[1]), returnLimit({version: 3}, null)], [0, 4, 2]);
@@ -284,6 +285,19 @@ assert.ok(spread.outer.connections.some(c => edgeKey(c) === "gates|fail-e|e"));
 assert.equal(extract(chain, ["b", "d"], "x").error, "What leads into these blocks reaches {count} of them; a subflow starts at one.");
 assert.equal(extract({...chain, blocks: chain.blocks.map(b => b.id === "c" ? {id: "c", type: "script", file: "c.ts"} : b)}, ["b", "c"], "x").params.blocks, "c");
 assert.equal(extract(chain, ["b", "c"], "a").id, "a-2");
+const unsafeMove = (definition, where) => {
+    const original = JSON.stringify(definition);
+    const refused = extract(definition, ["b", "c", "d"], "safe");
+    assert.equal(refused.params.where, where);
+    assert.equal(refused.inner, undefined);
+    assert.equal(refused.outer, undefined);
+    assert.equal(JSON.stringify(definition), original);
+};
+unsafeMove(updateBlock(chain, "b", {command: "echo {input.target}"}), "b");
+unsafeMove(updateBlock(chain, "c", {command: "echo {a.stdout}"}), "c");
+unsafeMove(updateBlock(chain, "e", {command: "echo {d.stdout}"}), "e");
+unsafeMove(updateBlock(chain, "b", {command: 'echo "$INPUT_TARGET"'}), "b");
+unsafeMove({...chain, connections: chain.connections.map(c => c.from === "d" && c.to === "a" ? {...c, maxReturns: 1} : c)}, "d → a");
 
 // Copied blocks keep the connections among them and their arrangement; pasted, they get free ids and a place on the right.
 const copied = copyOf({...chain, layout: snake}, ["b", "c", "start"]);

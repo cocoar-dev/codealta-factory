@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 4,
   "displayName": "Quality gates (Factory)",
   "context": "The checks of this repository in one place: every workflow of the project checks the same way.",
   "blocks": [
@@ -21,11 +21,18 @@
     },
     {
       "id": "pass",
-      "type": "exit"
+      "type": "exit",
+      "returns": {
+        "summary": "{checks.summary}"
+      }
     },
     {
       "id": "fail",
-      "type": "exit"
+      "type": "exit",
+      "returns": {
+        "summary": "{checks.summary}",
+        "detail": "{checks.failureDetail}"
+      }
     }
   ],
   "connections": [

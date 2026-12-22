@@ -1094,6 +1094,12 @@ public class AgentTests
             Assert.True(text.Length < 9000);
         }
         Assert.Equal("""{"summary":"ok"}""", AgentModule.Shortened("""{"summary":"ok"}"""));
+        const string gate = """{"summary":"build failed","failed":"build","checks":[{"name":"build","status":"fail","output":"diagnostic"}]}""";
+        Assert.Equal(gate, AgentModule.Shortened(gate.Insert(1, "\"failureDetail\":\"diagnostic\",")));
+        var fallback = gate.Insert(1, "\"failureDetail\":\"build failed\",");
+        Assert.Equal(fallback, AgentModule.Shortened(fallback));
+        const string unrelated = """{"failureDetail":"diagnostic","checks":[{"output":"diagnostic"}]}""";
+        Assert.Equal(unrelated, AgentModule.Shortened(unrelated));
     }
 
     [Theory]

@@ -28,7 +28,7 @@ The canvas follows changes to the window's light or dark theme without reopening
 - **Fit view:** the button by the zoom controls fits the workflow between the palette and inspector. The fitted view follows changes in the available space. Pan or zoom manually to keep your own view until you choose Fit view or arrange the blocks again.
 - **Undo and redo:** use the two curved arrows by the zoom controls, or Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z (also Ctrl+Y). In text fields the shortcuts edit the text. One drag or resize is one step. Undoing an arrangement brings back the manual routes. The editor keeps up to 100 changes across saves in the same draft; save again to write an undo to disk. Discarding or switching workflows clears the history. Undo affects the workflow definition, not separate files such as a script or a newly extracted subflow.
 - **Copy, cut and paste:** select blocks and use Cmd/Ctrl+C, X and V, or the buttons beside the zoom of the board. Connections between the selected blocks and their layout stay; an id that exists gets a suffix (`lint-2`). The clipboard stays when you switch workflows, so blocks move between a workflow and a subflow (save after cutting). A script block pastes only into its own workflow, since its file lies in its folder.
-- **Move into a subflow:** select several blocks (Shift-drag or Cmd-click), name the subflow and click **Move into a subflow**: they become a workflow of their own and a `flow` block in their place. The connections into them must reach one entry block; the ones out of them become `exit` blocks. Script blocks cannot move into a subflow yet.
+- **Move into a subflow:** save the format-4 workflow, select several blocks (Shift-drag or Cmd-click), name the subflow and click **Move into a subflow**. The connections must reach one entry block; outgoing ports become exits. Factory checks both definitions and saves them together. If a dependency cannot be preserved, it writes nothing. If the parent changes during the save, Factory does not overwrite that change; it removes its own untouched child or identifies the files that must be reviewed. After a service interruption mid-save, an unlinked child is marked as an incomplete extraction and cannot run.
 - **Subflows:** **Open subflow** on a `flow` block opens it, **Back to …** returns.
 
 ### Reading the graph
@@ -45,6 +45,7 @@ The panel on the right edits the selected block: its id (click to rename), what 
 - **What it reads** of an agent, and of a human decision with a summary or delegated acceptance, chooses the source in its prompt, whole or as a summary, and the blocks whose results it reads (see [What an agent reads](workflow-reference.md#what-an-agent-reads)).
 - **[Sends back at most](img/factory-editor-limit-dark.webp)** under a connection that leads back, in **Ports & connections**, gives that connection a limit of its own; empty, it has the limit of the workflow (see [Loops and their limit](workflow-reference.md#loops-and-their-limit)).
 - **error** in **Ports & connections** of a block that can fail chooses where the run goes when it fails; empty, the run stops there (see [Ports and connections](workflow-reference.md#ports-and-connections)).
+- A **Subflow** block sets its arguments, lock and overall deadline. An **Exit** sets the return values the caller can see.
 - An **end** block chooses its **Outcome**: success, stopped or failed (see [How a run ends](workflow-reference.md#how-a-run-ends)).
 - **Environment** of a command, Quality gates, git, gh or script block lists the variables of its commands. Reference a secret as `${secret:NAME}`, never write its value: CodeAlta keeps the secrets under **Settings > Secrets and environment** (see [Environment and secrets](workflow-reference.md#environment-and-secrets)).
 
@@ -70,9 +71,20 @@ The **⋯** menu beside the workflow in the bar renames it (also between the pro
 - When `workflow.json` changed on disk since the canvas read it, saving asks to **Reload** or **Overwrite**.
 - **Start run…** starts the saved version of the workflow shown.
 
+### After an update
+
+Factory shows a notice when saved workflows in this project or shared workflows need format 4 for subflow calls. **Show migration details** lists the files and their callers. Older workflows with no calls need no migration unless used as children. Unsaved drafts are not inspected; save or discard them before starting. If the check is incomplete, fix the unreadable entries and choose **Retry** before starting with an agent.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="img/factory-workflow-migration-light.webp">
+  <img alt="The Factory Editor warns that two workflows need migration to format 4 and lists the legacy caller and child beside the button to start with an agent" src="img/factory-workflow-migration-dark.webp">
+</picture>
+
+**Start migration with an agent** opens a session in this project and space and starts an inspection, which can use tokens. After resolving open questions, the agent shows one summary of all affected workflows, their dependencies and risks, with a private **View diff** link per file. One approval question names all workflows in the proposal, marks shared workflows, and offers **Approve migration**, **Request changes**, or **Cancel**. Approval covers only the displayed diffs. The CLI can finish validating a caller only after its children migrate, so the agent validates and applies each file children first. If a diff changes or a check fails, the agent stops and reports what was already applied; only the remaining files need a new proposal. The notice refreshes after a confirmed CLI migration. See [Updating to Format 4 subflows](format-4-upgrade.md).
+
 ## Runs
 
-![A run of issue-to-merge while its Quality gates run: implement is done, the blocks still to come are dimmed, and the Steps tab lists the steps, newest first](img/factory-run-running-dark.webp)
+![A run of issue-to-merge while its Quality gates subflow runs: implement is done, the blocks still to come are dimmed, and the newest step shows the running subflow and a link to its attempt](img/factory-run-running-dark.webp)
 
 ### The list
 
@@ -123,13 +135,13 @@ The head of a run offers what can be done with it as it is now:
 
 **Pause** lets nothing new of the run begin, at once and without asking for a note (`alta factory pause --note` takes one): what works finishes, and the blocks that come next wait. What a pause holds, and what ends it, is said under [The life of a run](operations.md#the-life-of-a-run). While a block still works or asks, the tag of the run says *pausing*, and the head names the blocks it waits for. That lasts as long as they work, which for an agent can be long; **Cancel the run…** stays beside it.
 
-![A run of issue-to-merge whose pause waits for its Quality gates: the head says Pausing – gates.checks still works, with Let it run and Cancel the run](img/factory-run-pausing-dark.webp)
+![A run of issue-to-merge whose pause waits for its Quality gates: the head says Pausing – gates still works, with Let it run and Cancel the run](img/factory-run-pausing-dark.webp)
 
 Once no block works or asks, the run is *paused*, and needs you. A line under its head says when and where it was paused, its note, the blocks it holds, and that it keeps its place in the line of its project until it goes on, is manipulated or cancelled. A block it holds is *held*: dashed on the graph, and in the steps without a time and without **Retry** or **Decide…**, which the service refuses there; one held until the run ended says that it never began. Its token lies at the port of the block it left, as said above. **Manipulate…** reaches into the run where it stands, at the blocks it holds. **Let it run** lifts the pause, also while it is still pausing: the blocks it holds begin, their time only then.
 
 ![A paused run of issue-to-merge: the line under its head with when it was paused, its note and the review it holds; its token lies grey, with the sign of a pause, at the port of the gates, the review is held, and the head offers Manipulate…, Let it run and Cancel the run](img/factory-run-paused-dark.webp)
 
-At a run on its way the preview is the view *Manipulate*. Before anything is applied, the band says in one line what **Apply** does:
+For flat runs on their way, the preview is the view *Manipulate*. A saved run with genuine subflow invocations offers **Continue…** instead: it can take over the worktree and start afresh, but cannot move tokens or carry results across invocation boundaries. Before anything is applied in *Manipulate*, the band says in one line what **Apply** does:
 
 - *Nothing changed.* while nothing is asked: **Apply** is off.
 - *Acts in this run: owner.rework count anew.* when only counters are asked to count anew (below), without migrating. **Apply** resets them in the run itself, as **Reset the counter** at the run does, and ends the view; nothing else of the run changes, and nothing said below of a new run happens. A notification names the ports that count anew, and a block the limit of one had stopped, which stays stopped until it is retried. When a reset fails after another worked, the view ends all the same and the notification names the port that still counts on; when the first fails, the view stays open.
@@ -162,7 +174,7 @@ A connection shows its counter a little before its middle when the service count
 
 ![The view Manipulate of a run that waits while its workflow has a newer version, with Migrate to it ticked: the band says that a new run takes over, the board shows the changed review and the results the new run carries, and its token waiting before approval; beside it, what the new run is to do, where it goes on, the results it brings and the row Workflow with Migrate to it ticked](img/factory-run-continue-dark.webp)
 
-![The view Manipulate migrating to the workflow in which the review is called code-review now, its token moved before publish: on the board code-review is new and carries the result of review, given to it under the results it leaves, and Go on at lists publish](img/factory-run-continue-map-dark.webp)
+![The view Manipulate migrating a flat run to the workflow in which the review is called code-review now, its token moved before publish: on the board code-review is new and carries the result of review, given to it under the results it leaves, and Go on at lists publish](img/factory-run-continue-map-dark.webp)
 
 - **Steps** lists the steps, newest first, as short cards; a click on a block of the graph goes to its step. A card says what the agents of the step cost and which models answered, where a decision was made, from which block the work came back when the round runs because it was sent back, and what the block said was wrong, with where the fault lay (see [The result](workflow-reference.md#the-result)). **Answer…**, **Decide…**, **Read** or **Show output** opens the step in a large dialog over the canvas, whose arrows go to the step before or after: the questions of its agent with their answers, its result as Markdown, the output of its command, or the decision. **Open session** on the card, or **View in session** in the dialog, opens the whole conversation of an agent; a session that was archived when the run finished comes back to be read. In a run that continues another, the rounds it carried over stand below the rounds it ran, under a line that says from which run they were carried over (a click goes there); each is marked *carried*, and says *was* with the id of the block that made it when that was another, when its block was changed since or is given other values, when a later round of its block did not end as done (it failed, was cancelled or reached its limit), and, after more than one continue, in which run it was made (a click goes there). **Decide…** and a step opened to read show the same marks. They count for none of the costs, times and ways back of the run, which the service says per round.
 
@@ -176,11 +188,18 @@ A connection shows its counter a little before its middle when the service count
 
 ![A step opened to read: the review of the first round, which sent the work back, with its findings and the problem in one sentence](img/factory-run-step-dark.webp)
 
-![The result of a Quality gates block that failed: build passed, with what it printed last to open, format failed with the end of its output, tests did not run, and the block the run goes on with](img/factory-run-checks-dark.webp)
+![The Events tab of the finished run: its start, a failure of publish and the retry in the canvas, the decision at approval, its end and the verdict](img/factory-run-events-dark.webp)
 
-![The Events tab of the same run: its start, a failure of publish and the retry in the canvas, the decision at approval, its end and the verdict](img/factory-run-events-dark.webp)
+A saved format-4 invocation appears as one caller step, with elapsed time and the cost of its work. **Needs input** points to the attempt that is waiting. Open an attempt from the step to inspect its own blocks, nested attempts and answers; **Back** returns to the caller. Quality gates there show each check's result and the end of failed output, without predicting what the caller does next. Long output is shortened. A retry in that panel previews the exact block or invocation before confirmation. Older flattened runs still open their subflows from the graph.
 
-A `flow` block shows the most urgent state inside it (such as `running · tests`); a click on it opens the subflow with the states of its blocks.
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="img/factory-run-invocation-light.webp">
+  <img alt="The gates subflow opened from its caller card: the panel shows round 1, attempt 1, elapsed time and its running checks step" src="img/factory-run-invocation-dark.webp">
+</picture>
+
+![A failed Quality gates result inside its subflow attempt: build passed, format failed with the error visible, and tests did not run](img/factory-run-checks-dark.webp)
+
+An uncertain stop can be reviewed from the affected attempt or, after the child stops have been reviewed, from the root run. The review requires a native CodeAlta confirmation and a reason; it does not settle a Worker.
 
 ### Answering and deciding
 
@@ -193,11 +212,13 @@ A `flow` block shows the most urgent state inside it (such as `running · tests`
 
 ## Insights
 
-![The Insights view for issue-to-merge over 30 days: tiles for its runs, where work went back and where the agents saw the fault, each block with its first pass and its share of the cost, the checks and the decisions](img/factory-insights-dark.webp)
+![The Insights view for issue-to-merge over 30 days: run totals, subflow attempts, the failed format check that sent work back, and first-pass rates and costs by block](img/factory-insights-dark.webp)
 
 Insights is where the Factory begins to learn from its own runs. For now it is an overview: it shows what repeats, and a person, or the [retrospective](samples.md) with a person's approval, draws the conclusions.
 
 Insights shows the [counts of the runs](operations.md#counting-the-runs) of a workflow, as `alta factory stats` gives them. No model is used; the view loads at once, and **Count again** reads them anew.
+
+**Subflow attempts** reports the project's invocations by saved definition and version, separately from root runs. Elapsed time is wall-clock time; overlapping waits for people or locks are counted once within each category. Root totals include descendants once. The subflow table shows direct costs so a nested charge is not also counted against its caller there; different currencies are shown separately.
 
 - **Workflow, Period and Runs** choose what is counted: one workflow of the project, the runs that started in the last days, and one group of them, such as those from an issue with the label `bug`. Runs on different kinds of task are best counted apart.
 - **From – to…** in **Period** counts the runs that started between two moments instead: a day and a time each, in the time of this computer; without an end, up to now. It begins with the days that were shown.
@@ -205,10 +226,10 @@ Insights shows the [counts of the runs](operations.md#counting-the-runs) of a wo
 - **The tiles** say how the runs ended, how often work was sent back and in how many runs, what a person had to do that the workflow did not plan (questions, retries, cancels, restarts, round limits), how long a run took and how much of that it waited for a person, and what the runs cost. A tile for verdicts shows once a run has one.
 - **Where work goes back** is the centre of the view: which block and port sent work back to which, how often and in how many runs, where the agents saw the fault (in the work, in the check, or in the environment), which checks had failed, and, to open, what the agents said the problem was. A click on a sentence opens its run.
 - **Blocks** shows for each step how often its first round was its last, how long it takes, how often it asked a person, its share of the cost and the models that answered. Two models in one row mean that a second model of a tier took over.
-- **Checks** and **Decisions** show which check of a Quality gates block fails and whether in the first round, and what was chosen at each wait block, by whom, and how long it waited. A port chosen three times or more in a row is marked: it says how often, not why.
+- **Checks** and **Decisions** count blocks recorded at the root, including steps in older flattened runs. They show which checks failed and whether in the first round, and what was chosen at each wait block, by whom, and how long it waited. A port chosen three times or more in a row is marked: it says how often, not why. **Subflow checks** counts checks separately by subflow and saved version, using rounds local to each attempt. It keeps names, results and times, not output or return values.
 - **Versions of the workflow** puts the same counts side by side for each version. A version with fewer than ten runs is dimmed and says that it is too few to compare.
 - **Ask an agent…** opens a session of the project in which an agent reads the counts shown, for the workflow, period and group chosen, and at most five of the runs behind what repeats, and says what it would change. It changes nothing, and only this costs tokens; you go on in the session.
 
-![Further down in Insights: the checks of the Quality gates with how often each failed, the decisions at the wait block with a hint when the same port was chosen many times in a row, and the two versions of the workflow side by side](img/factory-insights-more-dark.webp)
+![Further down in Insights: root checks and decisions, a separate table of subflow checks, and counts by workflow version](img/factory-insights-more-dark.webp)
 
 The counts of a run kept before the Factory recorded them are partly empty: no cost, and nobody named at a decision. The sentences of the agents come from the runs that are still kept.

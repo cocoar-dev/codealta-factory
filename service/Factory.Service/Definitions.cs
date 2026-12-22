@@ -38,6 +38,8 @@ public sealed record BlockDefinition
     public bool? SubSessions { get; init; }
     // A block of type "flow": the workflow of the project it runs as a subflow. Its ports are the exits of that workflow.
     public string? Flow { get; init; }
+    public Dictionary<string, string>? Arguments { get; init; }
+    public Dictionary<string, string>? Returns { get; init; }
     // A human decision is manual unless its author delegates it or explicitly chooses an exit.
     public string? DecisionMode { get; init; }
     public string? SkipPort { get; init; }
@@ -142,6 +144,9 @@ public sealed record SubflowDefinition
     public WorkflowDefinition? Definition { get; init; }
 }
 
+// Stored in the run snapshot only; Source records the resolved local or shared workflow address, not a file to reload.
+public sealed record FlowSnapshot(string Source, WorkflowDefinition Definition);
+
 // Something a caller asked for is not possible; the text says why and is meant for them.
 public interface IHasText
 {
@@ -212,6 +217,7 @@ public sealed partial record WorkflowDefinition
     public ConnectionDefinition[] Connections { get; init; } = [];
     // Only in the definition of a run: the subflows put in when it started.
     public SubflowDefinition[]? Subflows { get; init; }
+    public Dictionary<string, FlowSnapshot>? ResolvedFlows { get; init; }
     // Where the editor draws the blocks. The service does not read it.
     public Dictionary<string, double[]>? Layout { get; init; }
 
@@ -221,7 +227,8 @@ public sealed partial record WorkflowDefinition
         Layout = null,
         Blocks = Blocks.Select(b => b with { Label = null, Description = null, Appearance = null }).ToArray(),
         Connections = Connections.Select(c => new ConnectionDefinition(c.From, c.Port, c.To) { MaxReturns = c.MaxReturns }).ToArray(),
-        Subflows = Subflows?.Select(s => s with { DisplayLabel = null, Description = null, Appearance = null, Definition = s.Definition?.WithoutDrawing() }).ToArray()
+        Subflows = Subflows?.Select(s => s with { DisplayLabel = null, Description = null, Appearance = null, Definition = s.Definition?.WithoutDrawing() }).ToArray(),
+        ResolvedFlows = ResolvedFlows?.ToDictionary(p => p.Key, p => p.Value with { Definition = p.Value.Definition.WithoutDrawing() })
     };
 
     // What the loader puts into a block, by the name the file gives what it comes from: the source of a script by its file,
@@ -230,17 +237,25 @@ public sealed partial record WorkflowDefinition
 
     // What differs between two versions in what a run does, as the two say it: a setting written anew with the value it
     // has without it counts as changed. Drawing is what WithoutDrawing leaves out, and the name of the workflow, as for its
-    // fingerprint (Facts.Fingerprint); the order of blocks and connections is no change either. The subflows a run put in
-    // count by the blocks they became.
+    // fingerprint (Facts.Fingerprint); the order of blocks and connections is no change either. Legacy flats compare
+    // their dotted blocks. A genuine child's changes are reported at its caller, not by exposing internal names.
     public static WorkflowChanges Changes(WorkflowDefinition before, WorkflowDefinition now)
     {
         static string Line(ConnectionDefinition c) => $"{c.From}.{c.Port} -> {c.To}" + (c.MaxReturns is { } limit ? $" (maxReturns {limit})" : "");
         var (then, current) = (before.WithoutDrawing(), now.WithoutDrawing());
         var old = then.Blocks.GroupBy(b => b.Id).ToDictionary(g => g.Key, g => g.First());
         var ids = current.Blocks.Select(b => b.Id).ToHashSet();
-        var changed = current.Blocks.Where(b => old.ContainsKey(b.Id)).Select(b => new BlockChange(b.Id, Differ(Fields(old[b.Id]), Fields(b)))).Where(c => c.What.Length > 0).ToArray();
+        var changed = current.Blocks.Where(b => old.ContainsKey(b.Id)).Select(b =>
+        {
+            var what = Differ(Fields(old[b.Id]), Fields(b));
+            var oldChild = then.ResolvedFlows?.GetValueOrDefault(b.Id);
+            var child = current.ResolvedFlows?.GetValueOrDefault(b.Id);
+            if (oldChild?.Source != child?.Source || oldChild != null && child != null && Changes(oldChild.Definition, child.Definition).Any())
+                what = [.. what, "subflow"];
+            return new BlockChange(b.Id, what);
+        }).Where(c => c.What.Length > 0).ToArray();
         var (from, to) = (then.Connections.Select(Line).ToArray(), current.Connections.Select(Line).ToArray());
-        static WorkflowDefinition Settings(WorkflowDefinition d) => d with { Blocks = [], Connections = [], Subflows = null, DisplayName = null };
+        static WorkflowDefinition Settings(WorkflowDefinition d) => d with { Blocks = [], Connections = [], Subflows = null, ResolvedFlows = null, DisplayName = null };
         return new WorkflowChanges(current.Blocks.Where(b => !old.ContainsKey(b.Id)).Select(b => b.Id).ToArray(), then.Blocks.Where(b => !ids.Contains(b.Id)).Select(b => b.Id).Distinct().ToArray(),
             changed, to.Except(from).ToArray(), from.Except(to).ToArray(), Differ(Fields(Settings(then)), Fields(Settings(current))));
     }
@@ -306,13 +321,6 @@ public sealed partial record WorkflowDefinition
     // The repository and the field a placeholder {repos.<name>.<field>} names, or null for another placeholder.
     public static (string Repo, string Field)? RepoField(string name) =>
         name.Split('.') is [RepoPrefix, var repo, var field] ? (repo, field) : null;
-
-    // The repositories a block of this workflow names: its repo, and those its placeholders name. Only a workflow that
-    // declares repositories reads {repos.<name>.<field>} so: in one that does not, a block may have the id repos, and
-    // the placeholder is a field of its output.
-    public IEnumerable<string> ReposNamed(BlockDefinition block) =>
-        (Repos is { Length: > 0 } ? new[] { block.Args, block.Body, block.PullRequest, block.Head }.SelectMany(Placeholders.Names).Select(RepoField).Where(f => f != null).Select(f => f!.Value.Repo) : [])
-            .Concat(block.Repo is { } repo ? [repo] : []).Distinct();
 
     public string[] PortsOf(BlockDefinition block) => block.Type switch
     {
@@ -432,6 +440,7 @@ public sealed partial record WorkflowDefinition
     {
         var errors = new List<Message>();
         if (!WorkflowFormatsPolicy.CanExecute(Version)) errors.Add(M($"Formatversion {FormatVersion} verwenden.", $"Use format version {FormatVersion}."));
+        if (Version < 4 && Blocks.Any(b => b.Type == "flow")) errors.Add(WorkflowFormatsPolicy.MigrateFlows);
         if (ConcurrencyKeyError(ConcurrencyKey) is { } keyError) errors.Add(keyError);
         if (MaxRounds < 0) errors.Add(M("Das Rundenlimit ist 0 (kein Limit) oder größer.", "The round limit is 0 (no limit) or more."));
         if (MaxReturns < 0 || Connections.Any(c => c.MaxReturns < 0))
@@ -461,7 +470,7 @@ public sealed partial record WorkflowDefinition
             else if (input.Default is { Length: > 0 } preset && InputError(input, preset) is { } wrong)
                 errors.Add(M($"Eingabe '{name}', Vorgabe: {wrong.De}", $"Input '{name}', default: {wrong.En}"));
         }
-        if (Inputs is { Length: > 0 } && Blocks.Any(b => b.Id == InputPrefix))
+        if ((Version >= 4 || Inputs is { Length: > 0 }) && Blocks.Any(b => b.Id == InputPrefix))
             errors.Add(M($"'{InputPrefix}' ist der Name der Eingaben des Laufs: Den Baustein anders nennen.", $"'{InputPrefix}' is the name of the inputs of the run: give the block another id."));
         foreach (var repo in Repos ?? [])
         {
@@ -511,6 +520,21 @@ public sealed partial record WorkflowDefinition
             if (block.Type != "wait" && (block.DecisionMode != null || block.SkipPort != null || block.DecisionInstructions != null))
                 errors.Add(M($"{block.Id}: 'decisionMode', 'skipPort' und 'decisionInstructions' sind nur für Entscheidungen.",
                     $"{block.Id}: 'decisionMode', 'skipPort' and 'decisionInstructions' are only for wait blocks."));
+            ContractMap("arguments", block.Arguments, "flow");
+            ContractMap("returns", block.Returns, "exit");
+            void ContractMap(string property, Dictionary<string, string>? map, string type)
+            {
+                if (map == null) return;
+                if (Version < 4 || block.Type != type)
+                    errors.Add(M($"{block.Id}: '{property}' gibt es ab Format 4 für '{type}'.", $"{block.Id}: '{property}' is for '{type}' in format 4 or later."));
+                foreach (var (name, value) in map)
+                {
+                    if (!Identifier().IsMatch(name) || value == null)
+                        errors.Add(M($"{block.Id}.{property}.{name}: Einen gültigen Namen und einen Textwert angeben.",
+                            $"{block.Id}.{property}.{name}: use a valid name and a text value."));
+                    errors.AddRange(Unknown(block, value, comment: false));
+                }
+            }
             switch (block.Type)
             {
                 case "script":
@@ -545,7 +569,7 @@ public sealed partial record WorkflowDefinition
                 case "flow":
                     if (string.IsNullOrWhiteSpace(block.Flow) || !WorkflowFiles.IsFlowReference(block.Flow))
                         errors.Add(M($"{block.Id}: Den Workflow wählen, der als Subflow läuft.", $"{block.Id}: choose the workflow that runs as the subflow."));
-                    if (block.Ports is not { Length: > 0 } exits || exits.Any(string.IsNullOrWhiteSpace) || exits.Distinct().Count() != exits.Length)
+                    if (block.Ports is not { Length: > 0 } exits || exits.Any(string.IsNullOrWhiteSpace) || exits.Distinct().Count() != exits.Length || Version >= 4 && exits.Contains(ErrorPort))
                         errors.Add(M($"{block.Id}: Die Ports sind die Ausgänge des Subflows, jeder einmal.", $"{block.Id}: the ports are the exits of the subflow, each once."));
                     break;
                 case "labels":
@@ -610,6 +634,8 @@ public sealed partial record WorkflowDefinition
                     }
                     break;
                 case "exit":
+                    if (Version >= 4 && block.Id == ErrorPort)
+                        errors.Add(M("'error' ist kein fachlicher Ausgang.", "'error' is reserved and cannot be a subflow exit."));
                     break;
                 case "end":
                     if (block.Outcome != null && !Outcomes.Contains(block.Outcome))
@@ -619,12 +645,16 @@ public sealed partial record WorkflowDefinition
                     errors.Add(M($"{block.Id}: unbekannter Typ '{block.Type}'.", $"{block.Id}: unknown type '{block.Type}'."));
                     break;
             }
-            if (block.Timeout != null && (block.Type is not ("agent" or "command" or "checks" or "git" or "github" or "merge") || block.TimeLimit == null))
-                errors.Add(M($"{block.Id}: 'timeout' gibt es für Agenten, Befehle, Prüfungen, git, gh und Merge, in Sekunden oder hh:mm:ss.",
-                    $"{block.Id}: 'timeout' is for agents, commands, checks, git, gh and merge, in seconds or hh:mm:ss."));
+            if (block.Timeout != null && (block.Type is not ("agent" or "command" or "checks" or "git" or "github" or "merge")
+                && !(Version >= 4 && block.Type == "flow") || block.TimeLimit == null))
+                errors.Add(block.Type == "flow" && Version >= 4
+                    ? M($"{block.Id}: 'timeout' ist eine positive Frist in Sekunden oder hh:mm:ss.",
+                        $"{block.Id}: 'timeout' needs a positive duration in seconds or hh:mm:ss.")
+                    : M($"{block.Id}: 'timeout' gibt es für Agenten, Befehle, Prüfungen, git, gh und Merge, in Sekunden oder hh:mm:ss.",
+                        $"{block.Id}: 'timeout' is for agents, commands, checks, git, gh and merge, in seconds or hh:mm:ss."));
             if (block.Lock is { } lockName)
             {
-                if (block.Type is "wait" or "end" or "exit" or "flow")
+                if (block.Type is "wait" or "end" or "exit" || block.Type == "flow" && Version < 4)
                     errors.Add(M($"{block.Id}: 'lock' gibt es nicht für Warten, Enden und Ausgänge; bei einem Subflow steht es an seinen Bausteinen.",
                         $"{block.Id}: 'lock' is not for wait, end and exit blocks; for a subflow, put it on its blocks."));
                 else if (!Identifier().IsMatch(lockName))
@@ -668,7 +698,7 @@ public sealed partial record WorkflowDefinition
                 errors.Add(M($"{block.Id}: 'outcome' gibt es nur für einen End-Baustein.", $"{block.Id}: 'outcome' is only for an end block."));
             if (block.Join is not (null or "all")) errors.Add(M($"{block.Id}: 'join' kann nur \"all\" sein.", $"{block.Id}: 'join' can only be \"all\"."));
             // A subflow is put in place of its block when a run starts, so the block is not there to wait for its branches.
-            else if (block.Join != null && block.Type == "flow")
+            else if (block.Join != null && block.Type == "flow" && Version < 4)
                 errors.Add(M($"{block.Id}: Ein Subflow kann nicht auf alle eingehenden Zweige warten. Einen Baustein davor warten lassen.",
                     $"{block.Id}: a subflow cannot wait for all incoming branches. Let a block before it wait."));
         }
@@ -691,7 +721,7 @@ public sealed partial record WorkflowDefinition
                 errors.Add(M($"{name}: Ungültige Anschlussseite, Position oder Wegpunkte.", $"{name}: invalid side, offset or waypoints."));
             if (Connections.Count(c => c.From == connection.From && c.Port == connection.Port && c.To == connection.To) > 1) errors.Add(M($"{name}: Die Verbindung kommt mehrfach vor.", $"{name}: the connection is there more than once."));
             // A subflow is put in place of its block when a run starts: a line from it back to itself would lead nowhere.
-            if (connection.From == connection.To && source?.Type == "flow")
+            if (connection.From == connection.To && source?.Type == "flow" && Version < 4)
                 errors.Add(M($"{name}: Ein Subflow kann nicht direkt zu sich selbst zurückführen. Über einen Baustein davor führen.",
                     $"{name}: a subflow cannot lead straight back to itself. Lead through a block before it."));
         }
@@ -767,6 +797,7 @@ public static partial class WorkflowFiles
     public static string[] Names(string projectDirectory)
     {
         var root = Root(projectDirectory);
+        RecoverExtractionParents(root);
         return !Directory.Exists(root) ? [] : Directory.GetDirectories(root).Where(d => File.Exists(Path.Combine(d, "workflow.json")))
             .Select(d => Path.GetFileName(d)!).Where(n => Name().IsMatch(n)).Order(StringComparer.OrdinalIgnoreCase).ToArray();
     }
@@ -788,7 +819,8 @@ public static partial class WorkflowFiles
     public static (WorkflowDefinition Definition, Message[] Errors, string Version, string Text) Read(string folder, IReadOnlySet<string>? modelProfiles = null, string? sharedRoot = null, string? localRoot = null)
     {
         var (definition, errors, version, text) = ReadFolder(folder, modelProfiles, Presets.Roots(folder, localRoot, sharedRoot));
-        return (definition, [.. errors, .. Subflows.Errors(folder, definition, modelProfiles, sharedRoot, localRoot)], version, text);
+        var (_, faults) = Subflows.Resolve(folder, definition, modelProfiles, sharedRoot, localRoot);
+        return (definition, [.. errors, .. faults], version, text);
     }
 
     // The workflow of one folder and its own faults, without looking at its subflows. Its blocks that use a preset are
@@ -816,7 +848,10 @@ public static partial class WorkflowFiles
             var root = json.RootElement;
             var version = WorkflowFormatsPolicy.VersionOf(root);
             if (WorkflowFormatsPolicy.CanRead(version) && (!writing || WorkflowFormatsPolicy.CanWrite(version)))
+            {
+                if (version >= 4) CheckContractSyntax(root);
                 return root.Deserialize<WorkflowDefinition>(WorkflowDefinition.Json)!;
+            }
         }
         catch (JsonException error) { throw new WorkflowException([Message.Same("workflow.json: " + error.Message)]); }
         var known = string.Join(", ", writing ? WorkflowFormatsPolicy.Writable : WorkflowFormatsPolicy.Readable);
@@ -825,17 +860,36 @@ public static partial class WorkflowFiles
             $"workflow.json: Unknown format. This Factory supports the format versions {known}.")]);
     }
 
+    private static void CheckContractSyntax(JsonElement root)
+    {
+        foreach (var list in root.EnumerateObject().Where(p => p.Name.Equals("blocks", StringComparison.OrdinalIgnoreCase)))
+        {
+            if (list.Value.ValueKind != JsonValueKind.Array || list.Value.EnumerateArray().Any(b => b.ValueKind != JsonValueKind.Object))
+                throw new JsonException("'blocks' must be an array of objects.");
+            foreach (var block in list.Value.EnumerateArray())
+            foreach (var maps in block.EnumerateObject().Where(p => p.Name.Equals("arguments", StringComparison.OrdinalIgnoreCase)
+                || p.Name.Equals("returns", StringComparison.OrdinalIgnoreCase)).GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                var map = maps.First().Value;
+                if (maps.Count() != 1 || map.ValueKind != JsonValueKind.Object
+                    || map.EnumerateObject().GroupBy(p => p.Name, StringComparer.Ordinal).Any(g => g.Count() > 1 || g.First().Value.ValueKind != JsonValueKind.String))
+                    throw new JsonException($"'{maps.Key}' must be an object with unique names and text values.");
+            }
+        }
+    }
+
     internal static (WorkflowDefinition Definition, Message[] Errors, string Version, string Text) ReadFolder(string folder, IReadOnlySet<string>? modelProfiles = null,
         PresetRoots? presets = null)
     {
         var file = Path.Combine(folder, "workflow.json");
+        if (!File.Exists(file)) RecoverExtractionParents(Path.GetDirectoryName(Path.GetFullPath(folder))!, Path.GetFileName(folder));
         if (!File.Exists(file)) throw new WorkflowException([M($"Unter {file} liegt kein Workflow.", $"There is no workflow at {file}.")]);
         NotLinked(file, 3);
         var content = File.ReadAllBytes(file);
         // An editor of Windows may write a byte order mark first; it is not part of the JSON.
         var text = Encoding.UTF8.GetString(content).TrimStart('\uFEFF');
         WorkflowDefinition definition;
-        try { definition = ParseWorkflow(text); }
+        try { CheckExtractionMarker(folder); definition = ParseWorkflow(text); }
         catch (WorkflowException error) { return (new(), error.Errors.ToArray(), VersionOf(content), text); }
         var (resolved, errors) = ResolveFile(folder, definition, modelProfiles, presets);
         return (resolved, errors, VersionOf(content), text);
@@ -848,6 +902,7 @@ public static partial class WorkflowFiles
         definition = definition with
         {
             Subflows = null,
+            ResolvedFlows = null,
             Blocks = definition.Blocks.Select(block =>
             {
                 block = block with { UseVersion = null, Outputs = null };
@@ -861,22 +916,41 @@ public static partial class WorkflowFiles
         return (resolved, [.. faults, .. resolved.Errors(modelProfiles)]);
     }
 
-    // The workflow as a run starts it: without faults, and with its subflows put in.
+    // Capture the validated graph, its scripts and presets, and each referenced graph without inserting its blocks.
     public static WorkflowDefinition Load(string folder, IReadOnlySet<string>? modelProfiles = null, string? sharedRoot = null, string? localRoot = null)
     {
-        var (definition, errors, _, _) = Read(folder, modelProfiles, sharedRoot, localRoot);
-        return errors.Length == 0 ? Subflows.Expand(folder, definition, sharedRoot, localRoot) : throw new WorkflowException(errors);
+        var (definition, errors, _, _) = ReadFolder(folder, modelProfiles, Presets.Roots(folder, localRoot, sharedRoot));
+        var (resolved, faults) = Subflows.Resolve(folder, definition, modelProfiles, sharedRoot, localRoot);
+        if (errors.Length != 0 || faults.Length != 0) throw new WorkflowException([.. errors, .. faults]);
+        var exits = Subflows.ExitsOf(resolved);
+        // A workflow run on its own still finishes at an exit. A called graph retains its original exit nodes.
+        return exits.Length == 0 ? resolved : resolved with
+        {
+            Connections = [.. resolved.Connections, .. exits.Select(exit => new ConnectionDefinition(exit, "next", WorkflowDefinition.End))]
+        };
     }
 
     // Writes workflow.json, also when the workflow still has faults, and gives a new script block its file.
     // Scripts that exist are never touched.
+    private static readonly Lock WorkflowWrites = new();
+
     public static SaveResult Save(string projectDirectory, string name, string definitionJson, string? expectedVersion, IReadOnlySet<string>? modelProfiles = null, string? sharedRoot = null)
+    {
+        lock (WorkflowWrites) return SaveCore(projectDirectory, name, definitionJson, expectedVersion, modelProfiles, sharedRoot);
+    }
+
+    private static SaveResult SaveCore(string projectDirectory, string name, string definitionJson, string? expectedVersion, IReadOnlySet<string>? modelProfiles, string? sharedRoot)
     {
         var folder = FolderOf(projectDirectory, name, sharedRoot);
         var file = Path.Combine(folder, "workflow.json");
+        if (!File.Exists(file) && !name.StartsWith("shared/", StringComparison.Ordinal)) RecoverExtractionParents(Root(projectDirectory), name);
         NotLinked(file, 3);
+        CheckExtractionMarker(folder);
         var definition = ParseWorkflow(definitionJson, writing: true);
-        definition = definition with { Subflows = null, Blocks = definition.Blocks.Select(b => b with { Script = null, UseVersion = null, Outputs = null }).ToArray() };
+        definition = definition with { Subflows = null, ResolvedFlows = null, Blocks = definition.Blocks.Select(b => b with { Script = null, UseVersion = null, Outputs = null }).ToArray() };
+        if (definition.Version < 4 && definition.Blocks.Any(b => b.Arguments != null || b.Returns != null))
+            throw new WorkflowException([M("'arguments' und 'returns' benötigen Format 4. Formatwechsel nur per Migration.",
+                "'arguments' and 'returns' require format 4. Only a migration can change the workflow format.")]);
 
         // A save whose answer was lost is sent again: a file that already says the same is not a conflict.
         var text = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(definition, WorkflowDefinition.FileJson) + "\n");

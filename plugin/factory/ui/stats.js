@@ -45,12 +45,15 @@ export const unplannedOf = counts => ["questions", "retries", "cancels", "restar
 export const usedTokens = usage => usage ? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) : 0;
 
 // What the runs cost, as a text: the cost where the providers report one, else the tokens; null without usage.
-export const spent = usage => !usage ? null : money(usage.cost, usage.costUnit) ?? tokens(usedTokens(usage)) + " " + t("tokens");
+export const spent = usage => !usage ? null : Object.keys(usage.costs ?? {}).length > 1
+    ? Object.entries(usage.costs).map(([unit, cost]) => money(cost, unit)).join(" · ")
+    : money(usage.cost, usage.costUnit) ?? tokens(usedTokens(usage)) + " " + t("tokens");
 
 // The share of a part in what the whole cost: by cost where both have one, else by tokens.
 export function shareOf(part, whole) {
     if (!part || !whole) return null;
-    if (part.cost != null && whole.cost > 0) return Math.min(1, part.cost / whole.cost);
+    if (part.cost != null && whole.cost > 0 && (part.costUnit ?? "USD").toUpperCase() === (whole.costUnit ?? "USD").toUpperCase())
+        return Math.min(1, part.cost / whole.cost);
     const all = usedTokens(whole);
     return all > 0 ? Math.min(1, usedTokens(part) / all) : null;
 }

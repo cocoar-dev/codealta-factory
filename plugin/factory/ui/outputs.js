@@ -23,7 +23,8 @@ function fields(object) {
     if (isText(object.summary)) sections.push(markdown(object.summary));
     for (const [key, value] of Object.entries(object)) {
         if (key === "summary" || value == null || value === "") continue;
-        if (isText(value)) sections.push(markdown(inline(value), key));
+        if (isText(value)) sections.push(key === "failureDetail" || value.startsWith("stderr:\n")
+            ? code(value, key, "text") : markdown(inline(value), key));
         else if (typeof value === "boolean") sections.push(markdown(value ? "✓ " + t("yes") : "✗ " + t("no"), key));
         else if (isTextList(value)) sections.push(markdown(value.map(item => "- " + inline(item)).join("\n"), key));
         else sections.push(code(JSON.stringify(value, null, 2), key));
@@ -33,13 +34,27 @@ function fields(object) {
 
 const isObject = value => value != null && typeof value === "object" && !Array.isArray(value);
 const hasOnly = (object, keys) => Object.keys(object).every(key => keys.includes(key));
+const isCommand = value => isObject(value) && "exitCode" in value && hasOnly(value, ["exitCode", "stdout", "stderr"]);
+
+export function commandOf(text) {
+    try { return isCommand(JSON.parse(text)); } catch { return false; }
+}
+
+export function pretty(text) {
+    try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+}
+
+export function checksOf(text, type) {
+    return type === "checks" ? gateResult(text) : null;
+}
 
 // What the checks of a Quality gates block found, when the text is of that shape: an object with a list of checks,
 // each an object. null for anything else, such as the output of an agent of a block that has that id now.
 export function gateResult(text) {
     let value;
     try { value = JSON.parse(text ?? ""); } catch { return null; }
-    return isObject(value) && Array.isArray(value.checks) && value.checks.every(isObject) ? value : null;
+    return Array.isArray(value?.checks) && value.checks.length > 0 && value.checks.every(check =>
+        isObject(check) && isText(check.name) && ["pass", "fail", "skip"].includes(check.status)) ? value : null;
 }
 
 export function sectionsOf(text, type) {
@@ -54,7 +69,7 @@ export function sectionsOf(text, type) {
         return [markdown([`PR HEAD · \`${head ?? "—"}\`\n\nGit tree · \`${tree ?? "—"}\``, lines.join("\n"), steps.join(" · ")].join("\n\n"),
             matches ? t("PR matches the checked tree") : t("PR has no matching checks")), ...fields(rest)];
     }
-    if (isObject(value) && "exitCode" in value && hasOnly(value, ["exitCode", "stdout", "stderr"])) {
+    if (isCommand(value)) {
         const sections = [];
         if (isText(value.stdout)) sections.push(code(value.stdout.trimEnd(), t("Output · exit code {code}", {code: value.exitCode}), "text"));
         if (isText(value.stderr)) sections.push(code(value.stderr.trimEnd(), t("Error output"), "text"));

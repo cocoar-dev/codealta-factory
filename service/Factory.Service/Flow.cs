@@ -15,14 +15,20 @@ using Endpoint = Elsa.Workflows.Activities.Flowchart.Models.Endpoint;
 
 namespace Factory.Service;
 
-// Where a run stands after Elsa took a step: its state to keep, the blocks that wait (one entry per
+// Where a graph execution stands after Elsa took a step: its state to keep, the blocks that wait (one entry per
 // waiting execution), and whether it reached its end.
-public sealed record FlowPosition(string State, string[] Waiting, bool Finished, string? Incident);
+public sealed record FlowPosition(string State, string[] Waiting, bool Finished, string? Incident)
+{
+    internal FlowBookmark[] Bookmarks { get; init; } = [];
+}
+
+internal sealed record FlowBookmark(string InstanceId, string Id, string BlockId);
 
 // A token the engine holds: laid on the connection From.Port -> To by the result of From.
 public sealed record EngineToken(string From, string Port, string To);
 
-// Elsa decides the course of a run: which blocks come next, what runs in parallel, where branches join.
+
+// Elsa steps one graph execution. Its instance ID is the run ID for a flat graph; the runner owns no run resources.
 // The blocks do no work inside Elsa. Each one waits with a bookmark until its port is reported.
 public sealed class FlowRunner : IAsyncDisposable
 {
@@ -47,7 +53,13 @@ public sealed class FlowRunner : IAsyncDisposable
     public Task<FlowPosition> Resume(string runId, WorkflowDefinition definition, string state, string block, string port) =>
         Step(runId, definition, state, block, port);
 
-    private async Task<FlowPosition> Step(string runId, WorkflowDefinition definition, string? state, string? block, string? port)
+    internal async Task<FlowPosition> ResumeBookmark(string instanceId, WorkflowDefinition definition, string state, FlowBookmark bookmark, string port)
+    {
+        if (bookmark.InstanceId != instanceId) throw new InvalidOperationException("The bookmark belongs to another execution.");
+        return await Step(instanceId, definition, state, bookmark.BlockId, port, bookmark.Id);
+    }
+
+    private async Task<FlowPosition> Step(string instanceId, WorkflowDefinition definition, string? state, string? block, string? port, string? bookmarkId = null)
     {
         await registered;
         await using var scope = services.CreateAsyncScope();
@@ -55,7 +67,7 @@ public sealed class FlowRunner : IAsyncDisposable
         var graph = await scope.ServiceProvider.GetRequiredService<IWorkflowGraphBuilder>().BuildAsync(workflow);
         var runner = scope.ServiceProvider.GetRequiredService<IWorkflowRunner>();
         var serializer = scope.ServiceProvider.GetRequiredService<IWorkflowStateSerializer>();
-        var options = new RunWorkflowOptions { WorkflowInstanceId = runId };
+        var options = new RunWorkflowOptions { WorkflowInstanceId = instanceId };
         // The default of Elsa 3.10 refuses a loop whose target can be bypassed, and joins differently.
         options.WithTokenBasedFlowchart();
         WorkflowState after;
@@ -65,7 +77,9 @@ public sealed class FlowRunner : IAsyncDisposable
             var loaded = serializer.Deserialize(state);
             if (loaded.DefinitionId != workflow.Identity.DefinitionId)
                 throw new InvalidOperationException("The saved state belongs to another workflow definition.");
-            var bookmark = loaded.Bookmarks.FirstOrDefault(b => b.ActivityId == block)
+            if (bookmarkId != null && loaded.Id != instanceId)
+                throw new InvalidOperationException("The saved state belongs to another execution.");
+            var bookmark = loaded.Bookmarks.FirstOrDefault(b => b.ActivityId == block && (bookmarkId == null || b.Id == bookmarkId))
                 ?? throw new InvalidOperationException($"'{block}' is not waiting.");
             options.BookmarkId = bookmark.Id;
             options.Input = new Dictionary<string, object> { [PortKey] = port! };
@@ -73,7 +87,8 @@ public sealed class FlowRunner : IAsyncDisposable
         }
         var incident = after.Incidents.FirstOrDefault();
         return new FlowPosition(serializer.Serialize(after), after.Bookmarks.Select(b => b.ActivityId).ToArray(),
-            after.SubStatus == WorkflowSubStatus.Finished, incident == null ? null : $"{incident.ActivityId}: {incident.Message}");
+            after.SubStatus == WorkflowSubStatus.Finished, incident == null ? null : $"{incident.ActivityId}: {incident.Message}")
+        { Bookmarks = after.Bookmarks.Select(b => new FlowBookmark(after.Id, b.Id, b.ActivityId)).ToArray() };
     }
 
     // The blocks that wait in a saved state, as Elsa holds them: one entry per waiting execution.

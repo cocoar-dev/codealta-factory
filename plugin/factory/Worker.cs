@@ -117,9 +117,9 @@ public sealed partial class FactoryPlugin
         if (run.Project != previous.Project || run.Source?.Kind != previous.Source?.Kind ||
             run.Source?.Id != previous.Source?.Id || !string.Equals(run.Source?.Url, previous.Source?.Url, StringComparison.OrdinalIgnoreCase))
             return false;
-        return previous.Status == "cancelled"
-            ? run.RestartOf == previous.Id && run.Workflow == previous.Workflow
-            : run.Continues == previous.Id;
+        return previous is { Status: "cancelled", Cancellation: "restarted" }
+            ? previous.RestartedBy == run.Id && run.RestartOf == previous.Id && run.Workflow == previous.Workflow
+            : previous.ContinuedBy == run.Id && run.Continues == previous.Id;
     }
 
     private async Task<AgentToolResult> WaitForWorker(AgentToolInvocation invocation, CancellationToken cancellation)

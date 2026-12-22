@@ -10,14 +10,14 @@ public static class Briefing
         definition.Blocks.Where(b => b.Type == "checks").SelectMany(b => (b.Checks ?? []).Select(c => (c.Name, c.Command, b.Repo))).Distinct().ToList();
 
     // name: the name of the workflow, such as feature; round: counted from 0.
-    public static string Of(WorkflowDefinition definition, string name, string runId, string blockId, int round, string language)
+    public static string Of(WorkflowDefinition definition, string name, string runId, string blockId, int round, string language, bool rootRunsChecks = false)
     {
         var german = language == "de";
         var title = definition.DisplayName ?? name;
         var text = german
             ? $"Du arbeitest in einem Workflow der CodeAlta Factory: „{title}“ ({name}), Lauf {runId}, Baustein {blockId}, Runde {round + 1}. Der Workflow legt fest, was vor und nach dir geschieht: Erledige deinen Teil, nicht mehr."
             : $"You work in a workflow of the CodeAlta Factory: “{title}” ({name}), run {runId}, block {blockId}, round {round + 1}. The workflow decides what happens before and after you: do your part, no more.";
-        if (definition.RunsChecks != true) return text;
+        if (!rootRunsChecks && definition.RunsChecks != true) return text;
         var checks = ChecksOf(definition);
         var named = checks.Count == 0 ? "" : ": " + string.Join(", ", checks.Select(c => c.Repo == null ? $"{c.Name} (`{c.Command}`)"
             : german ? $"{c.Name} (`{c.Command}`, im Repository {c.Repo})" : $"{c.Name} (`{c.Command}`, in the repository {c.Repo})"));

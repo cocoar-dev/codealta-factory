@@ -114,29 +114,34 @@ def story(kind, number, title, method, minutes, model="claude-opus-5-5"):
 
     implement = lambda round, more=None, **extra: add("implement", round, "done", "next", {"summary": f"Added {method} with its tests.", **(more or {})}, 2.6 if round == 0 else 1.2,
         usage=usage(model, 212000 if round == 0 else 96000, 9100 if round == 0 else 3800, 0.41 if round == 0 else 0.19, 150 if round == 0 else 70), **extra)
-    gates = lambda round, failed=None, **extra: add("gates.checks", round, "done", "fail" if failed else "pass", CHECKS(failed), 0.3, **extra)
+    def gates(round, failed=None, **extra):
+        private = CHECKS(failed)
+        public = {"summary": private["summary"]}
+        if failed:
+            public["detail"] = next(c["output"] for c in private["checks"] if c["status"] == "fail")
+        add("gates", round, "done", "fail" if failed else "pass", public, 0.3, gate_checks=private, **extra)
     review = lambda round, port, more=None, **extra: add("review", round, "done", port, {"summary": "Nothing essential is missing." if port == "pass" else "A test is missing.", **(more or {})}, 0.5,
         usage=usage("claude-fable-5-2", 68000, 1900, 0.14 if round == 0 else 0.11, 26, tools=6), **extra)
     after = lambda block, port, round=0: {"cause": {"block": block, "port": port, "round": round}}
 
     implement(0)
     if kind == "running":
-        add("gates.checks", 0, "running", None, None, 0, **after("implement", "next"))
+        add("gates", 0, "running", None, None, 0, **after("implement", "next"))
         return rows, events
     if kind == "format":
         gates(0, "format", **after("implement", "next"))
-        implement(1, {"problem": "A line of the new method was not formatted.", "fault": "work"}, **after("gates.checks", "fail"))
+        implement(1, {"problem": "A line of the new method was not formatted.", "fault": "work"}, **after("gates", "fail"))
         gates(1, **after("implement", "next", 1))
-        review(1, "pass", **after("gates.checks", "pass", 1))
+        review(1, "pass", **after("gates", "pass", 1))
     elif kind == "rework":
         gates(0, **after("implement", "next"))
-        review(0, "rework", {"findings": f"- No test covers `{method}` for a book nobody borrowed.", "problem": f"No test covers {method} for a book nobody borrowed."}, **after("gates.checks", "pass"))
+        review(0, "rework", {"findings": f"- No test covers `{method}` for a book nobody borrowed.", "problem": f"No test covers {method} for a book nobody borrowed."}, **after("gates", "pass"))
         implement(1, {"problem": "The test for a book nobody borrowed was missing: the task did not name the case.", "fault": "work"}, **after("review", "rework"))
         gates(1, **after("implement", "next", 1))
-        review(1, "pass", **after("gates.checks", "pass", 1))
+        review(1, "pass", **after("gates", "pass", 1))
     else:
         gates(0, **after("implement", "next"))
-        review(0, "pass", **after("gates.checks", "pass"))
+        review(0, "pass", **after("gates", "pass"))
     last = max(r[1] for r in rows if r[0] == "review")
     if kind == "rework" and number == SHOWN:
         # In the run the pictures open, the first try to publish failed and a person had it tried again: both stay in
@@ -215,7 +220,7 @@ def seed(home, window, project):
     db.row_factory = sqlite3.Row
     rows = {name: dict(db.execute("select * from runs where Id = ?", (run,)).fetchone()) for name, run in templates.items()}
     for run in templates.values():
-        for table in ("outputs", "calls", "run_state", "run_events"):
+        for table in ("outputs", "calls", "run_state", "run_events", "flow_invocations"):
             db.execute(f"delete from {table} where RunId = ?", (run,))
         db.execute("delete from runs where Id = ?", (run,))
     now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
@@ -228,12 +233,26 @@ def seed(home, window, project):
             row["Definition"] = definition
         db.execute(f"insert into runs ({', '.join(row)}) values ({', '.join('?' for _ in row)})", list(row.values()))
 
-    def block(id, name, round, status, port, output, started, ended, usage=None, cause=None, brief=None, question=None, dialog=None):
+    def block(id, name, round, status, port, output, started, ended, usage=None, cause=None, brief=None, question=None, dialog=None, invocation=""):
         asked = stamp(now, started - 1.6).replace(" ", "T") + "Z"
-        db.execute("insert into outputs (RunId, BlockId, Round, Status, Port, Output, StartedAt, EndedAt, Brief, Cause, Usage, Question, Dialog, NotRun, NeverBegan) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)",
-                   (id, name, round, status, port, None if output is None else json.dumps(output), stamp(now, started), None if ended is None else stamp(now, ended), brief,
+        db.execute("insert into outputs (RunId, InvocationId, BlockId, Round, Status, Port, Output, StartedAt, EndedAt, Brief, Cause, Usage, Question, Dialog, NotRun, NeverBegan) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)",
+                   (id, invocation, name, round, status, port, None if output is None else json.dumps(output), stamp(now, started), None if ended is None else stamp(now, ended), brief,
                     None if cause is None else json.dumps(cause), None if usage is None else json.dumps(usage), question,
                     None if dialog is None else json.dumps(dialog).replace("{asked}", asked)))
+
+    def gate_invocation(run_id, round, status, port, started, ended, checks):
+        invocation = f"{int(run_id, 16):024x}{round:08x}"
+        definition = earlier["resolvedFlows"]["gates"]["definition"]
+        end = None if ended is None else stamp(now, ended)
+        db.execute("""insert into flow_invocations
+            (RunId, Id, ParentId, BlockId, Round, Attempt, Definition, Inputs, State, Status, StartedAt, EndedAt, AcquiredAt)
+            values (?, ?, '', 'gates', ?, 0, ?, '{}', '', ?, ?, ?, ?)""",
+                   (run_id, invocation, round, json.dumps(definition), "running" if end is None else "finished",
+                    stamp(now, started), end, stamp(now, started)))
+        block(run_id, "checks", 0, status, port, checks, started, ended, invocation=invocation)
+        if port is not None:
+            block(run_id, port, 0, "done", "next", {}, ended, ended, cause={"block": "checks", "port": port, "round": 0},
+                  invocation=invocation)
 
     # The earlier version of the workflow: the same blocks, with a shorter task for the review.
     earlier = json.loads(rows["issue-to-merge"]["Definition"])
@@ -247,7 +266,10 @@ def seed(home, window, project):
             None if kind in ("running", "waiting", "asking", "cancelled") else "stopped" if kind == "stopped" else "success", source, verdict,
             json.dumps(earlier) if minutes >= 60 * 24 * EARLIER else None)
         for name, round, status, port, output, started, done, more in steps:
+            checks = more.pop("gate_checks", None)
             block(id, name, round, status, port, output, started, done, **more)
+            if name == "gates":
+                gate_invocation(id, round, status, port, started, done, checks)
         for at, what, name, round, by, detail in events:
             db.execute("insert into run_events (RunId, At, Kind, BlockId, Round, By, Detail) values (?, ?, ?, ?, ?, ?, ?)", (id, stamp(now, at), what, name, round, None if by is None else json.dumps(by), detail))
         if verdict:
@@ -539,6 +561,7 @@ def paused(window, runs, held):
     pause holds waits, its round made and not begun, and the run has a worktree of its own, as a run that works in one
     does, so that it can be manipulated. Its rows are put back after the picture, and the worktree goes."""
     run, home, project = runs["running"], runs["home"], runs["project"]
+    flat_story(runs, run, update_workflow=True)
     worktree = os.path.join(os.path.dirname(project), "worktrees", "still-pond")
     now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     note = "Sharpen the review first: it does not know the checklist yet."
@@ -549,7 +572,7 @@ def paused(window, runs, held):
         db.execute("update runs set Pause = null where Id = ?", (run,))
         db.execute("delete from run_events where RunId = ? and Kind = 'pause'", (run,))
         db.execute("delete from outputs where RunId = ? and BlockId = 'review'", (run,))
-        db.execute("update outputs set Status = 'running', Port = null, Output = null, EndedAt = null where RunId = ? and BlockId = 'gates.checks'", (run,))
+        db.execute("update outputs set Status = 'running', Port = null, Output = null, EndedAt = null where RunId = ? and BlockId = 'gates'", (run,))
         db.execute("update runs set Worktree = null, WorktreeBranch = null where Id = ?", (run,))
         db.commit()
         db.close()
@@ -564,10 +587,10 @@ def paused(window, runs, held):
     db.execute("update runs set Pause = ? where Id = ?", (mark, run))
     db.execute("insert into run_events (RunId, At, Kind, By, Detail) values (?, ?, 'pause', ?, ?)", (run, stamp(now, 0.4), json.dumps({"kind": "alta"}), note))
     if held:
-        db.execute("update outputs set Status = 'done', Port = 'pass', Output = ?, EndedAt = ? where RunId = ? and BlockId = 'gates.checks'", (json.dumps(CHECKS()), stamp(now, 0.2), run))
+        db.execute("update outputs set Status = 'done', Port = 'pass', Output = ?, EndedAt = ? where RunId = ? and BlockId = 'gates'", (json.dumps(CHECKS()), stamp(now, 0.2), run))
         db.execute("update runs set Worktree = ?, WorktreeBranch = ? where Id = ?", (os.path.realpath(worktree), "alta/still-pond", run))
         db.execute("insert into outputs (RunId, BlockId, Round, Status, Port, Output, StartedAt, EndedAt, Cause, Usage, NotRun, NeverBegan) values (?, 'review', 0, 'paused', null, null, ?, null, ?, null, 0, 0)",
-                   (run, stamp(now, 0.2), json.dumps({"block": "gates.checks", "port": "pass", "round": 0})))
+                   (run, stamp(now, 0.2), json.dumps({"block": "gates", "port": "pass", "round": 0})))
     db.commit()
     db.close()
     told(window, home, run)
@@ -596,6 +619,55 @@ def run_waiting(window, runs):
 
 # What puts back what a scene changed for its picture; take() runs it after the picture, also when the scene fails.
 UNDO = []
+
+
+def flat_story(runs, run, update_workflow=False):
+    """Some scenes demonstrate carrying or moving a flat token. Give their synthetic example a direct gate;
+    the other scenes keep their real saved subflow attempts. This never expands a workflow in the service."""
+    database = os.path.join(runs["home"], "factory.db")
+    db = sqlite3.connect(database, timeout=30)
+    db.row_factory = sqlite3.Row
+    before = db.execute("select Definition from runs where Id = ?", (run,)).fetchone()[0]
+    workflow = json.loads(before)
+    child = workflow.pop("resolvedFlows")["gates"]["definition"]
+    checks = next(b for b in child["blocks"] if b["type"] == "checks")
+    for i, block in enumerate(workflow["blocks"]):
+        if block["id"] == "gates":
+            workflow["blocks"][i] = {**checks, "id": "gates", "label": block.get("label") or "Quality gates"}
+    scopes = [dict(row) for row in db.execute("select * from flow_invocations where RunId = ?", (run,))]
+    children = [dict(row) for row in db.execute("select * from outputs where RunId = ? and InvocationId != ''", (run,))]
+    callers = [dict(row) for row in db.execute("select Id, Round, Output from outputs where RunId = ? and InvocationId = '' and BlockId = 'gates'", (run,))]
+    path = os.path.join(runs["project"], ".alta", "factory", "workflows", "issue-to-merge", "workflow.json")
+    original = None
+    if update_workflow:
+        with open(path, "rb") as file:
+            original = file.read()
+
+    def undo():
+        with sqlite3.connect(database, timeout=30) as back:
+            back.execute("update runs set Definition = ? where Id = ?", (before, run))
+            for table, rows in (("flow_invocations", scopes), ("outputs", children)):
+                for row in rows:
+                    back.execute(f"insert into {table} ({', '.join(row)}) values ({', '.join('?' for _ in row)})", list(row.values()))
+            back.executemany("update outputs set Output = ? where Id = ?", [(r["Output"], r["Id"]) for r in callers])
+        if original is not None:
+            with open(path, "wb") as file:
+                file.write(original)
+    UNDO.append(undo)
+    for caller in callers:
+        scope = next(i["Id"] for i in scopes if i["Round"] == caller["Round"])
+        output = next(b["Output"] for b in children if b["InvocationId"] == scope and b["BlockId"] == "checks")
+        db.execute("update outputs set Output = ? where Id = ?", (output, caller["Id"]))
+    db.execute("delete from outputs where RunId = ? and InvocationId != ''", (run,))
+    db.execute("delete from flow_invocations where RunId = ?", (run,))
+    db.execute("update runs set Definition = ? where Id = ?", (json.dumps(workflow), run))
+    db.commit()
+    db.close()
+    if original is not None:
+        source = json.loads(original)
+        source["blocks"] = [dict(id="gates", type="checks", label="Quality gates", checks=checks["checks"]) if b["id"] == "gates" else b for b in source["blocks"]]
+        with open(path, "w") as file:
+            json.dump(source, file, indent=2)
 
 
 def change_workflow(project):
@@ -641,6 +713,7 @@ def rename_block(project, block, to):
 
 
 def run_changed(window, runs):
+    flat_story(runs, runs["waiting"], update_workflow=True)
     change_workflow(runs["project"])
     open_run(window, runs["waiting"])
     window.until("() => !!document.querySelector('[data-continue=\"notice\"]')", "the notice of a changed workflow", 30)
@@ -668,6 +741,7 @@ def run_token_move(window, runs):
     """Moving the token in the view Manipulate of the waiting run, which Manipulate… in its head opens with the points of
     the connections shown: the token where the run stood, before the approval, is put behind the review, on its way
     back to implement, which the counter of that connection counts, and the band says that a new run takes over."""
+    flat_story(runs, runs["waiting"], update_workflow=True)
     open_run(window, runs["waiting"])
     click(window, ".ff-detail-head button", "Manipulate…")
     window.until(PREVIEW_READ, "what continuing the run would do", 30)
@@ -682,6 +756,7 @@ def run_continue_map(window, runs):
     """Migrating a run while a block of the workflow has another id: the review of the waiting run is code-review now,
     and its result, which the run would leave, is given to code-review in the preview, which goes on at publish. Migrating
     begins the places anew, so publish is named after it, by the list "Go on at"."""
+    flat_story(runs, runs["waiting"], update_workflow=True)
     rename_block(runs["project"], "review", "code-review")
     open_run(window, runs["waiting"])
     click(window, ".ff-notices button", "Manipulate…")
@@ -711,9 +786,10 @@ def run_carried(window, runs):
     round has no usage of its own, as the service copies none, so theirs is cleared for the picture too. The result
     of implement was made by a block called code then, and given to implement when the run was continued; implement is
     selected on the board."""
+    flat_story(runs, runs["waiting"])
     db = sqlite3.connect(os.path.join(runs["home"], "factory.db"), timeout=30)
     run, source = runs["waiting"], runs["cancelled"]
-    rows = db.execute("select Id, BlockId, CarriedFrom, MadeBy, Usage from outputs where RunId = ? and BlockId in ('implement', 'gates.checks', 'review')", (run,)).fetchall()
+    rows = db.execute("select Id, BlockId, CarriedFrom, MadeBy, Usage from outputs where RunId = ? and BlockId in ('implement', 'gates', 'review')", (run,)).fetchall()
     continues, walk = db.execute("select Continues, Walk from runs where Id = ?", (run,)).fetchone()
 
     def undo():
@@ -725,9 +801,9 @@ def run_carried(window, runs):
     UNDO.append(undo)
     made = lambda type, changed, was=None: json.dumps({"type": type, "repo": None, "outward": False, "changed": changed, "unconfirmed": False, **({"was": was} if was else {})})
     db.executemany("update outputs set CarriedFrom = ?, MadeBy = ?, Usage = null where Id = ?",
-                   [(source, made("checks" if block == "gates.checks" else "agent", block == "review", "code" if block == "implement" else None), id) for id, block, *_ in rows])
+                   [(source, made("checks" if block == "gates" else "agent", block == "review", "code" if block == "implement" else None), id) for id, block, *_ in rows])
     # Its token began at publish, and passed the blocks before by the ports of their results.
-    passed = [{"block": "implement", "port": "next"}, {"block": "gates.checks", "port": "pass"}, {"block": "review", "port": "pass"}]
+    passed = [{"block": "implement", "port": "next"}, {"block": "gates", "port": "pass"}, {"block": "review", "port": "pass"}]
     db.execute("update runs set Continues = ?, Walk = ? where Id = ?", (source, json.dumps({"entries": ["publish"], "passed": passed, "beside": []}), run))
     db.commit()
     db.close()
@@ -767,7 +843,21 @@ def run_step(window, runs):
 
 
 def run_checks(window, runs):
-    step(window, runs, "format", "gates.checks", "Show output", ".ff-stepview-body")
+    open_run(window, runs["format"])
+    click(window, ".ff-step button", "gates · round 1 · attempt 1")
+    window.until("""() => {
+        const checks = document.querySelector('[data-invocation] .ff-checks-run');
+        return checks?.querySelector('.ff-crun-pass b')?.textContent === 'build'
+            && checks.querySelector('.ff-crun-skip b')?.textContent === 'tests'
+            && checks.querySelector('.ff-crun-fail pre')?.innerText.includes('line 41 is not formatted');
+    }""", "structured check results with the failed diagnostic visible")
+
+
+def run_invocation(window, runs):
+    open_run(window, runs["running"])
+    window.until("""() => { const card = document.querySelector('.react-flow__node[data-id="gates"] .ff-node');
+        if (!card) return false; card.click(); return true; }""", "open the invocation from its caller card")
+    window.until("() => document.querySelector('[data-invocation]')?.innerText.includes('checks')", "the real invocation is displayed")
 
 
 def run_asking(window, runs):
@@ -800,7 +890,13 @@ def start_inputs(window, runs):
 
 def insights_more(window, runs):
     insights(window, runs)
-    window.eval("() => { [...document.querySelectorAll('.ff-ins-box')].at(-1)?.scrollIntoView({block: 'end'}); return true; }")
+    window.until("""() => {
+        const boxes = [...document.querySelectorAll('.ff-ins-box')];
+        const subflow = boxes.find(box => box.querySelector('h2')?.firstChild?.textContent === 'Subflow checks');
+        if (!subflow?.innerText.includes('format')) return false;
+        boxes.at(-1)?.scrollIntoView({block: 'end'});
+        return true;
+    }""", "the separate subflow check counts")
     time.sleep(0.7)
 
 
@@ -821,6 +917,13 @@ def insights_run(window, runs):
                  f" if (!run) return false; ({choose})(select, run.value); return true; }}", "the run whose work was sent back, to choose", 20)
     window.until("() => { const tile = [...document.querySelectorAll('.ff-ins .ff-tile')].find(t => t.innerText.includes('Runs')); return Number(tile?.querySelector('b')?.textContent) === 1; }",
                  "Insights counts one run", 20)
+    window.until(f"""() => {{
+        const filter = document.querySelectorAll('.ff-ins-tools select')[2];
+        if (filter?.value !== 'run:{runs['rework']}') return false;
+        filter.closest('.ff-ins-tools').scrollIntoView({{block: 'start'}});
+        const bounds = filter.getBoundingClientRect();
+        return bounds.top >= 0 && bounds.bottom <= innerHeight;
+    }}""", "the selected run filter is visible at the top")
     time.sleep(1)
 
 
@@ -832,11 +935,42 @@ def start_dialog(window, runs):
     time.sleep(0.7)
 
 
+def workflow_migration(window, runs):
+    # This scene adds files after the Canvas opened. Changing views refreshes its saved workflow list.
+    view(window, "Runs")
+    edit(window, "legacy-release", "verify")
+    window.until("() => document.querySelector('.ff-migration')?.innerText.includes('2 workflows need migration to format 4')",
+                 "the format-4 migration notice for the caller and its child")
+    if not window.eval("() => !!document.querySelector('.ff-migration li')"):
+        click(window, ".ff-migration button", "Show migration details")
+    window.until("""() => {
+        const rows = [...document.querySelectorAll('.ff-migration li')].map(row => row.innerText);
+        return rows.some(row => row.includes('legacy-release') && row.includes('old format'))
+            && rows.some(row => row.includes('legacy-verify') && row.includes('Called by legacy-release'));
+    }""", "the migration details are visible")
+
+
+def migration_examples(project):
+    for name, definition in {
+        "legacy-verify": {"version": 3, "displayName": "Verify the release",
+                          "blocks": [{"id": "pass", "type": "exit"}], "connections": [{"from": "start", "port": "next", "to": "pass"}]},
+        "legacy-release": {"version": 3, "displayName": "Release the library",
+                           "blocks": [{"id": "verify", "type": "flow", "flow": "legacy-verify", "ports": ["pass"]}],
+                           "connections": [{"from": "start", "port": "next", "to": "verify"}, {"from": "verify", "port": "pass", "to": "end"}]}
+    }.items():
+        folder = os.path.join(project, ".alta", "factory", "workflows", name)
+        os.makedirs(folder)
+        with open(os.path.join(folder, "workflow.json"), "w") as f:
+            json.dump(definition, f)
+        yield folder
+
+
 # The pictures, by the name of their files (factory-<name>-dark.webp and -light.webp), in the order they are taken.
 SCENES = {"editor": editor, "editor-sides": editor_sides, "editor-line": editor_line, "editor-limit": editor_limit, "editor-appearance": editor_appearance, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-delegated": editor_delegated, "editor-skipped": editor_skipped, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective, "editor-read-only": editor_read_only,
           "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-token": run_token, "run-pausing": run_pausing, "run-paused": run_paused, "run-asking": run_asking,
-          "run-waiting": run_waiting, "run-changed": run_changed, "run-continue": run_continue, "run-token-move": run_token_move, "run-continue-map": run_continue_map, "run-carried": run_carried, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
-          "clean-up": clean_up, "insights": insights, "insights-more": insights_more, "insights-run": insights_run, "settings": factory_settings}
+          "run-waiting": run_waiting, "run-changed": run_changed, "run-continue": run_continue, "run-token-move": run_token_move, "run-continue-map": run_continue_map, "run-carried": run_carried, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-invocation": run_invocation, "run-events": run_events, "cancel-dialog": cancel_dialog,
+          "clean-up": clean_up, "insights": insights, "insights-more": insights_more, "insights-run": insights_run, "settings": factory_settings,
+          "workflow-migration": workflow_migration}
 
 
 # The overview shows three views of the canvas in one picture, for the README: the pictures of its parts, joined in the
@@ -956,10 +1090,6 @@ def dress(window):
     else:
         raise AssertionError(f"waited in vain: the zoom of the window at {ZOOM}")
     window.call("press_key", {"key": "Escape"})
-    # CodeAlta folds the buttons at the right of its title bar into a handle 10 s after the window opens, and 1 s after
-    # the pointer, the focus or a menu left them (appearance.title_bar_buttons "auto", titleBar/titleBarFold.ts of its
-    # frontend): a picture taken then shows the title bar cut. In the pictures they always show.
-    window.alta("settings", "set", "appearance.title_bar_buttons", "always")
     whole(window)
     time.sleep(0.5)
 
@@ -1014,6 +1144,7 @@ def take(window, project, runs, names, out):
                     continue
                 file = f"factory-{name}-{theme}.webp"
                 path = os.path.join(out if name in names else aside, file)
+                folders = list(migration_examples(project)) if name == "workflow-migration" else []
                 try:
                     SCENES[name](window, runs)
                     settled(window)
@@ -1021,6 +1152,8 @@ def take(window, project, runs, names, out):
                 finally:
                     while UNDO:
                         UNDO.pop()()
+                    for folder in folders:
+                        shutil.rmtree(folder)
                 if name == "settings":
                     window.eval("""() => { document.querySelector('button[aria-label="Close settings"], button[title="Close settings"]')?.click(); return true; }""")
                     window.until("() => !document.querySelector('.ff-settings')", "settings closed")

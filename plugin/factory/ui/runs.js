@@ -9,10 +9,18 @@ export const at = text => new Date(text.endsWith("Z") ? text : text + "Z").getTi
 export const kindOfSource = run => !run.source || run.source.kind === "text" ? "text" : run.source.kind;
 
 // The state a run is shown in: a run stopped by a failed block failed, and one with a block that asks or waits asks or
+// waits, also while another branch of it still works: what needs a person comes first.
+export function invocationNeedingInput(run) {
+    const active = run.invocations?.filter(i => i.needsInput) ?? [];
+    return active.find(i => i.inputStatus !== "waiting") ?? active[0];
+}
+
 // waits, also while another branch of it still works: what needs a person comes first. Then its pause: pausing while
 // a block still works (the service says requested), paused once none does; the person paused it, and the step it waits
 // for is theirs, after the answer, decision or retry that may stand beside it.
 export function runState(run) {
+    const input = (run.status === "running" || run.status === "blocked") && invocationNeedingInput(run);
+    if (input) return run.blocks.some(b => b.status === "asking") ? "asking" : input.inputStatus ?? "asking";
     if (run.status === "blocked" || run.status === "running" && run.blocks.some(b => b.status === "failed")) return "failed";
     if (run.status !== "running") return run.status;
     return run.blocks.some(b => b.status === "asking") ? "asking" : run.blocks.some(b => b.status === "waiting") ? "waiting"
@@ -216,6 +224,7 @@ export const resetAsked = (where, port, on) => ({...where, reset: on ? [...new S
 // What "From the start, carry nothing" shows: what is asked, unless the preview of exactly that request begins afresh
 // though nothing asked it, as for a run that had finished and stood nowhere; then it is locked so (until a block is named).
 export const freshChoice = (where, current) => {
+    if (current?.scopedFresh) return {checked: true, locked: true};
     const nowhere = !!current?.fresh && !where.fresh && where.entries.length === 0;
     return {checked: where.fresh || nowhere, locked: nowhere};
 };
@@ -434,8 +443,16 @@ export function actionOf(run, definition) {
     const waiting = run.blocks.find(b => b.status === "waiting");
     const failed = run.blocks.find(b => b.status === "failed");
     if (state === "asking" && asking) return {kind: "answer", block: asking.block};
+    const input = invocationNeedingInput(run);
+    if ((state === "asking" || state === "waiting") && input)
+        return {kind: "invocation", invocation: input.id};
     if (state === "waiting" && waiting) return {kind: "decide", block: waiting.block, ports: definition ? portsOf(waiting.block, definition) : []};
-    if (state === "failed" && failed) return {kind: "retry", block: failed.block};
+    if (state === "failed" && failed) {
+        const invocation = run.invocations?.findLast(i => i.block === failed.block && i.round === failed.round);
+        if (invocation) return {kind: "invocation", invocation: invocation.id};
+        if (!failed.notRun && roundType(failed, definition) === "flow") return null;
+        return {kind: "retry", block: failed.block, ...(failed.notRun ? {round: failed.round} : {})};
+    }
     if (state === "paused") return {kind: "unpause"};
     if (run.status === "running" || run.status === "queued") return {kind: "cancel"};
     return null;
@@ -447,10 +464,19 @@ export function usageOf(blocks) {
     const used = ranHere(blocks).map(b => b.usage).filter(Boolean);
     if (used.length === 0) return null;
     const sum = key => used.reduce((total, usage) => total + (usage[key] ?? 0), 0);
-    const priced = used.filter(usage => usage.cost != null);
-    const units = new Set(priced.map(usage => (usage.costUnit || "USD").toUpperCase()));
+    const costs = new Map();
+    for (const usage of used) {
+        const priced = Object.entries(usage.costs ?? {});
+        for (const [unit, cost] of priced.length ? priced : [[usage.costUnit || "USD", usage.cost]]) {
+            if (!Number.isFinite(cost)) continue;
+            const key = (unit || "USD").toUpperCase();
+            const amount = (costs.get(key) ?? 0) + cost;
+            if (Number.isFinite(amount)) costs.set(key, amount);
+        }
+    }
     return {turns: sum("turns"), models: [...new Set(used.flatMap(usage => usage.models ?? []))], inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"),
-        cost: priced.length > 0 && units.size === 1 ? priced.reduce((total, usage) => total + usage.cost, 0) : null, costUnit: priced[0]?.costUnit ?? null};
+        cost: costs.size === 1 ? costs.values().next().value : null, costUnit: costs.size === 1 ? costs.keys().next().value : null,
+        ...(costs.size > 1 ? {costs: Object.fromEntries(costs)} : {})};
 }
 
 // The rounds of a run that began because work was sent back, as the service says it by the rule of its limits and the
@@ -473,6 +499,7 @@ export const manualSummary = (spec, escalation) => spec?.summarize === true && (
 // until now, or until its run ended. A round a pause holds has not begun, and one held until its run ended never did
 // (neverBegan): neither waited.
 export function waitedOf(run, definition, now) {
+    if (run.invocationMeasure) return run.invocationMeasure.humanWaitSeconds * 1000;
     const span = (from, to) => from ? Math.max(0, (to ?? run.endedAt ? at(to ?? run.endedAt) : now) - at(from)) : 0;
     return ranHere(run.blocks).filter(b => b.status !== "paused" && !b.neverBegan).reduce((total, b) => {
         const spec = definition?.blocks.find(d => d.id === b.block);

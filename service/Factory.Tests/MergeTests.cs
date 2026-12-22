@@ -14,7 +14,7 @@ public class MergeTests
         public readonly Queue<CliResult> Checks = new();
         public CliResult Merge = new(0, "", "");
         public CliResult List = new(1, "[]", "");
-        public CliResult View = new(0, """{"mergeCommit":{"oid":"m3rg3"},"headRefName":"factory/run-1"}""", "");
+        public CliResult View = new(0, """{"state":"MERGED","mergeCommit":{"oid":"m3rg3"},"headRefName":"factory/run-1"}""", "");
         public int Waits;
 
         public Task<CliResult> Run(string[] arguments)
@@ -49,7 +49,7 @@ public class MergeTests
         var (port, output) = await Land(gh);
 
         Assert.Equal("merged", port);
-        Assert.Equal(["pr checks 42 --watch --fail-fast", "pr merge 42 --merge --match-head-commit abc123", "pr view 42 --json mergeCommit,headRefName",
+        Assert.Equal(["pr checks 42 --watch --fail-fast", "pr merge 42 --merge --match-head-commit abc123", "pr view 42 --json state,mergeCommit,headRefName",
             "api -X DELETE repos/{owner}/{repo}/git/refs/heads/factory/run-1"], gh.Calls);
         Assert.Equal("m3rg3", output.GetProperty("mergeCommit").GetString());
         Assert.Equal("passed", output.GetProperty("checks").GetString());
@@ -273,6 +273,107 @@ public class MergeTests
         Assert.Equal("refused", port);
         Assert.Contains("Head branch was modified", output.GetProperty("reason").GetString());
         Assert.DoesNotContain(gh.Calls, c => c.StartsWith("pr view", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(Cli.TimedOut, "The call timed out.")]
+    [InlineData(1, "Post https://api.github.com/graphql: connection reset by peer")]
+    [InlineData(1, "GraphQL: internal server error (mergePullRequest)")]
+    public async Task An_uncertain_merge_does_not_take_the_refused_port(int exit, string error)
+    {
+        var gh = new Gh { Merge = new CliResult(exit, "", error) };
+        await Assert.ThrowsAsync<InterruptedException>(() => Land(gh));
+        Assert.Single(gh.Calls, c => c.StartsWith("pr merge", StringComparison.Ordinal));
+        Assert.DoesNotContain(gh.Calls, c => c.StartsWith("pr view", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_zero_exit_that_only_queues_a_merge_does_not_finish_or_delete_the_branch()
+    {
+        var gh = new Gh { View = new(0, """{"state":"OPEN","mergeCommit":null,"headRefName":"factory/run-1"}""", "") };
+        await Assert.ThrowsAsync<InterruptedException>(() => Land(gh));
+        Assert.Single(gh.Calls, c => c.StartsWith("pr merge", StringComparison.Ordinal));
+        Assert.Single(gh.Calls, c => c.StartsWith("pr view", StringComparison.Ordinal));
+        Assert.DoesNotContain(gh.Calls, c => c.StartsWith("api -X DELETE", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("round")]
+    [InlineData("retry")]
+    [InlineData("continue")]
+    [InlineData("restart")]
+    public async Task A_documented_conflict_allows_a_new_merge_of_the_same_pr(string transition)
+    {
+        await using var factory = new TestFactory();
+        RepoTests.Git(factory.Project, "init", "--quiet", "-b", "main");
+        RepoTests.Commit(factory.Project, "fixture only");
+        var land = new { id = "land", type = "merge", pullRequest = "42", deleteBranch = false };
+        var edges = transition == "retry"
+            ? new[] { "start.next -> land", "land.merged -> end" }
+            : ["start.next -> land", "land.merged -> end", "land.refused -> fix", "fix.go -> land"];
+        object[] blocks = transition == "retry" ? [land] : [land, TestFactory.Wait("fix", "go")];
+        factory.Workflow("landing", new { worktree = true, keepWorktree = true }, blocks, edges);
+        var calls = 0;
+        var engine = factory.Core.Engine;
+        factory.Core.Runner.MergeCli = (_, args) => Task.FromResult(args is ["pr", "merge", ..] && Interlocked.Increment(ref calls) == 1
+            ? new CliResult(1, "", "X Pull request acme/shop#42 is not mergeable: the merge commit cannot be cleanly created.\nTo have the pull request merged after all the requirements have been met, add the `--auto` flag.")
+            : new CliResult(0, """{"state":"MERGED"}""", ""));
+        var run = await factory.Start("landing");
+        run = await factory.Until(run.Id, r => transition == "retry" ? r.Status == RunStatus.Blocked : r.Waiting.Contains("fix"),
+            "the first merge is definitively refused");
+        Assert.Equal(1, calls);
+        switch (transition)
+        {
+            case "round":
+                await engine.Decide(run.Id, "fix", "go", null, by: new("canvas"));
+                break;
+            case "retry":
+                await engine.Retry(run.Id, "land");
+                break;
+            case "continue":
+                var workflow = factory.Request("landing").Workflow;
+                var folder = WorkflowFiles.FolderOf(factory.Project, "landing");
+                var target = factory.Load("landing");
+                var preview = await engine.ContinuePreview(run.Id, workflow, folder, target, [], by: new("canvas"), fresh: true);
+                Assert.DoesNotContain(preview.Done, effect => effect.Type == "merge");
+                run = await engine.Continue(new(run.Id, workflow, "After the fix", preview.Confirmation, AllowEffects: true, Origin: new("canvas"), Fresh: true), target, folder, "alta-1");
+                break;
+            case "restart":
+                run = await engine.Restart(run.Id, factory.Load("landing"), factory.Request("landing") with { RestartOf = run.Id }, "alta-1");
+                break;
+        }
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the admitted replacement merge finishes");
+        Assert.Equal("merged", run.Blocks.Last(b => b.Block == "land").Port);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task Parallel_blocks_cannot_repeat_an_admitted_merge_using_another_spelling_of_the_pr()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("landing",
+            [new { id = "first", type = "merge", pullRequest = "42", deleteBranch = false },
+             new { id = "second", type = "merge", pullRequest = "https://github.com/acme/shop/pull/42", deleteBranch = false }],
+            ["start.next -> first", "start.next -> second", "first.merged -> end", "second.merged -> end"]);
+        var checkedBoth = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var checkedCount = 0;
+        var mergeCount = 0;
+        factory.Core.Runner.MergeCli = async (_, args) =>
+        {
+            if (args is ["pr", "checks", ..])
+            {
+                if (Interlocked.Increment(ref checkedCount) == 2) checkedBoth.TrySetResult();
+                await checkedBoth.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            }
+            if (args is ["pr", "merge", ..]) Interlocked.Increment(ref mergeCount);
+            return new CliResult(0, """{"state":"MERGED"}""", "");
+        };
+        var run = await factory.Start("landing");
+        run = await factory.Until(run.Id, r => r.Blocks.Any(b => b.Port == "merged") && r.Blocks.Any(b => b.Status == BlockStatus.Failed),
+            "one merge finished and its sibling stopped for review");
+        Assert.Equal(2, checkedCount);
+        Assert.Equal(1, mergeCount);
+        Assert.Single(run.Blocks, b => b.Port == "merged");
     }
 
     [Fact]

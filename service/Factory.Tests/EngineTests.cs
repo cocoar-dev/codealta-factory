@@ -63,6 +63,7 @@ public class EngineTests
 
         await using (var db = factory.Core.Store.Open())
         {
+            await InvocationStoreTests.DropInvocationSchema(db);
             await db.Database.ExecuteSqlRawAsync("DROP INDEX IX_runs_Project_SourceKey_ConcurrencyKey_Status");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN ConcurrencyKey");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN Dialog");
@@ -74,7 +75,8 @@ public class EngineTests
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Inputs");
             await db.Database.ExecuteSqlRawAsync("DROP TABLE run_repos");
             foreach (var column in new[] { "runs DROP COLUMN RestartOf", "runs DROP COLUMN Verdict", "outputs DROP COLUMN Cause", "outputs DROP COLUMN Usage", "outputs DROP COLUMN NotRun",
-                         "runs DROP COLUMN Continues", "runs DROP COLUMN ContinuedBy", "runs DROP COLUMN Handover", "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk", "runs DROP COLUMN Pause", "outputs DROP COLUMN NeverBegan", "runs DROP COLUMN Cancellation", "runs DROP COLUMN RestartedBy" })
+                         "runs DROP COLUMN Continues", "runs DROP COLUMN ContinuedBy", "runs DROP COLUMN Handover",
+                         "runs DROP COLUMN Cancellation", "runs DROP COLUMN RestartedBy", "outputs DROP COLUMN CarriedFrom", "outputs DROP COLUMN MadeBy", "runs DROP COLUMN Walk", "runs DROP COLUMN Pause", "outputs DROP COLUMN NeverBegan" })
 #pragma warning disable EF1003 // The names are written here.
                 await db.Database.ExecuteSqlRawAsync("ALTER TABLE " + column);
 #pragma warning restore EF1003
@@ -217,10 +219,9 @@ public class EngineTests
         await using (var db = store.Open())
         {
             await db.Database.ExecuteSqlRawAsync("INSERT INTO model_profiles (Name, Model) VALUES ('kept', 'some-model')");
+            await InvocationStoreTests.DropScopedLine(db);
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Pause");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN NeverBegan");
-            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN Cancellation");
-            await db.Database.ExecuteSqlRawAsync("ALTER TABLE runs DROP COLUMN RestartedBy");
             await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 16");
         }
         store.Release();
@@ -247,7 +248,7 @@ public class EngineTests
 
         new FactoryStore(path).Release();
 
-        Assert.Equal(18, Read<long>(path, "PRAGMA user_version"));
+        Assert.Equal(22, Read<long>(path, "PRAGMA user_version"));
         var kept = Directory.GetFiles(copies).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray();
         Assert.Equal(3, kept.Length);
         Assert.Equal(earlier[1..], kept[..2]);

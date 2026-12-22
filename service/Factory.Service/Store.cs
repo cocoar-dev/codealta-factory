@@ -46,6 +46,9 @@ public sealed class RunRow
     // A worker must not confuse a request to stop with proof that the work ended.
     public string? Cancellation { get; set; }
     public string? RestartedBy { get; set; }
+    // A human review can release the cancelled run's resources without turning it into a worker result.
+    public bool ScopedStop { get; set; }
+    public DateTime? StopReviewedAt { get; set; }
     // How the result of the run was judged afterwards: a RunVerdict as JSON.
     public string? Verdict { get; set; }
     // The run this one continues, in its worktree and with the workflow as it was then, and the run that continues this
@@ -108,16 +111,49 @@ public sealed class RunStateRow
     public string State { get; set; } = "";
 }
 
+// One attempt of a call. The empty parent denotes the root execution, not a second run.
+// The site index lets a recovering parent find the already persisted attempt instead of allocating it again.
+internal sealed class FlowInvocationRow
+{
+    public string RunId { get; set; } = "";
+    public string Id { get; set; } = "";
+    public string ParentId { get; set; } = "";
+    public string BlockId { get; set; } = "";
+    public int Round { get; set; }
+    public int Attempt { get; set; }
+    public string Definition { get; set; } = "";
+    public string Inputs { get; set; } = "{}";
+    public string State { get; set; } = "";
+    public string Status { get; set; } = RunStatus.Running;
+    public DateTime StartedAt { get; set; }
+    public DateTime? EndedAt { get; set; }
+    // A terminal graph position is not proof that its already-started work has stopped.
+    public string? StopState { get; set; }
+    public bool ErrorPortPending { get; set; }
+    public string? LockProject { get; set; }
+    public string? LockName { get; set; }
+    public bool LockHeld { get; set; }
+    public DateTime? AcquiredAt { get; set; }
+    public DateTime? Deadline { get; set; }
+}
+
 // One execution of a block in a run: a row per round, with its output once it is done.
 public sealed class BlockRow
 {
     public long Id { get; set; }
     public string RunId { get; set; } = "";
+    public string InvocationId { get; set; } = "";
     public string BlockId { get; set; } = "";
     public int Round { get; set; }
+    public int CallAttempt { get; set; }
+    public int WorkGeneration { get; set; }
+    // Legacy rounds have no exact bookmark address. Their Elsa state still uses the old lookup by block.
+    public string? BookmarkId { get; set; }
     public string Status { get; set; } = BlockStatus.Running;
     public string? Port { get; set; }
     public string? Output { get; set; }
+    // Scoped merge evidence is private to the run journal, not a workflow output or exit value.
+    public string? MergeEvidence { get; set; }
     public string? Reason { get; set; }
     public DateTime StartedAt { get; set; }
     public DateTime? EndedAt { get; set; }
@@ -152,6 +188,7 @@ public sealed class EventRow
 {
     public long Id { get; set; }
     public string RunId { get; set; } = "";
+    public string InvocationId { get; set; } = "";
     public DateTime At { get; set; }
     public string Kind { get; set; } = "";
     public string? BlockId { get; set; }
@@ -177,6 +214,7 @@ public sealed class CallRow
 {
     public string Key { get; set; } = "";
     public string RunId { get; set; } = "";
+    public string InvocationId { get; set; } = "";
     public string Name { get; set; } = "";
     public string Argument { get; set; } = "";
     public string? Result { get; set; }
@@ -211,6 +249,13 @@ public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(o
     public DbSet<EventRow> Events => Set<EventRow>();
     public DbSet<FactRow> Facts => Set<FactRow>();
     public DbSet<CheckpointRow> Checkpoints => Set<CheckpointRow>();
+    internal DbSet<FlowInvocationRow> Invocations => Set<FlowInvocationRow>();
+
+    internal FlatFlowRows FlatFlow(string runId) => new(this, runId);
+    internal IQueryable<BlockRow> RoundsIn(string runId, string invocationId) =>
+        Blocks.Where(b => b.RunId == runId && b.InvocationId == invocationId);
+    internal IQueryable<CallRow> CallsIn(string runId, string invocationId) =>
+        Calls.Where(c => c.RunId == runId && c.InvocationId == invocationId);
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -218,23 +263,40 @@ public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(o
         {
             run.ToTable("runs").HasKey(r => r.Id);
             run.HasIndex(r => new { r.Project, r.SourceKey, r.ConcurrencyKey, r.Status });
+            run.Property(r => r.ScopedStop).HasDefaultValue(false);
         });
         model.Entity<RunStateRow>().ToTable("run_state").HasKey(s => s.RunId);
+        model.Entity<FlowInvocationRow>(invocation =>
+        {
+            invocation.ToTable("flow_invocations", table => table.HasCheckConstraint("CK_flow_invocations_address", "Id <> '' AND Round >= 0 AND Attempt >= 0"))
+                .HasKey(i => new { i.RunId, i.Id });
+            invocation.HasIndex(i => new { i.RunId, i.ParentId, i.BlockId, i.Round, i.Attempt }).IsUnique();
+            invocation.Property(i => i.ErrorPortPending).HasDefaultValue(false);
+            invocation.Property(i => i.LockHeld).HasDefaultValue(false);
+            invocation.HasIndex(i => new { i.LockProject, i.LockName }).IsUnique().HasFilter("LockHeld = 1");
+        });
         model.Entity<RunRepoRow>().ToTable("run_repos").HasKey(r => new { r.RunId, r.Name });
         model.Entity<BlockRow>(block =>
         {
             block.ToTable("outputs").HasKey(b => b.Id);
-            block.HasIndex(b => new { b.RunId, b.BlockId, b.Round }).IsUnique();
+            block.Property(b => b.InvocationId).HasDefaultValue("");
+            block.Property(b => b.CallAttempt).HasDefaultValue(0);
+            block.Property(b => b.WorkGeneration).HasDefaultValue(0);
+            block.Property(b => b.NeverBegan).HasDefaultValue(false);
+            block.HasIndex(b => new { b.RunId, b.InvocationId, b.BlockId, b.Round }).IsUnique();
+            block.HasIndex(b => new { b.RunId, b.InvocationId, b.BookmarkId }).IsUnique().HasFilter("BookmarkId IS NOT NULL");
         });
         model.Entity<CallRow>(call =>
         {
             call.ToTable("calls").HasKey(c => c.Key);
+            call.Property(c => c.InvocationId).HasDefaultValue("");
             call.HasIndex(c => c.RunId);
         });
         model.Entity<ModelProfileRow>().ToTable("model_profiles").HasKey(p => p.Name);
         model.Entity<EventRow>(entry =>
         {
             entry.ToTable("run_events").HasKey(e => e.Id);
+            entry.Property(e => e.InvocationId).HasDefaultValue("");
             entry.HasIndex(e => e.RunId);
         });
         model.Entity<FactRow>(fact =>
@@ -248,6 +310,17 @@ public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(o
             checkpoint.HasIndex(c => new { c.RunId, c.Number }).IsUnique();
         });
     }
+}
+
+// An existing flat graph has one execution per run. Its local rows use the root run ID on disk.
+// The caller still owns the context and saves the flow's progress with the root run's status and events.
+internal sealed class FlatFlowRows(FactoryDb db, string runId)
+{
+    public IQueryable<BlockRow> Rounds => db.RoundsIn(runId, "");
+    public IQueryable<BlockRow> Round(string block, int round) => Rounds.Where(b => b.BlockId == block && b.Round == round);
+    public IQueryable<CallRow> Calls => db.CallsIn(runId, "");
+    public ValueTask<RunStateRow?> LoadState() => db.States.FindAsync(runId);
+    public void AddState(string state) => db.States.Add(new RunStateRow { RunId = runId, State = state });
 }
 
 // Opens the database. Every operation uses a context of its own.
@@ -313,7 +386,60 @@ public sealed class FactoryStore
             "ALTER TABLE runs ADD COLUMN Continues TEXT NULL", "ALTER TABLE runs ADD COLUMN ContinuedBy TEXT NULL", "ALTER TABLE runs ADD COLUMN Handover TEXT NULL",
             "CREATE TABLE checkpoints (Id INTEGER NOT NULL CONSTRAINT PK_checkpoints PRIMARY KEY AUTOINCREMENT, RunId TEXT NOT NULL, Number INTEGER NOT NULL, At TEXT NOT NULL, Kind TEXT NOT NULL, State TEXT NOT NULL, Label TEXT NULL, AfterBlock TEXT NULL, AfterRound INTEGER NULL, Repos TEXT NOT NULL, \"By\" TEXT NULL, Evidence TEXT NULL, Problem TEXT NULL)",
             "CREATE UNIQUE INDEX IX_checkpoints_RunId_Number ON checkpoints (RunId, Number)"
+        ]
+    ];
+
+    // Both branches shipped these schema numbers; the layout, not the number alone, identifies the branch.
+    private const int Fork = 15, MainLast = 17, ScopedLast = 21, Current = 22;
+    private static readonly string[][] ScopedUpgrades =
+    [
+        // Older cancellations carry no proof of termination or handover.
+        ["ALTER TABLE runs ADD COLUMN Cancellation TEXT NULL", "ALTER TABLE runs ADD COLUMN RestartedBy TEXT NULL"],
+        [
+            "ALTER TABLE outputs ADD COLUMN InvocationId TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE outputs ADD COLUMN BookmarkId TEXT NULL",
+            "ALTER TABLE calls ADD COLUMN InvocationId TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE run_events ADD COLUMN InvocationId TEXT NOT NULL DEFAULT ''",
+            "DROP INDEX IF EXISTS IX_outputs_RunId_BlockId_Round",
+            "CREATE UNIQUE INDEX IX_outputs_RunId_InvocationId_BlockId_Round ON outputs (RunId, InvocationId, BlockId, Round)",
+            """
+            CREATE TABLE flow_invocations (
+                RunId TEXT NOT NULL, Id TEXT NOT NULL, ParentId TEXT NOT NULL, BlockId TEXT NOT NULL,
+                Round INTEGER NOT NULL, Attempt INTEGER NOT NULL, Definition TEXT NOT NULL, Inputs TEXT NOT NULL,
+                State TEXT NOT NULL, Status TEXT NOT NULL, StartedAt TEXT NOT NULL, EndedAt TEXT NULL,
+                CONSTRAINT PK_flow_invocations PRIMARY KEY (RunId, Id),
+                CONSTRAINT CK_flow_invocations_address CHECK (Id <> '' AND Round >= 0 AND Attempt >= 0)
+            )
+            """,
+            "CREATE UNIQUE INDEX IX_flow_invocations_RunId_ParentId_BlockId_Round_Attempt ON flow_invocations (RunId, ParentId, BlockId, Round, Attempt)"
         ],
+        ["CREATE UNIQUE INDEX IX_outputs_RunId_InvocationId_BookmarkId ON outputs (RunId, InvocationId, BookmarkId) WHERE BookmarkId IS NOT NULL"],
+        [
+            "ALTER TABLE outputs ADD COLUMN CallAttempt INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE flow_invocations ADD COLUMN StopState TEXT NULL",
+            "ALTER TABLE flow_invocations ADD COLUMN ErrorPortPending INTEGER NOT NULL DEFAULT 0"
+        ],
+        [
+            "ALTER TABLE runs ADD COLUMN ScopedStop INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE runs ADD COLUMN StopReviewedAt TEXT NULL",
+            """
+            UPDATE runs SET ScopedStop = 1 WHERE Cancellation IS NOT NULL
+                AND (EXISTS (SELECT 1 FROM flow_invocations i WHERE i.RunId = runs.Id)
+                    OR CASE WHEN json_valid(Definition) THEN json_type(Definition, '$.resolvedFlows') = 'object' ELSE 0 END)
+            """,
+            "ALTER TABLE flow_invocations ADD COLUMN LockProject TEXT NULL",
+            "ALTER TABLE flow_invocations ADD COLUMN LockName TEXT NULL",
+            "ALTER TABLE flow_invocations ADD COLUMN LockHeld INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE flow_invocations ADD COLUMN AcquiredAt TEXT NULL",
+            "ALTER TABLE flow_invocations ADD COLUMN Deadline TEXT NULL",
+            "CREATE UNIQUE INDEX IX_flow_invocations_LockProject_LockName ON flow_invocations (LockProject, LockName) WHERE LockHeld = 1",
+            "ALTER TABLE outputs ADD COLUMN WorkGeneration INTEGER NOT NULL DEFAULT 0"
+        ],
+        ["ALTER TABLE outputs ADD COLUMN MergeEvidence TEXT NULL"]
+    ];
+
+    private static readonly string[][] MainUpgrades =
+    [
         // A run that continues another goes on where it stood, with the results of its blocks, and its further repositories
         // say who took their worktrees over. A run continued before handed over each repository the run that continued it
         // has a row for; where that run is gone, nobody can tell, and the worktree counts as handed over.
@@ -325,9 +451,7 @@ public sealed class FactoryStore
                 + "OR NOT EXISTS (SELECT 1 FROM runs AS next WHERE next.Id = (SELECT ContinuedBy FROM runs WHERE runs.Id = run_repos.RunId)))"
         ],
         // A run is paused: no new round of it begins, and a round it held may never begin.
-        ["ALTER TABLE runs ADD COLUMN Pause TEXT NULL", "ALTER TABLE outputs ADD COLUMN NeverBegan INTEGER NOT NULL DEFAULT 0"],
-        // Older cancellations carry no proof of termination or handover.
-        ["ALTER TABLE runs ADD COLUMN Cancellation TEXT NULL", "ALTER TABLE runs ADD COLUMN RestartedBy TEXT NULL"]
+        ["ALTER TABLE runs ADD COLUMN Pause TEXT NULL", "ALTER TABLE outputs ADD COLUMN NeverBegan INTEGER NOT NULL DEFAULT 0"]
     ];
 
     // The copies of the database kept before an upgrade (KeepCopy): the newest ones stay.
@@ -343,21 +467,83 @@ public sealed class FactoryStore
         options = new DbContextOptionsBuilder<FactoryDb>().UseSqlite(connection).Options;
         using var db = Open();
         var created = db.Database.EnsureCreated();
-        // A new database has the current tables. One that was there is brought up from the version it says it has.
-        var version = created ? Upgrades.Length : db.Database.SqlQueryRaw<int>("SELECT user_version AS Value FROM pragma_user_version").AsEnumerable().Single();
-        // A database of a newer service is left as it is: writing the older version would make the newer one upgrade it twice.
-        if (version > Upgrades.Length)
-            throw new InvalidOperationException($"{path} is of a newer Factory service (schema {version}, this one knows {Upgrades.Length}). Install the newer service again.");
-        if (version < Upgrades.Length) KeepCopy(path, version);
-        using var upgrade = db.Database.BeginTransaction();
-        for (; version < Upgrades.Length; version++)
-            foreach (var statement in Upgrades[version]) db.Database.ExecuteSqlRaw(statement);
-#pragma warning disable EF1003 // A number of our own; a PRAGMA takes no parameter.
-        db.Database.ExecuteSqlRaw("PRAGMA user_version = " + Upgrades.Length);
-#pragma warning restore EF1003
-        upgrade.Commit();
+        if (created) db.Database.ExecuteSqlRaw("PRAGMA user_version = 22");
+        else
+        {
+            var version = ReadVersion(db);
+            var (main, scoped) = SchemaLines(db, path, version);
+            if (version < Current)
+            {
+                KeepCopy(path, version);
+                using var upgrade = db.Database.BeginTransaction();
+                if (ReadVersion(db) != version || SchemaLines(db, path, version) != (main, scoped))
+                    throw new InvalidOperationException($"{path} changed while its upgrade was being prepared. Restart the service.");
+                Apply(Upgrades.Skip(Math.Min(version, Fork)));
+                Apply(MainUpgrades.Skip(main));
+                Apply(ScopedUpgrades.Skip(scoped));
+                db.Database.ExecuteSqlRaw("PRAGMA user_version = 22");
+                upgrade.Commit();
+            }
+        }
         // Scripts of parallel blocks write their calls at the same time.
         db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
+
+        void Apply(IEnumerable<string[]> steps)
+        {
+            foreach (var statement in steps.SelectMany(step => step))
+                db.Database.ExecuteSqlRaw(statement);
+        }
+    }
+
+    private static int ReadVersion(FactoryDb db) =>
+        db.Database.SqlQueryRaw<int>("SELECT user_version AS Value FROM pragma_user_version").AsEnumerable().Single();
+
+    // Every addition in each step must be present or absent as a group. Mixed branches, incomplete steps, and
+    // a version that disagrees with its layout are refused before backup or DDL. Keep the old upgrade SQL intact.
+    private static (int Main, int Scoped) SchemaLines(FactoryDb db, string path, int version)
+    {
+        InvalidOperationException Unknown() => new($"{path} has an unrecognized Factory schema {version}. No upgrade was attempted.");
+        if (version > Current)
+            throw new InvalidOperationException($"{path} is of a newer Factory service (schema {version}, this one knows {Current}). Install the newer service again.");
+        if (version < 0) throw Unknown();
+        var columns = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string>? Columns(string table)
+        {
+            if (columns.TryGetValue(table, out var saved)) return saved;
+            return columns[table] = db.Database.SqlQuery<string>($"SELECT name AS Value FROM pragma_table_info({table})")
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        var objects = db.Database.SqlQueryRaw<string>("SELECT name AS Value FROM sqlite_schema").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var main = ReadSteps(MainUpgrades);
+        var scoped = ReadSteps(ScopedUpgrades);
+        return version switch
+        {
+            <= Fork when main == 0 && scoped == 0 => (0, 0),
+            <= MainLast when main == version - Fork && scoped == 0 => (main, 0),
+            <= ScopedLast when main == 0 && scoped == version - Fork => (0, scoped),
+            Current when main == MainUpgrades.Length && scoped == ScopedUpgrades.Length => (main, scoped),
+            _ => throw Unknown()
+        };
+
+        int ReadSteps(string[][] steps)
+        {
+            var level = 0;
+            foreach (var step in steps)
+            {
+                var additions = step.Select(sql => sql.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+                    .Select<string[], bool?>(words => words switch
+                    {
+                        ["ALTER", "TABLE", var table, "ADD", "COLUMN", var name, ..] => Columns(table)!.Contains(name),
+                        ["CREATE", "TABLE", var table, ..] => objects.Contains(table),
+                        ["CREATE", "UNIQUE", "INDEX", var name, ..] => objects.Contains(name),
+                        _ => null
+                    }).OfType<bool>().ToArray();
+                if (additions.All(found => !found)) continue;
+                if (!additions.All(found => found) || !ReferenceEquals(steps[level], step)) throw Unknown();
+                level++;
+            }
+            return level;
+        }
     }
 
     // Keeps the database as it is before an upgrade changes it, in backups/database beside it, readable only by its user:

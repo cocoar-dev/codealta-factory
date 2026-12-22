@@ -1,0 +1,15 @@
+{
+  "version": 3,
+  "displayName": "Release approval",
+  "blocks": [
+    { "id": "verify", "type": "command", "command": "echo recomputed" },
+    { "id": "review", "type": "wait", "ports": ["approve"] },
+    { "id": "approved", "type": "exit" }
+  ],
+  "connections": [
+    { "from": "start", "port": "next", "to": "verify" },
+    { "from": "start", "port": "next", "to": "review" },
+    { "from": "verify", "port": "pass", "to": "approved" },
+    { "from": "review", "port": "approve", "to": "approved" }
+  ]
+}

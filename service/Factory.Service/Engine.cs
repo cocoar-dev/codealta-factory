@@ -8,7 +8,22 @@ namespace Factory.Service;
 
 public sealed record BlockExecution(string RunId, string BlockId, int Round)
 {
-    public string Key => $"{RunId}/{BlockId}/{Round}";
+    internal string InvocationId { get; init; } = "";
+    internal string? BookmarkId { get; init; }
+    internal int CallAttempt { get; init; }
+    internal int WorkGeneration { get; init; }
+    internal bool IsRoot => InvocationId.Length == 0;
+    internal string InstanceId => IsRoot ? RunId : $"{RunId}/{InvocationId}";
+    internal string ScopedBlock => IsRoot ? BlockId : $"{InvocationId}/{BlockId}";
+    public string Key => CallAttempt == 0 ? $"{InstanceId}/{BlockId}/{Round}" : $"{InstanceId}/{BlockId}/{Round}/attempt-{CallAttempt}";
+
+    internal static BlockExecution Of(BlockRow row) =>
+        new(row.RunId, row.BlockId, row.Round)
+        {
+            InvocationId = row.InvocationId, BookmarkId = row.BookmarkId, CallAttempt = row.CallAttempt, WorkGeneration = row.WorkGeneration
+        };
+
+    internal bool Matches(BlockRow row) => row.BookmarkId == BookmarkId && row.CallAttempt == CallAttempt && row.WorkGeneration == WorkGeneration;
 }
 
 // Starts the work of a block, or takes work up again that was running when the service ended. Returns at once.
@@ -16,11 +31,19 @@ public sealed record BlockExecution(string RunId, string BlockId, int Round)
 public interface IBlockRunner
 {
     void Start(BlockExecution execution);
+    void Resume(BlockExecution execution) => Start(execution);
+    bool IsActive(BlockExecution execution) => false;
     // Ends the work of the blocks of a run: its commands are stopped, its agent sessions are no longer watched. Ends
     // when that work has ended.
     Task Stop(string runId);
     // Ends the work of one block, such as the summary of a decision that a person made already.
     void Stop(BlockExecution execution);
+    // True only when the runner can attest that all of these execution workers have left.
+    Task<bool> Drain(IReadOnlyCollection<BlockExecution> executions)
+    {
+        foreach (var execution in executions) Stop(execution);
+        return Task.FromResult(false);
+    }
 }
 
 public sealed class FactoryException(Message text) : InvalidOperationException(text.En), IHasText
@@ -77,14 +100,18 @@ public interface IBlockResults
 // moved it on, and hands the blocks that now wait to the block runner.
 // changed is told the connection, the id and the project of a run whenever what is saved of it changes.
 // connected says whether the CodeAlta of a connection is there now.
-public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Action<string, string, string>? changed = null, Func<string, bool>? connected = null) : IBlockResults
+public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Action<string, string, string>? changed = null, Func<string, bool>? connected = null,
+    TimeProvider? clock = null) : IBlockResults
 {
+    private TimeProvider InvocationClock => clock ?? TimeProvider.System;
+    private DateTime UtcNow => InvocationClock.GetUtcNow().UtcDateTime;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> gates = new();
     public IBlockRunner Runner { get; set; } = null!;
     public Func<RunRow, Task>? OnFinished { get; set; }
 
     // The runs being cancelled, until their work has ended; how long a cancel or a start waits for that at most.
     private readonly ConcurrentDictionary<string, Task> stopping = new();
+    private readonly ConcurrentDictionary<string, byte> rootStopsInFlight = new();
     // Register and remove under the run lock, but never hold that lock while Git is running.
     private readonly ConcurrentDictionary<(string Run, string Block), CancellationTokenSource> retrySnapshots = new();
     private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(15);
@@ -111,10 +138,11 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
 
     public Task Settled() => Task.WhenAll(beside.Keys.ToArray());
 
-    private static void Record(FactoryDb db, string runId, string kind, string? block = null, int? round = null, RunOrigin? by = null, string? detail = null) =>
+    private static void Record(FactoryDb db, string runId, string kind, string? block = null, int? round = null, RunOrigin? by = null, string? detail = null,
+        string invocationId = "") =>
         db.Events.Add(new EventRow
         {
-            RunId = runId, At = DateTime.UtcNow, Kind = kind, BlockId = block, Round = round,
+            RunId = runId, InvocationId = invocationId, At = DateTime.UtcNow, Kind = kind, BlockId = block, Round = round,
             By = by == null ? null : JsonSerializer.Serialize(by, WorkflowDefinition.Json), Detail = detail
         });
 
@@ -137,17 +165,19 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
                 && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked || r.Status == RunStatus.Queued))
             .OrderByDescending(r => r.CreatedAt).ThenBy(r => r.Id).FirstOrDefaultAsync();
 
-    private static WorkflowDefinition Definition(RunRow run) =>
+    internal static WorkflowDefinition Definition(RunRow run) =>
         JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
 
     // A workflow as the canvas is given it, for a run and for a preview of continuing one: without the texts of its scripts.
     private static string Shown(WorkflowDefinition definition) =>
-        JsonSerializer.Serialize(definition with { Blocks = definition.Blocks.Select(b => b with { Script = null }).ToArray() }, WorkflowDefinition.Json);
+        JsonSerializer.Serialize(definition with { ResolvedFlows = null, Blocks = definition.Blocks.Select(b => b with { Script = null }).ToArray() }, WorkflowDefinition.Json);
 
     private FactoryException NoRun(string runId) => new(M($"Den Lauf '{runId}' gibt es nicht.", $"There is no run '{runId}'."));
 
     public async Task<RunInfo> Start(WorkflowDefinition definition, StartRunRequest request, string connection)
     {
+        WorkflowFormatsPolicy.RequireStartable(definition);
+        await PrepareRecovery();
         if (string.IsNullOrWhiteSpace(request.Task)) throw new WorkflowException([M("Auftrag eingeben.", "Enter a task.")]);
         var configuredKey = request.ConcurrencyKey ?? definition.ConcurrencyKey;
         if (WorkflowDefinition.ConcurrencyKeyError(configuredKey) is { } keyError) throw new FactoryException(keyError);
@@ -157,10 +187,18 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
                 $"This workflow starts from: {string.Join(", ", sources)}, not from '{kind}'."));
         var sourceKey = SourceKeyOf(request.Source);
         var concurrencyKey = ConcurrencyKeyOf(configuredKey, sourceKey);
-        // A run being cancelled holds its key until its work has ended.
-        if (!stopping.IsEmpty)
+        var oneAtATime = ProjectSettings.Read(request.ProjectDirectory).OneRunAtATime;
+        // A flat stop still holds its source/key or the single-run project slot while draining. Scoped stops
+        // use the durable fence below; unrelated work in a parallel project must not wait on them.
+        var ending = stopping.ToArray();
+        if ((oneAtATime || concurrencyKey != null) && ending.Length > 0)
         {
-            try { await Task.WhenAll(stopping.Values).WaitAsync(StopWait); }
+            await using var db = store.Open();
+            var ids = ending.Select(e => e.Key).ToArray();
+            var matching = (await db.Runs.Where(r => ids.Contains(r.Id) && r.Project == request.Project && !r.ScopedStop &&
+                (oneAtATime || r.SourceKey == sourceKey && r.ConcurrencyKey == concurrencyKey))
+                .Select(r => r.Id).ToListAsync()).ToHashSet();
+            try { await Task.WhenAll(ending.Where(e => matching.Contains(e.Key)).Select(e => e.Value)).WaitAsync(StopWait); }
             catch (TimeoutException) { }
         }
         var branch = string.IsNullOrWhiteSpace(request.TargetBranch) ? null : request.TargetBranch.Trim();
@@ -178,7 +216,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         // A project with one run at a time: the starts of its runs take turns, and a run waits in line while another
         // one of the project is on its way.
         SemaphoreSlim? turn = null;
-        if (ProjectSettings.Read(request.ProjectDirectory).OneRunAtATime)
+        if (oneAtATime)
         {
             turn = projectTurns.GetOrAdd(request.Project, _ => new SemaphoreSlim(1, 1));
             await turn.WaitAsync();
@@ -278,6 +316,11 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     private async Task<RunInfo> Launch(WorkflowDefinition definition, StartRunRequest request, string connection, string language, string? concurrencyKey,
         string? sourceKey, string? branch, string? inputsJson, Dictionary<string, string> folders, Func<RunRow, Task<RunInfo>> existing)
     {
+        if (concurrencyKey != null)
+        {
+            await using var probe = store.Open();
+            if (await KeyStopUnreviewed(probe, request.Project, sourceKey, concurrencyKey)) throw ProjectStopUnreviewed();
+        }
         var commit = branch == null ? null : await Git.FetchCommit(request.ProjectDirectory, branch);
         var id = Guid.NewGuid().ToString("N")[..12];
         var repos = (definition.Repos ?? []).Select(repo => new RunRepoRow { RunId = id, Name = repo.Name, Directory = folders[repo.Name], TargetBranch = repo.Branch?.Trim() }).ToList();
@@ -287,29 +330,26 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         List<(RunRow, string, Message)> attention;
         await using (var db = store.Open())
         {
-            // SQLite takes the write lock before reading, so the active-run check and insert are atomic
-            // even for separate connections. Preparing the flow and fetching Git are outside the transaction.
-            if (concurrencyKey != null) await db.Database.OpenConnectionAsync();
-            await using var transaction = concurrencyKey == null ? null
-                : ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: false);
-            if (transaction != null)
+            // Read the source/key stop fence under the same write lock as the insertion.
+            await db.Database.OpenConnectionAsync();
+            await using var transaction = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: false);
+            await db.Database.UseTransactionAsync(transaction);
+            if (concurrencyKey != null && await KeyStopUnreviewed(db, request.Project, sourceKey, concurrencyKey)) throw ProjectStopUnreviewed();
+            if (concurrencyKey != null && await ActiveRun(db, request.Project, sourceKey, concurrencyKey) is { } active)
             {
-                await db.Database.UseTransactionAsync(transaction);
-                if (await ActiveRun(db, request.Project, sourceKey, concurrencyKey!) is { } active)
-                {
-                    await transaction.RollbackAsync();
-                    return await existing(active);
-                }
+                await transaction.RollbackAsync();
+                return await existing(active);
             }
 
             var run = NewRun(id, definition, request, connection, language, concurrencyKey, sourceKey, branch, commit, inputsJson);
             db.Runs.Add(run);
             db.RunRepos.AddRange(repos);
             if (run.RestartOf != null) Record(db, run.Id, "restart", by: request.Origin, detail: run.RestartOf);
-            db.States.Add(new RunStateRow { RunId = id, State = position.State });
+            db.FlatFlow(id).AddState(position.State);
             started = Apply(db, run, definition, position, [], Ways.None);
             await db.SaveChangesAsync();
-            if (transaction != null) await transaction.CommitAsync();
+            await transaction.CommitAsync();
+            OwnDispatch(run, definition);
             changed?.Invoke(run.Connection, run.Id, run.Project);
             attention = Attention(run, definition, started, RunStatus.Running);
         }
@@ -337,13 +377,31 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     private async Task<bool> OnItsWay(string project)
     {
         await using var db = store.Open();
-        return await db.Runs.AnyAsync(r => r.Project == project && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked || r.Status == RunStatus.Queued));
+        return await OccupiesProject(db, project).AnyAsync() || await db.Runs.AnyAsync(r => r.Project == project && r.Status == RunStatus.Queued);
     }
+
+    private static IQueryable<RunRow> UnreviewedStops(FactoryDb db, string project) =>
+        db.Runs.Where(r => r.Project == project && r.ScopedStop && r.StopReviewedAt == null &&
+            (r.Cancellation == StopPending || r.Cancellation == StopUncertain));
+
+    private static Task<bool> KeyStopUnreviewed(FactoryDb db, string project, string? sourceKey, string concurrencyKey) =>
+        UnreviewedStops(db, project).AnyAsync(r => r.SourceKey == sourceKey && r.ConcurrencyKey == concurrencyKey);
+
+    private static IQueryable<RunRow> OccupiesProject(FactoryDb db, string project)
+    {
+        var unresolved = UnreviewedStops(db, project).Select(r => r.Id);
+        return db.Runs.Where(r => r.Project == project &&
+            (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked || unresolved.Contains(r.Id)));
+    }
+
+    private static FactoryException ProjectStopUnreviewed() => new(M("Im Projekt ist noch nicht geklärt, ob die Arbeit eines abgebrochenen Laufs beendet ist.",
+        "This project still has a cancelled run whose work has not been confirmed stopped."));
 
     // Once no run of a project is on its way, the run that waits longest in its line starts. One whose start fails, as
     // when its target branch cannot be fetched, ends as failed with the reason, and the next one starts.
     public async Task StartNext(string project)
     {
+        await PrepareRecovery();
         var turn = projectTurns.GetOrAdd(project, _ => new SemaphoreSlim(1, 1));
         await turn.WaitAsync();
         try
@@ -351,17 +409,29 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             while (true)
             {
                 RunRow? next;
+                bool parallel;
                 await using (var db = store.Open())
                 {
-                    if (await db.Runs.AnyAsync(r => r.Project == project && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked))) return;
-                    next = await db.Runs.AsNoTracking().Where(r => r.Project == project && r.Status == RunStatus.Queued)
-                        .OrderBy(r => r.CreatedAt).ThenBy(r => r.Id).FirstOrDefaultAsync();
+                    var queued = db.Runs.AsNoTracking().Where(r => r.Project == project && r.Status == RunStatus.Queued)
+                        .OrderBy(r => r.CreatedAt).ThenBy(r => r.Id);
+                    var occupants = OccupiesProject(db, project);
+                    parallel = await occupants.AnyAsync();
+                    if (!parallel) next = await queued.FirstOrDefaultAsync();
+                    else
+                    {
+                        // A proven scoped restart reserves its replacement durably even in a parallel project.
+                        // Its unrelated runs must not hold that replacement in the single-run queue.
+                        next = await queued.FirstOrDefaultAsync(r => r.RestartOf != null &&
+                            db.Runs.Any(old => old.Id == r.RestartOf && old.ScopedStop && old.RestartedBy == r.Id) &&
+                            (r.ConcurrencyKey == null || !occupants.Any(other =>
+                                other.SourceKey == r.SourceKey && other.ConcurrencyKey == r.ConcurrencyKey)));
+                        if (next != null && ProjectSettings.Read(next.ProjectDirectory).OneRunAtATime) return;
+                    }
                 }
                 if (next == null) return;
                 try
                 {
-                    await Begin(next);
-                    return;
+                    if (await Begin(next, parallel)) return;
                 }
                 catch (Exception error) when (error is not OperationCanceledException)
                 {
@@ -373,9 +443,10 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     }
 
     // A run that waited in line starts as a start would have started it then.
-    private async Task Begin(RunRow queued)
+    private async Task<bool> Begin(RunRow queued, bool parallel)
     {
         var definition = Definition(queued);
+        if (WorkflowFormatsPolicy.StoredStartFault(definition) is { } fault) throw new WorkflowException([fault]);
         var commit = queued.TargetBranch == null ? null : await Git.FetchCommit(queued.ProjectDirectory, queued.TargetBranch);
         var repos = await ReposOf(queued.Id);
         await Pin(repos);
@@ -384,27 +455,43 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         List<(RunRow, string, Message)> attention;
         await using (var db = store.Open())
         {
-            var run = await db.Runs.SingleAsync(r => r.Id == queued.Id);
-            if (run.Status != RunStatus.Queued) return;
+            await db.Database.OpenConnectionAsync();
+            await using var transaction = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: false);
+            await db.Database.UseTransactionAsync(transaction);
+            if (await db.Runs.FindAsync(queued.Id) is not { Status: RunStatus.Queued } run) return false;
+            var occupants = OccupiesProject(db, queued.Project);
+            if (parallel)
+            {
+                if (ProjectSettings.Read(run.ProjectDirectory).OneRunAtATime ||
+                    run.ConcurrencyKey != null && await occupants.AnyAsync(other =>
+                        other.SourceKey == run.SourceKey && other.ConcurrencyKey == run.ConcurrencyKey)) return false;
+            }
+            else if (await occupants.AnyAsync()) return false;
             run.Status = RunStatus.Running;
             run.TargetCommit = commit;
             db.RunRepos.UpdateRange(repos);
-            db.States.Add(new RunStateRow { RunId = run.Id, State = position.State });
+            db.FlatFlow(run.Id).AddState(position.State);
             started = Apply(db, run, definition, position, [], Ways.None);
             await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+            OwnDispatch(run, definition);
             changed?.Invoke(run.Connection, run.Id, run.Project);
             attention = Attention(run, definition, started, RunStatus.Queued);
         }
         foreach (var execution in started) Runner.Start(execution);
         Tell(attention);
+        return true;
     }
 
     private async Task EndUnstarted(string runId, Message reason)
     {
         List<(RunRow, string, Message)> attention;
-        await using (var db = store.Open())
+        var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
         {
-            var run = await db.Runs.SingleAsync(r => r.Id == runId);
+            await using var db = store.Open();
+            if (await db.Runs.FindAsync(runId) is not { Status: RunStatus.Queued } run) return;
             run.Status = RunStatus.Finished;
             run.Outcome = "failed";
             run.Error = reason.ToWire();
@@ -413,6 +500,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             changed?.Invoke(run.Connection, run.Id, run.Project);
             attention = Attention(run, Definition(run), [], RunStatus.Queued);
         }
+        finally { gate.Release(); }
         Tell(attention);
     }
 
@@ -423,22 +511,47 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     private static List<BlockExecution> Apply(FactoryDb db, RunRow run, WorkflowDefinition definition, FlowPosition position, List<BlockRow> rows, Ways ways, BlockCause? cause = null,
         Func<string, int, BlockCause?>? entry = null)
     {
-        var started = new List<BlockExecution>();
-        foreach (var waiting in position.Waiting.GroupBy(id => id))
-        {
-            var open = rows.Count(r => r.BlockId == waiting.Key && r.Status != BlockStatus.Done);
-            for (var i = open; i < waiting.Count(); i++)
-            {
-                var row = Begin(run.Id, definition, rows, ways, waiting.Key, cause ?? entry?.Invoke(waiting.Key, i), run.Pause != null);
-                db.Blocks.Add(row);
-                rows.Add(row);
-                if (row.NotRun) Record(db, run.Id, "round-limit", row.BlockId, row.Round);
-                else if (row.Status != BlockStatus.Paused) started.Add(new BlockExecution(run.Id, row.BlockId, row.Round));
-            }
-        }
+        var started = StartWaitingRounds(db, run.Id, "", definition, position, rows, cause, ways, run.Pause != null, entry);
         SetStatus(run, rows, position.Finished, position.Incident);
         if (position.Finished) run.Outcome = OutcomeOf(definition, rows);
         return started;
+    }
+
+    // Adds only the new local rounds. The cause is the block and port whose result moved this graph on.
+    private static List<BlockExecution> StartWaitingRounds(FactoryDb db, string runId, string invocationId, WorkflowDefinition definition,
+        FlowPosition position, List<BlockRow> rows, BlockCause? cause, Ways? ways = null, bool paused = false,
+        Func<string, int, BlockCause?>? entry = null)
+    {
+        var started = new List<BlockExecution>();
+        if (position.Bookmarks.Length > 0 && rows.All(r => r.Status == BlockStatus.Done || r.BookmarkId != null))
+        {
+            var known = rows.Select(r => r.BookmarkId).ToHashSet();
+            var ordinals = new Dictionary<string, int>();
+            foreach (var bookmark in position.Bookmarks)
+                if (known.Add(bookmark.Id))
+                {
+                    var i = ordinals.GetValueOrDefault(bookmark.BlockId);
+                    Add(bookmark.BlockId, bookmark.Id, i);
+                    ordinals[bookmark.BlockId] = i + 1;
+                }
+        }
+        else foreach (var waiting in position.Waiting.GroupBy(id => id))
+        {
+            var open = rows.Count(r => r.BlockId == waiting.Key && r.Status != BlockStatus.Done);
+            for (var i = open; i < waiting.Count(); i++) Add(waiting.Key, null, i);
+        }
+        return started;
+
+        void Add(string block, string? bookmark, int index)
+        {
+            var row = Begin(runId, definition, rows, ways ?? Ways.None, block, cause ?? entry?.Invoke(block, index), paused);
+            row.InvocationId = invocationId;
+            row.BookmarkId = bookmark;
+            db.Blocks.Add(row);
+            rows.Add(row);
+            if (row.NotRun) Record(db, runId, "round-limit", row.BlockId, row.Round, invocationId: invocationId);
+            else if (row.Status != BlockStatus.Paused) started.Add(BlockExecution.Of(row));
+        }
     }
 
     // The round a block the engine left waiting begins with: after the highest round the block has, as a run that
@@ -488,8 +601,13 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     // happened: an event that belongs to this result, such as the decision of a person or the failure an error port
     // takes up. It is saved with the result or not at all, under the lock of the run, so that two calls that race for
     // one block leave one event.
-    private async Task Completed(BlockExecution execution, string port, JsonElement output, Action<FactoryDb>? happened)
+    private async Task Completed(BlockExecution execution, string port, JsonElement output, Action<FactoryDb>? happened, bool requireWaiting = false)
     {
+        if (!execution.IsRoot || await IsScopedRun(execution.RunId))
+        {
+            await CompleteInvocationGraph(execution, port, output, happened, requireWaiting);
+            return;
+        }
         var started = new List<BlockExecution>();
         RunRow? finishedRun = null;
         var waits = false;
@@ -500,13 +618,19 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         {
             await using var db = store.Open();
             var run = await db.Runs.FindAsync(execution.RunId);
-            if (run == null || run.Status is RunStatus.Finished or RunStatus.Cancelled) return;
-            var rows = await db.Blocks.Where(b => b.RunId == execution.RunId).ToListAsync();
+            if (run == null || run.Status is RunStatus.Finished or RunStatus.Cancelled)
+            {
+                if (requireWaiting) throw DecisionNoLongerOpen();
+                return;
+            }
+            var local = db.FlatFlow(execution.RunId);
+            var rows = await local.Rounds.ToListAsync();
             var row = rows.SingleOrDefault(r => r.BlockId == execution.BlockId && r.Round == execution.Round);
-            if (row == null || row.Status == BlockStatus.Done) return;
+            if (requireWaiting && (row is not { Status: BlockStatus.Waiting } || !execution.Matches(row))) throw DecisionNoLongerOpen();
+            if (row == null || !execution.Matches(row) || row.Status == BlockStatus.Done) return;
             var worked = Working(rows);
             var definition = Definition(run);
-            var state = (await db.States.FindAsync(execution.RunId))!;
+            var state = (await local.LoadState())!;
             var position = new FlowPosition(state.State, rows.Where(r => r.Status != BlockStatus.Done).Select(r => r.BlockId).ToArray(), false, null);
             var type = definition.Block(execution.BlockId).Type;
             // A port without a connection stops the run, or follows the error port when the block has one. An end block
@@ -532,7 +656,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             }
             else
             {
-                position = await flow.Resume(execution.RunId, definition, state.State, execution.BlockId, port);
+                position = await ResumePosition(execution, definition, state.State, port);
                 row.Status = BlockStatus.Done;
                 row.Port = port;
                 row.Output = output.GetRawText();
@@ -568,6 +692,11 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
 
     public async Task Failed(BlockExecution execution, Message reason, bool orError = true)
     {
+        if (!execution.IsRoot || await IsScopedRun(execution.RunId))
+        {
+            await BlockInvocationGraph(execution, reason, orError);
+            return;
+        }
         if (orError)
         {
             await using var read = store.Open();
@@ -587,10 +716,10 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         {
             await using var db = store.Open();
             var run = await db.Runs.FindAsync(execution.RunId);
-            var rows = await db.Blocks.Where(b => b.RunId == execution.RunId).ToListAsync();
+            var rows = await db.FlatFlow(execution.RunId).Rounds.ToListAsync();
             var row = rows.SingleOrDefault(r => r.BlockId == execution.BlockId && r.Round == execution.Round);
             if (run == null || run.Status is RunStatus.Finished or RunStatus.Cancelled
-                || row == null || row.Status is BlockStatus.Done or BlockStatus.Cancelled) return;
+                || row == null || !execution.Matches(row) || row.Status is BlockStatus.Done or BlockStatus.Cancelled) return;
             var worked = Working(rows);
             row.Status = BlockStatus.Failed;
             row.Reason = reason.ToWire();
@@ -647,8 +776,12 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         {
             await using var db = store.Open();
             var run = await db.Runs.FindAsync(execution.RunId);
-            var row = await db.Blocks.SingleOrDefaultAsync(b => b.RunId == execution.RunId && b.BlockId == execution.BlockId && b.Round == execution.Round);
-            if (run == null || row == null || row.Status is BlockStatus.Done or BlockStatus.Failed or BlockStatus.Cancelled) return;
+            var row = await db.RoundsIn(execution.RunId, execution.InvocationId)
+                .SingleOrDefaultAsync(b => b.BlockId == execution.BlockId && b.Round == execution.Round);
+            if (run == null || run.Status is RunStatus.Finished or RunStatus.Cancelled || row == null || !execution.Matches(row)
+                || row.Status is BlockStatus.Done or BlockStatus.Failed or BlockStatus.Cancelled) return;
+            if (!execution.IsRoot && (!FrozenInvocations(Definition(run)) ||
+                await ActiveInvocation(db, execution.RunId, execution.InvocationId) == null)) return;
             change(db, run, row);
             if (await db.SaveChangesAsync() > 0) changed?.Invoke(run.Connection, run.Id, run.Project);
         }
@@ -692,15 +825,25 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         row.Dialog = JsonSerializer.Serialize(dialog, WorkflowDefinition.Json);
     });
 
-    public Task Answered(BlockExecution execution, string answer, string answeredIn) => Change(execution, (_, row) =>
+    public async Task Answered(BlockExecution execution, string answer, string answeredIn)
     {
-        var dialog = DialogOf(row);
-        if (dialog.Count == 0 || dialog[^1].Answer != null) return;
-        dialog[^1] = dialog[^1] with { Answer = answer, AnsweredIn = answeredIn, AnsweredAt = DateTime.UtcNow.ToString("O") };
-        row.Dialog = JsonSerializer.Serialize(dialog, WorkflowDefinition.Json);
-    });
+        string? reservation = null;
+        await Change(execution, (_, row) =>
+        {
+            var dialog = DialogOf(row);
+            if (dialog.Count == 0 || dialog[^1].Answer != null) return;
+            if (!execution.IsRoot && answeredIn == "canvas") reservation = AnswerFingerprint(row);
+            dialog[^1] = dialog[^1] with { Answer = answer, AnsweredIn = answeredIn, AnsweredAt = DateTime.UtcNow.ToString("O") };
+            row.Dialog = JsonSerializer.Serialize(dialog, WorkflowDefinition.Json);
+        });
+        if (reservation != null) await ObserveInvocationAnswer(execution, reservation, answer);
+    }
 
-    public Task Brief(BlockExecution execution, string brief) => Change(execution, (_, row) => row.Brief = brief);
+    public async Task Brief(BlockExecution execution, string brief)
+    {
+        await Change(execution, (_, row) => row.Brief = brief);
+        if (!execution.IsRoot || await IsScopedRun(execution.RunId)) Background(async () => await Checkpoint(execution.RunId, "wait"));
+    }
 
     public Task Usage(BlockExecution execution, TurnUsage? usage, long promptChars, string? turn = null) => Change(execution, (_, row) =>
     {
@@ -708,12 +851,17 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         // After a restart of the service the last turn of a session is reported again: it was counted.
         if (turn != null && turn == so.LastTurn) return;
         var models = usage?.Model is { Length: > 0 } model && !so.Models.Contains(model) ? [.. so.Models, model] : so.Models;
-        // A cost in another unit than the one counted so far is left out, as CodeAlta leaves it out of its own totals.
-        var sameUnit = usage?.Cost != null && (so.CostUnit == null || so.CostUnit == usage.CostUnit);
+        var costs = InvocationMeasurements.Costs([so]);
+        if (usage?.Cost is { } cost && double.IsFinite(cost) && InvocationMeasurements.CostUnit(usage.CostUnit) is { } unit)
+        {
+            var total = costs.GetValueOrDefault(unit) + cost;
+            if (double.IsFinite(total)) costs[unit] = total;
+        }
         row.Usage = JsonSerializer.Serialize(new BlockUsage(so.Turns + 1, models, so.InputTokens + (usage?.InputTokens ?? 0), so.OutputTokens + (usage?.OutputTokens ?? 0),
             so.CachedInputTokens + (usage?.CachedInputTokens ?? 0), so.ReasoningTokens + (usage?.ReasoningTokens ?? 0),
-            sameUnit ? (so.Cost ?? 0) + usage!.Cost!.Value : so.Cost, sameUnit ? usage!.CostUnit : so.CostUnit,
-            so.ToolCalls + (usage?.ToolCalls ?? 0), so.DurationMs + (usage?.DurationMs ?? 0), so.PromptChars + promptChars, turn ?? so.LastTurn), WorkflowDefinition.Json);
+            costs.Count == 1 ? costs.Values.Single() : null, costs.Count == 1 ? costs.Keys.Single() : null,
+            so.ToolCalls + (usage?.ToolCalls ?? 0), so.DurationMs + (usage?.DurationMs ?? 0), so.PromptChars + promptChars, turn ?? so.LastTurn,
+            costs.Count > 1 ? costs : null), WorkflowDefinition.Json);
     });
 
     private static List<DialogEntry> DialogOf(BlockRow row) =>
@@ -760,10 +908,13 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             {
                 await using var db = store.Open();
                 var run = await db.Runs.FindAsync([runId], cancellation) ?? throw NoRun(runId);
+                cancellation.ThrowIfCancellationRequested();
+                var definition = Definition(run);
+                if (FrozenInvocations(definition) && !IsOpen(run)) throw DecisionNoLongerOpen();
                 string? worktree, owner;
                 if (repo == null)
                 {
-                    if (Definition(run).Worktree != true) return "";
+                    if (definition.Worktree != true) return "";
                     if (run.Worktree == null && run.WorktreeOwner == null) run.WorktreeOwner = request;
                     (worktree, owner) = (run.Worktree, run.WorktreeOwner);
                 }
@@ -834,8 +985,15 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
 
     // Every decision takes the same path through the flow and records the actor with the note.
     public Task Decision(BlockExecution execution, string port, string? note, RunOrigin? by) =>
+        Decision(execution, port, note, by, requireWaiting: false);
+
+    private Task Decision(BlockExecution execution, string port, string? note, RunOrigin? by, bool requireWaiting) =>
         Completed(execution, port, JsonSerializer.SerializeToElement(new { port, note, by }, WorkflowDefinition.Json),
-            db => Record(db, execution.RunId, "decide", execution.BlockId, execution.Round, by, port));
+            db => Record(db, execution.RunId, "decide", execution.BlockId, execution.Round, by, port, execution.InvocationId), requireWaiting);
+
+    private static FactoryException DecisionNoLongerOpen() =>
+        new(M("Diese Runde wartet nicht mehr auf eine Entscheidung. Den Lauf neu laden.",
+            "This round is no longer waiting for a decision. Load the run again."));
 
     // Keep the reason with the event too: completing the manual decision clears the block's reason.
     public async Task Escalate(BlockExecution execution, Message reason)
@@ -848,11 +1006,13 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             row.Status = BlockStatus.Waiting;
             row.Reason = reason.ToWire();
             Record(db, execution.RunId, "escalate", execution.BlockId, execution.Round,
-                new RunOrigin("delegated", row.Session), reason.In(run.Language));
+                new RunOrigin("delegated", row.Session), reason.In(run.Language), execution.InvocationId);
         });
         if (waiting == null) return;
         if (Owns(waiting)) Background(async () => await Checkpoint(execution.RunId, "wait"));
-        Tell([(waiting, execution.BlockId, reason)]);
+        Tell(execution.IsRoot
+            ? [(waiting, execution.BlockId, reason)]
+            : [(waiting, "", M("Ein Subflow wartet auf deine Entscheidung.", "A subflow needs your decision."))]);
     }
 
     // round: the round the person decides on, as they saw it; null takes the round that waits longest.
@@ -865,9 +1025,9 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         {
             var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
             if (Definition(run).Blocks.FirstOrDefault(b => b.Id == block) is { } wait && !Decides(wait, by))
-                throw new FactoryException(M($"Bei '{block}' entscheidet eine Person: im Canvas der Factory oder mit `alta factory decide` in einem Terminal. Eine Agenten-Session darf nur bei manuellen Entscheidungen mit agentDecides wählen.",
-                    $"A person decides at '{block}': in the Factory canvas, or with `alta factory decide` in a terminal. An agent session can only choose at a manual decision with agentDecides."));
-            var rounds = await db.Blocks.Where(b => b.RunId == runId && b.BlockId == block && (round == null || b.Round == round)).ToListAsync();
+                throw new FactoryException(M($"Bei '{block}' entscheidet eine Person: im Canvas der Factory oder mit `alta factory decide` in einem Terminal. Die Session eines Agenten entscheidet hier nicht, solange der Baustein es nicht erlaubt (agentDecides).",
+                    $"A person decides at '{block}': in the Factory canvas, or with `alta factory decide` in a terminal. The session of an agent does not decide here unless the block allows it (agentDecides)."));
+            var rounds = await db.FlatFlow(runId).Rounds.Where(b => b.BlockId == block && (round == null || b.Round == round)).ToListAsync();
             var row = rounds.Where(b => b.Status == BlockStatus.Waiting).MinBy(b => b.Round)
                 ?? throw new FactoryException(HeldByPause(rounds, block) ?? (round == null
                     ? M($"'{block}' wartet nicht auf eine Entscheidung.", $"'{block}' does not wait for a decision.")
@@ -875,9 +1035,9 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
                         $"Round {round + 1} of '{block}' no longer waits for a decision. Load the run again.")));
             var ports = Definition(run).Block(block).Ports!;
             if (!ports.Contains(port)) throw new FactoryException(M($"'{block}' bietet {string.Join(", ", ports)}.", $"'{block}' offers {string.Join(", ", ports)}."));
-            execution = new BlockExecution(runId, block, row.Round);
+            execution = BlockExecution.Of(row);
         }
-        await Decision(execution, port, note, by);
+        await Decision(execution, port, note, by, requireWaiting: true);
         // The summary has nothing more to say once the person decided.
         Runner.Stop(execution);
         return await Get(runId, true);
@@ -908,7 +1068,8 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             var run = await ActiveRun();
             if (retrySnapshots.ContainsKey((runId, block)))
                 throw new FactoryException(M("Die Wiederholung wird bereits geprüft.", "Retry is already checking the Git snapshot."));
-            var rows = await db.Blocks.Where(b => b.RunId == runId).ToListAsync();
+            var local = db.FlatFlow(runId);
+            var rows = await local.Rounds.ToListAsync();
             // A block that failed, or one that asks and whose session is gone, such as one a person deleted.
             var rounds = rows.Where(r => r.BlockId == block && (round == null || r.Round == round)).ToList();
             var row = rounds.Where(r => r.Status == BlockStatus.Failed).OrderBy(r => r.NotRun).ThenBy(r => r.Round).FirstOrDefault()
@@ -917,11 +1078,17 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             var asking = row.Status == BlockStatus.Asking;
             var definition = Definition(run);
             if (row.NotRun && !IsPerson(by)) throw new FactoryException(RetryByPerson(runId, block, definition));
-            execution = new BlockExecution(runId, block, row.Round);
+            execution = BlockExecution.Of(row);
             var prefix = execution.Key + "/";
             // Only the calls that did not succeed run again: the one that was cut off or failed, and a command that ended
             // with an error. A block that asked starts anew in a new session.
-            var calls = await db.Calls.Where(c => c.RunId == runId && c.Key.StartsWith(prefix)).ToListAsync();
+            var roundCalls = local.Calls.Where(c => c.Key.StartsWith(prefix));
+            var calls = await roundCalls.ToListAsync();
+            if (calls.Any(MergeModule.BlocksAnotherMerge)) throw MergeModule.EarlierMerge();
+            if (definition.Block(block).Type == "flow" &&
+                (!FrozenInvocations(definition) || !await IsUnstartedInvocationRound(db, row)))
+                throw new FactoryException(M("Den fehlgeschlagenen Aufruf direkt zum Wiederholen wählen.", "Select the failed invocation directly to retry it."));
+            if (definition.Block(block).Type == "merge" && calls.Any(MergeModule.IsMergeIntent)) fromStart = true;
             // A retry can follow a manual edit. A previous success is reusable only for the same files.
             if (!fromStart && definition.Block(block) is { Type: "checks" } checks && calls.Any(Succeeded))
             {
@@ -949,10 +1116,10 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
                     var failedId = row.Id;
                     db.ChangeTracker.Clear();
                     run = await ActiveRun();
-                    rows = await db.Blocks.Where(b => b.RunId == runId).ToListAsync();
+                    rows = await local.Rounds.ToListAsync();
                     row = rows.SingleOrDefault(r => r.Id == failedId && r.Status == BlockStatus.Failed)
                         ?? throw new FactoryException(M($"'{block}' ist nicht gescheitert.", $"'{block}' has not failed."));
-                    calls = await db.Calls.Where(c => c.RunId == runId && c.Key.StartsWith(prefix)).ToListAsync();
+                    calls = await roundCalls.ToListAsync();
                     fromStart = current == null || calls.Where(Succeeded).Any(c => !SameRevision(c, current));
                 }
             }
@@ -970,7 +1137,8 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             row.Question = null;
             row.QuestionUrl = null;
             if (asking) Runner.Stop(execution);
-            SetStatus(run, rows, false, null);
+            if (FrozenInvocations(definition)) await RefreshInvocationStatus(db, run);
+            else SetStatus(run, rows, false, null);
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
         }
@@ -1002,13 +1170,20 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     public Task<RunInfo> Cancel(string runId, string? note = null, RunOrigin? by = null) =>
         StopRun(runId, note, by, null);
 
-    public Task<RunInfo> Restart(string runId, WorkflowDefinition definition, StartRunRequest replacement, string connection) =>
-        StopRun(runId, "restart", replacement.Origin, (definition, replacement, connection));
+    public Task<RunInfo> Restart(string runId, WorkflowDefinition definition, StartRunRequest replacement, string connection)
+    {
+        WorkflowFormatsPolicy.RequireStartable(definition);
+        return StopRun(runId, "restart", replacement.Origin, (definition, replacement, connection));
+    }
 
     private async Task<RunInfo> StopRun(string runId, string? note, RunOrigin? by,
         (WorkflowDefinition Definition, StartRunRequest Request, string Connection)? restart)
     {
+        await PrepareRecovery();
         string project;
+        bool scoped;
+        RunRow? queuedSuccessor = null;
+        List<RunRepoRow> successorRepos = [];
         var gate = gates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
         try
@@ -1017,25 +1192,55 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
             if (run.Status is RunStatus.Finished or RunStatus.Cancelled)
                 throw new FactoryException(M("Der Lauf ist schon beendet.", "The run has ended already."));
+            if (restart != null && PausedByPerson(run) && !IsPerson(by))
+                throw new FactoryException(M("Nur eine Person startet einen von einer Person pausierten Lauf neu.",
+                    "Only a person can restart a run paused by a person."));
             project = run.Project;
+            scoped = HasInvocationGraph(Definition(run)) || await db.Invocations.AnyAsync(i => i.RunId == runId) ||
+                await HasUncertainMerge(db.Calls.Where(c => c.RunId == runId));
             if (restart?.Request is { } replacement && (replacement.RestartOf != runId || replacement.Project != project ||
                 replacement.Workflow != run.Workflow || SourceKeyOf(replacement.Source) != run.SourceKey ||
                 replacement.Source?.Id != SourceOf(run)?.Id))
                 throw new FactoryException(M("Der Neustart gehört nicht zu diesem Lauf.", "The restart does not belong to this run."));
+            if (scoped && restart is { } planned)
+            {
+                var request = planned.Request;
+                var definition = planned.Definition;
+                var key = request.ConcurrencyKey ?? definition.ConcurrencyKey;
+                if (WorkflowDefinition.ConcurrencyKeyError(key) is { } keyError) throw new FactoryException(keyError);
+                if (string.IsNullOrWhiteSpace(request.Task) || definition.Sources is { Length: > 0 } sources
+                    && !sources.Contains(request.Source?.Kind ?? "text"))
+                    throw new FactoryException(M("Auftrag oder Quelle passen nicht zum Neustart.", "The task or source is not valid for the restart."));
+                var inputs = definition.InputsOf(request.Inputs);
+                var folders = await RepoFolders(request.ProjectDirectory, definition.ReposOf(request.Repos));
+                var id = Guid.NewGuid().ToString("N")[..12];
+                queuedSuccessor = NewRun(id, definition, request, planned.Connection, request.Language == "de" ? "de" : "en",
+                    ConcurrencyKeyOf(key, run.SourceKey), run.SourceKey,
+                    string.IsNullOrWhiteSpace(request.TargetBranch) ? null : request.TargetBranch.Trim(), null,
+                    inputs.Count == 0 ? null : JsonSerializer.Serialize(inputs, WorkflowDefinition.Json));
+                queuedSuccessor.Status = RunStatus.Queued;
+                successorRepos.AddRange((definition.Repos ?? []).Select(repo => new RunRepoRow
+                    { RunId = id, Name = repo.Name, Directory = folders[repo.Name], TargetBranch = repo.Branch?.Trim() }));
+            }
             var now = DateTime.UtcNow;
-            foreach (var row in await db.Blocks.Where(b => b.RunId == runId && b.Status != BlockStatus.Done && b.Status != BlockStatus.Failed).ToListAsync())
+            foreach (var row in await db.FlatFlow(runId).Rounds.Where(b => b.Status != BlockStatus.Done && b.Status != BlockStatus.Failed).ToListAsync())
                 CancelRound(row, now);
             run.Status = RunStatus.Cancelled;
             run.Cancellation = "pending";
+            run.ScopedStop = scoped;
             run.EndedAt = now;
+            if (scoped) await MarkRootInvocationsStopping(db, runId, dispatchedInvocations.ContainsKey(runId));
             if (!PausedByPerson(run) || IsPerson(by)) run.Pause = null;
             Record(db, runId, "cancel", by: by, detail: string.IsNullOrWhiteSpace(note) ? null : note.Trim());
-            await db.SaveChangesAsync();
+            rootStopsInFlight.TryAdd(runId, 0);
+            try { await db.SaveChangesAsync(); }
+            catch { rootStopsInFlight.TryRemove(runId, out _); throw; }
             foreach (var (key, snapshot) in retrySnapshots)
                 if (key.Run == runId) snapshot.Cancel();
             changed?.Invoke(run.Connection, run.Id, run.Project);
         }
         finally { gate.Release(); }
+        if (scoped) CloseRunDeadlines(runId);
         // A cancelled row stops further blocks. It does not yet prove the current ones have stopped.
         var state = "uncertain";
         RunInfo? successor = null;
@@ -1050,26 +1255,52 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
                 // Stopping the watch of an agent is not stopping its session. An interrupted or
                 // otherwise unanswered call may still be working outside the service.
                 await using var db = store.Open();
-                drained = !await db.Calls.AnyAsync(c => c.RunId == runId && c.EndedAt == null);
+                drained = !await db.Calls.AnyAsync(c => c.RunId == runId && c.EndedAt == null)
+                    && (!scoped || !await HasUncertainMerge(db.Calls.Where(c => c.RunId == runId)))
+                    && !await db.Invocations.AnyAsync(i => i.RunId == runId && i.StopState == StopUncertain)
+                    && (!scoped || !await db.Events.AnyAsync(e => e.RunId == runId && e.Kind == ManualScopeStopEvent));
             }
             catch (TimeoutException) { }
             finally { stopping.TryRemove(runId, out _); }
 
-            await StartNext(project);
-            if (restart is { } next) successor = await Start(next.Definition, next.Request, next.Connection);
-            if (drained) state = successor == null ? "confirmed" : "restarted";
+            if (!scoped) await StartNext(project);
+            if (!scoped && restart is { } next) successor = await Start(next.Definition, next.Request, next.Connection);
+            if (drained) state = successor != null || queuedSuccessor != null ? "restarted" : "confirmed";
         }
         finally
         {
-            await using var db = store.Open();
-            if (await db.Runs.FindAsync(runId) is { } run)
+            try
             {
-                run.Cancellation = state;
-                run.RestartedBy = state == "restarted" ? successor!.Id : null;
-                await db.SaveChangesAsync();
-                changed?.Invoke(run.Connection, run.Id, run.Project);
+                await using var db = store.Open();
+                if (await db.Runs.FindAsync(runId) is { } run)
+                {
+                    run.Cancellation = state;
+                    run.RestartedBy = state == "restarted" ? (queuedSuccessor?.Id ?? successor?.Id) : null;
+                    var pending = await db.Invocations.Where(i => i.RunId == runId && i.StopState == StopPending).ToListAsync();
+                    SetScopeStop(pending, confirmed: state is "confirmed" or "restarted");
+                    if (state == "restarted" && queuedSuccessor != null)
+                    {
+                        // Publish the link with the queued root in the same commit, never a transient cancelled
+                        // outcome that lets the worker settle before it can follow its replacement.
+                        db.Runs.Add(queuedSuccessor);
+                        db.RunRepos.AddRange(successorRepos);
+                        Record(db, queuedSuccessor.Id, "restart", by: by, detail: runId);
+                    }
+                    await db.SaveChangesAsync();
+                    changed?.Invoke(run.Connection, run.Id, run.Project);
+                }
             }
+            finally { rootStopsInFlight.TryRemove(runId, out _); }
         }
+        if (scoped)
+        {
+            WakeLockWaiters();
+            if (state is "confirmed" or "restarted") await StartNext(project);
+        }
+        if (state == "restarted" && queuedSuccessor != null) return await Get(queuedSuccessor.Id, true);
+        if (scoped && restart != null)
+            throw new FactoryException(M("Das Arbeitsende des alten Laufs ist nicht bestätigt. Kein Ersatzlauf wurde gestartet.",
+                "The old run's work has not been confirmed stopped. No replacement was started."));
         return successor ?? await Get(runId, true);
     }
 
@@ -1108,6 +1339,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
             if (run.Status is not (RunStatus.Finished or RunStatus.Cancelled))
                 throw new FactoryException(M("Der Worktree kann erst nach Abschluss oder Abbruch entfernt werden.", "The worktree can only be removed once the run has finished or been cancelled."));
+            await KeepUnconfirmedInvocationWork(db, run);
             var repos = await db.RunRepos.Where(r => r.RunId == runId && r.Worktree != null && r.HandedTo == null).OrderBy(r => r.Name).ToListAsync();
             if (!Owns(run) && repos.Count == 0)
                 throw run.ContinuedBy != null ? NotOwner(run) : new FactoryException(M("Dieser Lauf hat keinen Worktree.", "This run has no worktree."));
@@ -1180,9 +1412,10 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         var ids = runs.Select(r => r.Id).ToHashSet();
         var blocks = (await db.Blocks.AsNoTracking().Where(b => ids.Contains(b.RunId)).ToListAsync()).ToLookup(b => b.RunId);
         var events = (await db.Events.AsNoTracking().Where(e => ids.Contains(e.RunId)).ToListAsync()).ToLookup(e => e.RunId);
-        var facts = runs.Select(run => Facts.Of(run, blocks[run.Id].ToList(), events[run.Id].ToList())).ToList();
+        var invocations = (await db.Invocations.AsNoTracking().Where(i => ids.Contains(i.RunId)).ToListAsync()).ToLookup(i => i.RunId);
+        var facts = runs.Select(run => Facts.Of(run, blocks[run.Id].ToList(), events[run.Id].ToList(), invocations[run.Id].ToArray())).ToList();
         // What the agents said the problem was, from the runs that are still kept; the facts of the others hold none.
-        var said = runs.SelectMany(run => blocks[run.Id]).Select(row => (Key: (row.RunId, row.BlockId, row.Round), Text: Facts.Problem(row.Output)))
+        var said = runs.SelectMany(run => blocks[run.Id].Where(b => b.InvocationId == "")).Select(row => (Key: (row.RunId, row.BlockId, row.Round), Text: Facts.Problem(row.Output)))
             .Where(p => p.Text != null).ToDictionary(p => p.Key, p => p.Text!);
         foreach (var kept in await db.Facts.AsNoTracking().Where(f => f.Project == project).ToListAsync())
             if (!ids.Contains(kept.RunId) && JsonSerializer.Deserialize<RunFact>(kept.Facts, Facts.Json) is { } fact) facts.Add(fact);
@@ -1202,54 +1435,117 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
             if (run.Status is not (RunStatus.Finished or RunStatus.Cancelled))
                 throw new FactoryException(M("Ein laufender Lauf kann nicht gelöscht werden. Zuerst abbrechen.", "An active run cannot be deleted. Cancel it first."));
+            await KeepUnconfirmedInvocationWork(db, run);
             var conn = run.Connection;
             var project = run.Project;
+            var local = db.FlatFlow(runId);
             var blocks = await db.Blocks.Where(b => b.RunId == runId).ToListAsync();
             var events = await db.Events.Where(e => e.RunId == runId).ToListAsync();
+            var invocations = await db.Invocations.Where(i => i.RunId == runId).ToArrayAsync();
             var known = await db.Facts.FindAsync(runId);
             if (known != null) db.Facts.Remove(known);
             if (keepFacts)
                 db.Facts.Add(new FactRow
                 {
                     RunId = runId, Project = project, Workflow = run.Workflow, CreatedAt = run.CreatedAt,
-                    Facts = JsonSerializer.Serialize(Facts.Of(run, blocks, events), Facts.Json)
+                    Facts = JsonSerializer.Serialize(Facts.Of(run, blocks, events, invocations), Facts.Json)
                 });
             db.Calls.RemoveRange(await db.Calls.Where(c => c.RunId == runId).ToListAsync());
             db.Blocks.RemoveRange(blocks);
             db.Events.RemoveRange(events);
+            db.Invocations.RemoveRange(invocations);
             await DropCheckpoints(db, run);
             db.RunRepos.RemoveRange(await db.RunRepos.Where(r => r.RunId == runId).ToListAsync());
-            if (await db.States.FindAsync(runId) is { } state) db.States.Remove(state);
+            if (await local.LoadState() is { } state) db.States.Remove(state);
             db.Runs.Remove(run);
             await db.SaveChangesAsync();
+            dispatchedInvocations.TryRemove(runId, out _);
             changed?.Invoke(conn, runId, project);
         }
         finally { gate.Release(); }
     }
 
-    // After a start of the service: the work that was running goes on.
-    public async Task ResumeAll()
+    private readonly Lock recoveryGate = new();
+    private Task? recovery;
+
+    internal Task PrepareRecovery()
+    {
+        lock (recoveryGate)
+        {
+            // Share an in-flight attempt and keep a successful one. A failed attempt can
+            // be retried by the next caller; the durable protection steps are idempotent.
+            if (recovery == null || recovery.IsFaulted || recovery.IsCanceled) recovery = RestoreRunProtection();
+            return recovery;
+        }
+    }
+
+    private async Task RestoreRunProtection()
     {
         await SettleCheckpoints();
-        List<BlockExecution> running;
+        List<FlowInvocationRow> deadlines;
         await using (var db = store.Open())
         {
             // The previous process cannot confirm a stop or a handover it did not finish.
-            await db.Runs.Where(r => r.Cancellation == "pending").ExecuteUpdateAsync(set => set.SetProperty(r => r.Cancellation, "uncertain"));
-            // That a block waits for its CodeAlta was true for the service that ended: a block that still waits says so anew.
-            foreach (var row in await db.Blocks.Where(b => b.Reason == WaitsForCodeAlta).ToListAsync()) row.Reason = null;
-            await db.SaveChangesAsync();
-            // A wait block that has no summary yet, and no note that its summary failed, writes it again.
-            running = (await db.Blocks.Where(b => b.Status == BlockStatus.Running || b.Status == BlockStatus.Asking
-                    || b.Status == BlockStatus.Waiting && b.Brief == null && b.Reason == null).ToListAsync())
-                .Select(b => new BlockExecution(b.RunId, b.BlockId, b.Round)).ToList();
+            await db.Runs.Where(r => r.Cancellation == StopPending)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.Cancellation, "uncertain"));
+            var orphanStops = await db.Invocations.Where(i => i.StopState == StopPending).Select(i => i.RunId).Distinct().ToListAsync();
+            foreach (var runId in orphanStops) await RecoverInvocationStops(db, runId);
+            // Lock owners and waiters remain in SQLite. Restore deadlines for their saved attempts
+            // before a start or a resumed dispatcher may try to acquire their resources.
+            deadlines = await db.Invocations.AsNoTracking().Where(i => i.Deadline != null && i.Status == RunStatus.Running &&
+                db.Runs.Any(r => r.Id == i.RunId && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked))).ToListAsync();
         }
-        foreach (var execution in running) Runner.Start(execution);
+        foreach (var attempt in deadlines.OrderBy(i => i.Deadline))
+            if (DeadlinePassed(attempt)) await EnforceDeadline(attempt.RunId, attempt.Id);
+            else ScheduleDeadline(attempt);
+    }
+
+    // After a start of the service: the work that was running goes on.
+    public async Task ResumeAll()
+    {
+        await PrepareRecovery();
+        await ResumeOpenBlocks();
         // A run that waited in line while the service was away starts now when its project has none on its way.
         List<string> lines;
         await using (var db = store.Open())
             lines = await db.Runs.Where(r => r.Status == RunStatus.Queued).Select(r => r.Project).Distinct().ToListAsync();
         foreach (var project in lines) await StartNext(project);
+    }
+
+    private async Task ResumeOpenBlocks()
+    {
+        List<BlockExecution> running = [];
+        await using (var db = store.Open())
+        {
+            var resumable = (await db.Runs.AsNoTracking().Where(r => r.Status == RunStatus.Running || r.Status == RunStatus.Blocked).ToListAsync())
+                .Select(r => (Run: r, Definition: Definition(r))).Where(x => CanDispatch(x.Run, x.Definition)).ToArray();
+            var runs = resumable.Select(x => x.Run.Id).ToArray();
+            var scoped = resumable.Where(x => FrozenInvocations(x.Definition)).Select(x => x.Run.Id).ToHashSet();
+            var scopes = (await db.Invocations.AsNoTracking().Where(i => runs.Contains(i.RunId) && i.Status == RunStatus.Running)
+                .ToListAsync()).ToDictionary(i => (i.RunId, i.Id));
+            var rows = await db.Blocks.Where(b => runs.Contains(b.RunId) &&
+                (b.Status == BlockStatus.Running || b.Status == BlockStatus.Asking || b.Status == BlockStatus.Waiting)).ToListAsync();
+            foreach (var row in rows)
+            {
+                if (row.InvocationId.Length != 0 && (!scoped.Contains(row.RunId) || !InOpenScope(row.RunId, row.InvocationId))) continue;
+                // A disconnection note belonged to the previous process. The watcher will set it again if needed.
+                if (row.Reason == WaitsForCodeAlta) row.Reason = null;
+                if (row.Status != BlockStatus.Waiting || row.Brief == null && row.Reason == null)
+                    running.Add(BlockExecution.Of(row));
+            }
+            await db.SaveChangesAsync();
+            foreach (var (run, definition) in resumable) OwnDispatch(run, definition);
+            bool InOpenScope(string run, string id)
+            {
+                for (var depth = 0; depth < Subflows.Depth && scopes.TryGetValue((run, id), out var scope); depth++)
+                {
+                    if (scope.ParentId.Length == 0) return true;
+                    id = scope.ParentId;
+                }
+                return false;
+            }
+        }
+        foreach (var execution in running) Runner.Resume(execution);
     }
 
     public async Task<RunInfo> Get(string runId, bool includeOutputs)
@@ -1258,11 +1554,16 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         // The run, its blocks and its events as they are at one moment: an event never shows without the round it belongs to.
         await using var snapshot = await db.Database.BeginTransactionAsync();
         var run = await db.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == runId) ?? throw NoRun(runId);
-        return Describe(run, await db.Blocks.AsNoTracking().Where(b => b.RunId == runId).ToListAsync(), includeOutputs, Shown(Definition(run)),
+        var definition = Definition(run);
+        var shown = Shown(definition);
+        var presentation = HasInvocationGraph(definition) ? await InvocationPresentation(db, run, definition) : null;
+        var result = Describe(run, await db.FlatFlow(runId).Rounds.AsNoTracking().ToListAsync(), includeOutputs, shown,
             await db.RunRepos.AsNoTracking().Where(r => r.RunId == runId).ToListAsync(),
-            await db.Events.AsNoTracking().Where(e => e.RunId == runId).OrderBy(e => e.Id).ToListAsync(), said: true,
+            await db.Events.AsNoTracking().Where(e => e.RunId == runId && e.InvocationId == "").OrderBy(e => e.Id).ToListAsync(), said: true,
             checkpoints: await db.Checkpoints.AsNoTracking().Where(c => c.RunId == runId).OrderBy(c => c.Number).ToListAsync(),
+            measurements: presentation?.Measurements,
             engine: EngineTokens(run, (await db.States.AsNoTracking().SingleOrDefaultAsync(s => s.RunId == runId))?.State));
+        return WithInvocationView(result, presentation);
     }
 
     // What a run on its way started with, to compare with its workflow now; null for a run that has ended.
@@ -1276,7 +1577,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     public async Task<string?> GetBlockOutput(string runId, string block, int round)
     {
         await using var db = store.Open();
-        return (await db.Blocks.AsNoTracking().SingleOrDefaultAsync(b => b.RunId == runId && b.BlockId == block && b.Round == round))?.Output;
+        return (await db.FlatFlow(runId).Round(block, round).AsNoTracking().SingleOrDefaultAsync())?.Output;
     }
 
     public async Task<RunInfo[]> List(string project)
@@ -1285,14 +1586,27 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         await using var snapshot = await db.Database.BeginTransactionAsync();
         var runs = await db.Runs.AsNoTracking().Where(r => r.Project == project).OrderByDescending(r => r.CreatedAt).Take(50).ToListAsync();
         var ids = runs.Select(r => r.Id).ToList();
-        var blocks = (await db.Blocks.AsNoTracking().Where(b => ids.Contains(b.RunId)).ToListAsync()).ToLookup(b => b.RunId);
-        var events = (await db.Events.AsNoTracking().Where(e => ids.Contains(e.RunId)).OrderBy(e => e.Id).ToListAsync()).ToLookup(e => e.RunId);
+        var blocks = (await db.Blocks.AsNoTracking().Where(b => b.InvocationId == "" && ids.Contains(b.RunId)).ToListAsync()).ToLookup(b => b.RunId);
+        var events = (await db.Events.AsNoTracking().Where(e => e.InvocationId == "" && ids.Contains(e.RunId)).OrderBy(e => e.Id).ToListAsync()).ToLookup(e => e.RunId);
         var repos = (await db.RunRepos.AsNoTracking().Where(r => ids.Contains(r.RunId)).ToListAsync()).ToLookup(r => r.RunId);
         // The engine is asked where tokens lie only for the runs that have any.
         var going = runs.Where(r => r.Status != RunStatus.Finished && r.ContinuedBy == null).Select(r => r.Id).ToList();
         var states = await db.States.AsNoTracking().Where(s => going.Contains(s.RunId)).ToDictionaryAsync(s => s.RunId, s => s.State);
-        return runs.Select(run => Describe(run, blocks[run.Id].ToList(), false, null, repos[run.Id].ToList(), events[run.Id].ToList(),
-            engine: EngineTokens(run, states.GetValueOrDefault(run.Id)))).ToArray();
+        var scopes = (await db.Invocations.AsNoTracking().Where(i => ids.Contains(i.RunId)).ToListAsync()).ToLookup(i => i.RunId);
+        var scopedIds = scopes.Select(g => g.Key).ToArray();
+        var children = (await MeasuredRows(db.Blocks.AsNoTracking().Where(b => b.InvocationId != "" && scopedIds.Contains(b.RunId)))
+            .ToListAsync()).ToLookup(b => b.RunId);
+        var childEvents = (await MeasuredEvents(db.Events.AsNoTracking().Where(e => e.InvocationId != "" && scopedIds.Contains(e.RunId)))
+            .ToListAsync()).ToLookup(e => e.RunId);
+        return runs.Select(run =>
+        {
+            var rootBlocks = blocks[run.Id].ToList();
+            var rootEvents = events[run.Id].ToList();
+            var view = !scopes.Contains(run.Id) ? null : InvocationPresentation(run, Definition(run), scopes[run.Id].ToArray(),
+                [.. rootBlocks, .. children[run.Id]], [.. rootEvents, .. childEvents[run.Id]]);
+            var shown = Describe(run, rootBlocks, false, null, repos[run.Id].ToList(), rootEvents, measurements: view?.Measurements, engine: EngineTokens(run, states.GetValueOrDefault(run.Id)));
+            return WithInvocationView(shown, view);
+        }).ToArray();
     }
 
     internal static RunRepo[] RunReposOf(IEnumerable<RunRepoRow> rows) =>
@@ -1304,7 +1618,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
 
     // said: with what the blocks said was wrong, read from their outputs. engine: the tokens the engine holds (EngineTokens).
     private static RunInfo Describe(RunRow run, List<BlockRow> blocks, bool outputs, string? definition, List<RunRepoRow> repos, List<EventRow> events, bool said = false,
-        List<CheckpointRow>? checkpoints = null, EngineToken[]? engine = null)
+        List<CheckpointRow>? checkpoints = null, InvocationMeasurements? measurements = null, EngineToken[]? engine = null)
     {
         // What led to each round the run ran, and whether work was sent back there, from one place: the facts of the run,
         // which are its own rounds by the order of their rows. They infer the cause of a round kept before causes were
@@ -1314,32 +1628,45 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         var ran = blocks.Where(b => b.CarriedFrom == null).OrderBy(b => b.Id)
             .Select((b, index) => (b.Id, Fact: fact.Blocks[index])).ToDictionary(x => x.Id, x => (Back: back.Contains(x.Id),
                 Cause: x.Fact is { CauseBlock: { } block, CausePort: { } port, CauseRound: { } round } ? new BlockCause(block, port, round, x.Fact.Crossed) : null));
-        return Described(run, blocks, outputs, definition, repos, events, said, checkpoints, ran, engine);
+        return Described(run, blocks, outputs, definition, repos, events, said, checkpoints, ran, engine, measurements);
     }
 
     private static RunInfo Described(RunRow run, List<BlockRow> blocks, bool outputs, string? definition, List<RunRepoRow> repos, List<EventRow> events, bool said,
-        List<CheckpointRow>? checkpoints, Dictionary<long, (bool Back, BlockCause? Cause)> ran, EngineToken[]? engine) => new(run.Id, run.Workflow, run.Project, run.Status,
+        List<CheckpointRow>? checkpoints, Dictionary<long, (bool Back, BlockCause? Cause)> ran, EngineToken[]? engine, InvocationMeasurements? measurements) => new(run.Id, run.Workflow, run.Project, run.Status,
         run.Error == null ? null : Message.FromWire(run.Error),
         blocks.Where(b => b.Status != BlockStatus.Done).Select(b => b.BlockId).Distinct().Order().ToArray(),
         blocks.OrderBy(b => b.Id).Select(b =>
         {
-            var (problem, fault) = said ? Facts.Said(b.Output) : default;
+            var info = DescribeBlock(b, outputs, said, measurements);
             var made = b.CarriedFrom == null ? null : MadeOf(b);
-            return new BlockInfo(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
-                b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
-                b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief, ran.TryGetValue(b.Id, out var here) ? here.Cause : Facts.Cause(b),
-                b.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(b.Usage, WorkflowDefinition.Json), b.NotRun, problem, fault, b.CarriedFrom,
-                made?.Changed == true, made?.Unconfirmed == true, made?.Type, here.Back, made?.Was, b.NeverBegan);
+            return info with { Cause = ran.TryGetValue(b.Id, out var here) ? here.Cause : info.Cause, CarriedFrom = b.CarriedFrom,
+                CarriedChanged = made?.Changed == true, CarriedUnconfirmed = made?.Unconfirmed == true, CarriedType = made?.Type,
+                SentBack = here.Back, CarriedWas = made?.Was, NeverBegan = b.NeverBegan };
         }).ToArray(),
         run.CreatedAt.ToString("O"), run.Task, definition, SourceOf(run), run.Worktree, run.TargetBranch, run.TargetCommit, run.EndedAt?.ToString("O"), run.ConcurrencyKey, run.QuestionTag,
         run.Origin == null ? null : JsonSerializer.Deserialize<RunOrigin>(run.Origin, WorkflowDefinition.Json), run.Outcome, InputsOf(run), Repos: RunReposOf(repos),
         RestartOf: run.RestartOf, Verdict: run.Verdict == null ? null : JsonSerializer.Deserialize<RunVerdict>(run.Verdict, WorkflowDefinition.Json),
-        Events: events.Select(e => new RunEvent(e.At.ToString("O"), e.Kind, e.BlockId, e.Round,
-            e.By == null ? null : JsonSerializer.Deserialize<RunOrigin>(e.By, WorkflowDefinition.Json), e.Detail)).ToArray(),
-        Continues: run.Continues, ContinuedBy: run.ContinuedBy, Checkpoints: checkpoints?.Select(Describe).ToArray(), Walk: WalkOf(run),
+        Events: events.Select(DescribeEvent).ToArray(),
+        Continues: run.Continues, ContinuedBy: run.ContinuedBy, Checkpoints: checkpoints?.Select(Describe).ToArray(),
+        Cancellation: run.Cancellation, RestartedBy: run.RestartedBy,
+        StopReviewPending: run.ScopedStop ? run.Status == RunStatus.Cancelled && run.Cancellation == StopUncertain && run.StopReviewedAt == null : null,
+        InvocationMeasure: measurements == null ? null : measurements.ForRoot() with { Usage = null }, Walk: WalkOf(run),
         Tokens: TokensOf(run, blocks, ran.ToDictionary(r => r.Key, r => r.Value.Cause), engine), Returns: ReturnsOf(Definition(run), blocks, Ways.Of(run, events)),
-        Pause: PauseOf(run, blocks),
-        Cancellation: run.Cancellation, RestartedBy: run.RestartedBy);
+        Pause: PauseOf(run, blocks));
+
+    private static BlockInfo DescribeBlock(BlockRow b, bool outputs, bool said, InvocationMeasurements? measurements = null)
+    {
+        var (problem, fault) = said ? Facts.Said(b.Output) : default;
+        var invocation = measurements?.ForCaller(b);
+        return new(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
+            b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
+            b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief, Facts.Cause(b),
+            invocation?.Usage ?? (b.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(b.Usage, WorkflowDefinition.Json)),
+            b.NotRun, problem, fault, invocation == null ? null : invocation with { Usage = null });
+    }
+
+    private static RunEvent DescribeEvent(EventRow e) => new(e.At.ToString("O"), e.Kind, e.BlockId, e.Round,
+        e.By == null ? null : JsonSerializer.Deserialize<RunOrigin>(e.By, WorkflowDefinition.Json), e.Detail);
 
     // The rounds of a run that ran because work was sent back to them, by the id of their rows, as a prompt is told it:
     // those of the one rule of the limits and Insights (Stats.SentBack), the round at each entry whose open round in the
@@ -1369,11 +1696,15 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     public async Task<RunReport> Report(string runId)
     {
         await using var db = store.Open();
+        await using var snapshot = await db.Database.BeginTransactionAsync();
         var run = await db.Runs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == runId) ?? throw NoRun(runId);
         if (run.Status != RunStatus.Finished)
             throw new FactoryException(M("Den Abschlussbericht gibt es, wenn der Lauf beendet ist.", "The completion report is there once the run has finished."));
-        var rows = await db.Blocks.AsNoTracking().Where(b => b.RunId == runId && b.Status == BlockStatus.Done).OrderBy(b => b.Id).ToListAsync();
-        return CompletionReport.Of(run, Definition(run), rows.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.Id).ToList(),
-            RunReposOf(await db.RunRepos.AsNoTracking().Where(r => r.RunId == runId).ToListAsync()));
+        var rows = await db.FlatFlow(runId).Rounds.AsNoTracking().Where(b => b.Status == BlockStatus.Done).OrderBy(b => b.Id).ToListAsync();
+        var definition = Definition(run);
+        var presentation = HasInvocationGraph(definition) ? await InvocationPresentation(db, run, definition) : null;
+        return CompletionReport.Of(run, definition, rows.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.Id).ToList(),
+            RunReposOf(await db.RunRepos.AsNoTracking().Where(r => r.RunId == runId).ToListAsync()),
+            invocation: presentation == null ? null : presentation.Measurements.ForCaller);
     }
 }

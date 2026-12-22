@@ -9,6 +9,24 @@ import {Action, Field, ModelProfilesEditor, Segmented, Select, Text, describeMod
 import {colors, cardIcons, names, does, endBlockDoes, outcomes, stops, tones, symbols, StateTag, workflowName, span} from "./catalog.js";
 import {when} from "./runview.js";
 
+function ContractFields({label, values, change}) {
+    const [name, setName] = useState("");
+    const entries = Object.entries(values ?? {});
+    const apply = entries => change(entries.length ? Object.fromEntries(entries) : null);
+    return html`<${Field} label=${label}>
+        ${entries.map(([key, value]) => html`<div key=${key} className="ff-actions">
+            <code>${key}</code>
+            <${Text} value=${value} spellCheck=${false} change=${next => apply(entries.map(entry => entry[0] === key ? [key, next] : entry))}/>
+            <${Action} variant="minimal" symbol="trash-2" title=${t("Remove")} onClick=${() => apply(entries.filter(entry => entry[0] !== key))}/>
+        </div>`)}
+        <div className="ff-actions">
+            <${Text} value=${name} spellCheck=${false} change=${setName} placeholder=${t("Name")}/>
+            <${Action} text=${t("Add")} disabled=${!validId(name) || Object.hasOwn(values ?? {}, name)}
+                onClick=${() => { apply([...entries, [name, ""]]); setName(""); }}/>
+        </div>
+    <//>`;
+}
+
 // Where every port of a block leads, with a block to choose for each: connecting without dragging. A port that leads
 // nowhere is marked; a connection back to a block nearer the start is a loop. fixed: the ports cannot change.
 export function Connections({definition, id, edit, fixed, note}) {
@@ -692,13 +710,14 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
                 options=${[{value: "", label: t("The repository of the run")}, ...(definition.repos ?? []).map(repo => ({value: repo.name, label: repo.label ? repo.label + " (" + repo.name + ")" : repo.name})),
                     ...(block.repo && !(definition.repos ?? []).some(repo => repo.name === block.repo) ? [{value: block.repo, label: block.repo}] : [])]}/>
             <span className="ff-hint">${t("Where it works: in the worktree of that repository, made at the commit the run pinned for it, or in the one of the run.")}</span><//>`}
-        ${["agent", "command", "checks", "script", "git", "github", "merge"].includes(block.type) && html`<${Field} label=${t("Lock (optional)")}>
+        ${["agent", "command", "checks", "script", "git", "github", "merge", "flow"].includes(block.type) && html`<${Field} label=${t("Lock (optional)")}>
             <${Text} className="ff-mono ff-narrow-wide" value=${block.lock} placeholder="tests" spellCheck=${false} change=${value => change({lock: value.trim() || null})}/>
             <span className="ff-hint">${t("Blocks of this project with the same lock run one after the other, also in different runs, such as tests on a fixed port. A block waits for it with a note.")}</span><//>`}
-        ${["agent", "command", "checks", "git", "github", "merge"].includes(block.type) && html`<${Field} label=${t("Time limit (optional)")}>
+        ${["agent", "command", "checks", "git", "github", "merge", "flow"].includes(block.type) && html`<${Field} label=${t("Time limit (optional)")}>
             <${Text} className="ff-mono ff-narrow-wide" value=${block.timeout} placeholder=${block.type === "merge" ? "01:00:00" : "600"} spellCheck=${false} change=${value => change({timeout: value.trim() ? value.trim() : null})}/>
             <span className="ff-hint">${t(block.type === "agent" ? "Seconds, or hh:mm:ss. When a turn of the agent takes longer, the block fails; the time a person takes to answer does not count."
                 : block.type === "merge" ? "Seconds, or hh:mm:ss: how long it waits for the checks, an hour when empty. Past it the checks count as failed."
+                : block.type === "flow" ? "The total time after acquiring the lock, including time waiting for people."
                 : "Seconds, or hh:mm:ss. Past it the command is ended and the block fails; a check of a Quality gates block gets it each.")}</span><//>`}
         ${block.type === "script" && html`<${Field} label=${t("Script file")}>
             <${Text} value=${block.file} change=${value => change({file: value})} spellCheck=${false}/><//>
@@ -709,10 +728,12 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
             <${Select} value=${block.flow} change=${value => change({flow: value || null, ports: workflows.find(w => w.name === value)?.exits ?? []})}
                 options=${[{value: "", label: t("Choose a workflow")}, ...workflows.filter(w => w.name !== current).map(w => ({value: w.name, disabled: !(w.exits?.length),
                     label: (w.displayName ? w.displayName + " (" + w.name + ")" : w.name) + (w.exits?.length ? "" : " · " + t("no exit"))}))]}/><//>
-            <div className="ff-actions"><${Action} symbol="workflow" disabled=${!block.flow} onClick=${() => openFlow(block.flow)} text=${t("Open subflow")}/></div>`}
+            <div className="ff-actions"><${Action} symbol="workflow" disabled=${!block.flow} onClick=${() => openFlow(block.flow)} text=${t("Open subflow")}/></div>
+            <${ContractFields} key=${id} label=${t("Arguments passed to the subflow")} values=${block.arguments} change=${value => change({arguments: value})}/>`}
+        ${block.type === "exit" && html`<${ContractFields} key=${id} label=${t("Public return values")} values=${block.returns} change=${value => change({returns: value})}/>`}
         ${["command", "checks", "git", "github", "script"].includes(block.type) && html`<${EnvList} key=${id} env=${block.env} inputs=${definition.inputs ?? []} repos=${definition.repos ?? []} change=${env => change({env})}/>`}
         ${block.type !== "exit" && block.type !== "end" && html`<${Connections} definition=${definition} id=${id} edit=${edit} fixed=${fixed} note=${note}/>`}
-        ${(incoming(definition, id) > 1 && block.type !== "flow" || block.join) && html`<div className="ff-switch"><${Switch} checked=${block.join === "all"} label=${t("Wait for all incoming branches")}
+        ${(incoming(definition, id) > 1 || block.join) && html`<div className="ff-switch"><${Switch} checked=${block.join === "all"} label=${t("Wait for all incoming branches")}
             onChange=${e => change({join: e.target.checked ? "all" : null})}/></div>`}
         ${block.type === "agent" && html`<section className="ff-sec"><h3 className="ff-sec-title">${t("Model")}</h3>
             <${Choice} label=${t("Agent profile")} value=${block.profile} change=${value => change({profile: value})}

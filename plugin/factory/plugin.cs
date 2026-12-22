@@ -6,6 +6,7 @@
 #:include "Settings.cs"
 #:include "Updates.cs"
 #:include "Worker.cs"
+#:include "InvocationUi.cs"
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
@@ -83,6 +84,7 @@ public sealed partial class FactoryPlugin : PluginBase
     {
         public volatile AgentRequest Request = request;
         public volatile string? Reported = request.After;
+        public volatile string? Session;
         public readonly CancellationTokenSource Stopped = new();
     }
 
@@ -377,6 +379,80 @@ public sealed partial class FactoryPlugin : PluginBase
             return Task.CompletedTask;
         }
 
+        public async Task<string?> ReviewInHost(HumanReviewPrompt prompt)
+        {
+            if (!bridge.Ui.HasInteractiveUi || prompt.Ticket == null ||
+                !bridge.localReviews.TryRemove(prompt.Ticket, out var local) || !local.Accepts(prompt)) return null;
+            var german = HostLanguage == "de";
+            var (title, instruction) = prompt.Action switch
+            {
+                "stop-work" when german => ("Factory-Stopp prüfen",
+                    "Bestätige erst nach eigener Prüfung, dass alle aufgeführten Vorgänge und Agenten-Sessions tatsächlich beendet sind. Eine getrennte Verbindung beendet keine Arbeit. Die Prüfung gibt Ressourcen frei, aber schließt keinen Worker ab."),
+                "stop-work" => ("Review stopped Factory work",
+                    "Confirm only after personally checking that every listed operation and agent session has actually stopped. Losing the watch or connection does not stop work. This releases held resources; it does not settle the worker."),
+                "merge-not-applied" when german => ("Factory-Merge prüfen: nicht ausgeführt",
+                    "Prüfe genau diesen PR und Merge-Versuch auf GitHub: Der PR wurde nicht gemergt und es sind weder ein Merge noch Auto-Merge oder ein Warteschlangeneintrag offen. Brich bei Unsicherheit ab. Halte fest, was du geprüft hast."),
+                "merge-not-applied" => ("Review a Factory merge: not applied",
+                    "Confirm only if you verified this exact pull request and merge attempt at GitHub: it did not merge, and no merge operation, auto-merge, or queue entry remains pending. If you cannot establish that, cancel. Record what you checked."),
+                "merge-applied" when german => ("Factory-Merge prüfen: ausgeführt",
+                    "Bestätige nur, wenn du den Merge dieses PRs auf GitHub nachgewiesen hast. Halte den Nachweis fest. Factory wiederholt den Merge nicht und setzt den Lauf nicht automatisch fort."),
+                "merge-applied" => ("Review a Factory merge: applied",
+                    "Confirm only if you verified that this exact merge took effect at GitHub. Record where you checked the resulting merge. Factory will not repeat it or advance the run automatically."),
+                "invocation-decision" when german => ("In einem Factory-Aufruf entscheiden",
+                    "Bestätige nur, wenn du diesen Ausgang selbst wählen willst. Das aufrufende Kommando kann dir die Entscheidung nicht abnehmen."),
+                "invocation-decision" => ("Decide in a Factory invocation",
+                    "Confirm only if you intend to choose this port yourself. The invoking command cannot choose for you."),
+                "invocation-answer" when german => ("Unklare Zustellung einer Factory-Antwort prüfen",
+                    "Prüfe die Nachrichten und ausstehenden Prompts dieser Session. Die frühere Antwort darf weder zugestellt worden sein noch ausstehen. Gib bei erfolgter Zustellung oder Unsicherheit die Frage nicht für eine Wiederholung frei."),
+                "invocation-answer" => ("Review an uncertain Factory answer",
+                    "Confirm only after personally checking this session's turns and pending prompts. The earlier answer must not have been delivered or be in flight. If it was delivered or you are unsure, do not release this question for another answer."),
+                _ => ("", "")
+            };
+            if (title.Length == 0) return null;
+            var evidence = prompt.Evidence.Length == 0 ? "" : (german ? "\n\nGespeicherte Belege:\n" : "\n\nRecorded evidence:\n") + string.Join('\n', prompt.Evidence);
+            var message = german ? $"{instruction}\n\nLauf: {prompt.RunId}\nAufruf: {prompt.Invocation ?? "Hauptlauf"}\n{prompt.Subject}{evidence}"
+                : $"{instruction}\n\nRun: {prompt.RunId}\nInvocation: {prompt.Invocation ?? "root"}\n{prompt.Subject}{evidence}";
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(local.Closed);
+            timeout.CancelAfter(TimeSpan.FromMinutes(2));
+            if (!await bridge.Ui.ConfirmAsync(title, message, timeout.Token)) return null;
+            var reason = prompt.ReasonRequired ? await bridge.Ui.InputAsync(german ? "Festhalten, was du geprüft hast" : "Record what you checked",
+                cancellationToken: timeout.Token) : "";
+            return timeout.IsCancellationRequested ? null : reason;
+        }
+
+        public async Task<InvocationAnswerDelivery> SubmitInvocationAnswer(InvocationAnswerTarget target, string answer)
+        {
+            if (!bridge.working.TryGetValue(target.Request, out var watch) || watch.Session != target.Session ||
+                watch.Request.Project != target.Project || watch.Stopped.IsCancellationRequested)
+                return InvocationAnswerDelivery.Rejected;
+            var token = watch.Stopped.Token;
+            try
+            {
+                var turns = await bridge.Turns(target.Project, target.Session, token);
+                var status = (await bridge.Alta(target.Project, "alta.session.status", ["session", "status", target.Session], null, token)).Single();
+                if (Field(turns.LastOrDefault(), "runId") != target.QuestionTurn || Busy(status) ||
+                    token.IsCancellationRequested || !bridge.working.TryGetValue(target.Request, out var current) || current != watch)
+                    return InvocationAnswerDelivery.Rejected;
+            }
+            catch { return InvocationAnswerDelivery.Rejected; } // Only reads have run.
+            bridge.canvasAnswers[target.Session] = answer;
+            try
+            {
+                await bridge.Alta(target.Project, "alta.session.submitted", ["session", "send", target.Session, "--stdin", "--no-wait"], answer, token);
+                return InvocationAnswerDelivery.Accepted;
+            }
+            catch (IOException error) when (error.Message.StartsWith("session.notFound:", StringComparison.Ordinal))
+            {
+                bridge.canvasAnswers.TryRemove(new KeyValuePair<string, string>(target.Session, answer));
+                return InvocationAnswerDelivery.Rejected;
+            }
+            catch
+            {
+                // The host may have accepted the prompt before losing the response.
+                return InvocationAnswerDelivery.Unknown;
+            }
+        }
+
         public Task StartAgent(AgentRequest request)
         {
             // The service sends a request again after a reconnect, and when it has read a turn and waits for
@@ -488,7 +564,7 @@ public sealed partial class FactoryPlugin : PluginBase
 
     // The titles the Factory gives its sessions: what the run is about, the block and the id of the run; or Factory and
     // the id of a call, for a question of a script.
-    [GeneratedRegex(@"( · [0-9a-f]{12}$)|(^Factory [0-9a-f]{12}[/-])")]
+    [GeneratedRegex(@"( · [0-9a-f]{12}\z)|(\AFactory [0-9a-f]{12}[/-])|(\A[^\r\n]{1,44} · (?=[^\r\n]{1,64} · [0-9a-f]{12}/[0-9a-f]{32}\z)[A-Za-z][A-Za-z0-9_-]*(?:…|/[^\r\n]+)? · [0-9a-f]{12}/[0-9a-f]{32}\z)")]
     private static partial Regex FactoryTitle();
 
     private static bool Busy(JsonElement status) =>
@@ -537,6 +613,7 @@ public sealed partial class FactoryPlugin : PluginBase
                 known = (await Alta(request.Project, "alta.session.created", create.ToArray(), null, stop.Token)).Single();
             }
             session = Field(known, "sessionId")!;
+            watch.Session = session;
             var worktree = Field(known, "worktreeDirectory");
             await Tell(factory => factory.AgentStarted(new AgentSession(request.Id, session, worktree)));
 
@@ -630,7 +707,7 @@ public sealed partial class FactoryPlugin : PluginBase
     private async Task<JsonElement[]> Turns(string project, string session, CancellationToken token) =>
         await Alta(project, "alta.session.turn", ["session", "turns", session, "--last", "50"], null, token);
 
-    // The skill that lets agents build and run workflows of the Factory.
+    // The skills that let agents build, run and migrate Factory workflows.
     public override IEnumerable<PluginResourceContribution> GetResources()
     {
         yield return Resources.SkillRoot("skills");
@@ -1107,10 +1184,13 @@ public sealed partial class FactoryPlugin : PluginBase
         list.Add((_, _) => Run(context, "list", async (factory, project, _) => (await factory.ListRuns(project)).Select(Summary).ToArray(), listed));
         root.Add(list);
 
-        string? runId = null;
+        string? runId = null, shownInvocation = null;
         var show = new AltaCommand("show", "Show a run: where it stands and the output of every block.") { new CommandUsage(), new HelpOption() };
         show.Add("<run-id>", "The id of the run.", value => runId = value);
-        show.Add((_, _) => Run(context, "show", async (factory, _, _) => Shown(await factory.GetRun(Required(runId, "the id of the run"), true)), needsProject: false));
+        show.Add("invocation=", "Show only the selected invocation attempt, including its private steps.", value => shownInvocation = value);
+        show.Add((_, _) => Run(context, "show", async (factory, _, _) => shownInvocation == null
+            ? Shown(await factory.GetRun(Required(runId, "the id of the run"), true))
+            : await factory.GetInvocation(Required(runId, "the id of the run"), shownInvocation), needsProject: false));
         root.Add(show);
 
         var report = new AltaCommand("report", "Show the completion report of a run that has finished, as Markdown.") { new CommandUsage(), new HelpOption() };
@@ -1119,37 +1199,116 @@ public sealed partial class FactoryPlugin : PluginBase
         root.Add(report);
 
         string? block = null, port = null, note = null;
+        var decisionAt = new InvocationOptions();
         var decide = new AltaCommand("decide", "Choose the port of a block that waits for a person. A person decides there: from the session of an agent the command is refused, unless the block says that an agent may decide (agentDecides).") { new CommandUsage(), new HelpOption() };
         decide.Add("<run-id>", "The id of the run.", value => runId = value);
         decide.Add("block=", "The block that waits.", value => block = value);
         decide.Add("port=", "The port to follow.", value => port = value);
         decide.Add("note=", "A note for the blocks that come after.", value => note = value);
+        decisionAt.AddTo(decide);
         decide.Add((_, _) => Run(context, "decide", async (factory, _, _) =>
-            Shown(await factory.Decide(Required(runId, "the id of the run"), Required(block, "the block with --block"), Required(port, "the port with --port"), note, null, Caller(context))), needsProject: false));
+        {
+            var id = Required(runId, "the id of the run");
+            var name = Required(block, "the block with --block");
+            var choice = Required(port, "the port with --port");
+            if (decisionAt.Id == null) return Shown(await factory.Decide(id, name, choice, note, decisionAt.RootRound(), Caller(context)));
+            var step = decisionAt.Step(name);
+            return Shown(FromAgent(context) ? await factory.DecideInInvocation(id, step, choice, note)
+                : await LocalInvocationDecision(factory, id, step, choice, note, context.CancellationToken));
+        }, needsProject: false));
         root.Add(decide);
 
         string? asked = null; var answerStdin = false;
+        var answerAt = new InvocationOptions();
         var answer = new AltaCommand("answer", "Answer the question a block of a run asks, with the text from standard input. The answer goes to the agent's session; a run from an issue or pull request gets it there too.") { new CommandUsage(), new HelpOption() };
         answer.Add("<run-id>", "The id of the run.", value => runId = value);
         answer.Add("block=", "The block that asks.", value => asked = value);
         answer.Add("stdin", "Read the answer from standard input.", _ => answerStdin = true);
-        answer.Add((_, token) => Run(context, "answer", async (_, _, cancellation) =>
+        answerAt.AddTo(answer);
+        answer.Add((_, token) => Run(context, "answer", async (factory, _, cancellation) =>
         {
             if (!answerStdin) throw new InvalidOperationException("Give the answer with --stdin.");
-            return Shown(await AnswerQuestion(Required(runId, "the id of the run"), Required(asked, "the block with --block"), await context.Stdin.ReadToEndAsync(cancellation), Caller(context), cancellation));
+            var id = Required(runId, "the id of the run");
+            var name = Required(asked, "the block with --block");
+            var text = await context.Stdin.ReadToEndAsync(cancellation);
+            return Shown(answerAt.Id == null
+                ? await AnswerQuestion(id, name, text, Caller(context), cancellation, answerAt.RootRound())
+                : await factory.AnswerInInvocation(id, answerAt.Step(name), text));
         }, needsProject: false));
         root.Add(answer);
 
-        string? failed = null;
+        string? unsettledAnswer = null;
+        var reviewAnswerAt = new InvocationOptions();
+        var reviewAnswer = new AltaCommand("review-answer", "Review an uncertain answer in the CodeAlta window. Do not retry until you have checked its session.") { new CommandUsage(), new HelpOption() };
+        reviewAnswer.Add("<run-id>", "The root run.", value => runId = value);
+        reviewAnswer.Add("block=", "The block whose answer is uncertain.", value => unsettledAnswer = value);
+        reviewAnswerAt.AddTo(reviewAnswer);
+        reviewAnswer.Add((_, _) => Run(context, "review-answer", async (factory, _, _) =>
+        {
+            RequireLocalReviewer(context);
+            var id = Required(runId, "the id of the run");
+            var step = reviewAnswerAt.Step(Required(unsettledAnswer, "the block with --block"));
+            return Shown(await LocalAnswerReview(factory, id, step, context.CancellationToken));
+        }, needsProject: false));
+        root.Add(reviewAnswer);
+
+        string? failed = null, retryConfirmation = null;
         var fromStart = false;
+        var retryPreview = false;
+        var retryAt = new InvocationOptions();
         var retry = new AltaCommand("retry", "Run a block again that failed or was interrupted, or let a block its limit stopped run once more. What the block did before it failed, such as a comment it posted, is not done again. A person lets a block past its limit: from the session of an agent that retry is refused, as an agent that lifts its own limit would have none.") { new CommandUsage(), new HelpOption() };
         retry.Add("<run-id>", "The id of the run.", value => runId = value);
         retry.Add("block=", "The block to run again.", value => failed = value);
         retry.Add("from-start", "Run every step of the block again, also those that had a result.", _ => fromStart = true);
+        retryAt.AddTo(retry);
+        retry.Add("preview", "Inspect effects before retrying an invocation (without --block), or one of its blocks.", _ => retryPreview = true);
+        retry.Add("confirm=", "The confirmation returned by a current invocation retry preview.", value => retryConfirmation = value);
         retry.Add((_, _) => Run(context, "retry", async (factory, _, _) =>
-            Shown(await factory.Retry(Required(runId, "the id of the run"), Required(failed, "the block with --block"), fromStart, Caller(context))), needsProject: false));
+        {
+            var id = Required(runId, "the id of the run");
+            if (retryAt.Id == null)
+            {
+                if (retryPreview || retryConfirmation != null) throw new InvalidOperationException("Give --invocation to review an invocation retry.");
+                return Shown(await factory.Retry(id, Required(failed, "the block with --block"), fromStart, Caller(context), retryAt.RootRound()));
+            }
+            if (fromStart || retryPreview && retryConfirmation != null) throw new InvalidOperationException("Use --preview or --confirm for an invocation retry, not --from-start.");
+            var step = failed == null ? retryAt.Whole() : retryAt.Step(failed);
+            if (retryPreview) return await factory.PreviewRetryInInvocation(id, retryAt.Id, step);
+            return Shown(await factory.RetryInInvocation(id, retryAt.Id, step, Required(retryConfirmation, "--preview first and then --confirm"), Caller(context)));
+        }, needsProject: false));
         root.Add(retry);
 
+        string? stopInvocation = null; var stopPreview = false;
+        var reviewStop = new AltaCommand("review-stop", "Review an uncertain stop in the CodeAlta window; no work or worker is settled by this review.") { new CommandUsage(), new HelpOption() };
+        reviewStop.Add("<run-id>", "The root run.", value => runId = value);
+        reviewStop.Add("invocation=", "The stopped invocation attempt; omit it to review the root stop.", value => stopInvocation = value);
+        reviewStop.Add("preview", "Show the open calls and any unsettled child attempts without requesting confirmation.", _ => stopPreview = true);
+        reviewStop.Add((_, _) => Run(context, "review-stop", async (factory, _, _) =>
+        {
+            var id = Required(runId, "the id of the run");
+            if (stopPreview) return await factory.PreviewStopReview(id, stopInvocation);
+            RequireLocalReviewer(context);
+            return Shown(await InLocalReview("stop-work", id, stopInvocation, null,
+                ticket => factory.ReviewStop(id, stopInvocation, ticket), context.CancellationToken));
+        }, needsProject: false));
+        root.Add(reviewStop);
+
+        string? mergeCall = null, mergeOutcome = null;
+        var reviewMerge = new AltaCommand("review-merge", "Inspect uncertain merge calls or verify one in the CodeAlta window.") { new CommandUsage(), new HelpOption() };
+        reviewMerge.Add("<run-id>", "The root run of the journaled merge.", value => runId = value);
+        reviewMerge.Add("call=", "The exact call key; omit it to list uncertain merges.", value => mergeCall = value);
+        reviewMerge.Add("outcome=", "applied or not-applied, after inspecting GitHub; confirmed separately in the CodeAlta window.", value => mergeOutcome = value);
+        reviewMerge.Add((_, _) => Run(context, "review-merge", async (factory, _, _) =>
+        {
+            var id = Required(runId, "the id of the run");
+            if (mergeCall == null && mergeOutcome == null) return await factory.ListMergeReviews(id);
+            RequireLocalReviewer(context);
+            if (mergeOutcome is not ("applied" or "not-applied")) throw new InvalidOperationException("Give --outcome applied or not-applied.");
+            var call = Required(mergeCall, "the exact --call");
+            return Shown(await InLocalReview("merge-" + mergeOutcome, id, null, call,
+                ticket => factory.ReviewMerge(id, call, mergeOutcome == "applied", ticket), context.CancellationToken));
+        }, needsProject: false));
+        root.Add(reviewMerge);
 
         var samples = new AltaCommand("samples", "The samples of the plugin: agent presets, workflows, and an automation that starts issue-triage when an issue gets a label. Installed, they are copies of your own; what exists is kept.") { new CommandUsage(), new HelpOption() };
         string? sampleProject = null, sampleLabel = null; bool presets = false, flows = false, withAutomation = false, updateSamples = false;
@@ -1239,11 +1398,16 @@ public sealed partial class FactoryPlugin : PluginBase
         root.Add(schema);
 
         string? migration = null, migrationProject = null, confirmation = null, destination = null;
-        bool allLocal = false, preview = false;
+        bool allLocal = false, preview = false, migrationStdin = false, migrationNeeded = false;
+        var reviewedSites = new List<string>();
         var migrate = new AltaCommand("migrate", "Preview a workflow migration. Apply only a single confirmed preview.") { new CommandUsage(), new HelpOption() };
         migrate.Add("<workflow>?", "Local workflow name or explicitly shared/<name>.", value => migration = value);
         migrate.Add("all", "Preview all local workflows.", _ => allLocal = true);
+        migrate.Add("needed", "List saved local and shared workflows that need migration for format-4 calls; does not write.", _ => migrationNeeded = true);
         migrate.Add("dry-run", "Show changes and validation errors without writing.", _ => preview = true);
+        migrate.Add("stdin", "Read the complete, manually reconciled target workflow from stdin. Give the same draft for preview and confirmation.", _ => migrationStdin = true);
+        migrate.Add("reviewed=", "One site ID from this exact draft's preview. Repeat for each site; requires --stdin.", value =>
+            reviewedSites.Add(value ?? ""));
         migrate.Add("confirm=", "The confirmation token from the preview.", value => confirmation = value);
         migrate.Add("to=", "The target format from the preview.", value => destination = value);
         migrate.Add("project=", "The project of the workflow.", value => migrationProject = value);
@@ -1252,17 +1416,31 @@ public sealed partial class FactoryPlugin : PluginBase
             var failed = false;
             var code = await Run(context, "migrate", async (factory, project, token) =>
             {
+                if (migrationNeeded)
+                {
+                    if (migration != null || allLocal || preview || migrationStdin || confirmation != null || destination != null || reviewedSites.Count != 0)
+                        throw new InvalidOperationException("Use --needed without migration or preview arguments.");
+                    var inventory = await factory.ListWorkflowMigrationNeeds(await ProjectDirectory(project, token));
+                    failed = inventory.Unchecked.Length > 0;
+                    return inventory;
+                }
                 int? target = null;
-                if (allLocal == (migration != null) || allLocal && !preview || preview && (confirmation != null || destination != null))
+                if (allLocal == (migration != null) || allLocal && (!preview || migrationStdin) || preview && (confirmation != null || destination != null))
                     throw new InvalidOperationException("Preview <workflow> or --all with --dry-run. Only a single workflow can be confirmed.");
+                if (!migrationStdin && reviewedSites.Count > 0) throw new InvalidOperationException("--reviewed requires --stdin.");
                 if (!preview)
                 {
                     Required(confirmation, "--dry-run first, then --confirm <token> --to <format>");
                     if (!int.TryParse(destination, out var version)) throw new InvalidOperationException("Give --to <format>.");
                     target = version;
                 }
-                var results = await factory.MigrateWorkflows(await ProjectDirectory(project, token), migration, confirmation, target);
+                var directory = await ProjectDirectory(project, token);
+                var results = migrationStdin
+                    ? await factory.MigrateWorkflowDraft(directory, migration!, await context.Stdin.ReadToEndAsync(token), confirmation, target, reviewedSites.ToArray())
+                    : await factory.MigrateWorkflows(directory, migration, confirmation, target);
                 failed = results.Any(r => r.Errors.Length != 0);
+                if (results.Any(r => r.Backup != null))
+                    Announce("workflows.changed", migration?.StartsWith("shared/", StringComparison.Ordinal) == true ? null : project, new { });
                 return results;
             }, migrationProject);
             return code == 0 && failed ? 1 : code;
@@ -1323,6 +1501,41 @@ public sealed partial class FactoryPlugin : PluginBase
     private static RunOrigin Caller(PluginAltaCommandContext context) =>
         context.SourceSessionId is { } session ? new RunOrigin("agent", session) : new RunOrigin("alta");
 
+    private sealed class InvocationOptions
+    {
+        public string? Id { get; private set; }
+        private int? round, attempt, generation;
+
+        public void AddTo(AltaCommand command)
+        {
+            command.Add("invocation=", "The exact invocation attempt id from show.", value => Id = value);
+            command.Add("round=", "The zero-based round of the block.", value => round = Number(value, "round"));
+            command.Add("attempt=", "The zero-based attempt of this invocation.", value => attempt = Number(value, "attempt"));
+            command.Add("generation=", "The work generation from show (0 before a local retry).", value => generation = Number(value, "generation"));
+        }
+
+        public InvocationBlockRef Step(string block) => new(Required(Id, "--invocation"), block,
+            round ?? throw new InvalidOperationException("Give --round from the invocation detail."),
+            attempt ?? throw new InvalidOperationException("Give --attempt from the invocation detail."), generation ?? 0);
+
+        public int? RootRound()
+        {
+            if (attempt != null || generation != null) throw new InvalidOperationException("Use --attempt and --generation with --invocation.");
+            return round;
+        }
+
+        public InvocationBlockRef? Whole()
+        {
+            if (round != null || attempt != null || generation != null)
+                throw new InvalidOperationException("For a whole invocation retry, use the exact --invocation id without block coordinates.");
+            return null;
+        }
+
+        private static int Number(string? value, string name) =>
+            int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number)
+                ? number : throw new InvalidOperationException($"Give --{name} as a nonnegative integer.");
+    }
+
     private static string Required(string? value, string what) =>
         string.IsNullOrWhiteSpace(value) ? throw new InvalidOperationException("Give " + what + ".") : value;
 
@@ -1350,7 +1563,9 @@ public sealed partial class FactoryPlugin : PluginBase
     private static object Shown(RunInfo run) => new
     {
         run.Id, run.Workflow, run.Project, run.Status, run.Outcome, Error = run.Error?.In(HostLanguage), run.WorkflowChanged, run.Waiting, run.Task, run.Inputs, run.CreatedAt, run.EndedAt, run.ConcurrencyKey, run.Origin,
-        run.RestartOf, run.RestartedBy, run.Cancellation, run.Verdict, run.Events, run.Continues, run.ContinuedBy, run.Walk, run.Tokens, run.Returns, run.Pause,
+        run.RestartOf, run.RestartedBy, run.Cancellation, run.Verdict, run.Events, run.Continues, run.ContinuedBy, run.Invocations, run.StopReviewPending,
+        run.InvocationMeasure,
+        run.Walk, run.Tokens, run.Returns, run.Pause,
         Checkpoints = run.Checkpoints?.Select(Shown).ToArray(),
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree, run.Repos,
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief,

@@ -72,11 +72,18 @@ function Updates({info, invoke, busy}) {
         ${blocked && html`<div className="ff-banner" role="alert"><div>
             <b>${t("Update paused: {n} of {total} workflows need review.", {n: preview.issues.length, total: preview.count})}</b>
             <ul>${preview.issues.map(issue => html`<li><strong>${issue.name}</strong> · ${issue.reason === "unknown" ? t("Unknown or unreadable format")
-                : t("Format {version}", {version: issue.version}) + " · " + (issue.reason === "migration"
+                : t("Format {version}", {version: issue.version}) + " · " + (issue.needsCurrentMigration
+                    ? t("Migrate now in the Factory canvas or use the codealta-factory-migrate skill.")
+                    : issue.reason === "migration"
                     ? t("Migration to format {target} available in the new release", {target: preview.target})
                     : t("Not fully supported; manual review required"))}</li>`)}</ul>
             ${t("Review the release notes before upgrading. No workflows were changed. Migration requires separate approval.")}
         </div></div>`}
+        ${confirm && preview.subflowFormat === 4 && html`<ul className="ff-hint">
+            <li>${t("New subflow calls need format 4. Migrate old callers and their children explicitly; saved flat runs still resume.")}</li>
+            <li>${t("A reported cost without a currency is USD. Costs in different currencies are shown separately.")}</li>
+            <li>${t("A queued or automatic merge is not a completed merge, even in a flat workflow. If the PR is not confirmed merged, inspect it before any retry.")}</li>
+        </ul>`}
         ${confirm && !blocked && html`<div className="ff-banner" role="status">${icon("info", 14)}
             <span>${!info.service ? t("Start the service first.") : info.service.connections > 1 ? t("Close other CodeAlta instances first.")
                 : t("Save your drafts first. This replaces the plugin and restarts the Factory service.")}

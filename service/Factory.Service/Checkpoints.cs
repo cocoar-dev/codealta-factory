@@ -204,13 +204,32 @@ public sealed partial class RunEngine
     // The checkpoint itself, for who holds the lock of the run.
     private async Task<CheckpointRow?> Take(FactoryDb db, RunRow run, string kind, string? label, RunOrigin? by, Action<string>? at, CancellationToken token)
     {
-        if (!Owns(run)) throw NotOwner(run);
-        var rows = await db.Blocks.AsNoTracking().Where(b => b.RunId == run.Id).ToListAsync(token);
+        if (!Owns(run))
+        {
+            if (kind is "wait" or "finish") return null;
+            throw NotOwner(run);
+        }
+        var definition = Definition(run);
+        var scoped = HasInvocationGraph(definition);
+        var work = scoped ? await ReadRunWork(db, run, definition, token) : null;
+        var rows = work?.Rows ?? await db.Blocks.AsNoTracking().Where(b => b.RunId == run.Id).ToListAsync(token);
+        if (work != null)
+        {
+            if (kind == "wait" && !rows.Any(r => r.Status == BlockStatus.Waiting)) return null;
+            var busy = InvocationHandoverFault(run, work);
+            if (busy == null && PreparingWorktree(run, await db.RunRepos.AsNoTracking().Where(r => r.RunId == run.Id).ToListAsync(token)))
+                busy = M("Ein Worktree wird noch vorbereitet.", "A worktree is still being prepared.");
+            if (busy != null)
+            {
+                if (kind is "wait" or "finish") return null;
+                throw new FactoryException(busy);
+            }
+        }
         var worktrees = await Worktrees(db, run);
         var before = await db.Checkpoints.Where(c => c.RunId == run.Id).OrderByDescending(c => c.Number).FirstOrDefaultAsync(token);
-        if (kind == "wait")
+        if (kind is "wait" or "finish")
         {
-            if (rows.Any(r => r.Status is BlockStatus.Running or BlockStatus.Asking)) return null;
+            if (kind == "wait" && !scoped && rows.Any(r => r.Status is BlockStatus.Running or BlockStatus.Asking)) return null;
             // The same files as before, as after a decision that changed nothing: no second checkpoint of them.
             if (before is { State: CheckpointState.Complete or CheckpointState.Incomplete })
             {
@@ -219,11 +238,12 @@ public sealed partial class RunEngine
                 if (Describe(before).Repos.Select(r => r.Tree).SequenceEqual(now)) return null;
             }
         }
-        var last = rows.Where(r => r.Status == BlockStatus.Done).MaxBy(r => r.EndedAt);
+        var last = rows.Where(r => r.Status == BlockStatus.Done && (work == null || work.Block(r)?.Type is not ("flow" or "exit"))).MaxBy(r => r.EndedAt);
         var row = new CheckpointRow
         {
             RunId = run.Id, Number = (before?.Number ?? 0) + 1, At = DateTime.UtcNow, Kind = kind, State = CheckpointState.Pending,
-            Label = string.IsNullOrWhiteSpace(label) ? null : label.Trim(), AfterBlock = last?.BlockId, AfterRound = last?.Round, Repos = "[]",
+            Label = string.IsNullOrWhiteSpace(label) ? null : label.Trim(), AfterBlock = last == null ? null : work?.PublicBlock(last) ?? last.BlockId,
+            AfterRound = last?.InvocationId == "" ? last.Round : null, Repos = "[]",
             By = by == null ? null : JsonSerializer.Serialize(by, WorkflowDefinition.Json)
         };
         db.Checkpoints.Add(row);

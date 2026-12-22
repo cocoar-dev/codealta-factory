@@ -1,4 +1,5 @@
 using Factory.Service;
+using System.Text.Json.Nodes;
 
 namespace Factory.Tests;
 
@@ -317,5 +318,96 @@ public class FlowTests
         var other = Definition(["a", "b"], "start.next -> a", "a.pass -> b", "b.pass -> end");
         var position = await flow.Start("run", first);
         await Assert.ThrowsAsync<InvalidOperationException>(() => flow.Resume("run", other, position.State, "a", "pass"));
+    }
+
+    [Fact]
+    public async Task Exact_bookmarks_address_only_their_instance_and_round_after_restart()
+    {
+        var graph = Definition(["hold"], "start.next -> hold", "hold.next -> hold", "hold.done -> end");
+        FlowPosition left, right;
+        await using (var flow = new FlowRunner())
+        {
+            left = await flow.Start("run/left", graph);
+            right = await flow.Start("run/right", graph);
+        }
+        var original = Assert.Single(left.Bookmarks);
+        var other = Assert.Single(right.Bookmarks);
+        Assert.Equal("hold", original.BlockId);
+        Assert.Equal(original.BlockId, other.BlockId);
+
+        await using var reloaded = new FlowRunner();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reloaded.ResumeBookmark("run/left", graph, right.State, original, "done"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reloaded.ResumeBookmark("run/left", graph, left.State, other, "done"));
+        var loop = await reloaded.ResumeBookmark("run/left", graph, left.State, original, "next");
+        Assert.False(loop.Finished);
+        var next = Assert.Single(loop.Bookmarks);
+        Assert.NotEqual(original.Id, next.Id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reloaded.ResumeBookmark("run/left", graph, loop.State, original, "done"));
+        Assert.True((await reloaded.ResumeBookmark("run/left", graph, loop.State, next, "done")).Finished);
+        Assert.True((await reloaded.ResumeBookmark("run/right", graph, right.State, other, "done")).Finished);
+    }
+
+    [Fact]
+    public async Task Precise_bookmarks_can_resume_a_parallel_join_in_either_order()
+    {
+        await using var flow = new FlowRunner();
+        var graph = Definition(["left", "right", "join*"], "start.next -> left", "start.next -> right",
+            "left.pass -> join", "right.pass -> join", "join.pass -> end");
+        foreach (var first in new[] { "left", "right" })
+        {
+            var instance = $"run/{first}";
+            var position = await flow.Start(instance, graph);
+            var chosen = Assert.Single(position.Bookmarks, b => b.BlockId == first);
+            var other = Assert.Single(position.Bookmarks, b => b.BlockId != first);
+            var pending = await flow.ResumeBookmark(instance, graph, position.State, chosen, "pass");
+            Assert.Equal(other, Assert.Single(pending.Bookmarks));
+            var joined = await flow.ResumeBookmark(instance, graph, pending.State, other, "pass");
+            var join = Assert.Single(joined.Bookmarks);
+            Assert.Equal("join", join.BlockId);
+            Assert.True((await flow.ResumeBookmark(instance, graph, joined.State, join, "pass")).Finished);
+        }
+    }
+
+    [Fact]
+    public async Task Parallel_graph_instances_can_resume_a_namesake_block_in_either_scope()
+    {
+        await using var flow = new FlowRunner();
+        var graph = Definition(["hold"], "start.next -> hold", "hold.next -> hold", "hold.done -> end");
+        var positions = await Task.WhenAll(flow.Start("run/first", graph), flow.Start("run/second", graph));
+        var first = Assert.Single(positions[0].Bookmarks);
+        var second = Assert.Single(positions[1].Bookmarks);
+        Assert.Equal(first.BlockId, second.BlockId);
+        var advanced = await Task.WhenAll(
+            flow.ResumeBookmark(first.InstanceId, graph, positions[0].State, first, "done"),
+            flow.ResumeBookmark(second.InstanceId, graph, positions[1].State, second, "next"));
+        Assert.True(advanced[0].Finished);
+        Assert.False(advanced[1].Finished);
+        var next = Assert.Single(advanced[1].Bookmarks);
+        Assert.Equal(second.InstanceId, next.InstanceId);
+        Assert.NotEqual(second.Id, next.Id);
+    }
+
+    [Fact]
+    public async Task A_saved_state_with_two_namesake_bookmarks_can_resume_the_second_before_the_first()
+    {
+        await using var runner = new FlowRunner();
+        const string instance = "run/child";
+        var graph = Definition(["first", "second"], "start.next -> first", "start.next -> second",
+            "first.done -> end", "second.done -> end");
+        var initial = await runner.Start(instance, graph);
+        var first = Assert.Single(initial.Bookmarks, b => b.BlockId == "first");
+        var second = Assert.Single(initial.Bookmarks, b => b.BlockId == "second");
+        // This Elsa version coalesces convergence on one node. Give two genuinely pending contexts the same
+        // logical block ID in the saved state to exercise Factory's selector without a join or a mocked resume.
+        var state = JsonNode.Parse(initial.State)!;
+        var bookmarks = state["bookmarks"]!["$values"]!.AsArray();
+        bookmarks.Single(b => b!["id"]!.GetValue<string>() == second.Id)!["activityId"] = first.BlockId;
+        var saved = state.ToJsonString();
+        var later = await runner.ResumeBookmark(instance, graph, saved, second with { BlockId = first.BlockId }, "done");
+        Assert.False(later.Finished);
+        Assert.Equal(first, Assert.Single(later.Bookmarks));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.ResumeBookmark(instance, graph, later.State, second with { BlockId = first.BlockId }, "done"));
+        Assert.True((await runner.ResumeBookmark(instance, graph, later.State, first, "done")).Finished);
     }
 }

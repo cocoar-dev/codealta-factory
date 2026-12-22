@@ -89,6 +89,13 @@ public class UpdateTests
         Assert.Equal("unknown", FactoryPlugin.FormatRisk(target, null));
         Assert.Equal("manual", FactoryPlugin.FormatRisk(target with { Executable = [3], Writable = [2,3], Migratable = [] }, 2));
         Assert.Null(FactoryPlugin.FormatRisk(target with { Writable = [2,3] }, 2));
+        var executable = target with { Readable = [2, 3, 4], Executable = [2, 3, 4], Writable = [2, 3, 4], Migratable = [2, 3] };
+        Assert.Equal("migration", FactoryPlugin.FileFormatRisk(executable, new("legacy-caller", 3, true, false, true, 4, "migration-required")));
+        var known = FactoryPlugin.UpdateIssue(executable, new("legacy-caller", 3, true, false, true, 4, "migration-required"), "project/");
+        Assert.Equal(new FactoryPlugin.FormatIssue("project/legacy-caller", 3, "migration", NeedsCurrentMigration: true), known);
+        Assert.False(FactoryPlugin.UpdateIssue(target, new("old", 2, true, true, true, 3, "supported"), "")!.NeedsCurrentMigration);
+        Assert.Null(FactoryPlugin.FileFormatRisk(executable, new("flat", 3, true, true, true, 4, "supported")));
+        Assert.Null(FactoryPlugin.FileFormatRisk(executable, new("caller", 4, true, true, true, null, "supported")));
         Assert.Throws<System.Text.Json.JsonException>(() => FactoryPlugin.TargetFormats("1.0.1", manifest));
         Assert.Throws<System.Text.Json.JsonException>(() => FactoryPlugin.TargetFormats("1.0.0", "{}"));
         Assert.Throws<System.Text.Json.JsonException>(() => FactoryPlugin.TargetFormats("1.0.0", manifest.Replace("[3]", "[]")));

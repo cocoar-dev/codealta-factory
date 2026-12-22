@@ -101,7 +101,7 @@ public sealed partial class RunEngine
     }
 
     private static async Task<Ways> WaysOf(FactoryDb db, RunRow run) =>
-        Ways.Of(run, await db.Events.AsNoTracking().Where(e => e.RunId == run.Id && e.Kind == ResetKind).ToListAsync());
+        Ways.Of(run, await db.Events.AsNoTracking().Where(e => e.RunId == run.Id && e.InvocationId == "" && e.Kind == ResetKind).ToListAsync());
 
     // How often the connection that led to a round of block sent work back, this round included, and its limit; null when
     // the round does not come back by the rule. rows: the rounds of the run so far, without this one.
@@ -163,8 +163,8 @@ public sealed partial class RunEngine
     {
         seen ??= [];
         seen.Add(run.Id);
-        rows ??= await db.Blocks.AsNoTracking().Where(b => b.RunId == run.Id).ToListAsync(token);
-        var events = await db.Events.AsNoTracking().Where(e => e.RunId == run.Id && e.Kind == ResetKind).ToListAsync(token);
+        rows ??= await db.FlatFlow(run.Id).Rounds.AsNoTracking().ToListAsync(token);
+        var events = await db.Events.AsNoTracking().Where(e => e.RunId == run.Id && e.InvocationId == "" && e.Kind == ResetKind).ToListAsync(token);
         var walk = WalkOf(run);
         LineCount[]? before = null;
         if (walk is { Returns: null } && run.Continues != null && !seen.Contains(run.Continues) && seen.Count < ChainLinks
@@ -243,7 +243,7 @@ public sealed partial class RunEngine
             if (!definition.LimitsReturns)
                 throw new FactoryException(M("Dieser Workflow zählt Runden (Format 2), keine Rückwege: Es gibt keinen Zähler einer Verbindung.", "This workflow counts rounds (format 2), not ways back: no connection has a counter."));
             var port = PortOf(definition, named.Trim(), out var fault) ?? throw new FactoryException(fault!);
-            var rows = await db.Blocks.AsNoTracking().Where(b => b.RunId == runId).ToListAsync();
+            var rows = await db.FlatFlow(runId).Rounds.AsNoTracking().ToListAsync();
             var after = rows.Select(b => (long?)b.Id).Max() ?? 0;
             // A block the limit of this port stopped stays stopped: it goes on once retried, which the event says.
             var retry = rows.Where(r => r is { NotRun: true, Status: BlockStatus.Failed } && Facts.Cause(r) is { } led && led.Block == port.Block && led.Port == port.Port)

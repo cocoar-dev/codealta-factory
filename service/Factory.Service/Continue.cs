@@ -18,7 +18,10 @@ namespace Factory.Service;
 // before there was a choice all migrated.
 public sealed record Handover(string Run, string Workflow, string Task, string? Base, int Checkpoint, string CheckpointState, string? CheckpointRef, CheckpointGap[] Gaps,
     int Files, string[] Changed, BlockResult[] Results, OutwardEffect[] Effects, bool Fresh = true, string[]? At = null, int Carried = 0, CrossedLine[]? Crossed = null,
-    bool Migrated = true);
+    bool Migrated = true)
+{
+    public string[]? UnclearEffects { get; init; }
+}
 
 // What the block that gave a carried round was when it gave it, kept with the round however often it is carried on:
 // its type, its repository, whether it acted outward, whether it changed since, and whether a later round of the block
@@ -119,7 +122,7 @@ public sealed partial class RunEngine
     // Why a run cannot be continued now; null when it can. A run is continued where nothing of it works: at its wait
     // blocks, stopped at a failed block, finished or cancelled, and only by who owns its worktree.
     // by: the session of an agent does not continue a run past a wait block that takes no decision from one.
-    private static Message? NotContinued(RunRow run, WorkflowDefinition definition, List<BlockRow> rows, RunOrigin? by)
+    private Message? NotContinued(RunRow run, RunWork work, bool scoped, RunOrigin? by)
     {
         if (run.ContinuedBy != null) return NotOwner(run).Text;
         if (string.IsNullOrEmpty(run.Worktree))
@@ -135,15 +138,20 @@ public sealed partial class RunEngine
         if (PausedByPerson(run) && !IsPerson(by))
             return M($"Eine Person hat den Lauf pausiert: Weiter geht er durch eine Person, mit „Lauf manipulieren…“ oder „Weiterlaufen lassen“ im Canvas der Factory, oder mit `alta factory continue {run.Id}` oder `alta factory resume {run.Id}` in einem Terminal. Die Session eines Agenten hebt die Pause einer Person nicht auf, auch nicht durch Fortsetzen.",
                 $"A person paused the run: a person lets it go on, with Manipulate… or Let it run in the Factory canvas, or with `alta factory continue {run.Id}` or `alta factory resume {run.Id}` in a terminal. The session of an agent does not lift the pause of a person, also not by continuing.");
-        if (rows.FirstOrDefault(r => r.Status is BlockStatus.Running or BlockStatus.Asking) is { } busy && run.Status is RunStatus.Running or RunStatus.Blocked)
+        if (work.HasUncertainMerge()) return MergeModule.EarlierMerge().Text;
+        if ((scoped || run.ScopedStop) && InvocationHandoverFault(run, work) is { } fault) return fault;
+        if (!scoped && work.Rows.FirstOrDefault(r => r.Status is BlockStatus.Running or BlockStatus.Asking) is { } busy &&
+            run.Status is RunStatus.Running or RunStatus.Blocked)
             return busy.Status == BlockStatus.Asking
                 ? M($"'{busy.BlockId}' wartet auf eine Antwort. Erst antworten oder den Lauf abbrechen.", $"'{busy.BlockId}' waits for an answer. Answer it or cancel the run first.")
                 : M($"'{busy.BlockId}' arbeitet noch. Fortsetzen geht, wenn kein Baustein arbeitet.", $"'{busy.BlockId}' is still working. A run is continued when none of its blocks works.");
-        // Whatever the state of the run: one that stopped at a failed block of another branch still waits for the person
-        // here, and so does a wait block a pause holds, which waits for the person once the run goes on.
-        if (rows.Where(r => r.Status is BlockStatus.Waiting or BlockStatus.Paused).Select(r => definition.Blocks.FirstOrDefault(b => b.Id == r.BlockId)).FirstOrDefault(b => b != null && !Decides(b, by)) is { } guard)
-            return M($"Bei '{guard.Id}' entscheidet eine Person; die Session eines Agenten setzt den Lauf dort nicht fort. Im Canvas der Factory oder mit `alta factory continue` in einem Terminal.",
-                $"A person decides at '{guard.Id}'; the session of an agent does not continue the run there. In the Factory canvas, or with `alta factory continue` in a terminal.");
+        // Whatever the state of the run: one that stopped at a failed block of another branch still waits for the person here.
+        if (work.Rows.FirstOrDefault(r => (r.Status is BlockStatus.Waiting or BlockStatus.Paused ||
+                scoped && r.InvocationId != "" && r.Status == BlockStatus.Cancelled && !r.NotRun)
+                && (!scoped || work.CurrentDecision(r))
+                && work.Block(r) is { Type: "wait" } wait && !Decides(wait, by)) is { } guard)
+            return M($"Bei '{work.PublicBlock(guard)}' entscheidet eine Person; die Session eines Agenten setzt den Lauf dort nicht fort. Im Canvas der Factory oder mit `alta factory continue` in einem Terminal.",
+                $"A person decides at '{work.PublicBlock(guard)}'; the session of an agent does not continue the run there. In the Factory canvas, or with `alta factory continue` in a terminal.");
         return null;
     }
 
@@ -165,14 +173,14 @@ public sealed partial class RunEngine
     // at: the blocks a person named to go on at; crossed: the connections the token was put on at their beginning.
     // migrated: the new run takes the workflow as it is now, not the version of the run.
     private static Handover HandoverOf(RunRow run, List<BlockRow> rows, int checkpoint, CheckpointRepo[] repos, string state, OutwardEffect[] done, List<BlockRow>? carried,
-        string[]? at, CrossedLine[]? crossed, bool migrated)
+        string[]? at, CrossedLine[]? crossed, bool migrated, string[]? unclear = null)
     {
         var own = repos.FirstOrDefault(r => r.Name == "");
-        var results = Latest(rows).Where(r => r.Output != null && carried?.Contains(r) != true)
+        var results = Latest(rows.Where(r => r.InvocationId == "").ToList()).Where(r => r.Output != null && carried?.Contains(r) != true)
             .OrderBy(r => r.EndedAt ?? r.StartedAt).ThenBy(r => r.Id).Select(r => new BlockResult(r.BlockId, r.Round, r.Port, r.Output!)).ToArray();
         return new Handover(run.Id, run.Workflow, run.Task, run.TargetCommit ?? own?.Head, checkpoint, state, Git.CheckpointRef(run.Id, checkpoint),
             repos.SelectMany(r => r.Gaps.Select(g => r.Name == "" ? g : g with { Path = r.Name + ": " + g.Path })).ToArray(), own?.Files ?? 0, own?.Changed ?? [], results, done,
-            carried == null, at, carried?.Count ?? 0, crossed is { Length: > 0 } ? crossed : null, migrated);
+            carried == null, at, carried?.Count ?? 0, crossed is { Length: > 0 } ? crossed : null, migrated) { UnclearEffects = unclear };
     }
 
     internal static CarriedMade? MadeOf(BlockRow row) => row.MadeBy == null ? null : JsonSerializer.Deserialize<CarriedMade>(row.MadeBy, WorkflowDefinition.Json);
@@ -356,6 +364,9 @@ public sealed partial class RunEngine
         if (handover.Effects.Length > 0)
             text.Append(german ? "- Nach außen ging bereits, und ist nicht noch einmal zu tun: " : "- What went outward already, and is not to be done again: ")
                 .Append(string.Join("; ", handover.Effects.Select(e => $"{e.Block} ({e.Type}){(e.Summary == null ? "" : ": " + e.Summary)}"))).Append('\n');
+        if (handover.UnclearEffects is { Length: > 0 } unclear)
+            text.Append(german ? "- Mögliche weitere Außenwirkungen vor Wiederholung prüfen: " : "- Check for other possible outward effects before repeating: ")
+                .Append(string.Join(", ", unclear)).Append(".\n");
 
         var read = handover.Results.Where(r => reads == null || reads.Any(name => r.Block == name || r.Block.StartsWith(name + ".", StringComparison.Ordinal))).ToList();
         if (read.Count == 0) return text.ToString();
@@ -574,13 +585,27 @@ public sealed partial class RunEngine
         var definition = migrate ? now : old;
         // Whether the request asked to begin afresh, which the confirmation binds as asked (below).
         var askedFresh = fresh;
-        var rows = await db.Blocks.AsNoTracking().Where(b => b.RunId == run.Id).ToListAsync(token);
-        var refused = NotContinued(run, old, rows, by);
+        var scoped = HasInvocationGraph(old);
+        var work = await ReadRunWork(db, run, old, token);
+        var rows = work.Rows.Where(row => row.InvocationId == "").ToList();
+        var refused = NotContinued(run, work, scoped, by);
+        var scopedEffects = scoped || definition != null && HasInvocationGraph(definition);
+        if (scopedEffects)
+        {
+            if (from is { Length: > 0 } || map is { Length: > 0 } || reset is { Length: > 0 })
+                refused ??= M("Läufe mit echten Subflows werden nur von vorn fortgesetzt: keine Tokens, Ergebnisse oder Zähler übernehmen.",
+                    "Runs with scoped subflows can only continue from the start, without carrying tokens, results or return counters.");
+            fresh = true;
+        }
         var problems = migrate ? faults.ToList() : [];
         var repoNames = await db.RunRepos.AsNoTracking().Where(r => r.RunId == run.Id).Select(r => r.Name).ToListAsync(token);
         if (definition != null && !string.IsNullOrEmpty(run.Worktree)) problems.AddRange(Unfit(definition, repoNames));
         // Why migrating would not do now, said beside a preview that does not migrate, where it is no fault of its own.
         var migrateFaults = migrate ? [] : faults.Concat(now == null || string.IsNullOrEmpty(run.Worktree) ? [] : Unfit(now, repoNames)).ToArray();
+        if (scoped && PreparingWorktree(run, await db.RunRepos.AsNoTracking().Where(r => r.RunId == run.Id).ToListAsync(token)))
+            refused ??= M("Ein Worktree wird noch vorbereitet.", "A worktree is still being prepared.");
+        if (definition != null && (migrate ? WorkflowFormatsPolicy.StartFault(definition) : WorkflowFormatsPolicy.StoredStartFault(definition)) is { } startFault)
+            problems.Add(startFault);
 
         var repos = new List<CheckpointRepo>();
         var state = CheckpointState.Failed;
@@ -805,8 +830,9 @@ public sealed partial class RunEngine
             Latest(rows).FirstOrDefault(r => r.BlockId == m.Key)?.Round ?? Open(m.Value) ?? 0, Open(m.Value), [m.Value, .. targets])).ToArray();
 
         // What a round did is what its block was when it ran, also for one carried from a run before.
-        var done = rows.Where(r => r.Status == BlockStatus.Done).Select(r => (Row: r, Made: MadeOf(r, rows, old)))
-            .Where(x => x.Made is { Outward: true }).OrderBy(x => x.Row.Id)
+        var done = rows.Where(r => r.Status == BlockStatus.Done)
+            .Select(r => (Row: r, Made: MadeOf(r, rows, old)))
+            .Where(x => x.Made is { Outward: true } && (x.Made.Type != "merge" || x.Row.Port == "merged")).OrderBy(x => x.Row.Id)
             .Select(x => new OutwardEffect(x.Row.BlockId, x.Made!.Type, SummaryOf(x.Row.Output))).ToArray();
         // A block the tokens can no longer come to does nothing more, outward or not.
         var reach = walk == null ? null : Reachable(definition!, walk.Position.Waiting);
@@ -816,10 +842,26 @@ public sealed partial class RunEngine
         // Every one that began, also one that failed or was stopped on its way: what it did until then, nobody knows.
         var unclearRan = rows.Where(r => !r.NotRun && !NeverBegan(r)).OrderBy(r => r.Id).Select(r => r.BlockId).Distinct()
             .Where(id => rows.Where(r => r.BlockId == id).Any(r => MadeOf(r, rows, old)?.Type is "agent" or "command" or "checks" or "script"
-                || r.CarriedFrom == null && old.Blocks.FirstOrDefault(b => b.Id == id)?.DecisionMode == "agent")).ToArray();
+                || r.CarriedFrom == null && work.Block(r)?.DecisionMode == "agent")).ToArray();
+        if (scopedEffects)
+        {
+            done = done.Concat(work.Rows.Where(r => r.InvocationId != "" && r.Status == BlockStatus.Done)
+                .Select(r => (Row: r, Block: work.Block(r)))
+                .Where(x => x.Block != null && Outward(x.Block) && (x.Block.Type != "merge" || x.Row.Port == "merged"))
+                .OrderBy(x => x.Row.Id).Select(x => new OutwardEffect(work.PublicBlock(x.Row), x.Block!.Type)))
+                .Concat(work.Calls.OrderBy(c => c.Key).Select(work.JournaledEffect).OfType<OutwardEffect>()).Distinct().ToArray();
+            var targetsAtAllLevels = definition == null ? [] : PossibleBlocks(definition).ToArray();
+            possible = targetsAtAllLevels.Where(x => Outward(x.Block)).Select(x => new OutwardEffect(x.PublicBlock, x.Block.Type)).Distinct().ToArray();
+            unclear = targetsAtAllLevels.Where(x => Unclear(x.Block) || x.Block.Type == "git" && !Outward(x.Block))
+                .Select(x => x.PublicBlock).Distinct().ToArray();
+            unclearRan = unclearRan.Concat(work.Rows.Where(r => r.InvocationId != "" && !r.NotRun && !NeverBegan(r) && work.Block(r) is { } block && Unclear(block))
+                    .OrderBy(r => r.Id).Select(work.PublicBlock))
+                .Concat(work.Calls.Where(c => c.Name != "block.inputs").OrderBy(c => c.Key).Select(work.PublicCall)).Distinct().ToArray();
+        }
         var drift = Owns(run) ? await Git.Drift(run.ProjectDirectory, run.Worktree!) : null;
         var number = ((await db.Checkpoints.AsNoTracking().Where(c => c.RunId == run.Id).MaxAsync(c => (int?)c.Number, token)) ?? 0) + 1;
-        var handover = HandoverOf(run, mapping.Rows, number, repos.ToArray(), state, done, fresh ? null : carried, blocksNamed.Count > 0 && !fresh ? entries : null, crossed, migrate);
+        var handover = HandoverOf(run, mapping.Rows, number, repos.ToArray(), state, done, fresh ? null : carried, blocksNamed.Count > 0 && !fresh ? entries : null, crossed, migrate,
+            scopedEffects ? unclearRan : null);
         // Where the new run would stand as it begins: where the walk left the engine, or at the start for one that begins afresh.
         var position = walk?.Position ?? (definition != null && fresh ? await flow.Start(walkId, definition) : null);
         var tokens = position == null ? [] : TokensAfter(run, definition!, position, walk?.Kept(entries, null, crossed, skippedGates, counted), carried,
@@ -844,19 +886,24 @@ public sealed partial class RunEngine
         {
             request = new { from = named, fresh = askedFresh, map = asked, inputs, reset = resets, migrate }, faults = problems, refused,
             run = run.Id, workflow, definition = definition == null ? null : JsonSerializer.Serialize(definition, WorkflowDefinition.Json),
-            inputs = effective, kept = Kept(repos), drift, done, possible, dropped, state,
+            inputs = effective, kept = Kept(repos), drift, done, possible, unclear, unclearRan, dropped, state,
             fresh, entries, beside = walk?.Beside, passed = walk?.Passed, skipped, left, number, map = asked, crossed, skippedGates, counted,
             carried = carried.Select(r => new { r.BlockId, r.Round, r.Port, r.CarriedFrom, output = r.Output == null ? null : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(r.Output))),
                 made = Made(r) }),
-            stands = new { run.Status, run.Outcome, blocks = rows.OrderBy(r => r.Id).Select(r => new { r.BlockId, r.Round, r.Status, r.Port, r.EndedAt }) },
+            stands = new { run.Status, run.Outcome, run.Pause, run.Cancellation, run.StopReviewedAt,
+                blocks = work.Rows.OrderBy(r => r.Id).Select(r => new { r.InvocationId, r.BlockId, r.Round, r.WorkGeneration, r.CallAttempt, r.Status, r.Port, r.EndedAt, r.Output, r.NeverBegan }),
+                scopes = work.Attempts.OrderBy(i => i.Id).Select(i => new { i.Id, i.Status, i.StopState, i.EndedAt, i.LockHeld, i.Deadline }),
+                journal = work.Calls.OrderBy(c => c.Key).Select(c => new { c.Key, c.Argument, c.Result, c.EndedAt }) },
             project = drift == null ? null : Git.Digest(run.ProjectDirectory, drift.Uncommitted)
         }, WorkflowDefinition.Json);
         return (new ContinuePreview(run.Id, workflow, workflowFolder, problems.ToArray(), refused, run.Worktree, run.WorktreeBranch, handover.Base, state, repos.ToArray(), drift,
-            done, possible, unclear, unclearRan, effective, dropped, changes, done.Length > 0 && possible.Length > 0, fresh, entries, walk?.Beside ?? [], walk?.Passed ?? [],
+            done, possible, unclear, unclearRan, effective, dropped, changes,
+            scopedEffects ? (done.Length > 0 || unclearRan.Length > 0) && (possible.Length > 0 || unclear.Length > 0) : done.Length > 0 && possible.Length > 0,
+            fresh, entries, walk?.Beside ?? [], walk?.Passed ?? [],
             shownCarried, skipped, left, definition?.Blocks.Select(b => new ContinueBlock(b.Id, b.Label, b.Type)).ToArray() ?? [], entryFaults, asked, mapFaults, mapped,
             Said(handover, null, run.Language == "de"),
             Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(seen))), definition == null ? null : Shown(definition), tokens, crossed, skippedGates, returns,
-            at.ToArray(), migrate, migrateFaults), walk, counted);
+            at.ToArray(), migrate, migrateFaults, ScopedFresh: scopedEffects), walk, counted);
     }
 
     // What a checkpoint holds, as far as two of them compare: the files, the commit they stand on, and what is left out.
@@ -866,6 +913,15 @@ public sealed partial class RunEngine
     private static FactoryException Stale() =>
         new(M("Seit der Vorschau hat sich etwas geändert: die Dateien im Worktree, der Workflow oder seine Eingaben, das Projekt oder der Lauf. Die Vorschau erneut ansehen und bestätigen.",
             "Something changed since the preview: the files in the worktree, the workflow or its inputs, the project or the run. Look at the preview again and confirm it."));
+
+    private static async Task CheckContinueSlot(FactoryDb db, RunRow old, bool onItsWay)
+    {
+        if (ProjectSettings.Read(old.ProjectDirectory).OneRunAtATime
+            && (await OccupiesProject(db, old.Project).AnyAsync(r => r.Id != old.Id) ||
+                !onItsWay && await db.Runs.AnyAsync(r => r.Project == old.Project && r.Id != old.Id && r.Status == RunStatus.Queued)))
+            throw new FactoryException(M("In diesem Projekt läuft ein Lauf nach dem anderen, und ein anderer ist unterwegs. Fortsetzen, wenn er beendet ist.",
+                "This project runs one run at a time, and another one is on its way. Continue when it has ended."));
+    }
 
     public Task<RunInfo> Continue(ContinueRunRequest request, WorkflowDefinition? current, string workflowFolder, string connection) =>
         Continue(request, current, workflowFolder, connection, null);
@@ -879,21 +935,26 @@ public sealed partial class RunEngine
     // at: called after each step, with its name; a test ends the service there.
     internal async Task<RunInfo> Continue(ContinueRunRequest request, WorkflowDefinition? current, string workflowFolder, string connection, Action<string>? at)
     {
+        await PrepareRecovery();
         var id = Guid.NewGuid().ToString("N")[..12];
         List<BlockExecution> started;
         List<(RunRow, string, Message)> attention;
         RunRow ended;
         RunRow? finished;
         var endsNow = false;
+        bool scoped;
         var gate = gates.GetOrAdd(request.RunId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
         try
         {
             await using var db = store.Open();
             var old = await db.Runs.FindAsync(request.RunId) ?? throw NoRun(request.RunId);
+            scoped = HasInvocationGraph(Definition(old));
             var (preview, walk, counted) = await Preview(db, old, request.Workflow, workflowFolder, request.Migrate ? current : null, [], request.Inputs, request.Origin, request.From, request.Fresh,
                 request.Map, request.Reset, request.Migrate, id, default);
             var definition = request.Migrate ? current ?? throw new ArgumentNullException(nameof(current), "Migrating needs the workflow as it is now.") : Definition(old);
+            if ((request.Migrate ? WorkflowFormatsPolicy.StartFault(definition) : WorkflowFormatsPolicy.StoredStartFault(definition)) is { } fault)
+                throw new WorkflowException([fault]);
             if (preview.Refused is { } refused) throw new FactoryException(refused);
             if (preview.Faults.Length > 0) throw new WorkflowException(preview.Faults);
             // At the token the task of the run goes on, unless the person gives another; a run that begins afresh is told what to do.
@@ -909,14 +970,10 @@ public sealed partial class RunEngine
             // A run on its way keeps its place in the line of its project for the run that continues it: those that wait in
             // line behind it go on waiting. One that has ended has no place, and goes after them.
             var onItsWay = old.Status is RunStatus.Running or RunStatus.Blocked;
-            if (ProjectSettings.Read(old.ProjectDirectory).OneRunAtATime
-                && await db.Runs.AsNoTracking().AnyAsync(r => r.Project == old.Project && r.Id != old.Id
-                    && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked || !onItsWay && r.Status == RunStatus.Queued)))
-                throw new FactoryException(M("In diesem Projekt läuft ein Lauf nach dem anderen, und ein anderer ist unterwegs. Fortsetzen, wenn er beendet ist.",
-                    "This project runs one run at a time, and another one is on its way. Continue when it has ended."));
+            await CheckContinueSlot(db, old, onItsWay);
             at?.Invoke("checked");
 
-            var rows = await db.Blocks.Where(b => b.RunId == old.Id).ToListAsync();
+            var rows = await db.FlatFlow(old.Id).Rounds.ToListAsync();
             // Whether the open round an entry goes on with ran because work was sent back to it, as the run before says it:
             // the round at the entry is told so too.
             var facts = Facts.Of(old, rows, []);
@@ -949,10 +1006,14 @@ public sealed partial class RunEngine
             var causes = carried == null || walk == null ? null : EntryCauses(rows, facts, mapping, carried, walk.Lines);
             // The blocks named alone; those named with a port are said by the connections crossed.
             var named = !preview.Fresh && request.From?.Any(f => f.Trim().Length > 0) == true && preview.Entries.Length > 0 ? preview.Entries : null;
-            var handover = HandoverOf(old, mapping.Rows, kept.Number, checkpoint.Repos, kept.State, done, carried, named, preview.Crossed, request.Migrate);
+            var handover = HandoverOf(old, mapping.Rows, kept.Number, checkpoint.Repos, kept.State, done, carried, named, preview.Crossed, request.Migrate,
+                scoped || FrozenInvocations(definition) ? preview.UnclearRan : null);
             var position = walk?.Position ?? await flow.Start(id, definition);
 
             await using var transaction = await db.Database.BeginTransactionAsync();
+            await CheckContinueSlot(db, old, onItsWay);
+            if (concurrencyKey != null && await UnreviewedStops(db, old.Project).AnyAsync(r =>
+                r.Id != old.Id && r.SourceKey == sourceKey && r.ConcurrencyKey == concurrencyKey)) throw ProjectStopUnreviewed();
             if (concurrencyKey != null && await db.Runs.AsNoTracking().AnyAsync(r => r.Project == old.Project && r.Id != old.Id && r.SourceKey == sourceKey && r.ConcurrencyKey == concurrencyKey
                     && (r.Status == RunStatus.Running || r.Status == RunStatus.Blocked || r.Status == RunStatus.Queued)))
                 throw new FactoryException(M($"Den Schlüssel '{concurrencyKey}' hält bereits ein anderer Lauf.", $"Concurrency key '{concurrencyKey}' is held by another run."));
@@ -971,6 +1032,7 @@ public sealed partial class RunEngine
             // Continued, the run is paused no more, also one cancelled while a person had paused it.
             old.Pause = null;
             old.ContinuedBy = id;
+            if (scoped) await EndInvocationHandover(db, old);
             var detail = JsonSerializer.Serialize(new
             {
                 to = id, checkpoint = kept.Number, state = kept.State, migrated = request.Migrate, allowedEffects = preview.NeedsEffects ? (bool?)request.AllowEffects : null,
@@ -1025,6 +1087,7 @@ public sealed partial class RunEngine
             started = Apply(db, run, definition, position, rounds, await WaysOf(db, run), entry: causes);
             await db.SaveChangesAsync();
             await transaction.CommitAsync();
+            OwnDispatch(run, definition);
             at?.Invoke("switched");
             ended = old;
             changed?.Invoke(old.Connection, old.Id, old.Project);
@@ -1037,10 +1100,15 @@ public sealed partial class RunEngine
         // What the earlier run still had in hand, such as the summary of a wait block, ends; its sessions are archived as after any run.
         try { await Runner.Stop(ended.Id).WaitAsync(StopWait); }
         catch (TimeoutException) { }
+        if (scoped)
+        {
+            CloseRunDeadlines(ended.Id);
+            WakeLockWaiters();
+        }
         foreach (var execution in started) Runner.Start(execution);
         at?.Invoke("started");
         Tell(attention);
-        if (endsNow && OnFinished != null)
+        if ((endsNow || scoped && ended.Status == RunStatus.Cancelled) && OnFinished != null)
         {
             try { await OnFinished(ended); }
             catch (Exception) { }

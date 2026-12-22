@@ -22,6 +22,7 @@ internal sealed class FakeCodeAlta : IPluginAltaService
         public string[] CreatedWith => createdWith;
         public bool SubSessions { get; set; } = true;
         public bool Busy { get; set; }
+        public bool Archived { get; set; }
         // runId, prompt, status, final answer
         public List<(string Run, string Prompt, string Status, string? Answer)> Turns { get; } = [];
     }
@@ -35,6 +36,7 @@ internal sealed class FakeCodeAlta : IPluginAltaService
     public readonly Dictionary<int, JsonObject> Issues = [];
     // The final answer of the turn a prompt starts; null: the turn goes on until a test ends it with Finish.
     public Func<string, string?> Answer = _ => null;
+    public Func<Call, Task<PluginAltaCommandResult?>>? BeforeCall;
 
     public string[][] Sent(string session) => Calls.Where(c => c.Args is ["session", "send", var s, ..] && s == session).Select(c => c.Args).ToArray();
 
@@ -64,20 +66,21 @@ internal sealed class FakeCodeAlta : IPluginAltaService
         }
     }
 
-    public ValueTask<PluginAltaCommandResult> InvokeAsync(IReadOnlyList<string> args, string? stdin, PluginAltaInvocationOptions? options, CancellationToken cancellationToken)
+    public async ValueTask<PluginAltaCommandResult> InvokeAsync(IReadOnlyList<string> args, string? stdin, PluginAltaInvocationOptions? options, CancellationToken cancellationToken)
     {
         var call = new Call(args.ToArray(), stdin, options?.SourceProjectId);
         Calls.Enqueue(call);
         try
         {
-            lock (gate) return ValueTask.FromResult(Ok(Handle(call.Args, stdin)));
+            if (BeforeCall is { } before && await before(call) is { } result) return result;
+            lock (gate) return Ok(Handle(call.Args, stdin));
         }
         catch (AltaError error)
         {
-            return ValueTask.FromResult(new PluginAltaCommandResult
+            return new PluginAltaCommandResult
             {
                 ExitCode = 1, TranscriptJsonl = Row("alta.error", new { code = error.Code, message = error.Message })
-            });
+            };
         }
     }
 
@@ -133,6 +136,10 @@ internal sealed class FakeCodeAlta : IPluginAltaService
                     sessionId = id, isRunning = status.Busy || status.Turns.Any(t => t.Status == "running"), queuedPromptCount = 0,
                     options = new { subSessions = status.SubSessions }
                 })];
+
+            case ["session", "archive", var archived]:
+                SessionOf(archived).Archived = true;
+                return [Row("alta.session.archived", new { sessionId = archived })];
 
             case ["session", "send", var id, ..]:
                 var into = SessionOf(id);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {sectionsOf} from "../ui/outputs.js";
+import {checksOf, commandOf, pretty, sectionsOf} from "../ui/outputs.js";
 
 // An agent: its summary first as the main text, other text fields under their name, lists as Markdown lists, the rest as JSON.
 assert.deepEqual(sectionsOf(JSON.stringify({plan: "## Steps\n1. Test\n2. Fix", summary: "Plan **ready**", risks: ["iOS only", "no test yet"], files: 3})), [
@@ -18,6 +18,14 @@ assert.deepEqual(sectionsOf(JSON.stringify({changedFiles: ["web/src/__tests__/a.
 ]);
 // Empty fields say nothing.
 assert.deepEqual(sectionsOf(JSON.stringify({summary: "Done", note: "", extra: null})), [{kind: "markdown", title: null, content: "Done"}]);
+
+// Gate diagnostics keep their literal layout, including when published under another name by a subflow.
+const log = "stderr:\n# failure\n\nstdout:\n* literal";
+assert.deepEqual(sectionsOf(JSON.stringify({detail: log, failureDetail: "# failed\n* literal", note: "# Next\n* Fix it"})), [
+    {kind: "code", title: "detail", content: log, language: "text"},
+    {kind: "code", title: "failureDetail", content: "# failed\n* literal", language: "text"},
+    {kind: "markdown", title: "note", content: "# Next\n* Fix it"},
+]);
 
 // A command: its output and its errors as text, with the exit code.
 assert.deepEqual(sectionsOf(JSON.stringify({exitCode: 1, stdout: "3 passed\n1 failed\n", stderr: "AssertionError\n"})), [
@@ -53,3 +61,16 @@ assert.deepEqual(sectionsOf(JSON.stringify("ready")), [{kind: "markdown", title:
 assert.deepEqual(sectionsOf(JSON.stringify([1, 2])), [{kind: "code", title: null, content: "[\n  1,\n  2\n]", language: "json"}]);
 assert.deepEqual(sectionsOf("not json"), [{kind: "code", title: null, content: "not json", language: "text"}]);
 assert.deepEqual(sectionsOf(null), []);
+
+const checkResult = {summary: "format failed", failed: "format", checks: [
+    {name: "build", status: "pass"}, {name: "format", status: "fail", output: "line 41 is not formatted"},
+    {name: "tests", status: "skip"},
+]};
+assert.deepEqual(checksOf(JSON.stringify(checkResult), "checks"), checkResult);
+assert.equal(checksOf(JSON.stringify(checkResult), "script"), null);
+for (const text of [null, '{"checks":[', '{"checks":[null]}', '{"checks":[{"name":"tests","status":"green"}]}'])
+    assert.equal(checksOf(text, "checks"), null);
+assert.equal(pretty('{"detail":{"line":41}}'), '{\n  "detail": {\n    "line": 41\n  }\n}');
+assert.equal(pretty("text…"), "text…");
+assert.equal(commandOf('{"exitCode":0,"stdout":"ok"}'), true);
+assert.equal(commandOf('{"exitCode":0,"stdout":"ok","extra":true}'), false);

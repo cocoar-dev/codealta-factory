@@ -4,7 +4,7 @@ import {sideAxis, simplify, translate, validPoint, withoutPath} from "./line-edi
 
 export const START = "start", END = "end";
 
-export const FORMAT_VERSION = 3;
+export const FORMAT_VERSION = 4;
 export const emptyWorkflow = () => ({version: FORMAT_VERSION, blocks: [], connections: []});
 
 // From format 3 a run counts how often each connection sends work back (maxReturns); format 2 counts how often a
@@ -801,6 +801,8 @@ export function extract(definition, ids, name, displayName, size) {
         : {error: "What leads into these blocks reaches {count} of them; a subflow starts at one.", params: {count: entries.length}};
 
     const outgoing = definition.connections.filter(c => members.has(c.from) && !members.has(c.to));
+    const unsafe = extractionBoundary(definition, members, incoming, outgoing);
+    if (unsafe) return {error: "Moving these blocks would change a dependency at {where}. Leave them in the workflow or make the dependency explicit first.", params: {where: unsafe}};
     const targets = port => new Set(outgoing.filter(c => c.port === port).map(c => c.to));
     const exitOf = c => { const exit = targets(c.port).size > 1 ? c.port + "-" + c.to : c.port; return members.has(exit) || exit === START || exit === END ? exit + "-out" : exit; };
     const exits = [...new Set(outgoing.map(exitOf))];
@@ -814,7 +816,8 @@ export function extract(definition, ids, name, displayName, size) {
     const layout = {[START]: [0, places[entries[0]][1] - top]};
     for (const m of members) layout[m] = [places[m][0] - left + ACROSS, places[m][1] - top];
     exits.forEach((exit, index) => { layout[exit] = [right - left + 2 * ACROSS, index * DOWN]; });
-    const inner = {version: FORMAT_VERSION, ...(displayName ? {displayName} : {}),
+    const inherited = Object.fromEntries(["context", "defaultModelProfile", "questionsOnSource", "repos"].filter(k => definition[k] != null).map(k => [k, definition[k]]));
+    const inner = {version: FORMAT_VERSION, ...inherited, ...(displayName ? {displayName} : {}),
         blocks: [...definition.blocks.filter(b => members.has(b.id)), ...exits.map(exit => ({id: exit, type: "exit"}))],
         connections: [{from: START, port: "next", to: entries[0]},
             ...definition.connections.filter(c => members.has(c.from) && members.has(c.to)).map(c => translate(c, ACROSS - left, -top)),
@@ -833,6 +836,39 @@ export function extract(definition, ids, name, displayName, size) {
     return {outer, inner, id};
 }
 
+// Do not guess at arguments/returns, scripts or an agent's implicit reads. A connection
+// across the new boundary also loses its trigger and cannot keep an edge-local round limit.
+function extractionBoundary(definition, members, incoming, outgoing) {
+    if (outgoing.length === 0) return [...members][0];
+    if (placeholdersOf(definition.context).some(name => {
+        const owner = name.split(".")[0];
+        return owner === "input" || owner === "report" || definition.blocks.some(block => block.id === owner);
+    })) return [...members][0];
+    for (const edge of [...incoming, ...outgoing])
+        if (edge.maxReturns != null || edge.port === ERROR) return `${edge.from} → ${edge.to}`;
+    const consumesContext = b => b.use || b.type === "agent" || b.type === "wait" && (b.summarize || b.decisionMode === "agent");
+    const from = id => definition.connections.filter(c => c.from === id);
+    const seen = new Set(definition.blocks.map(b => b.id));
+    const strings = value => typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
+    for (const block of definition.blocks) {
+        const inside = members.has(block.id);
+        const boundary = (inside ? incoming : outgoing).some(c => c.to === block.id && c.from !== START);
+        if (block.type === "script" || inside && ["flow", "end", "exit"].includes(block.type)) return block.id;
+        if (boundary && (block.join || consumesContext(block))) return block.id;
+        if (consumesContext(block) && (!block.reads?.length && definition.blocks.some(b => members.has(b.id) !== inside)
+            || block.reads?.some(id => seen.has(id.split(".")[0]) && members.has(id.split(".")[0]) !== inside))) return block.id;
+        if (inside && from(block.id).some((edge, index, list) => list.findIndex(c => c.port === edge.port) !== index)) return block.id;
+        for (const text of strings(block)) {
+            if (inside && /\bINPUT_[A-Z0-9_]+\b/i.test(text)) return block.id;
+            for (const name of placeholdersOf(text)) {
+                const owner = name.split(".")[0];
+                if (inside && (owner === "input" || owner === "report") || seen.has(owner) && members.has(owner) !== inside) return block.id;
+            }
+        }
+    }
+    return null;
+}
+
 // paused: a round a pause holds, which has not begun.
 const urgency = ["asking", "running", "waiting", "failed", "blocked", "paused", "cancelled", "done"];
 
@@ -845,6 +881,32 @@ export function subflowState(subflow, latest) {
         if (block) return {status, block: block.block};
     }
     return {status: reached[0].status, block: reached[0].block};
+}
+
+// A frozen run records its caller round and separately names every attempt. Dotted ids
+// describe only the old flattened renderer; they are not invocation identities.
+export function invocationOf(run, id, round, parent = null) {
+    return (run.invocations ?? []).filter(i => i.block === id && i.round === round && (i.parent ?? null) === parent)
+        .reduce((latest, candidate) => latest == null || candidate.attempt > latest.attempt ? candidate : latest, null);
+}
+
+export function invocationNode(run, id, row) {
+    if (!row) return null;
+    const attempt = invocationOf(run, id, row.round);
+    const status = row.status === "running" && attempt?.needsInput ? attempt.inputStatus ?? "asking"
+        : row.status === "running" && attempt?.status === "queued" ? "queued" : row.status;
+    return {invocation: attempt?.id, reached: !row.notRun, status, round: row.round, port: row.port,
+        seconds: row.invocation?.seconds ?? attempt?.measure?.seconds};
+}
+
+export function recordedEdge(run, edge, latest, ended) {
+    const {from, port, to} = edge;
+    const stepped = row => !row.notRun && (from === START ? row.round === 0 && !row.cause
+        : row.cause?.block === from && row.cause.port === port);
+    if (to === END) return {taken: ended && (from === START || run.blocks.some(row => row.block === from && row.status === "done" && row.port === port)), active: false};
+    const destination = latest[to];
+    return {taken: run.blocks.some(row => row.block === to && stepped(row)),
+        active: !!destination && stepped(destination) && ["running", "waiting", "asking"].includes(destination.status)};
 }
 
 // Only an explicit layout command resets manual routing, never a measurement or drag.

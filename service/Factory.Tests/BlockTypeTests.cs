@@ -46,7 +46,7 @@ public class BlockTypeTests
         Assert.Equal("only out", BlockRunner.CheckOutput(new CliResult(1, "only out\n", "")));
         Assert.Equal("stderr:\nbad\n\nstdout:\nok", BlockRunner.CheckOutput(new CliResult(1, "ok", "bad")));
         var noisy = BlockRunner.CheckOutput(new CliResult(1, "error CS1002 at Program.cs:3\n" + new string('o', 20000), new string('e', 20000) + "\nlast error line"));
-        Assert.True(noisy.Length < 8192);
+        Assert.Equal(7600, noisy.Length);
         Assert.Contains("last error line", noisy);
         Assert.Contains("stdout:\n…", noisy);
     }

@@ -30,7 +30,7 @@ A run keeps what happened to it: where work was sent back and why, what a person
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/img/factory-insights-light.webp">
-  <img alt="The Insights view for issue-to-merge over 30 days: tiles for its runs, where work went back and where the agents saw the fault, each block with its first pass and its share of the cost, the checks and the decisions" src="docs/img/factory-insights-dark.webp">
+  <img alt="The Insights view for issue-to-merge over 30 days: run totals, subflow attempts, the failed format check that sent work back, and first-pass rates and costs by block" src="docs/img/factory-insights-dark.webp">
 </picture>
 
 It shows which check fails, which block sends work back to which and what the agents said the problem was, and whether a version of the workflow does better than the one before it. This is where the Factory begins to learn from its own runs. For now it is an overview, and a person draws the conclusions: alone, with an agent that reads the counts and says what it would change, or with the sample workflow [retrospective](docs/samples.md#the-retrospective), which prepares the changes to a workflow and leaves the decision to a person. `alta factory stats` gives the same counts to scripts and agents (see [Counting the runs](docs/operations.md#counting-the-runs)).

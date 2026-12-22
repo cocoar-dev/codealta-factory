@@ -53,7 +53,9 @@ public static class FactoryApp
         app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
 
     // port 0 lets the system choose one.
-    public static WebApplication Create(string home, int port)
+    public static WebApplication Create(string home, int port) => Create(home, port, "gh");
+
+    internal static WebApplication Create(string home, int port, string gitHubExecutable)
     {
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var proof = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -68,7 +70,8 @@ public static class FactoryApp
         var options = FactoryOptions.Default with
         {
             QuestionPoll = builder.Configuration.GetValue<TimeSpan?>("Factory:QuestionPoll") ?? FactoryOptions.Default.QuestionPoll,
-            KeepFacts = Math.Max(0, builder.Configuration.GetValue<int?>("Factory:KeepFacts") ?? FactoryOptions.Default.KeepFacts)
+            KeepFacts = Math.Max(0, builder.Configuration.GetValue<int?>("Factory:KeepFacts") ?? FactoryOptions.Default.KeepFacts),
+            GitHubExecutable = gitHubExecutable
         };
         builder.Services.AddSingleton(services => new FactoryCore(Path.Combine(home, "factory.db"), services.GetRequiredService<IClientTransport>(), options));
 
@@ -103,9 +106,7 @@ public static class FactoryApp
 
         app.Lifetime.ApplicationStarted.Register(() =>
         {
-            ServiceFile.Write(home, new ServiceFile.Content(Address(app), token, Environment.ProcessId, proof));
-            _ = Resume(app);
-            _ = RemoveOldRuns(app);
+            _ = Resume(app, () => ServiceFile.Write(home, new ServiceFile.Content(Address(app), token, Environment.ProcessId, proof)));
         });
         // The file goes only while it is still this service's: a service started meanwhile keeps its own.
         app.Lifetime.ApplicationStopped.Register(() =>
@@ -120,9 +121,26 @@ public static class FactoryApp
         return app;
     }
 
-    private static async Task Resume(WebApplication app)
+    private static async Task Resume(WebApplication app, Action publish)
     {
-        try { await app.Services.GetRequiredService<FactoryCore>().Engine.ResumeAll(); }
+        try
+        {
+            var engine = app.Services.GetRequiredService<FactoryCore>().Engine;
+            var stopping = app.Lifetime.ApplicationStopping;
+            for (var attempt = 1; ; attempt++)
+            {
+                try { await engine.PrepareRecovery(); break; }
+                catch (Exception error) when (!stopping.IsCancellationRequested && attempt < 3)
+                {
+                    app.Logger.LogWarning(error, "Run protection could not be restored; retrying before publishing the service.");
+                    await Task.Delay(TimeSpan.FromMilliseconds(250 * attempt), stopping);
+                }
+            }
+            if (app.Lifetime.ApplicationStopping.IsCancellationRequested) return;
+            publish();
+            _ = RemoveOldRuns(app);
+            await engine.ResumeAll();
+        }
         catch (Exception error) { app.Logger.LogError(error, "The runs that were in progress could not be taken up again."); }
     }
 

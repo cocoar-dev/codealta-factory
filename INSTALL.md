@@ -76,6 +76,8 @@ A new version may upgrade the schema of `~/.alta/factory/factory.db` when its se
 2. In `~/.alta/factory/`, move `factory.db`, `factory.db-wal` and `factory.db-shm` away, and copy the newest copy from `backups/database/` to `factory.db`. What the runs did since the update is only in the database you moved away.
 3. Install the version before: `dotnet tool update -g Cocoar.CodeAlta.Factory --version <version> --allow-downgrade`, then `codealta-factory install`, and click **Start**.
 
+The pause and subflow builds used some of the same schema numbers for different layouts. The integrated service checks the layout before upgrading either one. If it reports an unrecognized schema, keep the database and its backups intact; do not change the schema number to force an upgrade.
+
 ## Removing
 
 1. **Settings › Extensions › Factory** → **Stop**.

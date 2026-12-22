@@ -60,8 +60,8 @@ public class DecisionTests
         foreach (var text in new[] { "Ready for users?", "Check small screens.", "Make the shop responsive.", "Support portrait mode.", "Also landscape.", "evidence", "rework", "implement" })
             Assert.Contains(text, request.Prompt);
         Assert.Equal(2, factory.Alta.Sent.Count);
-        Assert.Contains("An agent chose 'rework'", factory.Alta.Sent.Last().Request.Prompt);
-        Assert.Contains("Landscape is missing.", factory.Alta.Sent.Last().Request.Prompt);
+        Assert.Contains("An agent chose 'rework' at the block 'approval', which leads to you, and wrote: Landscape is missing.",
+            factory.Alta.Sent.Last().Request.Prompt);
         Assert.Empty(factory.Alta.Notices);
         var decision = run.Blocks.Single(b => b.Block == "approval");
         Assert.NotNull(decision.Session);

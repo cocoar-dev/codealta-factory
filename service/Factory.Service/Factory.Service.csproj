@@ -19,5 +19,6 @@
     <Content Remove="workflow-*.schema.json" />
     <EmbeddedResource Include="workflow-*.schema.json" LogicalName="%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="Factory.Tests" />
+    <InternalsVisibleTo Include="Factory.Plugin.Tests" />
   </ItemGroup>
 </Project>

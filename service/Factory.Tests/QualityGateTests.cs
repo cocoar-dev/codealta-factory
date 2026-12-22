@@ -43,30 +43,41 @@ public class QualityGateTests
         Assert.Equal(("pass", "all good"), (tests.GetProperty("status").GetString(), tests.GetProperty("output").GetString()));
     }
 
-    [Fact]
-    public async Task A_passing_check_hands_the_end_of_what_it_printed_on_to_the_block_that_reads_the_gate()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_agent_after_a_gate_gets_only_the_retained_output_once(bool passes)
     {
         await using var factory = new TestFactory();
         // A check that prints much, and at the end where its evidence is; one that prints nothing.
         var prints = TestShell.Of("for i in $(seq 1 200); do echo \"line $i of a long build log\"; done; echo \"evidence: Evidence/round-7\"",
             "powershell -NoProfile -Command \"1..200 | ForEach-Object { 'line ' + $_ + ' of a long build log' }; 'evidence: Evidence/round-7'\"");
+        if (!passes) prints += " && exit 1";
         factory.Workflow("evidence", [Gates("unity", null, ("build", prints), ("quiet", "exit 0")), Agent("review", "Review by the evidence.")],
-            ["start.next -> unity", "unity.pass -> review", "review.next -> end"]);
+            ["start.next -> unity", "unity.pass -> review", "unity.fail -> review", "review.next -> end"]);
         factory.Alta.Answer = _ => Result("next");
         var run = await factory.Start("evidence");
         run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
 
-        var checks = JsonDocument.Parse(run.Blocks.Single(b => b.Block == "unity").Output!).RootElement.GetProperty("checks").EnumerateArray().ToArray();
+        using var output = JsonDocument.Parse(run.Blocks.Single(b => b.Block == "unity").Output!);
+        var checks = output.RootElement.GetProperty("checks").EnumerateArray().ToArray();
         var kept = checks[0].GetProperty("output").GetString()!;
-        // Its end, from the start of a line, and no more than a prompt can carry for every check.
         Assert.EndsWith("evidence: Evidence/round-7", kept);
-        Assert.StartsWith("…line ", kept);
-        Assert.InRange(kept.Length, 500, 1001);
-        Assert.DoesNotContain("line 1 of", kept);
-        // A check that printed nothing keeps nothing.
+        if (passes)
+        {
+            Assert.StartsWith("…line ", kept);
+            Assert.InRange(kept.Length, 500, 1001);
+            Assert.DoesNotContain("line 1 of", kept);
+        }
+        else
+        {
+            Assert.True(kept.Length > 1000);
+            Assert.Equal(kept, output.RootElement.GetProperty("failureDetail").GetString());
+        }
         Assert.False(checks[1].TryGetProperty("output", out _));
-        // The reviewer after the gate is told where the evidence of this round is.
-        Assert.Contains("evidence: Evidence/round-7", factory.Alta.Sent.Single().Request.Prompt);
+        var prompt = factory.Alta.Sent.Single().Request.Prompt;
+        Assert.Equal(2, prompt.Split("evidence: Evidence/round-7", StringSplitOptions.None).Length);
+        Assert.DoesNotContain("\"failureDetail\"", prompt);
     }
 
     [Fact]
@@ -349,8 +360,36 @@ public class QualityGateTests
         factory.Workflow("feature", new { runsChecks = true }, [Agent("implement", "Implement."), new { id = "gates", type = "flow", flow = "gates", ports = new[] { "pass" } }],
             ["start.next -> implement", "implement.next -> gates", "gates.pass -> end"]);
         var definition = factory.Load("feature");
-        Assert.Contains("This workflow runs the checks of the work itself: build (`make`).", Briefing.Of(definition, "feature", "run-1", "implement", 0, "en"));
-        Assert.EndsWith("If a check fails, you come back with its output.", Briefing.Of(definition, "feature", "run-1", "gates.fix", 0, "en"));
+        var child = definition.ResolvedFlows!["gates"].Definition;
+        Assert.True(definition.RunsChecks);
+        Assert.Equal(("build", "make", (string?)null), Assert.Single(Briefing.ChecksOf(child)));
+        // Previously stored flat graphs still describe the concrete checks and the failure return in a prompt.
+        var legacy = new WorkflowDefinition
+        {
+            Version = 3, RunsChecks = true,
+            Blocks = [definition.Block("implement"), child.Block("checks") with { Id = "gates.checks" }, child.Block("fix") with { Id = "gates.fix" }],
+            Connections = [new("gates.checks", "fail", "gates.fix")]
+        };
+        Assert.Contains("This workflow runs the checks of the work itself: build (`make`).", Briefing.Of(legacy, "feature", "run-1", "implement", 0, "en"));
+        Assert.EndsWith("If a check fails, you come back with its output.", Briefing.Of(legacy, "feature", "run-1", "gates.fix", 0, "en"));
+        // Use a local failing command, then let the fake child agent fix its fixture.
+        // The root hears the policy without the child's private command list.
+        factory.Workflow("gates",
+            [Agent("fix", "Fix."), Gates("checks", null, ("private-build", TestShell.Exists("ready"))), new { id = "pass", type = "exit" }],
+            ["start.next -> checks", "checks.fail -> fix", "fix.next -> checks", "checks.pass -> pass"]);
+        factory.Alta.Answer = r =>
+        {
+            if (r.Title.Contains(" · fix · ", StringComparison.Ordinal)) File.WriteAllText(factory.File("ready"), "fixture");
+            return Result("next");
+        };
+        var started = await factory.Start("feature");
+        await factory.Until(started.Id, r => r.Status == RunStatus.Finished, "the child fixes its failed gate and returns");
+        var parentPrompt = Assert.Single(factory.Alta.Sent, s => s.Request.Title.Contains(" · implement · ", StringComparison.Ordinal)).Request.Prompt;
+        var childPrompt = Assert.Single(factory.Alta.Sent, s => s.Request.Title.Contains(" · fix · ", StringComparison.Ordinal)).Request.Prompt;
+        Assert.Contains("This workflow runs the checks of the work itself", parentPrompt);
+        Assert.DoesNotContain("private-build", parentPrompt);
+        Assert.Contains("This workflow runs the checks of the work itself: private-build", childPrompt);
+        Assert.Contains("If a check fails, you come back with its output.", childPrompt);
         // Around a subflow that says it runs the checks, a workflow that does not say so tells no agent.
         factory.Workflow("gates-said", new { runsChecks = true }, [Gates("checks", null, ("build", "make")), new { id = "pass", type = "exit" }],
             ["start.next -> checks", "checks.pass -> pass"]);

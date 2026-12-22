@@ -144,6 +144,6 @@ public class PresetTests
         factory.Workflow("gates", [Uses("check", "review"), new { id = "ok", type = "exit" }], ["start.next -> check", "check.next -> ok"]);
         factory.Workflow("fix", [new { id = "gates", type = "flow", flow = "gates", ports = new[] { "ok" } }], ["start.next -> gates", "gates.ok -> end"]);
 
-        Assert.Equal("Review the change.", factory.Load("fix").Block("gates.check").Prompt);
+        Assert.Equal("Review the change.", factory.Load("fix").ResolvedFlows!["gates"].Definition.Block("check").Prompt);
     }
 }

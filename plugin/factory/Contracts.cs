@@ -71,7 +71,7 @@ public sealed record TurnUsage(string? Model, long InputTokens, long OutputToken
 // sent them. Models: every model that answered, such as a second one of a tier that took over.
 // LastTurn: the turn counted last, so that a turn reported again after a restart is not counted twice.
 public sealed record BlockUsage(int Turns, string[] Models, long InputTokens, long OutputTokens, long CachedInputTokens, long ReasoningTokens, double? Cost,
-    string? CostUnit, int ToolCalls, long DurationMs, long PromptChars, string? LastTurn = null);
+    string? CostUnit, int ToolCalls, long DurationMs, long PromptChars, string? LastTurn = null, Dictionary<string, double>? Costs = null);
 
 // The block and port whose result started a round of a block: why it ran, and in a later round why it ran again.
 // Crossed: a person, or the session of an agent, put the token behind Block by Port when continuing a run
@@ -154,7 +154,8 @@ public sealed record EnvironmentValues(Dictionary<string, string>? Values, strin
 public sealed record BlockInfo(string Block, int Round, string Status, string? Port, string? Output, Message? Reason,
     string? Session = null, string? Question = null, string? StartedAt = null, string? EndedAt = null, string? QuestionUrl = null,
     DialogEntry[]? Dialog = null, string? Brief = null, BlockCause? Cause = null, BlockUsage? Usage = null, bool NotRun = false,
-    string? Problem = null, string? Fault = null, string? CarriedFrom = null, bool CarriedChanged = false, bool CarriedUnconfirmed = false, string? CarriedType = null, bool SentBack = false,
+    string? Problem = null, string? Fault = null, InvocationMeasure? Invocation = null,
+    string? CarriedFrom = null, bool CarriedChanged = false, bool CarriedUnconfirmed = false, string? CarriedType = null, bool SentBack = false,
     string? CarriedWas = null, bool NeverBegan = false)
 {
     // The same evidence for the person in the decision dialog and the delegated agent.
@@ -168,22 +169,37 @@ public sealed record DialogEntry(string Question, string? QuestionUrl, string As
 // Definition is the workflow as it was when the run started, without the text of its scripts; a list of runs leaves it out.
 // Outcome: how a finished run ended, success, stopped or failed, as its end blocks say.
 // RestartOf: the run this one replaced. Verdict: how its result was judged afterwards. Events: what happened to it
+// besides the results of its blocks. Cancellation: pending until the runner drains, then confirmed, restarted
+// (only with a verified RestartedBy), or uncertain. A missing value is never confirmation.
 // besides the results of its blocks. Tokens: where the run stands, as the canvas draws it. Returns: for each connection
 // that counted, was crossed as the run began, has its port reset in the run, or has a limit and is a way back as the run
 // went (its target was visited before its source), how often it sent work back, counted
 // across the runs this one continues since the last that began at the start or the last reset of its port; for a
 // workflow of format 3 on. Pause: the run is paused and on its way; null otherwise.
-// Cancellation: pending until the runner drains, then confirmed, restarted (only with a verified RestartedBy), or uncertain.
-// A missing value is never confirmation.
 public sealed record RunInfo(string Id, string Workflow, string Project, string Status, Message? Error, string[] Waiting, BlockInfo[] Blocks,
     string CreatedAt, string Task, string? Definition, RunSource? Source = null, string? Worktree = null,
     string? TargetBranch = null, string? TargetCommit = null, string? EndedAt = null, string? ConcurrencyKey = null, string? QuestionTag = null,
     RunOrigin? Origin = null, string? Outcome = null, Dictionary<string, string>? Inputs = null, bool WorkflowChanged = false, RunRepo[]? Repos = null,
     string? RestartOf = null, RunVerdict? Verdict = null, RunEvent[]? Events = null,
-    string? Continues = null, string? ContinuedBy = null, Checkpoint[]? Checkpoints = null, RunWalk? Walk = null, RunToken[]? Tokens = null, LineCount[]? Returns = null,
-    RunPause? Pause = null,
-    string? Cancellation = null, string? RestartedBy = null);
+    string? Continues = null, string? ContinuedBy = null, Checkpoint[]? Checkpoints = null,
+    string? Cancellation = null, string? RestartedBy = null, InvocationSummary[]? Invocations = null, bool? StopReviewPending = null,
+    InvocationMeasure? InvocationMeasure = null, RunWalk? Walk = null, RunToken[]? Tokens = null, LineCount[]? Returns = null, RunPause? Pause = null);
 
+public sealed record InvocationMeasure(double Seconds, double HumanWaitSeconds, double LockWaitSeconds, BlockUsage? Usage);
+public sealed record InvocationSummary(string Id, string? Parent, string Block, int Round, int Attempt, string Status,
+    string? StopState, DateTime StartedAt, DateTime? EndedAt, DateTime? Deadline, bool NeedsInput = false, InvocationMeasure? Measure = null,
+    string? InputStatus = null);
+public sealed record InvocationStep(BlockInfo Block, int Generation, bool OutputShortened = false);
+public sealed record InvocationDetail(string RunId, InvocationSummary Invocation, InvocationStep[] Steps, InvocationSummary[] Children,
+    RunEvent[] Events, MergeReviewItem[] UncertainMerges, string Definition, Dictionary<string, string> Inputs);
+public sealed record InvocationBlockRef(string Invocation, string Block, int Round, int Attempt, int Generation = 0);
+public sealed record InvocationRetryPreview(string Invocation, int Attempt, string? Block, int Round, string[] Effects, string Confirmation);
+public sealed record StopReviewPreview(string RunId, string? Invocation, DateTime EndedAt, string[] OpenCalls, string[] UnsettledChildren);
+public sealed record MergeReviewItem(string Call, string? Invocation, string[] Command, DateTime StartedAt, DateTime? EndedAt, int? ExitCode);
+public sealed record HumanReviewPrompt(string Action, string RunId, string? Invocation, string Subject, string[] Evidence, bool ReasonRequired,
+    string? Ticket = null);
+public sealed record InvocationAnswerTarget(string Project, string Session, string Request, string QuestionTurn);
+public enum InvocationAnswerDelivery { Unknown, Rejected, Accepted }
 // A pause of a run: no new round of it begins; what works finishes, and its result moves the run on as always, to the
 // rounds that come next, which wait (BlockInfo.Status paused). State: requested while a block of the run still works or
 // asks, paused once none does; WaitsFor: the blocks that still work or ask. By, At, Note: who paused it, when, and why.
@@ -308,7 +324,7 @@ public sealed record ContinuePreview(string Run, string Workflow, string Workflo
     ContinueInput[] Inputs, string[] DroppedInputs, WorkflowChanges? Changes, bool NeedsEffects, bool Fresh, string[] Entries, string[] Beside, PassedBlock[] Passed, CarriedResult[] Carried,
     SkippedBlock[] Skipped, LeftResult[] Left, ContinueBlock[] Blocks, Message[] EntryFaults, BlockMap[] Map, Message[] MapFaults, MappedResult[] Mapped, string Handover, string Confirmation,
     string? Definition, RunToken[] Tokens, CrossedLine[] Crossed, string[] SkippedGates, LineCount[]? Returns = null, EntryFault[]? FaultsAt = null, bool Migrate = false,
-    Message[]? MigrateFaults = null);
+    Message[]? MigrateFaults = null, bool ScopedFresh = false);
 
 // A fault of where a run that continues goes on, and the entry, exit or reset it is about, as the request named it.
 public sealed record EntryFault(string At, Message Why);
@@ -445,8 +461,10 @@ public sealed record PresetSummary(string Name, string Origin, string Path, stri
 public sealed record WorkflowDocument(string Name, string Version, string Definition, Message[] Errors, string Modules, string Folder, bool ReadOnly);
 
 public sealed record WorkflowFormats(string FactoryVersion, int Current, int[] Readable, int[] Executable, int[] Writable, int[] Migratable,
-    WorkflowFormat? Workflow = null);
+    WorkflowFormat? Workflow = null, int? SubflowFormat = null);
 public sealed record WorkflowFormat(string Name, int? Version, bool CanRead, bool CanExecute, bool CanWrite, int? MigrationTarget, string Reason);
+public sealed record WorkflowMigrationNeed(string Name, int Version, bool LegacyCaller, string[] RequiredBy);
+public sealed record WorkflowMigrationInventory(WorkflowMigrationNeed[] Needed, string[] Unchecked);
 public sealed record MigrationResult(string Name, int? Source, int Target, string Status, string? Hash, string[] Steps,
     string[] Diff, string[] Errors, string? Confirmation = null, string? Backup = null);
 
@@ -464,6 +482,8 @@ public interface IFactoryClient
     Task StopAgent(string id);
     Task Notify(AgentNotice notice);
     Task RunChanged(string runId, string project);
+    Task<string?> ReviewInHost(HumanReviewPrompt prompt);
+    Task<InvocationAnswerDelivery> SubmitInvocationAnswer(InvocationAnswerTarget target, string answer);
     // The source as it is now, with all its comments; null when it cannot be read.
     Task<RunSource?> ReadSource(RunSource source);
     // Puts the question of an agent to the source; null when that failed. language: the language of the run, de or en.
@@ -493,6 +513,16 @@ public interface IFactoryService
     Task<RunInfo> StartRun(StartRunRequest request);
     Task<RunInfo[]> ListRuns(string project);
     Task<RunInfo> GetRun(string runId, bool includeOutputs);
+    Task<InvocationDetail> GetInvocation(string runId, string invocation);
+    Task<RunInfo> DecideInInvocation(string runId, InvocationBlockRef step, string port, string? note, string? ticket = null);
+    Task<RunInfo> AnswerInInvocation(string runId, InvocationBlockRef step, string answer);
+    Task<RunInfo> ReviewInvocationAnswer(string runId, InvocationBlockRef step, string ticket);
+    Task<InvocationRetryPreview> PreviewRetryInInvocation(string runId, string invocation, InvocationBlockRef? step);
+    Task<RunInfo> RetryInInvocation(string runId, string invocation, InvocationBlockRef? step, string confirmation, RunOrigin? by = null);
+    Task<StopReviewPreview> PreviewStopReview(string runId, string? invocation);
+    Task<RunInfo> ReviewStop(string runId, string? invocation, string ticket);
+    Task<MergeReviewItem[]> ListMergeReviews(string runId);
+    Task<RunInfo> ReviewMerge(string runId, string call, bool applied, string ticket);
     Task<string?> GetBlockOutput(string runId, string block, int round);
     // round: the round the person saw; null for the round that waits longest (the CLI). by: who decides; a wait block
     // takes no decision from the session of an agent unless it says so (agentDecides).
@@ -540,12 +570,15 @@ public interface IFactoryService
     Task<WorkflowSummary[]> ListWorkflows(string projectDirectory);
     Task<PresetSummary[]> ListAgentPresets(string projectDirectory);
     Task<WorkflowFormat[]> ListWorkflowFormats(string? projectDirectory);
+    Task<WorkflowMigrationInventory> ListWorkflowMigrationNeeds(string projectDirectory);
     Task<WorkflowFormats> GetWorkflowFormats(string projectDirectory, string? name);
     Task<string> GetWorkflowSchema(int version);
     Task<MigrationResult[]> MigrateWorkflows(string projectDirectory, string? name, string? confirmation, int? target);
+    Task<MigrationResult[]> MigrateWorkflowDraft(string projectDirectory, string name, string draft, string? confirmation, int? target, string[] reviewed);
     Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name);
     // expectedVersion: the version that was read; "" for a workflow that must not exist yet; null to write whatever is there.
     Task<SaveResult> SaveWorkflow(string projectDirectory, string name, string definition, string? expectedVersion);
+    Task<SaveResult> ExtractWorkflow(string projectDirectory, string parent, string child, string expectedVersion, string parentDraft, string childDraft);
     Task DeleteWorkflow(string projectDirectory, string name);
     Task RenameWorkflow(string projectDirectory, string name, string newName);
     // Copies a workflow with its scripts; the name of the copy.

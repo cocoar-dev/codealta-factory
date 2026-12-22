@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Factory.Contracts;
 using Factory.Service;
+using Microsoft.EntityFrameworkCore;
 using static Factory.Tests.TestFactory;
 
 namespace Factory.Tests;
@@ -326,13 +327,16 @@ public class EvidenceTests
         await using var factory = new TestFactory();
         factory.Workflow("hold", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
         var run = await factory.Start("hold");
-        var execution = new BlockExecution(run.Id, "hold", 0);
-        var usage = new TurnUsage("model-a", 100, 10, 0, 0, null, null, 1, 500);
+        BlockExecution execution;
+        await using (var db = factory.Core.Store.Open())
+            execution = BlockExecution.Of(await db.Blocks.SingleAsync(b => b.RunId == run.Id && b.BlockId == "hold"));
+        var usage = new TurnUsage("model-a", 100, 10, 0, 0, 0.125, null, 1, 500);
         await factory.Core.Engine.Usage(execution, usage, 300, "session-1/turn-1");
         await factory.Core.Engine.Usage(execution, usage, 300, "session-1/turn-1");
         await factory.Core.Engine.Usage(execution, usage, 0, "session-1/turn-2");
         var counted = (await factory.Core.Engine.Get(run.Id, false)).Blocks.Single().Usage!;
         Assert.Equal((2, 200L, 300L), (counted.Turns, counted.InputTokens, counted.PromptChars));
+        Assert.Equal((0.25, "USD"), (counted.Cost, counted.CostUnit));
     }
 
     [Fact]

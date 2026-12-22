@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "displayName": "Quality Gates",
   "context": "The checks of this project, in one place: every workflow that runs this subflow checks the same way.",
   "blocks": [
@@ -12,8 +12,8 @@
         { "name": "tests", "command": "dotnet test --no-build" }
       ]
     },
-    { "id": "pass", "type": "exit" },
-    { "id": "fail", "type": "exit" }
+    { "id": "pass", "type": "exit", "returns": { "summary": "{checks.summary}" } },
+    { "id": "fail", "type": "exit", "returns": { "summary": "{checks.summary}", "detail": "{checks.failureDetail}" } }
   ],
   "connections": [
     { "from": "start", "port": "next", "to": "checks" },

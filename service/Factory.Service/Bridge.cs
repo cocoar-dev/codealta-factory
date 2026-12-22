@@ -281,7 +281,7 @@ public sealed class FactoryHub(IServiceProvider services, ConnectionRegistry reg
     }
 }
 
-public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry) : ServerMethods<FactoryHub>, IFactoryService
+public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry, ClientManager? clients = null) : ServerMethods<FactoryHub>, IFactoryService
 {
     private string Instance => registry.InstanceOf(ClientContext.Id)
         ?? throw new FactoryException(new("Die Verbindung zuerst anmelden.", "Register the connection first."));
@@ -314,6 +314,63 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<RunInfo[]> ListRuns(string project) => Answer(() => core.Engine.List(project));
     public Task<RunInfo> GetRun(string runId, bool includeOutputs) => Answer(async () =>
         await core.Engine.Get(runId, includeOutputs) with { WorkflowChanged = await core.WorkflowChanged(runId) });
+
+    public Task<InvocationDetail> GetInvocation(string runId, string invocation) =>
+        Answer(() => core.Engine.InvocationDetails(runId, invocation, Instance));
+
+    public Task<RunInfo> DecideInInvocation(string runId, InvocationBlockRef step, string port, string? note, string? ticket = null) =>
+        Answer(() => core.Engine.DecideInInvocation(runId, step, port, note, Instance, prompt => ReviewInHost(prompt, ticket)));
+
+    public Task<RunInfo> AnswerInInvocation(string runId, InvocationBlockRef step, string answer) =>
+        Answer(() => core.Engine.AnswerInInvocation(runId, step, answer, Instance,
+            (target, text) => CallingHost().SubmitInvocationAnswer(target, text)));
+
+    public Task<RunInfo> ReviewInvocationAnswer(string runId, InvocationBlockRef step, string ticket) =>
+        Answer(() => core.Engine.ReviewInvocationAnswer(runId, step, Instance, prompt => ReviewInHost(prompt, ticket)));
+
+    public Task<InvocationRetryPreview> PreviewRetryInInvocation(string runId, string invocation, InvocationBlockRef? step) =>
+        Answer(() => core.Engine.ReviewInvocationRetry(runId, invocation, step, Instance));
+
+    public Task<RunInfo> RetryInInvocation(string runId, string invocation, InvocationBlockRef? step, string confirmation, RunOrigin? by = null) => Answer(async () =>
+    {
+        if (string.IsNullOrWhiteSpace(confirmation)) throw RunEngine.ReviewDenied();
+        await core.Engine.ReviewInvocationRetry(runId, invocation, step, Instance, confirmation, by ?? new RunOrigin("agent"));
+        return await core.Engine.Get(runId, false);
+    });
+
+    public Task<StopReviewPreview> PreviewStopReview(string runId, string? invocation) =>
+        Answer(() => core.Engine.PreviewStopReview(runId, invocation, Instance));
+
+    public Task<RunInfo> ReviewStop(string runId, string? invocation, string ticket) => Answer(async () =>
+    {
+        var instance = Instance;
+        var preview = await core.Engine.PreviewStopReview(runId, invocation, instance);
+        if (preview.UnsettledChildren.Length > 0) throw new InvalidOperationException("Review each unsettled invocation before reviewing its parent stop.");
+        var reason = await ReviewInHost(new("stop-work", runId, invocation, $"Stopped at {preview.EndedAt:O}", preview.OpenCalls, true), ticket);
+        if (string.IsNullOrWhiteSpace(reason)) throw RunEngine.ReviewDenied();
+        var review = new StopReview("host-ui:" + instance, reason, preview.OpenCalls, preview.EndedAt);
+        if (invocation == null) await core.Engine.ConfirmRootStopped(runId, review);
+        else await core.Engine.ConfirmInvocationStopped(runId, invocation, review);
+        return await core.Engine.Get(runId, false);
+    });
+
+    public Task<MergeReviewItem[]> ListMergeReviews(string runId) => Answer(() => core.Engine.MergeReviews(runId, Instance));
+    public Task<RunInfo> ReviewMerge(string runId, string call, bool applied, string ticket) =>
+        Answer(() => core.Engine.ReviewMerge(runId, call, applied, Instance, prompt => ReviewInHost(prompt, ticket)));
+
+    // The request does not carry a person, reason or receipt. Ask the authenticated calling
+    // plugin over its live transport; the only positive path comes from its native UI.
+    private IFactoryClient CallingHost() => clients?.GetTypedMethods<IFactoryClient>(ClientContext.Id) ?? throw RunEngine.ReviewDenied();
+
+    private async Task<string?> ReviewInHost(HumanReviewPrompt prompt, string? ticket)
+    {
+        if (string.IsNullOrEmpty(ticket)) return null;
+        var connection = ClientContext.Id;
+        var instance = Instance;
+        var review = await CallingHost().ReviewInHost(prompt with { Ticket = ticket }).WaitAsync(TimeSpan.FromMinutes(3));
+        return registry.InstanceOf(connection) == instance ? review : null;
+    }
+
     public Task<string?> GetBlockOutput(string runId, string block, int round) => Answer(() => core.Engine.GetBlockOutput(runId, block, round));
 
     public Task<PresetSummary[]> ListAgentPresets(string projectDirectory) => Answer(() => Task.FromResult(
@@ -336,6 +393,9 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
     public Task<WorkflowFormat[]> ListWorkflowFormats(string? projectDirectory) => Answer(() =>
         Task.FromResult(WorkflowFormatsPolicy.Inventory(projectDirectory, core.SharedWorkflowsRoot)));
 
+    public Task<WorkflowMigrationInventory> ListWorkflowMigrationNeeds(string projectDirectory) => Answer(() =>
+        Task.FromResult(WorkflowFormatsPolicy.Needed(projectDirectory, core.SharedWorkflowsRoot)));
+
     public Task<WorkflowFormats> GetWorkflowFormats(string projectDirectory, string? name) =>
         Answer(() => Task.FromResult(WorkflowFormatsPolicy.Describe(projectDirectory, name, core.SharedWorkflowsRoot)));
 
@@ -343,6 +403,9 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
 
     public Task<MigrationResult[]> MigrateWorkflows(string projectDirectory, string? name, string? confirmation, int? target) =>
         Answer(async () => WorkflowMigrations.Production.Run(projectDirectory, core.Home, await core.Models.Names(), name, confirmation, target));
+
+    public Task<MigrationResult[]> MigrateWorkflowDraft(string projectDirectory, string name, string draft, string? confirmation, int? target, string[] reviewed) =>
+        Answer(async () => WorkflowMigrations.Production.Run(projectDirectory, core.Home, await core.Models.Names(), name, confirmation, target, draft, reviewed));
 
     public Task<WorkflowDocument> ReadWorkflow(string projectDirectory, string name) => Answer(async () =>
     {
@@ -355,6 +418,10 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
 
     public Task<SaveResult> SaveWorkflow(string projectDirectory, string name, string definition, string? expectedVersion) =>
         Answer(async () => WorkflowFiles.Save(projectDirectory, name, definition, expectedVersion, await core.Models.Names(), core.SharedWorkflowsRoot));
+
+    public Task<SaveResult> ExtractWorkflow(string projectDirectory, string parent, string child, string expectedVersion, string parentDraft, string childDraft) =>
+        Answer(async () => WorkflowFiles.Extract(projectDirectory, parent, child, expectedVersion, parentDraft, childDraft,
+            await core.Models.Names(), core.SharedWorkflowsRoot));
 
     public Task DeleteWorkflow(string projectDirectory, string name) => Answer(() =>
     {
@@ -433,12 +500,21 @@ public sealed class FactoryMethods(FactoryCore core, ConnectionRegistry registry
         await using var db = core.Store.Open();
         var runs = await db.Runs.AsNoTracking().Select(r => new { r.Id, r.Project, r.ProjectDirectory, r.Status, r.CreatedAt, Paused = r.Pause != null }).ToListAsync();
         var active = runs.Where(r => r.Status is RunStatus.Running or RunStatus.Blocked).Select(r => r.Id).ToList();
-        var rounds = await db.Blocks.AsNoTracking().Where(b => active.Contains(b.RunId)).Select(b => new { b.RunId, b.Id, b.BlockId, b.Status }).ToListAsync();
-        // Every round that has not ended counts, as a block may have two open rounds: one that asks beside one a pause holds.
-        var stuck = rounds.Where(b => b.Status is BlockStatus.Asking or BlockStatus.Waiting or BlockStatus.Failed).Select(b => b.RunId).ToHashSet();
-        // A paused run needs the person once none of its rounds works any more (RunPause.Paused): it stands until they let it run.
-        var working = rounds.Where(b => RunEngine.Works(b.Status)).Select(b => b.RunId).ToHashSet();
-        stuck.UnionWith(runs.Where(r => r.Paused && active.Contains(r.Id) && !working.Contains(r.Id)).Select(r => r.Id));
+        var rounds = (await db.Blocks.AsNoTracking().Where(b => active.Contains(b.RunId))
+            .Select(b => new BlockRow { RunId = b.RunId, InvocationId = b.InvocationId, BlockId = b.BlockId,
+                Round = b.Round, CallAttempt = b.CallAttempt, Status = b.Status }).ToListAsync()).ToLookup(r => r.RunId);
+        var scopes = (await db.Invocations.AsNoTracking().Where(i => active.Contains(i.RunId))
+            .Select(i => new FlowInvocationRow { RunId = i.RunId, Id = i.Id, ParentId = i.ParentId, BlockId = i.BlockId,
+                Round = i.Round, Attempt = i.Attempt, Status = i.Status }).ToListAsync()).ToLookup(i => i.RunId);
+        var stuck = new HashSet<string>();
+        foreach (var run in runs.Where(r => r.Status is RunStatus.Running or RunStatus.Blocked))
+        {
+            var live = RunEngine.ActiveInvocationAttempts(scopes[run.Id], rounds[run.Id]);
+            // Count all current rounds (including simultaneous rounds of the same block), not an old child attempt.
+            if (rounds[run.Id].Any(row => (row.InvocationId == "" || live.ContainsKey(row.InvocationId)) &&
+                    row.Status is BlockStatus.Asking or BlockStatus.Waiting or BlockStatus.Failed) ||
+                run.Paused && RunEngine.InvocationWork(live, rounds[run.Id]).Length == 0) stuck.Add(run.Id);
+        }
         var projects = runs.GroupBy(r => r.Project).Select(g => new ProjectRuns(g.Key, g.First().ProjectDirectory,
             g.Count(r => r.Status is RunStatus.Running or RunStatus.Blocked && !stuck.Contains(r.Id)), g.Count(r => stuck.Contains(r.Id)),
             g.Count(r => r.Status == RunStatus.Finished), g.Count(r => r.Status == RunStatus.Cancelled),

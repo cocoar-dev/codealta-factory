@@ -355,15 +355,21 @@ class Instance:
             self.desktop = subprocess.Popen([self.alta, "--profile", self.profile, "--automated", "--mcp-port", str(self.mcp_port), self.project],
                                             env=self.env, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)
             deadline = time.time() + 90
+            last_probe = "no reply"
             while True:
                 try:
-                    if any(p.get("id") == "factory" and p.get("state") == "running"
-                           for record in self.window.alta("plugin", "list") for p in record.get("plugins", [])):
+                    records = self.window.alta("plugin", "list")
+                    plugins = [p for record in records for p in record.get("plugins", [])]
+                    last_probe = ([(p.get("id"), p.get("state")) for p in plugins]
+                                  or [record.get("type") for record in records])
+                    if any(p.get("id") == "factory" and p.get("state") == "running" for p in plugins):
                         break
-                except OSError:
-                    pass
+                except OSError as error:
+                    last_probe = str(error)
+                if self.desktop.poll() is not None:
+                    raise SystemExit(f"CodeAlta Desktop exited during startup ({self.desktop.returncode}); last plugin probe: {last_probe}")
                 if time.time() > deadline:
-                    raise SystemExit("CodeAlta Desktop did not start with the factory plugin; see " + os.path.join(self.base, "alta.log"))
+                    raise SystemExit(f"CodeAlta Desktop did not start with the factory plugin; last plugin probe: {last_probe}")
                 time.sleep(1)
             # The window keeps the language, and it opens a little after the plugin runs. The steps read English texts.
             while True:
@@ -404,5 +410,10 @@ class Instance:
                 pass
         if self.log is not None:
             self.log.close()
+            if target := os.environ.get("FACTORY_DESKTOP_LOG"):
+                try:
+                    shutil.copyfile(os.path.join(self.base, "alta.log"), target)
+                except OSError as error:
+                    print(f"Could not retain the desktop log: {error}", file=sys.stderr)
         if not self.keep:
             remove(self.base)
