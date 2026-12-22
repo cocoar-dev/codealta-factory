@@ -1616,7 +1616,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             var view = !scopes.Contains(run.Id) ? null : InvocationPresentation(run, Definition(run), scopes[run.Id].ToArray(),
                 [.. rootBlocks, .. children[run.Id]], [.. rootEvents, .. childEvents[run.Id]]);
             var shown = Describe(run, rootBlocks, false, null, repos[run.Id].ToList(), rootEvents, measurements: view?.Measurements, engine: EngineTokens(run, states.GetValueOrDefault(run.Id)));
-            return WithInvocationView(shown, view);
+            return WithInvocationView(shown, view) with { Subflows = view == null ? null : SubflowsOf(Definition(run), scopes[run.Id].ToArray(), [.. rootBlocks, .. children[run.Id]], view) };
         }).ToArray();
     }
 

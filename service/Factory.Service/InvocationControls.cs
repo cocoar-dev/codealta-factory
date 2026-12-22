@@ -39,7 +39,7 @@ public sealed partial class RunEngine
     private static IQueryable<BlockRow> MeasuredRows(IQueryable<BlockRow> query) =>
         query.Select(b => new BlockRow { RunId = b.RunId, InvocationId = b.InvocationId, BlockId = b.BlockId, Round = b.Round, Status = b.Status,
             StartedAt = b.StartedAt, EndedAt = b.EndedAt, Usage = b.Usage, Dialog = b.Dialog, NotRun = b.NotRun,
-            CallAttempt = b.CallAttempt, NeverBegan = b.NeverBegan });
+            CallAttempt = b.CallAttempt, NeverBegan = b.NeverBegan, Port = b.Port });
 
     private static IQueryable<EventRow> MeasuredEvents(IQueryable<EventRow> query) =>
         query.Where(e => e.Kind == "escalate" || e.Kind == "decide" || e.Kind == InvocationMeasurements.RetiredWait);
@@ -65,6 +65,40 @@ public sealed partial class RunEngine
         return new(all.OrderBy(i => i.StartedAt).ThenBy(i => i.Id)
             .Select(i => Summary(i, needs.ContainsKey(i.Id)) with { Measure = measurements.ForAttempt(i), InputStatus = needs.GetValueOrDefault(i.Id) })
             .ToArray(), measurements, pause);
+    }
+
+    // The subflows of a run for the list of the runs (RunSubflow).
+    private static RunSubflow[] SubflowsOf(WorkflowDefinition root, IReadOnlyList<FlowInvocationRow> all, IReadOnlyList<BlockRow> rows, InvocationView view)
+    {
+        var attempts = all.ToLookup(i => (i.ParentId, i.BlockId));
+        var rounds = rows.Where(r => !r.NotRun).ToLookup(r => r.InvocationId);
+        var needs = view.Summaries.Where(i => i.NeedsInput).ToDictionary(i => i.Id, i => i.InputStatus);
+        return Inside(root, "", []).ToArray();
+
+        FlowInvocationRow? Latest(string scope, string block) => attempts[(scope, block)].MaxBy(i => (i.Round, i.Attempt));
+
+        string StatusOf(BlockRow row) => row.Status != BlockStatus.Running || Latest(row.InvocationId, row.BlockId) is not { } attempt || attempt.Round != row.Round ? row.Status
+            : needs.GetValueOrDefault(attempt.Id) ?? (attempt.Status == RunStatus.Queued ? RunStatus.Queued : row.Status);
+
+        IEnumerable<RunSubflow> Inside(WorkflowDefinition graph, string scope, string[] path)
+        {
+            foreach (var calls in rounds[scope].GroupBy(r => r.BlockId).OrderBy(g => g.Min(r => r.StartedAt)))
+            {
+                // A round that was carried over from another run, or was held until the run ended, called nothing here.
+                if (graph.ResolvedFlows?.GetValueOrDefault(calls.Key) is not { } flow || Latest(scope, calls.Key) is not { } attempt
+                    || calls.FirstOrDefault(r => r.Round == attempt.Round) is not { } call) continue;
+                var here = path.Append(attempt.Id).ToArray();
+                var reached = rounds[attempt.Id].GroupBy(r => r.BlockId).OrderBy(g => g.Min(r => r.StartedAt)).Select(g => g.MaxBy(r => r.Round)!)
+                    .Where(r => flow.Definition.Blocks.FirstOrDefault(b => b.Id == r.BlockId)?.Type != "exit").ToArray();
+                var measured = calls.Select(view.Measurements.ForCaller).OfType<InvocationMeasure>().ToArray();
+                yield return new RunSubflow(here, calls.Key, flow.Source, attempt.Round, StatusOf(call), call.Port,
+                    calls.FirstOrDefault(r => r.Round == attempt.Round - 1)?.Port, measured.Sum(m => m.Seconds),
+                    InvocationMeasurements.Usage(measured.Select(m => m.Usage).OfType<BlockUsage>()),
+                    [.. reached.Select(r => new SubflowBlock(r.BlockId, StatusOf(r), r.Round)),
+                     .. flow.Definition.Blocks.Where(b => b.Type != "exit" && reached.All(r => r.BlockId != b.Id)).Select(b => new SubflowBlock(b.Id, null, 0))]);
+                foreach (var inner in Inside(flow.Definition, attempt.Id, here)) yield return inner;
+            }
+        }
     }
 
     internal static Dictionary<string, FlowInvocationRow> ActiveInvocationAttempts(IEnumerable<FlowInvocationRow> all, IEnumerable<BlockRow> rows)

@@ -6,10 +6,10 @@ import {Callout, InputGroup, NonIdealState, Spinner, Tag, TextArea} from "@bluep
 import {Code, Markdown, html} from "codealta";
 import {checksOf} from "./outputs.js";
 import {ChecksResult, Output, PlainOutput} from "./step-output.js";
-import {actionOf, at, cancelNote, cancelOf, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, escalationOf, flowOf, groupRuns, happenings, headline, heldOf, invocationNeedingInput, kindOfSource, manualSummary, outcomeOf, ranHere, roundType, runState, sentBack, stands, usageOf, waitedOf, worktreesOf} from "./runs.js";
+import {actionOf, at, cancelNote, cancelOf, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, escalationOf, flowOf, groupRuns, happenings, headline, heldOf, invocationNeedingInput, kindOfSource, manualSummary, outcomeOf, ranHere, roundType, runState, sentBack, stands, subflowAction, subflowsShown, usageOf, waitedOf, worktreesOf} from "./runs.js";
 import {faultName, spent, tokens, whyName} from "./stats.js";
 import {Action, Chip, Field, Segmented, Select, Text, arrowTo, icon, rich, useDialog} from "./controls.js";
-import {intents, outcomeIntents, outcomes, StateTag, live, span} from "./catalog.js";
+import {intents, outcomeIntents, outcomes, StateTag, live, span, states} from "./catalog.js";
 import {Attempts, InvocationPanel, measureLine, MergeReviews} from "./invocations.js";
 
 export function reportMarkdown(report) {
@@ -66,6 +66,7 @@ export function marksOf(run, definition) {
     return ids.map(id => ({id, status: scoped ? invocationNode(run, id, latest[id])?.status
         : subflowState({blocks: Object.keys(latest).filter(k => k === id || k.startsWith(id + "."))}, latest)?.status}));
 }
+const Marks = ({marks}) => html`<div className="ff-marks" aria-hidden="true">${marks.map(mark => html`<i key=${mark.id} className=${mark.status ? "ff-mark-" + mark.status : ""} title=${mark.id}></i>`)}</div>`;
 // Where a run stands in words, and the bar of its blocks.
 export function Standing({run, marks}) {
     const input = invocationNeedingInput(run);
@@ -79,7 +80,7 @@ export function Standing({run, marks}) {
         : run.status === "cancelled" ? html`${t("Cancelled at")} <b>${run.blocks[run.blocks.length - 1]?.block ?? "—"}</b>${note && " · “" + note + "”"}`
         : last ? html`<b>${last.block}</b> ${verbs[input?.inputStatus ?? last.status]}${last.round > 0 ? " · " + t("round {round}", {round: last.round + 1}) : ""}`
         : run.pause?.state === "paused" ? html`${t("Paused")}${held.length > 0 && html` · ${rich("holds {blocks}", {blocks: html`<b>${held.join(", ")}</b>`})}`}` : ""}</div>
-        <div className="ff-marks" aria-hidden="true">${marks.map(mark => html`<i key=${mark.id} className=${mark.status ? "ff-mark-" + mark.status : ""} title=${mark.id}></i>`)}</div>`;
+        <${Marks} marks=${marks}/>`;
 }
 // What a person can do with a run from its row: answer, decide, retry, let it run once it is paused, or stop it.
 export function RowActions({run, definition, invoke, busy, answer, decide, cancel, openInvocation}) {
@@ -87,7 +88,7 @@ export function RowActions({run, definition, invoke, busy, answer, decide, cance
     if (action?.kind === "answer") return html`<${Action} intent="primary" symbol="message-square" iconSize=${13} onClick=${() => answer(run.id, action.block)} text=${t("Answer")}/>`;
     if (action?.kind === "decide") return html`<${Action} intent="primary" symbol="hand" iconSize=${13} onClick=${() => decide(run.id, action.block)} text=${t("Decide…")}/>`;
     if (action?.kind === "invocation") return html`<${Action} intent="primary" symbol="workflow" iconSize=${13}
-        onClick=${() => openInvocation(action.invocation)} text=${t("Open invocation")}/>`;
+        onClick=${() => openInvocation([action.invocation])} text=${t("Open invocation")}/>`;
     if (action?.kind === "retry") return html`<${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
         onClick=${() => invoke("runs.retry", {runId: run.id, block: action.block, retryRound: action.round})} text=${t("Retry")}/>`;
     if (action?.kind === "unpause") return html`<${Action} intent="primary" symbol="play" iconSize=${13} disabled=${busy} data-pause="row"
@@ -95,14 +96,49 @@ export function RowActions({run, definition, invoke, busy, answer, decide, cance
     if (action?.kind === "cancel") return html`<${Action} variant="minimal" symbol="square" iconSize=${12} title=${t("Cancel the run…")} aria-label=${t("Cancel the run…")} onClick=${() => cancel(run)}/>`;
     return null;
 }
-export function RunRow({run, definition, workflows, now, open, openInvocation, ...acts}) {
+// The subflows of a run under its row, those inside another further in.
+function SubflowRows({run, workflows, open}) {
+    const labels = {answer: t("Answer"), decide: t("Decide…"), failed: t("Open invocation")};
+    const verbs = {running: t("works"), asking: t("asks you"), waiting: t("waits for your decision"), failed: t("failed")};
+    return run.subflows.map((subflow, index) => {
+        const depth = subflow.path.length;
+        const last = [...subflow.blocks].reverse().find(b => live.includes(b.status) || b.status === "failed");
+        const action = subflowAction(run, subflow);
+        const cost = spent(subflow.usage);
+        // The lines of the tree go on past this row, at each depth where a later subflow stands beside it or one around it.
+        const after = run.subflows.slice(index + 1);
+        const goesOn = level => { const next = after.find(s => s.path.length <= level); return next?.path.length === level; };
+        return html`<div role="row" tabIndex="0" key=${subflow.path.at(-1)} className="ff-subflow-row" data-subflow=${subflow.path.at(-1)}
+            onClick=${() => open(subflow.path)} onKeyDown=${e => { if (e.key === "Enter" && e.target === e.currentTarget) open(subflow.path); }}>
+            <span role="cell"><${StateTag} status=${subflow.status}/></span>
+            <div role="cell" className="ff-subflow-name">${Array.from({length: depth}, (_, level) => html`<i key=${level} aria-hidden="true"
+                className=${(level === depth - 1 ? "ff-branch" : "") + (goesOn(level + 1) ? " ff-goes-on" : "")}></i>`)}<b>${subflow.block}</b>${subflow.round > 0
+                && html`<span className="ff-hint">${t("round {round}", {round: subflow.round + 1})}</span>`}</div>
+            <div role="cell" className="ff-cell ff-c-wf"><b>${displayOf(subflow.workflow, workflows)}</b><div className="ff-mono">${subflow.workflow}</div></div>
+            <div role="cell" className="ff-cell"><div className="ff-stands">${last ? html`<b>${last.block}</b> ${verbs[last.status]}${last.round > 0 ? " · " + t("round {round}", {round: last.round + 1}) : ""}`
+                : subflow.port && html`<b>${subflow.port}</b>`}${subflow.before && html` · <span className="ff-back">${t("round {round}: {port}", {round: subflow.round, port: subflow.before})}</span>`}</div>
+                <${Marks} marks=${subflow.blocks.map(b => ({id: b.block, status: b.status}))}/></div>
+            <div role="cell" className="ff-cell ff-c-cost" title=${t("Part of the cost of the run, over all rounds")}>${cost ? html`<b>${cost}</b>` : "–"}</div>
+            <div role="cell" className="ff-cell"></div>
+            <div role="cell" className="ff-cell" title=${t("Over all rounds")}><div className="ff-inline">${icon("clock", 12)}${span(0, subflow.seconds * 1000)}</div></div>
+            <div role="cell" className="ff-row-actions" onClick=${e => e.stopPropagation()}>${action && html`<${Action} intent=${action === "failed" ? undefined : "primary"}
+                symbol=${{answer: "message-square", decide: "hand", failed: "workflow"}[action]} iconSize=${13} onClick=${() => open(subflow.path)} text=${labels[action]}/>`}</div>
+        </div>`;
+    });
+}
+export function RunRow({run, definition, workflows, now, open, openInvocation, subflows, toggle, ...acts}) {
     const flow = flowOf(run, workflows);
     const stop = e => e.stopPropagation();
     const cost = spent(usageOf(run.blocks));
-    return html`<div role="row" tabIndex="0" className="ff-row" onClick=${open} onKeyDown=${e => { if (e.key === "Enter") open(); }}>
+    const count = run.subflows?.length ?? 0;
+    // Where the subflow that needs a person has a row of its own, the action stands there.
+    const below = subflows && run.subflows.some(s => subflowAction(run, s)) && actionOf(run, definition)?.kind === "invocation";
+    return html`<div role="rowgroup" className="ff-run-rows"><div role="row" tabIndex="0" className="ff-row" onClick=${open} onKeyDown=${e => { if (e.key === "Enter") open(); }}>
         <span role="cell"><${StateTag} status=${runState(run)} outcome=${outcomeOf(run)}/></span>
         <div role="cell" className="ff-row-task"><b title=${run.task}>${headline(run)}</b>
-            <div className="ff-sub"><${SourceChip} run=${run}/><${OriginChip} run=${run}/>
+            <div className="ff-sub">${count > 0 && html`<button type="button" className="ff-chip ff-subflow-toggle" aria-expanded=${subflows} onKeyDown=${stop}
+                    onClick=${e => { stop(e); toggle(); }}>${icon(subflows ? "chevron-down" : "chevron-right", 12)}${count === 1 ? t("1 subflow") : t("{count} subflows", {count})}
+                    ${run.subflows.map(s => html`<i key=${s.path.at(-1)} className=${"ff-mark-" + s.status} title=${s.block + ": " + t(states[s.status])}></i>`)}</button>`}<${SourceChip} run=${run}/><${OriginChip} run=${run}/>
                 ${run.concurrencyKey && run.concurrencyKey !== "default" && html`<${Chip} symbol="key-round" title=${t("Concurrency key")}>${run.concurrencyKey}<//>`}
                 ${run.restartOf && html`<${Chip} symbol="rotate-ccw" mono title=${t("Started in the place of run {id}, which was cancelled for it.", {id: run.restartOf})}>${t("restart of {id}", {id: run.restartOf.slice(0, 6)})}<//>`}
                 <span className="ff-mono ff-hint">${run.id}</span></div></div>
@@ -111,12 +147,14 @@ export function RunRow({run, definition, workflows, now, open, openInvocation, .
         <div role="cell" className="ff-cell ff-c-cost">${cost ? html`<b>${cost}</b>` : "–"}</div>
         <div role="cell" className="ff-cell">${run.verdict ? html`<${VerdictChip} verdict=${run.verdict}/>` : "–"}</div>
         <div role="cell" className="ff-cell">${ago(at(run.createdAt), now)}<div className="ff-inline">${icon("clock", 12)}${lasted(run, now)}</div></div>
-        <div role="cell" className="ff-row-actions" onClick=${stop} onKeyDown=${stop}><${RowActions} run=${run} definition=${definition} openInvocation=${openInvocation} ...${acts}/></div>
-    </div>`;
+        <div role="cell" className="ff-row-actions" onClick=${stop} onKeyDown=${stop}>${!below && html`<${RowActions} run=${run} definition=${definition} openInvocation=${openInvocation} ...${acts}/>`}</div>
+    </div>${subflows && html`<${SubflowRows} run=${run} workflows=${workflows} open=${openInvocation}/>`}</div>`;
 }
 // All runs of the project: counts that filter, a search, and groups. A click on a run shows it on its workflow.
 export function RunsOverview({runs, workflows, plans, listing, change, open, now, ...acts}) {
     const [closed, setClosed] = useState([]);
+    // The runs whose subflows the person opened or closed by hand; choosing for all runs again takes that back.
+    const [turned, setTurned] = useState({});
     const set = patch => change({...listing, ...patch});
     const counts = countsOf(runs, listing.workflow, workflows);
     // What narrows the list, in words: the workflow, the tile and the search.
@@ -139,6 +177,8 @@ export function RunsOverview({runs, workflows, plans, listing, change, open, now
             <span className="ff-tool">${t("Group by")}<${Segmented} label=${t("Group by")} value=${listing.group} change=${group => set({group})}
                 options=${[{value: "status", label: t("State")}, {value: "day", label: t("Day")}, {value: "source", label: t("Source")}, {value: "item", label: t("Issue / PR")},
                     {value: "workflow", label: t("Workflow")}, {value: "key", label: t("Key")}, {value: "none", label: t("None")}]}/></span>
+            ${runs.some(run => run.subflows?.length > 0) && html`<span className="ff-tool">${t("Subflows")}<${Segmented} label=${t("Subflows")} value=${listing.subflows}
+                change=${subflows => { setTurned({}); set({subflows}); }} options=${[{value: "all", label: t("All open")}, {value: "active", label: t("Only active")}, {value: "none", label: t("All closed")}]}/></span>`}
             <span className="ff-grow"></span>
         </div>
         ${filtered.length > 0 && html`<div className="ff-filtered" role="status">${icon("filter", 13)}<span>${t("Filtered:")} <b>${filtered.join(" · ")}</b></span>
@@ -153,8 +193,11 @@ export function RunsOverview({runs, workflows, plans, listing, change, open, now
                     onClick=${() => setClosed(expanded ? [...closed, group.key] : closed.filter(key => key !== group.key))}>
                     ${icon(expanded ? "chevron-down" : "chevron-right", 14)}<b>${group.title}</b><span className="ff-hint">${group.runs.length}${group.hint ? " · " + group.hint : ""}</span></button>
                 ${expanded && head}
-                ${expanded && group.runs.map(run => html`<${RunRow} key=${run.id} run=${run} definition=${plans[run.id]} workflows=${workflows} now=${now}
-                    open=${() => open(run.id)} openInvocation=${id => open(run.id, id)} ...${acts}/>`)}
+                ${expanded && group.runs.map(run => {
+                    const subflows = turned[run.id] ?? subflowsShown(run, listing.subflows);
+                    return html`<${RunRow} key=${run.id} run=${run} definition=${plans[run.id]} workflows=${workflows} now=${now} subflows=${subflows}
+                        toggle=${() => setTurned({...turned, [run.id]: !subflows})} open=${() => open(run.id)} openInvocation=${path => open(run.id, path)} ...${acts}/>`;
+                })}
             </section>`;
         })}
     </div>`;

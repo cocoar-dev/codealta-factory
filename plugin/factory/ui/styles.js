@@ -320,12 +320,28 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-group-head[aria-expanded=false] {border-bottom:0}
 .ff-group-head>svg {color:var(--sub)}
 .ff-group-head b {font-weight:600}
-.ff-row {display:grid;grid-template-columns:104px minmax(220px,2.2fr) minmax(150px,1.2fr) minmax(190px,1.5fr) 76px 96px 112px 160px;align-items:center;gap:12px;padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer}
-.ff-row:last-child {border-bottom:0}
-.ff-row:hover {background:color-mix(in srgb,var(--accent) 6%,transparent)}
-.ff-app .ff-row:focus-visible {outline-offset:-2px}
+.ff-row,.ff-subflow-row {display:grid;grid-template-columns:104px minmax(220px,2.2fr) minmax(150px,1.2fr) minmax(190px,1.5fr) 76px 96px 112px 160px;align-items:center;gap:12px;padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer}
+.ff-group>:last-child>.ff-row:last-child {border-bottom:0}
+.ff-row:hover,.ff-subflow-row:hover {background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.ff-app .ff-row:focus-visible,.ff-app .ff-subflow-row:focus-visible {outline-offset:-2px}
 .ff-row-head {padding-top:6px;padding-bottom:6px;color:var(--sub);font-size:11px;letter-spacing:.04em;text-transform:uppercase;cursor:default}
 .ff-row-head:hover {background:none}
+/* The subflows of a run under its row, on the same columns. The lines of the tree are drawn in the column of the run. */
+.ff-row:has(+.ff-subflow-row) {border-bottom-color:transparent}
+.ff-subflow-row {padding-block:5px;border-bottom:0}
+.ff-subflow-row:last-child {padding-bottom:9px}
+.ff-group>:not(:last-child)>.ff-subflow-row:last-child {border-bottom:1px solid var(--line)}
+.ff-subflow-name {display:flex;align-items:center;align-self:stretch;gap:6px;min-width:0}
+.ff-subflow-name b {font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ff-subflow-name i {position:relative;flex:none;align-self:stretch;width:18px}
+.ff-subflow-name i::before,.ff-subflow-name i::after {content:"";position:absolute;left:7px;top:-9px;border-left:1.5px solid var(--line-strong)}
+.ff-subflow-name i::before {display:none}
+.ff-subflow-name i.ff-branch::before {display:block;bottom:50%;width:11px;border-bottom:1.5px solid var(--line-strong);border-bottom-left-radius:5px}
+.ff-subflow-name i::after {display:none;bottom:-9px}
+.ff-subflow-name i.ff-goes-on::after {display:block}
+.ff-subflow-toggle {background:none;border-color:var(--line-strong);color:var(--ink);font-family:inherit;cursor:pointer}
+.ff-subflow-toggle:hover {background:color-mix(in srgb,var(--accent) 9%,transparent)}
+.ff-subflow-toggle i {width:7px;height:7px;border-radius:50%;background:var(--line-strong)}
 .ff-row-task {min-width:0}
 .ff-row-task>b {display:block;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ff-sub {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px}
@@ -336,8 +352,8 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-stands {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ff-marks {display:flex;gap:3px;margin-top:4px}
 .ff-marks i {flex:1;max-width:26px;height:5px;border-radius:3px;background:var(--panel3)}
-.ff-marks .ff-mark-done {background:var(--green)}.ff-marks .ff-mark-running {background:var(--accent)}.ff-marks .ff-mark-asking,.ff-marks .ff-mark-waiting {background:var(--amber)}
-.ff-marks .ff-mark-failed {background:var(--red)}.ff-marks .ff-mark-cancelled {background:var(--line-strong)}.ff-marks .ff-mark-paused {background:var(--mass-held)}
+:is(.ff-marks,.ff-subflow-toggle) .ff-mark-done {background:var(--green)}:is(.ff-marks,.ff-subflow-toggle) .ff-mark-running {background:var(--accent)}:is(.ff-marks,.ff-subflow-toggle) .ff-mark-asking,:is(.ff-marks,.ff-subflow-toggle) .ff-mark-waiting {background:var(--amber)}
+:is(.ff-marks,.ff-subflow-toggle) .ff-mark-failed {background:var(--red)}:is(.ff-marks,.ff-subflow-toggle) .ff-mark-cancelled {background:var(--line-strong)}:is(.ff-marks,.ff-subflow-toggle) .ff-mark-paused {background:var(--mass-held)}
 .ff-row-actions {display:flex;justify-content:flex-end;gap:4px}
 .ff-c-cost {text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 /* Work that was sent back. */
@@ -386,8 +402,8 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-ins-foot {margin-top:10px;color:var(--sub);font-size:12px}
 /* A narrow tab leaves out the workflow of a run. */
 @container (max-width: 1000px) {
-    .ff-row {grid-template-columns:100px minmax(180px,1fr) minmax(160px,1fr) 70px 92px 104px 160px}
-    .ff-row .ff-c-wf {display:none}
+    .ff-row,.ff-subflow-row {grid-template-columns:100px minmax(180px,1fr) minmax(160px,1fr) 70px 92px 104px 160px}
+    :is(.ff-row,.ff-subflow-row) .ff-c-wf {display:none}
 }
 
 /* A run on its board: a head with its way back and what it comes from. */

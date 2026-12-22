@@ -375,7 +375,7 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 | `factory-editor-retrospective` | The sample retrospective in the Editor |
 | `factory-workflow-migration` | The format-4 migration notice, showing a legacy caller and child |
 | `factory-model-profiles` | The model profiles of the computer |
-| `factory-runs-waiting` | The list of the runs: one asks a question, two wait for a decision, one runs, and the finished ones with their cost, how often work was sent back, and their verdict |
+| `factory-runs-waiting` | The list of the runs: one asks a question, two wait for a decision, one runs, those with a subflow show it under them, and the finished ones with their cost, how often work was sent back, and their verdict |
 | `factory-run-running` | A run while its Quality gates run |
 | `factory-run-token` | The tokens of a parallel review: two reviewers hold theirs before the synthesis, the third works |
 | `factory-run-pausing` | The head of a run whose pause waits for its Quality gates |

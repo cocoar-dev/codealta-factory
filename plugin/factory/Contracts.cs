@@ -206,7 +206,17 @@ public sealed record RunInfo(string Id, string Workflow, string Project, string 
     string? RestartOf = null, RunVerdict? Verdict = null, RunEvent[]? Events = null,
     string? Continues = null, string? ContinuedBy = null, Checkpoint[]? Checkpoints = null,
     string? Cancellation = null, string? RestartedBy = null, InvocationSummary[]? Invocations = null, bool? StopReviewPending = null,
-    InvocationMeasure? InvocationMeasure = null, RunWalk? Walk = null, RunToken[]? Tokens = null, LineCount[]? Returns = null, RunPause? Pause = null);
+    InvocationMeasure? InvocationMeasure = null, RunWalk? Walk = null, RunToken[]? Tokens = null, LineCount[]? Returns = null, RunPause? Pause = null,
+    RunSubflow[]? Subflows = null);
+
+// A subflow a run reached, as the list of the runs shows it under its run: one for each block that calls one, at its
+// latest round and attempt, followed by those inside it. Path: the ids of its invocation and of those around it, the
+// outermost first. Status: as of its block, or asking or waiting while something inside needs a person, or queued while
+// it waits for its lock. Port: how that round ended; Before: how the round before it did. Seconds and Usage: over all
+// of its rounds. Blocks: those of its workflow it reached, in that order, then the others, without a status.
+public sealed record RunSubflow(string[] Path, string Block, string Workflow, int Round, string Status, string? Port, string? Before,
+    double Seconds, BlockUsage? Usage, SubflowBlock[] Blocks);
+public sealed record SubflowBlock(string Block, string? Status, int Round);
 
 public sealed record InvocationMeasure(double Seconds, double HumanWaitSeconds, double LockWaitSeconds, BlockUsage? Usage);
 public sealed record InvocationSummary(string Id, string? Parent, string Block, int Round, int Attempt, string Status,

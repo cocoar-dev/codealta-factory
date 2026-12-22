@@ -8,7 +8,7 @@ import {Callout, NonIdealState, Spinner, Tag} from "@blueprintjs/core";
 import {Background, ControlButton, Controls, MarkerType, ReactFlow} from "@xyflow/react";
 import {html, useAlta, useRpc, useVisible} from "codealta";
 import {styles} from "./styles.js";
-import {at, cleanupText, continuable, continuedTo, countersOf, countsOf, escalationOf, flowOf, groupRuns, pointsOf, previewChange, previewRun, resetAnswered, resetSaid, roundType, stands as runStands, versionsApart} from "./runs.js";
+import {at, cleanupText, continuable, continuedTo, countersOf, countsOf, escalationOf, flowOf, groupRuns, pointsOf, previewChange, previewRun, resetAnswered, resetSaid, roundType, subflowChoices, stands as runStands, versionsApart} from "./runs.js";
 import {gateResult} from "./outputs.js";
 import {Action, Field, Segmented, Select, Text, icon, rich} from "./controls.js";
 import {stops, workflowName, fitOptions, attempts, span} from "./catalog.js";
@@ -143,7 +143,8 @@ export default function FactoryFlow() {
     // The editor shows one workflow; the runs are all runs of the project, and one of them on its workflow.
     // Insights counts the runs of the project, per workflow.
     const [view, setView] = useState(["runs", "insights"].includes(saved.view) ? saved.view : "editor");
-    const [listing, setListing] = useState({filter: "all", query: "", workflow: "", group: saved.group ?? "status"});
+    const [listing, setListing] = useState({filter: "all", query: "", workflow: "", group: saved.group ?? "status",
+        subflows: subflowChoices.includes(saved.subflows) ? saved.subflows : "all"});
     const [starting, setStarting] = useState(false);
     const [cleaning, setCleaning] = useState(false);
     const [cancelling, setCancelling] = useState(null);    // the run a person is about to cancel
@@ -172,9 +173,9 @@ export default function FactoryFlow() {
         if (runs.data && runId != null && runId === saved.runId && !runs.data.some(r => r.id === runId)) setRunId(null);
     }, [runs.data]);
     useEffect(() => {
-        try { globalThis.localStorage?.setItem(viewKey(alta), JSON.stringify({view, name: draft?.fresh ? saved.name : name, runId, group: listing.group})); }
+        try { globalThis.localStorage?.setItem(viewKey(alta), JSON.stringify({view, name: draft?.fresh ? saved.name : name, runId, group: listing.group, subflows: listing.subflows})); }
         catch { /* A window without storage forgets it. */ }
-    }, [view, name, runId, listing.group, draft?.fresh]);
+    }, [view, name, runId, listing.group, listing.subflows, draft?.fresh]);
 
     // What was read becomes the draft, unless the draft has changes of its own. A draft without changes
     // takes the faults of what was read: they change when a model profile is added or renamed.
@@ -314,8 +315,9 @@ export default function FactoryFlow() {
     };
 
     // A run is shown on the board in place of the editor.
-    const openRun = (id, attempt = null) => {
-        setRunId(id); setAttemptView(attempt ? {run: id, path: [attempt]} : null);
+    // path: the attempt of a subflow to open in it, after those around it.
+    const openRun = (id, path = null) => {
+        setRunId(id); setAttemptView(path ? {run: id, path} : null);
         setView("runs"); select(null); setMarked([]); setManaging(false);
     };
     // The step of a run closes when another run is shown.

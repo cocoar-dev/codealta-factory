@@ -1236,6 +1236,19 @@ def run_steps(window, project, agent):
             const all = [...document.querySelectorAll('.ff-app button')].find(button => button.textContent.trim() === 'All runs');
             all?.click(); return true;
         }}""")
+        # The subflow stands under its run, with the action; closed, the row of the run has the way to it.
+        group = f"[...document.querySelectorAll('.ff-run-rows')].find(item => item.innerText.includes('{run}'))"
+        window.until(f"() => {{ const s = {group}?.querySelector('.ff-subflow-row'); return s && s.innerText.includes('nested') && s.innerText.includes('Decide…'); }}",
+                     "the subflow that waits stands under its run", 20)
+        assert "Open invocation" not in window.eval(f"() => {group}.querySelector('.ff-row').innerText")
+        window.eval(f"() => {{ {group}.querySelector('.ff-subflow-toggle').click(); return true; }}")
+        window.until(f"() => !{group}.querySelector('.ff-subflow-row') && {group}.querySelector('.ff-row').innerText.includes('Open invocation')",
+                     "the subflows of the run close", 10)
+        click(window, ".ff-seg button", "All open")
+        window.until(f"() => !!{group}.querySelector('.ff-subflow-row')", "choosing for all runs opens them again", 10)
+        window.eval(f"() => {{ {group}.querySelector('.ff-subflow-row button').click(); return true; }}")
+        window.until("() => document.querySelector('[data-invocation]')?.innerText.includes('owner')", "its row opens the subflow in its run", 20)
+        click(window, ".ff-app button", "All runs")
         window.until(f"""() => {{
             const row = [...document.querySelectorAll('.ff-row')].find(item => item.innerText.includes('{run}'));
             if (!row) return false; row.click(); return true;

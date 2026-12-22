@@ -458,6 +458,20 @@ export function actionOf(run, definition) {
     return null;
 }
 
+// Which runs of the list show their subflows under them: all, those with one that is on its way or needs a person, or none.
+export const subflowChoices = ["all", "active", "none"];
+export const subflowsShown = (run, choice) => run.subflows?.length > 0 && (choice === "all" || choice === "active"
+    && ["running", "blocked", "queued"].includes(run.status) && run.subflows.some(s => s.status !== "done"));
+
+// What a person can do at a subflow of a run, from its row: answer, decide, or look at what failed; null where nothing
+// is needed, or where a subflow inside it is the one that needs it.
+export function subflowAction(run, subflow) {
+    const needs = {asking: "answer", waiting: "decide", failed: "failed"};
+    const kind = needsYou(run) ? needs[subflow.status] : null;
+    const inside = s => s.path.length > subflow.path.length && s.path[subflow.path.length - 1] === subflow.path.at(-1);
+    return kind && !run.subflows.some(s => inside(s) && s.status in needs) ? kind : null;
+}
+
 // What the agents of a run cost together, over the rounds of its blocks: {turns, models, inputTokens, outputTokens,
 // cost, costUnit}; null when no round has usage. A cost only where every round that reports one names the same unit.
 export function usageOf(blocks) {

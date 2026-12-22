@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {actionOf, versionsApart, cancelNote, cancelOf, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, givenTo, resetEach, resetSaid, runStanding,
-    heldOf, manipulation, needsYou, filters, groupOf, placeOf, placesNamed, placesEditable, putAt, stands, addAt, takeAway, dropCounts, pointsOf, placeChoices, countersOf, resetsOffered, resetsShown, resetAnswered, resetAsked, mapRows, mappedTo, decisionActor, decisionOf, escalationOf, manualSummary, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
+    heldOf, manipulation, needsYou, filters, groupOf, placeOf, placesNamed, placesEditable, putAt, stands, addAt, takeAway, dropCounts, pointsOf, placeChoices, countersOf, resetsOffered, resetsShown, resetAnswered, resetAsked, mapRows, mappedTo, decisionActor, decisionOf, escalationOf, manualSummary, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, subflowAction, subflowsShown, usageOf, waitedOf,
     worktreesOf} from "../ui/runs.js";
 import {announcement, flowsOf, massesOf, newTokens, pointBefore, pointMeant, standsAt, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
 import {edgeKey, invocationNode, recordedEdge, viewOf} from "../ui/graph.js";
@@ -24,6 +24,19 @@ assert.deepEqual(invocationNode(graphRun, "flow", caller),
     {invocation: "current", reached: true, status: "waiting", round: 1, port: undefined, seconds: 24});
 assert.equal(runState(graphRun), "waiting");
 assert.deepEqual(actionOf(graphRun), {kind: "invocation", invocation: "current"});
+// The subflows under a run: which runs show them, and where the action stands: at the innermost that needs a person.
+{
+    const outer = {path: ["a"], status: "waiting"}, inner = {path: ["a", "b"], status: "waiting"}, beside = {path: ["c"], status: "done"};
+    const run = {...graphRun, subflows: [outer, inner, beside]};
+    assert.deepEqual(run.subflows.map(s => subflowAction(run, s)), [null, "decide", null]);
+    assert.equal(subflowAction({...run, subflows: [outer, beside]}, outer), "decide");
+    assert.equal(subflowAction({...run, subflows: [{...outer, status: "asking"}]}, {...outer, status: "asking"}), "answer");
+    const ended = {status: "cancelled", blocks: [], subflows: [{path: ["a"], status: "failed"}]};
+    assert.equal(subflowAction(ended, ended.subflows[0]), null);
+    const finished = {status: "finished", blocks: [], subflows: [beside]};
+    assert.deepEqual(["all", "active", "none"].map(choice => [run, finished, ended, {status: "running", blocks: []}].map(r => !!subflowsShown(r, choice))),
+        [[true, true, true, false], [true, false, false, false], [false, false, false, false]]);
+}
 assert.deepEqual(recordedEdge(graphRun, {from: "prepare", port: "pass", to: "flow"}, {flow: caller}, false),
     {taken: true, active: true});
 assert.deepEqual(recordedEdge(graphRun, {from: "parallel", port: "pass", to: "flow"}, {flow: caller}, false),

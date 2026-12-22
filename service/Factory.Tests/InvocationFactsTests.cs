@@ -76,6 +76,48 @@ public sealed class InvocationFactsTests
             Definition = JsonSerializer.Serialize(leaf, WorkflowDefinition.Json) };
     }
 
+    [Fact]
+    public async Task The_list_says_where_a_subflow_stands_and_how_its_round_before_ended()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("leaf", [new { id = "owner", type = "wait", ports = new[] { "good", "bad" } }, new { id = "pass", type = "exit" }, new { id = "fail", type = "exit" }],
+            ["start.next -> owner", "owner.good -> pass", "owner.bad -> fail"]);
+        factory.Workflow("middle", [new { id = "work", type = "command", command = "echo work" }, new { id = "check", type = "flow", flow = "leaf", ports = new[] { "pass", "fail" } },
+            new { id = "after", type = "command", command = "echo after" }, new { id = "done", type = "exit" }],
+            ["start.next -> work", "work.pass -> check", "check.fail -> work", "check.pass -> after", "after.pass -> done"]);
+        factory.Workflow("outer", [new { id = "call", type = "flow", flow = "middle", ports = new[] { "done" } }], ["start.next -> call", "call.done -> end"]);
+        var run = await factory.Start("outer");
+        async Task<BlockExecution> Owner(int round)
+        {
+            BlockRow? row = null;
+            await factory.Until(() =>
+            {
+                using var db = factory.Core.Store.Open();
+                var waiting = db.Blocks.AsNoTracking().Where(b => b.RunId == run.Id && b.BlockId == "owner").ToList();
+                row = waiting.Count == round + 1 ? waiting.SingleOrDefault(b => b.Status == BlockStatus.Waiting) : null;
+                return row != null;
+            }, "the owner is asked in round " + round);
+            return BlockExecution.Of(row!);
+        }
+        async Task<RunSubflow[]> Listed() => Assert.Single(await factory.Core.Engine.List(run.Project)).Subflows!;
+
+        var first = await Owner(0);
+        var shown = await Listed();
+        Assert.Equal([("call", "waiting", 0, null), ("check", "waiting", 0, null)], shown.Select(s => (s.Block, s.Status, s.Round, s.Before)));
+        // What it reached comes first, then the rest of its workflow; an exit is no step.
+        Assert.Equal([("work", "done"), ("check", "waiting"), ("after", null)], shown[0].Blocks.Select(b => (b.Block, b.Status)));
+
+        await factory.Core.Engine.DecideInvocation(first, "bad");
+        var second = await Owner(1);
+        shown = await Listed();
+        Assert.Equal([("call", "waiting", 0, null), ("check", "waiting", 1, "fail")], shown.Select(s => (s.Block, s.Status, s.Round, s.Before)));
+        Assert.Equal(second.InvocationId, shown[1].Path[^1]);
+
+        await factory.Core.Engine.DecideInvocation(second, "good");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run ends");
+        Assert.Equal([("call", "done", "done"), ("check", "done", "pass")], (await Listed()).Select(s => (s.Block, s.Status, s.Port)));
+    }
+
     [Theory]
     [InlineData("USD")]
     [InlineData("EUR")]
@@ -106,6 +148,8 @@ public sealed class InvocationFactsTests
                 Attempt("right", "middle", "right", leaf, 5, 14, 57));
             db.Blocks.AddRange(
                 new BlockRow { RunId = id, BlockId = "call", Status = BlockStatus.Done, Port = "done", StartedAt = start, EndedAt = start.AddSeconds(60), Output = "{}" },
+                new BlockRow { RunId = id, InvocationId = "middle", BlockId = "left", Status = BlockStatus.Done, Port = "done", StartedAt = start.AddSeconds(2), EndedAt = start.AddSeconds(55) },
+                new BlockRow { RunId = id, InvocationId = "middle", BlockId = "right", Status = BlockStatus.Done, Port = "done", StartedAt = start.AddSeconds(5), EndedAt = start.AddSeconds(57) },
                 Work("left", 15, 45, 55, 11, 0.1, null),
                 Work("right", 20, 50, 57, 19, 0.25, secondUnit));
             await db.SaveChangesAsync();
@@ -122,6 +166,10 @@ public sealed class InvocationFactsTests
         Assert.Equal(secondUnit == "USD" ? 1 : 2, parent.Usage.Costs!.Count);
         var listed = Assert.Single(await engine.List(run.Project));
         Assert.Equal(parent.Usage.Costs, Assert.Single(listed.Blocks).Usage!.Costs);
+        // The list names the subflows under their run, those inside another after it, each with what it cost.
+        Assert.Equal([("middle", "call", 1, 60d, 30L), ("leaf", "left", 2, 53d, 11L), ("leaf", "right", 2, 52d, 19L)],
+            listed.Subflows!.Select(s => (s.Workflow, s.Block, s.Path.Length, s.Seconds, s.Usage!.InputTokens)));
+        Assert.Equal(["middle", "left"], listed.Subflows![1].Path);
         var detail = await engine.InvocationDetails(id, "left", "alta-1");
         Assert.Contains("PRIVATE QUESTION", JsonSerializer.Serialize(detail));
         Assert.Equal(11, detail.Invocation.Measure!.Usage!.InputTokens);
