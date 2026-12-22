@@ -25,8 +25,12 @@ public sealed class InvocationStoreTests
         ALTER TABLE runs DROP COLUMN StopReviewedAt;
         """);
 
+    // What came after both branches were merged.
+    internal static Task DropMergedLine(FactoryDb db) => db.Database.ExecuteSqlRawAsync("ALTER TABLE run_events DROP COLUMN Restart");
+
     internal static async Task DropScopedLine(FactoryDb db)
     {
+        await DropMergedLine(db);
         await DropInvocationSchema(db);
         await db.Database.ExecuteSqlRawAsync("""
             ALTER TABLE runs DROP COLUMN Cancellation;
@@ -151,6 +155,7 @@ public sealed class InvocationStoreTests
                     new BlockRow { RunId = "root", BlockId = "legacy-two" },
                     new BlockRow { RunId = "root", InvocationId = "call", BlockId = "hold", BookmarkId = "saved" });
                 await db.SaveChangesAsync();
+                await DropMergedLine(db);
                 await DropMainLine(db);
                 if (version < 21) await db.Database.ExecuteSqlRawAsync("ALTER TABLE outputs DROP COLUMN MergeEvidence");
                 if (version < 20) await db.Database.ExecuteSqlRawAsync("""

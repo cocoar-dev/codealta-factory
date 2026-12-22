@@ -80,9 +80,11 @@ public sealed record BlockCause(string Block, string Port, int Round, bool? Cros
 
 // Something that happened to a run besides the results of its blocks, kept in the order it happened: failed (a block
 // failed; Detail is the reason), round-limit, retry (Detail: the reason of the failure that was retried), decide
-// (Detail: the port), cancel (Detail: the note), restart (on the new run; Detail: the run it replaces), verdict
-// (Detail: the verdict). By: who did it, as far as it is known.
-public sealed record RunEvent(string At, string Kind, string? Block = null, int? Round = null, RunOrigin? By = null, string? Detail = null);
+// (Detail: the port), cancel (Detail: the note; Restart: true when the run was cancelled to start it again, which has no
+// note), restart (on the new run; Detail: the run it replaces), verdict (Detail: the verdict). By: who did it, as far as
+// it is known.
+public sealed record RunEvent(string At, string Kind, string? Block = null, int? Round = null, RunOrigin? By = null, string? Detail = null,
+    bool? Restart = null);
 
 // How the result of a run was judged afterwards: good, acceptable or bad, by whom, and a note.
 public sealed record RunVerdict(string Value, string? Note = null, RunOrigin? By = null, string? At = null)

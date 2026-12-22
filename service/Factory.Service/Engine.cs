@@ -139,11 +139,11 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     public Task Settled() => Task.WhenAll(beside.Keys.ToArray());
 
     private static void Record(FactoryDb db, string runId, string kind, string? block = null, int? round = null, RunOrigin? by = null, string? detail = null,
-        string invocationId = "") =>
+        string invocationId = "", bool restart = false) =>
         db.Events.Add(new EventRow
         {
             RunId = runId, InvocationId = invocationId, At = DateTime.UtcNow, Kind = kind, BlockId = block, Round = round,
-            By = by == null ? null : JsonSerializer.Serialize(by, WorkflowDefinition.Json), Detail = detail
+            By = by == null ? null : JsonSerializer.Serialize(by, WorkflowDefinition.Json), Detail = detail, Restart = restart
         });
 
     public static string? SourceKeyOf(RunSource? source)
@@ -1173,7 +1173,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     public Task<RunInfo> Restart(string runId, WorkflowDefinition definition, StartRunRequest replacement, string connection)
     {
         WorkflowFormatsPolicy.RequireStartable(definition);
-        return StopRun(runId, "restart", replacement.Origin, (definition, replacement, connection));
+        return StopRun(runId, null, replacement.Origin, (definition, replacement, connection));
     }
 
     private async Task<RunInfo> StopRun(string runId, string? note, RunOrigin? by,
@@ -1231,7 +1231,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             run.EndedAt = now;
             if (scoped) await MarkRootInvocationsStopping(db, runId, dispatchedInvocations.ContainsKey(runId));
             if (!PausedByPerson(run) || IsPerson(by)) run.Pause = null;
-            Record(db, runId, "cancel", by: by, detail: string.IsNullOrWhiteSpace(note) ? null : note.Trim());
+            Record(db, runId, "cancel", by: by, detail: string.IsNullOrWhiteSpace(note) ? null : note.Trim(), restart: restart != null);
             rootStopsInFlight.TryAdd(runId, 0);
             try { await db.SaveChangesAsync(); }
             catch { rootStopsInFlight.TryRemove(runId, out _); throw; }
@@ -1666,7 +1666,8 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     }
 
     private static RunEvent DescribeEvent(EventRow e) => new(e.At.ToString("O"), e.Kind, e.BlockId, e.Round,
-        e.By == null ? null : JsonSerializer.Deserialize<RunOrigin>(e.By, WorkflowDefinition.Json), e.Detail);
+        e.By == null ? null : JsonSerializer.Deserialize<RunOrigin>(e.By, WorkflowDefinition.Json), e.Detail,
+        e.Restart ? true : null);
 
     // The rounds of a run that ran because work was sent back to them, by the id of their rows, as a prompt is told it:
     // those of the one rule of the limits and Insights (Stats.SentBack), the round at each entry whose open round in the

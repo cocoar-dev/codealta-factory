@@ -196,6 +196,8 @@ public sealed class EventRow
     // Who did it: a RunOrigin as JSON.
     public string? By { get; set; }
     public string? Detail { get; set; }
+    // A cancel that a restart made: a field of its own, since a person may write anything as the note.
+    public bool Restart { get; set; }
 }
 
 // What is kept of a run when a clean-up removes it: its facts (Facts.cs) as JSON, without what agents, sources and
@@ -297,6 +299,7 @@ public sealed class FactoryDb(DbContextOptions<FactoryDb> options) : DbContext(o
         {
             entry.ToTable("run_events").HasKey(e => e.Id);
             entry.Property(e => e.InvocationId).HasDefaultValue("");
+            entry.Property(e => e.Restart).HasDefaultValue(false);
             entry.HasIndex(e => e.RunId);
         });
         model.Entity<FactRow>(fact =>
@@ -390,7 +393,7 @@ public sealed class FactoryStore
     ];
 
     // Both branches shipped these schema numbers; the layout, not the number alone, identifies the branch.
-    private const int Fork = 15, MainLast = 17, ScopedLast = 21, Current = 22;
+    private const int Fork = 15, MainLast = 17, ScopedLast = 21, Merged = 22, Current = 23;
     private static readonly string[][] ScopedUpgrades =
     [
         // Older cancellations carry no proof of termination or handover.
@@ -454,6 +457,17 @@ public sealed class FactoryStore
         ["ALTER TABLE runs ADD COLUMN Pause TEXT NULL", "ALTER TABLE outputs ADD COLUMN NeverBegan INTEGER NOT NULL DEFAULT 0"]
     ];
 
+    // The steps after both branches were merged, one for each number after Merged.
+    private static readonly string[][] MergedUpgrades =
+    [
+        // A restart marks the cancel of the run it replaces. Before, the note "restart" was that mark, and a person who
+        // wrote it cannot be told apart any more.
+        [
+            "ALTER TABLE run_events ADD COLUMN Restart INTEGER NOT NULL DEFAULT 0",
+            "UPDATE run_events SET Restart = 1, Detail = NULL WHERE Kind = 'cancel' AND Detail = 'restart'"
+        ]
+    ];
+
     // The copies of the database kept before an upgrade (KeepCopy): the newest ones stay.
     private const int KeptCopies = 3;
 
@@ -479,21 +493,22 @@ public sealed class FactoryStore
     {
         using var db = Open();
         var created = db.Database.EnsureCreated();
-        if (created) db.Database.ExecuteSqlRaw("PRAGMA user_version = 22");
+        if (created) db.Database.ExecuteSqlRaw("PRAGMA user_version = 23");
         else
         {
             var version = ReadVersion(db);
-            var (main, scoped) = SchemaLines(db, path, version);
+            var (main, scoped, merged) = SchemaLines(db, path, version);
             if (version < Current)
             {
                 KeepCopy(path, version);
                 using var upgrade = db.Database.BeginTransaction();
-                if (ReadVersion(db) != version || SchemaLines(db, path, version) != (main, scoped))
+                if (ReadVersion(db) != version || SchemaLines(db, path, version) != (main, scoped, merged))
                     throw new InvalidOperationException($"{path} changed while its upgrade was being prepared. Restart the service.");
                 Apply(Upgrades.Skip(Math.Min(version, Fork)));
                 Apply(MainUpgrades.Skip(main));
                 Apply(ScopedUpgrades.Skip(scoped));
-                db.Database.ExecuteSqlRaw("PRAGMA user_version = 22");
+                Apply(MergedUpgrades.Skip(merged));
+                db.Database.ExecuteSqlRaw("PRAGMA user_version = 23");
                 upgrade.Commit();
             }
         }
@@ -512,7 +527,7 @@ public sealed class FactoryStore
 
     // Every addition in each step must be present or absent as a group. Mixed branches, incomplete steps, and
     // a version that disagrees with its layout are refused before backup or DDL. Keep the old upgrade SQL intact.
-    private static (int Main, int Scoped) SchemaLines(FactoryDb db, string path, int version)
+    private static (int Main, int Scoped, int Merged) SchemaLines(FactoryDb db, string path, int version)
     {
         InvalidOperationException Unknown() => new($"{path} has an unrecognized Factory schema {version}. No upgrade was attempted.");
         if (version > Current)
@@ -528,12 +543,14 @@ public sealed class FactoryStore
         var objects = db.Database.SqlQueryRaw<string>("SELECT name AS Value FROM sqlite_schema").ToHashSet(StringComparer.OrdinalIgnoreCase);
         var main = ReadSteps(MainUpgrades);
         var scoped = ReadSteps(ScopedUpgrades);
+        var merged = ReadSteps(MergedUpgrades);
         return version switch
         {
-            <= Fork when main == 0 && scoped == 0 => (0, 0),
-            <= MainLast when main == version - Fork && scoped == 0 => (main, 0),
-            <= ScopedLast when main == 0 && scoped == version - Fork => (0, scoped),
-            Current when main == MainUpgrades.Length && scoped == ScopedUpgrades.Length => (main, scoped),
+            < Merged when merged != 0 => throw Unknown(),
+            <= Fork when main == 0 && scoped == 0 => (0, 0, 0),
+            <= MainLast when main == version - Fork && scoped == 0 => (main, 0, 0),
+            <= ScopedLast when main == 0 && scoped == version - Fork => (0, scoped, 0),
+            >= Merged when main == MainUpgrades.Length && scoped == ScopedUpgrades.Length && merged == version - Merged => (main, scoped, merged),
             _ => throw Unknown()
         };
 

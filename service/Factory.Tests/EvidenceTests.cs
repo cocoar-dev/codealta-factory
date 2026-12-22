@@ -155,6 +155,23 @@ public class EvidenceTests
     }
 
     [Fact]
+    public async Task A_cancel_noted_restart_is_told_apart_from_a_restart()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("hold", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        var engine = factory.Core.Engine;
+        var noted = await factory.Start("hold");
+        await engine.Cancel(noted.Id, "restart", new RunOrigin("canvas"));
+        var replaced = await factory.Start("hold");
+        var next = await engine.Restart(replaced.Id, factory.Load("hold"), factory.Request("hold") with { RestartOf = replaced.Id, Origin = new RunOrigin("canvas") }, "alta-1");
+        Assert.Equal(replaced.Id, next.RestartOf);
+
+        var runs = await engine.List("project-1");
+        Assert.True(Assert.Single(runs.Single(r => r.Id == noted.Id).Events!) is { Kind: "cancel", Detail: "restart", Restart: null });
+        Assert.True(Assert.Single(runs.Single(r => r.Id == replaced.Id).Events!) is { Kind: "cancel", Detail: null, Restart: true });
+    }
+
+    [Fact]
     public async Task What_the_turns_of_an_agent_cost_is_kept_with_its_round()
     {
         await using var factory = new TestFactory();
