@@ -87,10 +87,10 @@ public interface IBlockResults
     Task ReleaseWorktree(string runId, string request, string? repo = null);
     // The request that was to create the worktree made it itself, with git, on the branch it names.
     Task WorktreeMade(string runId, string request, string path, string branch, string? repo = null);
-    // A turn of an agent of the block ended: what it cost, added to what the round cost so far, and the size of what
-    // the Factory sent the agent for it.
-    // turn: the id of the turn; one that was counted last is not counted again.
-    Task Usage(BlockExecution execution, TurnUsage? usage, long promptChars, string? turn = null);
+    // A turn of an agent of the block ended. usage: what its session has cost so far; the round gets what came since
+    // the session was counted last, in this round or in an earlier one of the block. promptChars: the size of what the
+    // Factory sent the agent for the turn. turn: its id; one that was counted last is not counted again.
+    Task Usage(BlockExecution execution, string session, string? turn, SessionUsage? usage, long promptChars);
     // The counts of the runs of a project, as JSON (Stats.cs).
     // from, to: only the runs that began between them (Stats.Between). run: only this one.
     Task<string> Stats(string project, string? workflow = null, int days = 0, string? group = null, string? from = null, string? to = null, string? run = null);
@@ -845,23 +845,34 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         if (!execution.IsRoot || await IsScopedRun(execution.RunId)) Background(async () => await Checkpoint(execution.RunId, "wait"));
     }
 
-    public Task Usage(BlockExecution execution, TurnUsage? usage, long promptChars, string? turn = null) => Change(execution, (_, row) =>
+    public Task Usage(BlockExecution execution, string session, string? turn, SessionUsage? usage, long promptChars) => Change(execution, (db, _, row) =>
     {
         var so = row.Usage == null ? new BlockUsage(0, [], 0, 0, 0, 0, null, null, 0, 0, 0) : JsonSerializer.Deserialize<BlockUsage>(row.Usage, WorkflowDefinition.Json)!;
         // After a restart of the service the last turn of a session is reported again: it was counted.
-        if (turn != null && turn == so.LastTurn) return;
+        var last = session + "/" + turn;
+        if (last == so.LastTurn) return;
+        var sessions = new Dictionary<string, SessionUsage>(so.Sessions ?? []);
+        if (usage != null)
+        {
+            if (usage.Cost is { } reported && !double.IsFinite(reported)) usage = usage with { Cost = null };
+            var before = db.RoundsIn(execution.RunId, execution.InvocationId).Where(b => b.BlockId == execution.BlockId && b.Usage != null)
+                .OrderByDescending(b => b.Id).Select(b => b.Usage!).AsEnumerable()
+                .Select(kept => JsonSerializer.Deserialize<BlockUsage>(kept, WorkflowDefinition.Json)!.Sessions?.GetValueOrDefault(session)).FirstOrDefault(counted => counted != null);
+            sessions[session] = usage;
+            usage = usage.Since(before);
+        }
         var models = usage?.Model is { Length: > 0 } model && !so.Models.Contains(model) ? [.. so.Models, model] : so.Models;
         var costs = InvocationMeasurements.Costs([so]);
-        if (usage?.Cost is { } cost && double.IsFinite(cost) && InvocationMeasurements.CostUnit(usage.CostUnit) is { } unit)
+        if (usage?.Cost is { } cost && InvocationMeasurements.CostUnit(usage.CostUnit) is { } unit)
         {
             var total = costs.GetValueOrDefault(unit) + cost;
             if (double.IsFinite(total)) costs[unit] = total;
         }
-        row.Usage = JsonSerializer.Serialize(new BlockUsage(so.Turns + 1, models, so.InputTokens + (usage?.InputTokens ?? 0), so.OutputTokens + (usage?.OutputTokens ?? 0),
+        row.Usage = JsonSerializer.Serialize(new BlockUsage(so.Turns + Math.Max(1, usage?.Turns ?? 1), models, so.InputTokens + (usage?.InputTokens ?? 0), so.OutputTokens + (usage?.OutputTokens ?? 0),
             so.CachedInputTokens + (usage?.CachedInputTokens ?? 0), so.ReasoningTokens + (usage?.ReasoningTokens ?? 0),
             costs.Count == 1 ? costs.Values.Single() : null, costs.Count == 1 ? costs.Keys.Single() : null,
-            so.ToolCalls + (usage?.ToolCalls ?? 0), so.DurationMs + (usage?.DurationMs ?? 0), so.PromptChars + promptChars, turn ?? so.LastTurn,
-            costs.Count > 1 ? costs : null), WorkflowDefinition.Json);
+            so.ToolCalls + (usage?.ToolCalls ?? 0), so.DurationMs + (usage?.DurationMs ?? 0), so.PromptChars + promptChars, last,
+            costs.Count > 1 ? costs : null, sessions), WorkflowDefinition.Json);
     });
 
     private static List<DialogEntry> DialogOf(BlockRow row) =>
@@ -1661,7 +1672,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         return new(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
             b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
             b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief, Facts.Cause(b),
-            invocation?.Usage ?? (b.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(b.Usage, WorkflowDefinition.Json)),
+            invocation?.Usage ?? (b.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(b.Usage, WorkflowDefinition.Json)! with { Sessions = null }),
             b.NotRun, problem, fault, invocation == null ? null : invocation with { Usage = null }, Reasons: reasons);
     }
 

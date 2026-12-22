@@ -649,14 +649,16 @@ public sealed partial class FactoryPlugin : PluginBase
                 if (prompt >= 0 && id != null && id != watch.Reported && !waits && status is "completed" or "failed" or "cancelled" or "unfinished")
                 {
                     string? text = null;
-                    TurnUsage? usage = null;
+                    SessionUsage? usage = null;
                     if (status == "completed")
                     {
-                        // The report of the turn that just ended: its answer, and what it cost.
-                        var report = (await Alta(request.Project, "alta.session.report.item", ["session", "report", session, "--include", "result,metrics"], null, stop.Token)).Single();
+                        var report = (await Alta(request.Project, "alta.session.report.item", ["session", "report", session, "--include", "result"], null, stop.Token)).Single();
                         text = report.TryGetProperty("finalAnswer", out var answer) ? Field(answer, "text") : null;
-                        usage = UsageOf(report);
                     }
+                    // A turn that failed cost something too. CodeAlta reports the last turn or the whole session, and
+                    // the turns before this one that were not told are only in the whole.
+                    usage = UsageOf((await Alta(request.Project, "alta.session.report.item", ["session", "report", session, "--scope", "session", "--include", "metrics"], null, stop.Token)).Single(),
+                        await Alta(request.Project, "alta.session.turn", ["session", "turns", session], null, stop.Token));
                     var began = Field(last, "prompt");
                     var from = canvasAnswers.TryGetValue(session, out var sent) && began?.Trim() == sent ? "canvas" : null;
                     var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status, began, from, worktree, usage);
@@ -689,9 +691,10 @@ public sealed partial class FactoryPlugin : PluginBase
         catch (Exception) { return false; }
     }
 
-    // What a turn cost, from the report of CodeAlta for the last turn of a session: the tokens and the cost of its
-    // provider operations, the model that answered last, its tool calls and its duration. Null when CodeAlta gives none.
-    internal static TurnUsage? UsageOf(JsonElement report)
+    // What a session cost so far, from the report of CodeAlta for the whole session: the tokens and the cost of its
+    // provider operations, the model that answered last and its tool calls. Null when CodeAlta gives none. How long
+    // its turns took comes from the turns: the report counts the time between them too.
+    internal static SessionUsage? UsageOf(JsonElement report, JsonElement[] turns)
     {
         if (report.ValueKind != JsonValueKind.Object || !report.TryGetProperty("metrics", out var metrics) || metrics.ValueKind != JsonValueKind.Object) return null;
         static JsonElement Part(JsonElement of, string name) => of.ValueKind == JsonValueKind.Object && of.TryGetProperty(name, out var part) ? part : default;
@@ -699,9 +702,11 @@ public sealed partial class FactoryPlugin : PluginBase
         var operations = Part(metrics, "providerOperations");
         if (operations.ValueKind != JsonValueKind.Object) return null;
         var model = Field(Part(Part(metrics, "currentUsage"), "lastOperation"), "model") ?? Field(Part(report, "modelSelection"), "modelRef");
-        return new TurnUsage(model, Number(operations, "inputTokens"), Number(operations, "outputTokens"), Number(operations, "cachedInputTokens"), Number(operations, "reasoningTokens"),
+        static DateTimeOffset? Time(JsonElement of, string name) => DateTimeOffset.TryParse(Field(of, name), System.Globalization.CultureInfo.InvariantCulture, out var time) ? time : null;
+        return new SessionUsage(model, Number(operations, "inputTokens"), Number(operations, "outputTokens"), Number(operations, "cachedInputTokens"), Number(operations, "reasoningTokens"),
             Part(operations, "cost") is { ValueKind: JsonValueKind.Number } cost ? cost.GetDouble() : null, Field(operations, "costUnit"),
-            (int)Number(metrics, "toolCallCount"), Number(metrics, "durationMs"));
+            (int)Number(metrics, "toolCallCount"),
+            (long)turns.Sum(turn => Time(turn, "endedAt") - Time(turn, "startedAt") is { } took ? took.TotalMilliseconds : 0), turns.Length);
     }
 
     private async Task<JsonElement[]> Turns(string project, string session, CancellationToken token) =>

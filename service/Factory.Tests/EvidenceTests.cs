@@ -176,7 +176,7 @@ public class EvidenceTests
     {
         await using var factory = new TestFactory();
         factory.Workflow("ask", [Agent("work", "Do it.")], ["start.next -> work", "work.next -> end"]);
-        factory.Alta.Usage = new TurnUsage("model-a", 1000, 200, 800, 50, 0.25, "USD", 3, 4000);
+        factory.Alta.Usage = new SessionUsage("model-a", 1000, 200, 800, 50, 0.25, "USD", 3, 4000, 1);
         factory.Alta.Answer = request => request.Reply == null ? "Which one?" : Result("next");
         var run = await factory.Start("ask");
         await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the agent asks");
@@ -400,7 +400,7 @@ public class EvidenceTests
     }
 
     [Fact]
-    public async Task A_turn_that_is_reported_twice_is_counted_once()
+    public async Task A_round_counts_what_its_sessions_cost_since_they_were_counted_last()
     {
         await using var factory = new TestFactory();
         factory.Workflow("hold", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
@@ -408,13 +408,28 @@ public class EvidenceTests
         BlockExecution execution;
         await using (var db = factory.Core.Store.Open())
             execution = BlockExecution.Of(await db.Blocks.SingleAsync(b => b.RunId == run.Id && b.BlockId == "hold"));
-        var usage = new TurnUsage("model-a", 100, 10, 0, 0, 0.125, null, 1, 500);
-        await factory.Core.Engine.Usage(execution, usage, 300, "session-1/turn-1");
-        await factory.Core.Engine.Usage(execution, usage, 300, "session-1/turn-1");
-        await factory.Core.Engine.Usage(execution, usage, 0, "session-1/turn-2");
-        var counted = (await factory.Core.Engine.Get(run.Id, false)).Blocks.Single().Usage!;
-        Assert.Equal((2, 200L, 300L), (counted.Turns, counted.InputTokens, counted.PromptChars));
-        Assert.Equal((0.25, "USD"), (counted.Cost, counted.CostUnit));
+        async Task<(int, long, long, double?, string?)> Counted(string session, string turn, SessionUsage? soFar, long promptChars)
+        {
+            await factory.Core.Engine.Usage(execution, session, turn, soFar, promptChars);
+            var usage = (await factory.Core.Engine.Get(run.Id, false)).Blocks.Single().Usage!;
+            return (usage.Turns, usage.InputTokens, usage.PromptChars, usage.Cost, usage.CostUnit);
+        }
+        SessionUsage SoFar(int turns, long input, double? cost) => new("model-a", input, 10, 0, 0, cost, null, 1, 500, turns);
+
+        Assert.Equal((1, 100, 300, 0.125, "USD"), await Counted("session-1", "turn-1", SoFar(1, 100, 0.125), 300));
+        // A turn that is reported again after a restart is counted once.
+        Assert.Equal((1, 100, 300, 0.125, "USD"), await Counted("session-1", "turn-1", SoFar(1, 100, 0.125), 300));
+        // Two turns in between were not reported: they come with the next one.
+        Assert.Equal((4, 400, 300, 0.5, "USD"), await Counted("session-1", "turn-4", SoFar(4, 400, 0.5), 0));
+        // Another session of the same round, as a script can have, counts for itself.
+        Assert.Equal((5, 450, 310, 0.75, "USD"), await Counted("session-2", "turn-1", SoFar(1, 50, 0.25), 10));
+        // A turn without a report is a turn; what it cost comes with the next report.
+        Assert.Equal((6, 450, 310, 0.75, "USD"), await Counted("session-1", "turn-5", null, 0));
+        // A person took turns of the session back: what was counted stays, and the count goes on from there.
+        Assert.Equal((7, 450, 310, 0.75, "USD"), await Counted("session-1", "turn-6", SoFar(2, 200, 0.25), 0));
+        Assert.Equal((8, 500, 310, 0.875, "USD"), await Counted("session-1", "turn-7", SoFar(3, 250, 0.375), 0));
+        // A cost that is no number costs nothing, and does not stop the count.
+        Assert.Equal((9, 550, 310, 0.875, "USD"), await Counted("session-1", "turn-8", SoFar(4, 300, double.PositiveInfinity), 0));
     }
 
     [Fact]

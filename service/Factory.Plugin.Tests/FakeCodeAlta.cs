@@ -34,6 +34,8 @@ internal sealed class FakeCodeAlta : IPluginAltaService
     public readonly ConcurrentQueue<Call> Calls = new();
     public readonly Dictionary<string, JsonObject> Tasks = [];
     public readonly Dictionary<int, JsonObject> Issues = [];
+    // The sessions with a command of their own that still runs in the background.
+    public readonly ConcurrentDictionary<string, bool> Jobs = new();
     // The final answer of the turn a prompt starts; null: the turn goes on until a test ends it with Finish.
     public Func<string, string?> Answer = _ => null;
     public Func<Call, Task<PluginAltaCommandResult?>>? BeforeCall;
@@ -149,24 +151,32 @@ internal sealed class FakeCodeAlta : IPluginAltaService
                 return [Row("alta.session.submitted", new { sessionId = id, runId = run })];
 
             case ["session", "turns", var id, ..]:
-                return SessionOf(id).Turns.Select(t => Row("alta.session.turn", new { runId = t.Run, prompt = t.Prompt, status = t.Status }));
+                return SessionOf(id).Turns.Select((t, i) => Row("alta.session.turn", new
+                {
+                    turn = i + 1, runId = t.Run, prompt = t.Prompt, status = t.Status,
+                    // Each turn takes a second and a half, and an hour passes until the next one.
+                    startedAt = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero).AddHours(i),
+                    endedAt = t.Status == "running" ? (DateTimeOffset?)null : new DateTimeOffset(2026, 12, 1, 8, 0, 1, 500, TimeSpan.Zero).AddHours(i)
+                }));
 
             case ["session", "report", var id, ..]:
                 var last = SessionOf(id).Turns.LastOrDefault(t => t.Status == "completed");
-                // As CodeAlta reports the last turn: its answer, and with metrics what it cost.
+                // As CodeAlta reports the last turn, or with --scope session all of them: the last answer, and with
+                // metrics what the turns cost.
+                var of = Option(args, "--scope") == "session" ? SessionOf(id).Turns.Count(t => t.Status != "running") : 1;
                 return [Row("alta.session.report.item", new
                 {
                     sessionId = id, finalAnswer = new { text = last.Answer }, modelSelection = new { modelRef = "fake:chosen@low" },
-                    metrics = args.Contains("result,metrics") ? new
+                    metrics = Option(args, "--include")!.Contains("metrics") ? new
                     {
-                        toolCallCount = 4, durationMs = 1500.5,
+                        toolCallCount = 4 * of, durationMs = 3600000.5 * of,
                         currentUsage = new { lastOperation = new { model = "fake-answered" } },
-                        providerOperations = new { operationCount = 2, inputTokens = 1200, outputTokens = 300, cachedInputTokens = 1000, reasoningTokens = 40, cost = 0.02, costUnit = "USD" }
+                        providerOperations = new { operationCount = 2 * of, inputTokens = 1200 * of, outputTokens = 300 * of, cachedInputTokens = 1000 * of, reasoningTokens = 40 * of, cost = 0.02 * of, costUnit = "USD" }
                     } : null
                 })];
 
             case ["job", "list", ..]:
-                return [];
+                return Jobs.ContainsKey(Option(args, "--session")!) ? [Row("alta.job", new { id = "job-1", state = "running" })] : [];
 
             case ["task", "show", var task, ..]:
                 return Tasks.TryGetValue(task, out var row) ? [Row("alta.task", row)] : throw new AltaError("task.notFound", "Task '" + task + "' was not found.");

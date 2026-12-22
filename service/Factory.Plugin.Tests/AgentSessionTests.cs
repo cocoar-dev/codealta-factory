@@ -50,6 +50,36 @@ public class AgentSessionTests
             usage["cachedInputTokens"]!.GetValue<long>(), usage["cost"]!.GetValue<double>(), usage["costUnit"]!.GetValue<string>(), usage["toolCalls"]!.GetValue<int>()));
         Assert.Equal("fake-answered", usage["models"]!.AsArray().Single()!.GetValue<string>());
         Assert.Equal(prompt.Length, usage["promptChars"]!.GetValue<long>());
+        Assert.Equal(1500, usage["durationMs"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task The_turns_an_agent_ended_to_wait_for_a_command_of_its_own_count_in_what_its_round_cost()
+    {
+        var (bridge, run) = await Running(_ => null);
+        await using var _ = bridge;
+        await Bridge.Until(() => bridge.Alta.Sessions.Count == 1 && bridge.Alta.Sessions[0].Turns.Count == 1, "the prompt is sent");
+        var session = bridge.Alta.Sessions[0];
+        // It starts a command in the background, ends its turn, and goes on when the command has ended; twice.
+        bridge.Alta.Jobs[session.Id] = true;
+        bridge.Alta.Finish(session, "The tests run.");
+        int Asked() => bridge.Alta.Calls.Count(c => c.Args is ["job", "list", ..]);
+        await Bridge.Until(() => Asked() > 0, "the plugin sees that a command runs");
+        // A plugin that is loaded anew did not see the turn before.
+        await bridge.Reload();
+        bridge.Alta.Say(session, "[CodeAlta background job] 1", "The build runs.");
+        var asked = Asked();
+        await Bridge.Until(() => Asked() > asked, "the plugin sees that another command runs");
+        bridge.Alta.Say(session, "[CodeAlta background job] 2", Result("next", "Touch-Handler"));
+        bridge.Alta.Jobs.Clear();
+        var block = (await Until(bridge, run, "finished"))["blocks"]!.AsArray().Single()!;
+
+        Assert.Equal("""{"summary":"Touch-Handler"}""", block["output"]!.GetValue<string>());
+        var usage = block["usage"]!;
+        Assert.Equal((3, 3600L, 900L, 3000L, 0.06, 12, 4500L), (usage["turns"]!.GetValue<int>(), usage["inputTokens"]!.GetValue<long>(), usage["outputTokens"]!.GetValue<long>(),
+            usage["cachedInputTokens"]!.GetValue<long>(), Math.Round(usage["cost"]!.GetValue<double>(), 6), usage["toolCalls"]!.GetValue<int>(), usage["durationMs"]!.GetValue<long>()));
+        // What the Factory keeps to count the next turn is its own matter.
+        Assert.Null(usage["sessions"]);
     }
 
     [Fact]
@@ -213,6 +243,9 @@ public class AgentSessionTests
         Assert.Contains("Ordne ein.", session.Turns[0].Prompt);
         Assert.DoesNotContain("Ordne ein.", session.Turns[1].Prompt);
         Assert.Contains("because 'gate' chose 'fail'", session.Turns[1].Prompt);
+        // Each round costs its own turn, though CodeAlta reports what the whole session cost.
+        var rounds = (await bridge.Show(run))["blocks"]!.AsArray().Where(b => b!["block"]!.GetValue<string>() == "work").Select(b => b!["usage"]!).ToArray();
+        Assert.Equal([(1, 1200L, 0.02), (1, 1200L, 0.02)], rounds.Select(u => (u["turns"]!.GetValue<int>(), u["inputTokens"]!.GetValue<long>(), Math.Round(u["cost"]!.GetValue<double>(), 6))));
     }
 
     [Fact]

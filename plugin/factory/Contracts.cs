@@ -58,20 +58,35 @@ public sealed record AgentSession(string Id, string Session, string? Worktree);
 // the plugin sent that answer from the Factory canvas.
 // Worktree: the worktree of the session, again with every turn, so that the service knows it even when the message
 // that the session started was lost.
-// Usage: what the turn cost, as CodeAlta reports it; null when it reports none.
+// Usage: what the session has cost up to the end of this turn, as CodeAlta reports it; null when it reports none.
 public sealed record AgentTurn(string Id, string? Session, string? Turn, bool Ok, string? Text, string? Error, string? Prompt = null, string? PromptFrom = null,
-    string? Worktree = null, TurnUsage? Usage = null);
+    string? Worktree = null, SessionUsage? Usage = null);
 
-// What a turn of an agent cost: the model that answered, its tokens, the cost the provider reported (null when it
-// reports none) with its unit, the calls of tools, and how long the turn took.
-public sealed record TurnUsage(string? Model, long InputTokens, long OutputTokens, long CachedInputTokens, long ReasoningTokens, double? Cost, string? CostUnit,
-    int ToolCalls, long DurationMs);
+// What all turns of a session cost together so far: the model that answered last, the tokens, the cost the provider
+// reported (null when it reports none) with its unit, the calls of tools, and how long the turns took. The whole
+// session, as not every turn is reported: one that ends to wait for a command of its own is not, nor one that another
+// model of the tier takes over.
+public sealed record SessionUsage(string? Model, long InputTokens, long OutputTokens, long CachedInputTokens, long ReasoningTokens, double? Cost, string? CostUnit,
+    int ToolCalls, long DurationMs, int Turns)
+{
+    // What came on top of what was counted before. Never less than nothing: a person can rewind a session.
+    public SessionUsage Since(SessionUsage? before) => before == null ? this : this with
+    {
+        InputTokens = Math.Max(0, InputTokens - before.InputTokens), OutputTokens = Math.Max(0, OutputTokens - before.OutputTokens),
+        CachedInputTokens = Math.Max(0, CachedInputTokens - before.CachedInputTokens), ReasoningTokens = Math.Max(0, ReasoningTokens - before.ReasoningTokens),
+        Cost = Cost is { } cost ? Math.Max(0, cost - (before.CostUnit == CostUnit ? before.Cost ?? 0 : 0)) : null,
+        ToolCalls = Math.Max(0, ToolCalls - before.ToolCalls), DurationMs = Math.Max(0, DurationMs - before.DurationMs), Turns = Math.Max(0, Turns - before.Turns)
+    };
+}
 
 // What the agents of one round of a block cost together, over its turns. PromptChars: the size of what the Factory
 // sent them. Models: every model that answered, such as a second one of a tier that took over.
 // LastTurn: the turn counted last, so that a turn reported again after a restart is not counted twice.
+// Sessions: what each session had cost when it was counted last, so that the next turn, also one of a later round in
+// the same session, adds only what came since. Kept with the round, and not shown.
 public sealed record BlockUsage(int Turns, string[] Models, long InputTokens, long OutputTokens, long CachedInputTokens, long ReasoningTokens, double? Cost,
-    string? CostUnit, int ToolCalls, long DurationMs, long PromptChars, string? LastTurn = null, Dictionary<string, double>? Costs = null);
+    string? CostUnit, int ToolCalls, long DurationMs, long PromptChars, string? LastTurn = null, Dictionary<string, double>? Costs = null,
+    Dictionary<string, SessionUsage>? Sessions = null);
 
 // The block and port whose result started a round of a block: why it ran, and in a later round why it ran again.
 // Crossed: a person, or the session of an agent, put the token behind Block by Port when continuing a run

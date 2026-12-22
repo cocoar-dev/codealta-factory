@@ -171,11 +171,11 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             // The session and its worktree are kept before the turn counts: a message that the session started, which
             // could be lost, is not all that tells the run where its worktree is.
             if (turn.Session != null) await block.Results.Session(block.Execution, new AgentSession(request.Id, turn.Session, turn.Worktree));
-            // What the turn cost, and how much the Factory sent for it: the reply to a question, the short prompt of a
-            // later round, or the whole prompt. A turn a person began in the session was sent nothing.
+            // What the session cost so far, and how much the Factory sent for this turn: the reply to a question, the
+            // short prompt of a later round, or the whole prompt. A turn a person began in the session was sent nothing.
             if (turn.Session != null)
-                await block.Results.Usage(block.Execution, turn.Usage,
-                    request.After != null ? request.Reply?.Length ?? 0 : (request.Followup ?? request.Prompt).Length, turn.Session + "/" + turn.Turn);
+                await block.Results.Usage(block.Execution, turn.Session, turn.Turn, turn.Usage,
+                    request.After != null ? request.Reply?.Length ?? 0 : (request.Followup ?? request.Prompt).Length);
             return turn;
         }
         catch (OperationCanceledException)
