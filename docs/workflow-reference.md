@@ -253,11 +253,33 @@ The test reproduces the issue and the fix is minimal.
 
 - **The example** in the prompt is one valid object with the fields the preset declares (`outputs`), and the prompt says in which language to write what people read (`summary`, questions, text for comments): the language of the run, German or English; JSON keys and ports stay as they are.
 - **A question:** an answer without a valid JSON block is a question for the person; the block waits in `asking` until a later turn ends with the JSON block (see [Questions](#questions)).
-- **What the problem was:** when work goes back, both ends say so in one sentence, in `"problem"` of their JSON block. An agent with a port that leads back to an earlier block, such as `rework` of a review, is asked for what is wrong when it chooses that port. An agent that runs because another block sent the work back, or because a block failed, is asked for what the problem actually was, now that it has dealt with it, and for `"fault"`, where it lay: `work` (in the work), `check` (the check or the review itself was wrong) or `environment` (the machine, or something outside the work). The [counts of the runs](operations.md#counting-the-runs) add up the faults per way back and show the sentences beside them: many faults in `check` or `environment` are a finding about the check, not about the work.
+- **What the problem was:** when work goes back, both ends say so in one sentence, in `"problem"` of their JSON block. An agent with a port that leads back to an earlier block, such as `rework` of a review, is asked for what is wrong when it chooses that port, and for [why it comes back](#why-work-comes-back). An agent that runs because another block sent the work back, or because a block failed, is asked for what the problem actually was, now that it has dealt with it, and for `"fault"`, where it lay: `work` (in the work), `check` (the check or the review itself was wrong) or `environment` (the machine, or something outside the work). The [counts of the runs](operations.md#counting-the-runs) add up the faults per way back and show the sentences beside them: many faults in `check` or `environment` are a finding about the check, not about the work.
 - **A verdict and numbers:** any block may put `"verdict"` (`good`, `acceptable` or `bad`) and `"metrics"` (an object of named numbers, such as `{"documents": 150, "rejected": 3}`) into its output, an agent in its JSON block and a script in what it exports. The Factory keeps them with the facts of the run and counts them; what they mean is the workflow's. A block that judges the result at the end of a workflow, on another model than the one that did the work or as a command that measures, is how a workflow says whether a run that passed every check was good.
 - **One session per block:** when a loop comes back to the same agent block, its next prompt goes to the session it has.
 - **Worktree:** with `"worktree": true`, the run works in a worktree of its own, at its pinned commit. The first block that needs it makes it: an agent through its session (branch `alta/…`), any other block through the Factory (branch `factory/<run-id>`, under `~/.alta/factory/worktrees/`). Later sessions and commands work in it. Its clean-up deletes a `factory/` branch that has no commit of its own. The worktrees of [further repositories](#repositories) come beside it, and the agent is told their folders.
 - **Completion report (`report: true`):** the agent also gives `rootCause`, `fixLocation`, `changedFiles`, `checks`, `missingPrerequisites`, `upstreamFollowUp`, `committed` and `pushed`. The report lists every `summary`, the exit codes of commands, and the decisions of people.
+
+### Why work comes back
+
+An agent that sends work back also gives `"reasons"` in its JSON block, one entry for each finding. The Factory asks for them by itself; neither the workflow nor a preset has to.
+
+```json
+{"port": "rework", "summary": "…", "problem": "Returning a book twice is counted twice.", "reasons": [{"why": "unmet", "criterion": "AC-2"}, {"why": "untested"}]}
+```
+
+| `why` | The work comes back because | What prevents it |
+| --- | --- | --- |
+| `missing` | the requirement was written nowhere | a better specification |
+| `unclear` | it was written, but could be read in more than one way | a better specification |
+| `unmet` | it was clear, and the work does not meet it | an implementation that is given the requirement, or a check that shows it |
+| `untested` | no test proves it, or a test does not check what its name says | better tests |
+| `defect` | of a technical fault no requirement speaks of | a review, or a check once the fault repeats |
+
+- **`criterion`** is the number of the acceptance criterion the finding is about. The sample preset `triage` numbers its criteria `AC-1`, `AC-2` and so on. It is shown in the run and not counted, since `AC-2` is another criterion in every run.
+- **It is a judgement:** the agent that sent the work back decides, by what was written before the work. Read some of the findings before you change a workflow because of the counts.
+- **What has none:** a failed check, a decision and a subflow that send work back give no reasons, and neither do runs from before the Factory asked. An entry with another `why` is left out.
+
+[Insights](canvas.md) and [`alta factory stats`](operations.md#counting-the-runs) count the reasons per way back.
 
 ## Agent presets
 

@@ -1569,7 +1569,7 @@ public sealed partial class FactoryPlugin : PluginBase
         Checkpoints = run.Checkpoints?.Select(Shown).ToArray(),
         Source = run.Source == null ? null : new { run.Source.Kind, run.Source.Id, run.Source.Title, run.Source.Url }, run.TargetBranch, run.TargetCommit, run.Worktree, run.Repos,
         Blocks = run.Blocks.Select(b => new { b.Block, b.Round, b.Status, b.Port, b.Output, Reason = b.Reason?.In(HostLanguage), b.Session, b.Question, b.QuestionUrl, b.Dialog, b.Brief,
-            b.StartedAt, b.EndedAt, b.Cause, b.Usage, b.NotRun, b.Problem, b.Fault, b.CarriedFrom, b.CarriedChanged, b.CarriedUnconfirmed, b.CarriedType, b.SentBack, b.CarriedWas, b.NeverBegan })
+            b.StartedAt, b.EndedAt, b.Cause, b.Usage, b.NotRun, b.Problem, b.Fault, b.Reasons, b.CarriedFrom, b.CarriedChanged, b.CarriedUnconfirmed, b.CarriedType, b.SentBack, b.CarriedWas, b.NeverBegan })
     };
 
     // The project of a command is the one --project names, else the one of the calling session. A command that needs

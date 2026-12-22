@@ -1656,13 +1656,13 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
 
     private static BlockInfo DescribeBlock(BlockRow b, bool outputs, bool said, InvocationMeasurements? measurements = null)
     {
-        var (problem, fault) = said ? Facts.Said(b.Output) : default;
+        var (problem, fault, reasons) = said ? Facts.Said(b.Output) : default;
         var invocation = measurements?.ForCaller(b);
         return new(b.BlockId, b.Round, b.Status, b.Port, outputs ? b.Output : null,
             b.Reason == null ? null : Message.FromWire(b.Reason), b.Session, b.Question, b.StartedAt.ToString("O"), b.EndedAt?.ToString("O"), b.QuestionUrl,
             b.Dialog == null ? null : DialogOf(b).ToArray(), b.Brief, Facts.Cause(b),
             invocation?.Usage ?? (b.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(b.Usage, WorkflowDefinition.Json)),
-            b.NotRun, problem, fault, invocation == null ? null : invocation with { Usage = null });
+            b.NotRun, problem, fault, invocation == null ? null : invocation with { Usage = null }, Reasons: reasons);
     }
 
     private static RunEvent DescribeEvent(EventRow e) => new(e.At.ToString("O"), e.Kind, e.BlockId, e.Round,

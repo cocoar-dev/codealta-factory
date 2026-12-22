@@ -10,12 +10,15 @@
 // link. A yes or no shows as ✓ or ✗.
 import {t} from "./i18n.js";
 import {decisionActor} from "./runs.js";
+import {whyName} from "./stats.js";
 
 const markdown = (content, title = null) => ({kind: "markdown", title, content});
 const code = (content, title = null, language = "json") => ({kind: "code", title, content, language});
 const isText = value => typeof value === "string" && value.trim() !== "";
 const isTextList = value => Array.isArray(value) && value.length > 0 && value.every(isText);
 const isWord = text => !/\s/.test(text.trim()) && !/^https?:\/\//.test(text.trim()) && !text.includes("`");
+// Why an agent sent work back: one entry for each finding, each with the criterion it is about when it has one.
+const isReasons = value => Array.isArray(value) && value.length > 0 && value.every(reason => isText(reason?.why));
 const inline = text => isWord(text) ? "`" + text.trim() + "`" : text.trim();
 
 function fields(object) {
@@ -27,6 +30,8 @@ function fields(object) {
             ? code(value, key, "text") : markdown(inline(value), key));
         else if (typeof value === "boolean") sections.push(markdown(value ? "✓ " + t("yes") : "✗ " + t("no"), key));
         else if (isTextList(value)) sections.push(markdown(value.map(item => "- " + inline(item)).join("\n"), key));
+        else if (key === "reasons" && isReasons(value)) sections.push(markdown(value.map(({why, criterion}) =>
+            "- " + whyName(why) + (isText(criterion) ? " · " + inline(criterion) : "")).join("\n"), t("Why it came back")));
         else sections.push(code(JSON.stringify(value, null, 2), key));
     }
     return sections;

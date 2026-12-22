@@ -7,7 +7,7 @@ import {Code, Markdown, html} from "codealta";
 import {checksOf} from "./outputs.js";
 import {ChecksResult, Output, PlainOutput} from "./step-output.js";
 import {actionOf, at, cancelNote, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, escalationOf, flowOf, groupRuns, happenings, headline, heldOf, invocationNeedingInput, kindOfSource, manualSummary, outcomeOf, ranHere, roundType, runState, sentBack, stands, usageOf, waitedOf, worktreesOf} from "./runs.js";
-import {faultName, spent, tokens} from "./stats.js";
+import {faultName, spent, tokens, whyName} from "./stats.js";
 import {Action, Chip, Field, Segmented, Select, Text, arrowTo, icon, rich, useDialog} from "./controls.js";
 import {intents, outcomeIntents, outcomes, StateTag, live, span} from "./catalog.js";
 import {Attempts, InvocationPanel, measureLine, MergeReviews} from "./invocations.js";
@@ -516,8 +516,9 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
             ${block.invocation && html`<p className="ff-hint">${measureLine(block.invocation)}</p>`}
             ${ways.includes(block) && block.cause && html`<p className="ff-hint ff-inline ff-back">${icon("undo-2", 12)}<span>${rich("Came back from {block} · {port}",
                 {block: html`<b>${block.cause.block}</b>`, port: block.cause.port})}</span></p>`}
-            ${(block.problem || block.fault) && html`<p className="ff-said">${block.problem && html`<b>${t("Problem:")}</b> ${block.problem} `}${block.fault
-                && html`<span className=${"ff-chip ff-fault-" + block.fault} title=${t("Where the fault lay, as the block said it")}>${t("Fault: {where}", {where: faultName(block.fault)})}</span>`}</p>`}
+            ${(block.problem || block.fault || block.reasons) && html`<p className="ff-said">${block.problem && html`<b>${t("Problem:")}</b> ${block.problem} `}${block.fault
+                && html`<span className=${"ff-chip ff-fault-" + block.fault} title=${t("Where the fault lay, as the block said it")}>${t("Fault: {where}", {where: faultName(block.fault)})}</span>`}${block.reasons?.map((reason, index) => html`<span key=${index} className=${"ff-chip ff-why-" + reason.why}
+                    title=${t("Why the work came back, as the agent that sent it judged it")}>${whyName(reason.why)}${reason.criterion ? " · " + reason.criterion : ""}</span> `)}</p>`}
             ${line && html`<p className="ff-step-line">${line}</p>`}
             ${heldText(block) && html`<p className="ff-hint ff-step-line">${heldText(block)}</p>`}
             <${StepReason} run=${run} block=${block} compact/>

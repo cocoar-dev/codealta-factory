@@ -8,11 +8,13 @@ import {html, useRpc} from "codealta";
 import {Action, Select, icon, rich} from "./controls.js";
 import {names} from "./catalog.js";
 import {at, decisionActor, displayOf, headline} from "./runs.js";
-import {CUSTOM, duration, endings, enough, faultName, groupName, money, nameOf, parts, percent, periodOf, periods, pick, rangeOf, scopeOf, shareOf, spent, tokens, unplannedOf, usedTokens} from "./stats.js";
+import {CUSTOM, duration, endings, enough, faultName, groupName, money, nameOf, parts, percent, periodOf, periods, pick, rangeOf, scopeOf, shareOf, spent, tokens, unplannedOf, usedTokens, whyName} from "./stats.js";
 
 const Meter = ({share, cost}) => html`<span className=${"ff-meter" + (cost ? " ff-cost" : "")} aria-hidden="true"><i style=${{width: Math.round((share ?? 0) * 100) + "%"}}></i></span>`;
 
 const Faults = ({faults}) => parts(faults).map(([fault, count]) => html`<span key=${fault} className=${"ff-chip ff-fault-" + fault}>${faultName(fault)} <b>${count}</b></span>`);
+
+const Reasons = ({reasons}) => parts(reasons).map(([why, count]) => html`<span key=${why} className=${"ff-chip ff-why-" + why}>${whyName(why)} <b>${count}</b></span>`);
 
 const Box = ({title, hint, children}) => html`<section className="ff-ins-box"><h2>${title}${hint && html`<small>${hint}</small>`}</h2>${children}</section>`;
 
@@ -130,15 +132,17 @@ export function Insights({workflows, runs, preferred, open, ask, busy}) {
 
         <${Box} title=${t("Where work goes back")} hint=${shown.rework.length === 0 ? null : t("the block that sent it, and where it went")}>
             ${shown.rework.length === 0 ? html`<p className="ff-ins-none">${t("No block sent work back in these runs.")}</p>` : html`<table className="ff-table">
-                <thead><tr><th>${t("Way back")}</th><th className="ff-num">${t("Times")}</th><th>${t("In runs")}</th><th>${t("Where the fault lay")}</th><th>${t("What was wrong")}</th></tr></thead>
+                <thead><tr><th>${t("Way back")}</th><th className="ff-num">${t("Times")}</th><th>${t("In runs")}</th><th>${t("Why it came back")}</th><th>${t("Where the fault lay")}</th><th>${t("What was wrong")}</th></tr></thead>
                 <tbody>${shown.rework.map(back => html`<tr key=${back.from + "|" + back.port + "|" + back.to}>
                     <td className="ff-ins-way">${back.from} <i>· ${back.port}</i> → ${back.to}</td>
                     <td className="ff-num">${back.rounds}</td>
                     <td className="ff-nowrap"><${Meter} share=${back.runs / counts.runs}/>${t("{some} of {all}", {some: back.runs, all: counts.runs})}</td>
+                    <td>${back.reasons ? html`<${Reasons} reasons=${back.reasons}/>` : html`<span className="ff-hint">${back.failedChecks ? t("a check failed") : t("not said")}</span>`}</td>
                     <td>${back.faults ? html`<${Faults} faults=${back.faults}/>` : html`<span className="ff-hint">${t("not said")}</span>`}</td>
                     <td>${parts(back.failedChecks).map(([check, count]) => html`<span key=${check} className="ff-chip">${check} <b>${count}</b></span>`)}
                         <${Said} problems=${back.problems} open=${open}/>
                         ${!back.failedChecks && !back.problems?.length && html`<span className="ff-hint">${t("The runs say; open one of them.")}</span>`}</td></tr>`)}</tbody></table>`}
+            ${shown.rework.some(back => back.reasons) && html`<p className="ff-hint ff-ins-note">${t("Why it came back is the judgement of the agent that sent it, counted per finding: one return can have several.")}</p>`}
         <//>
 
         <${Box} title=${t("Blocks")} hint=${t("how each step does")}>

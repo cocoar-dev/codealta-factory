@@ -370,6 +370,9 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-chip.ff-fault-work {color:var(--blue);border-color:color-mix(in srgb,var(--blue) 45%,transparent)}
 .ff-chip.ff-fault-check {color:var(--amber);border-color:color-mix(in srgb,var(--amber) 45%,transparent)}
 .ff-chip.ff-fault-environment {color:var(--red);border-color:color-mix(in srgb,var(--red) 45%,transparent)}
+.ff-chip.ff-why-missing,.ff-chip.ff-why-unclear {color:var(--amber);border-color:color-mix(in srgb,var(--amber) 45%,transparent)}
+.ff-chip.ff-why-unmet {color:var(--blue);border-color:color-mix(in srgb,var(--blue) 45%,transparent)}
+.ff-ins-note {padding:6px 12px 10px}
 .ff-chip.ff-verdict-good {color:var(--green);border-color:color-mix(in srgb,var(--green) 45%,transparent)}
 .ff-chip.ff-verdict-acceptable {color:var(--amber);border-color:color-mix(in srgb,var(--amber) 45%,transparent)}
 .ff-chip.ff-verdict-bad {color:var(--red);border-color:color-mix(in srgb,var(--red) 45%,transparent)}
