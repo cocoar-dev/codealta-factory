@@ -1304,12 +1304,14 @@ def run_steps(window, project, agent):
         window.until("""() => {
             const boxes = [...document.querySelectorAll('.ff-ins-box')];
             const section = name => boxes.find(box => box.querySelector('h2')?.firstChild?.textContent === name);
-            const checks = section('Checks'), decisions = section('Decisions'), child = section('Subflow checks');
+            const checks = section('Checks'), decisions = section('Decisions'), child = section('Subflow checks'),
+                chosen = section('Subflow decisions');
             return checks?.innerText.includes('Root runs only') && checks.innerText.includes('No checks recorded at the root level')
                 && decisions?.innerText.includes('Root runs only') && decisions.innerText.includes('No decisions recorded at the root level')
                 && child?.innerText.includes('fixture-child') && child.innerText.includes('format')
-                && !child.innerText.includes('local-format-diagnostic');
-        }""", "root checks and decisions stay empty while the child checks are counted separately", 20)
+                && !child.innerText.includes('local-format-diagnostic')
+                && chosen?.innerText.includes('fixture-child') && chosen.innerText.includes('owner') && chosen.innerText.includes('accept');
+        }""", "root checks and decisions stay empty while those of the child are counted separately", 20)
 
     def suggests_migration_without_running_an_agent():
         click(window, ".ff-seg button", "Editor")
@@ -1608,7 +1610,7 @@ def run_steps(window, project, agent):
         invocation_run = opens_the_same_invocation_as_cli()
 
     check("The caller card and CLI show the same invocation and decision, with structured check output", invocation_details)
-    check("Insights separates root checks and decisions from subflow check counts", counts_checks_at_their_own_level)
+    check("Insights separates root checks and decisions from those of its subflows", counts_checks_at_their_own_level)
     check("Factory detects a legacy child, offers the migration skill and refreshes after migration", suggests_migration_without_running_an_agent)
     check("The canvas works in a window of its own, in the view it was in", moves_to_its_own_window)
     check("The canvas works again when moved back to the main window", moves_back)

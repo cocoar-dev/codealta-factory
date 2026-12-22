@@ -196,6 +196,7 @@ When a clean-up removes a run that is past its days, its **facts** stay for a ye
 | `checks` | Per check of a Quality gates block recorded at the root: how often it ran and failed, and how often in the first round. |
 | `decisions` | Per wait block recorded at the root: the ports chosen, how many with a note, by whom, and how often the latest choice was made in a row. |
 | `invocations[].checks` | Separate counts per saved subflow workflow and fingerprint, from defined checks with rounds local to each attempt. Check names, status and duration contribute to counts; output and returns do not. Older facts may not have these counts. |
+| `invocations[].decisions` | The counts of `decisions`, separately per saved subflow workflow and fingerprint and its wait blocks, over all attempts. A note counts as given; its text does not stay. Older facts may not have these counts. |
 | `versions` | The same counts per version of the workflow. The fingerprint of a version follows what a run does (blocks, connections, subflows, presets, scripts, the commands of checks), not where the canvas draws a block or what the workflow is called. |
 | `groups` | The same counts per label of the source (`label:bug`), per kind of source (`source:issue`), and per value of an input that has `choices` (`input:environment=staging`). |
 

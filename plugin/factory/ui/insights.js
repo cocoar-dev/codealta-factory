@@ -30,6 +30,19 @@ function CheckTable({checks, scoped = false}) {
             <td className="ff-num">${check.failedInFirstRound}</td><td className="ff-num">${duration(check.medianSeconds)}</td></tr>`)}</tbody></table>`;
 }
 
+function DecisionTable({decisions, scoped = false}) {
+    return html`<table className="ff-table">
+        <thead><tr>${scoped && html`<th>${t("Workflow")}</th>`}<th>${t("Block")}</th><th>${t("Chosen")}</th><th>${t("By")}</th><th className="ff-num">${t("Waited")}</th></tr></thead>
+        <tbody>${decisions.map(decision => html`<tr key=${JSON.stringify([decision.workflow, decision.fingerprint, decision.block])}>
+            ${scoped && html`<td>${decision.workflow} <small className="ff-mono">${decision.fingerprint}</small></td>`}
+            <td><b>${decision.block}</b></td>
+            <td>${parts(decision.ports).map(([port, count]) => html`<span key=${port} className="ff-chip">${port} <b>${count}</b></span>`)}
+                <div className="ff-ins-row">${decision.latestInARow >= 3 && html`<span className="ff-chip ff-chip-warn">${t("{port} {count} times in a row", {port: decision.latest, count: decision.latestInARow})}</span>`}
+                    ${decision.withNote > 0 && html`<span className="ff-hint">${t("{count} with a note", {count: decision.withNote})}</span>`}</div></td>
+            <td>${parts(decision.by).map(([who, count]) => html`<div key=${who} className="ff-nowrap">${decisionActor(who)} <b>${count}</b></div>`)}</td>
+            <td className="ff-num">${decision.medianWaitedMinutes == null ? "–" : duration(decision.medianWaitedMinutes * 60)}</td></tr>`)}</tbody></table>`;
+}
+
 // What the agents said the problem was: their words, each with the block that said it, its run and its round. A click
 // opens the run.
 function Said({problems, open}) {
@@ -97,8 +110,10 @@ export function Insights({workflows, runs, preferred, open, ask, busy}) {
             action=${choice ? html`<${Action} onClick=${() => setChoice("")} text=${t("Show all runs")}/>` : undefined}/></div></div>`;
 
     const counts = shown.counts;
-    const subflowChecks = (stats.data.invocations ?? []).flatMap(({workflow, fingerprint, checks}) =>
-        (checks ?? []).map(check => ({...check, workflow, fingerprint})));
+    // The counts of the subflows of one kind, each with the saved version it belongs to.
+    const ofSubflows = kind => (stats.data.invocations ?? []).flatMap(({workflow, fingerprint, [kind]: counts}) =>
+        (counts ?? []).map(count => ({...count, workflow, fingerprint})));
+    const subflowChecks = ofSubflows("checks"), subflowDecisions = ofSubflows("decisions");
     const waiting = Object.fromEntries((shown.decisions ?? []).map(d => [d.block, d]));
     const unplanned = unplannedOf(counts);
     const verdicts = counts.verdicts;
@@ -169,20 +184,16 @@ export function Insights({workflows, runs, preferred, open, ask, busy}) {
                     : html`<${CheckTable} checks=${shown.checks}/>`}
             <//>
             <${Box} title=${t("Decisions")} hint=${t("Root runs only")}>
-                ${shown.decisions.length === 0 ? html`<p className="ff-ins-none">${t("No decisions recorded at the root level in this selection. Subflow decisions are not counted here.")}</p>` : html`<table className="ff-table">
-                    <thead><tr><th>${t("Block")}</th><th>${t("Chosen")}</th><th>${t("By")}</th><th className="ff-num">${t("Waited")}</th></tr></thead>
-                    <tbody>${shown.decisions.map(decision => html`<tr key=${decision.block}>
-                        <td><b>${decision.block}</b></td>
-                        <td>${parts(decision.ports).map(([port, count]) => html`<span key=${port} className="ff-chip">${port} <b>${count}</b></span>`)}
-                            <div className="ff-ins-row">${decision.latestInARow >= 3 && html`<span className="ff-chip ff-chip-warn">${t("{port} {count} times in a row", {port: decision.latest, count: decision.latestInARow})}</span>`}
-                                ${decision.withNote > 0 && html`<span className="ff-hint">${t("{count} with a note", {count: decision.withNote})}</span>`}</div></td>
-                        <td>${parts(decision.by).map(([who, count]) => html`<div key=${who} className="ff-nowrap">${decisionActor(who)} <b>${count}</b></div>`)}</td>
-                        <td className="ff-num">${decision.medianWaitedMinutes == null ? "–" : duration(decision.medianWaitedMinutes * 60)}</td></tr>`)}</tbody></table>`}
+                ${shown.decisions.length === 0 ? html`<p className="ff-ins-none">${t("No decisions recorded at the root level in this selection. Subflow decisions are not counted here.")}</p>` : html`<${DecisionTable} decisions=${shown.decisions}/>`}
             <//>
         </div>
 
         ${subflowChecks.length > 0 && html`<${Box} title=${t("Subflow checks")} hint=${t("By workflow and version in this project")}>
             <${CheckTable} checks=${subflowChecks} scoped=${true}/>
+        <//>`}
+
+        ${subflowDecisions.length > 0 && html`<${Box} title=${t("Subflow decisions")} hint=${t("By workflow and version in this project")}>
+            <${DecisionTable} decisions=${subflowDecisions} scoped=${true}/>
         <//>`}
 
         <${Box} title=${t("Versions of the workflow")} hint=${t("the same counts before and after a change")}>

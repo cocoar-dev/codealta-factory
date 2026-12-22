@@ -1264,6 +1264,7 @@ export const german = {
     "no model": "kein Modell",
     "Root runs only": "Nur Hauptlauf-Ebene",
     "Subflow checks": "Subflow-Prüfungen",
+    "Subflow decisions": "Subflow-Entscheidungen",
     "By workflow and version in this project": "Nach Workflow und Version in diesem Projekt",
     "No checks recorded at the root level in this selection. Subflow checks are not counted here.": "In dieser Auswahl sind keine Prüfungen auf Hauptlauf-Ebene erfasst. Subflow-Prüfungen werden hier nicht gezählt.",
     "Check": "Prüfung",

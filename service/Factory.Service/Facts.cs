@@ -25,8 +25,10 @@ public sealed record BlockFact(string Block, string Type, string? Preset, string
 
 public sealed record EventFact(DateTime At, string Kind, string? Block, int? Round, string? By);
 public sealed record InvocationCheckFact(string Block, int Round, CheckFact[] Checks);
+// One decision of a wait block, with the fields of BlockFact.
+public sealed record DecisionFact(string Block, int Round, string? Port, string? DecidedBy, bool HadNote, DateTime? EndedAt, double WaitedSeconds);
 public sealed record InvocationFact(string Workflow, string Fingerprint, string Status, bool Ended, InvocationMeasure Measure, BlockUsage? LocalUsage,
-    InvocationCheckFact[]? Checks = null);
+    InvocationCheckFact[]? Checks = null, DecisionFact[]? Decisions = null);
 
 // SourceKey: a hash of what the run started from, which tells that two runs had the same source without saying which.
 // Labels: the labels of the source that read as names. Groups: what runs can be compared by besides their workflow:
@@ -206,6 +208,13 @@ public static class Facts
         catch (JsonException) { return []; }
     }
 
+    // The decision a wait block of a subflow took in this round; events are those of its invocation.
+    internal static DecisionFact? ReadDecision(BlockRow row, BlockDefinition block, IReadOnlyList<EventRow> events) =>
+        block.Type == "wait" && row.Status == BlockStatus.Done && !row.NotRun ? DecisionOf(Of(row, block, null, events)) : null;
+
+    internal static DecisionFact DecisionOf(BlockFact round) =>
+        new(round.Block, round.Round, round.Port, round.DecidedBy, round.HadNote, round.EndedAt, round.WaitedSeconds);
+
     private const int ProblemLength = 240;
 
     // What a block said was wrong: the problem (its output field "problem") as one line of limited length, and where
@@ -263,6 +272,21 @@ public static class Stats
             block = check.Key.Block, check = check.Key.Name, ran = check.Count(x => x.Check.Status is "pass" or "fail"),
             failed = check.Count(x => x.Check.Status == "fail"), failedInFirstRound = check.Count(x => x.Check.Status == "fail" && x.Round == 0),
             skipped = check.Count(x => x.Check.Status == "skip"), medianSeconds = Median(check.Where(x => x.Check.Seconds != null).Select(x => x.Check.Seconds!.Value))
+        }).ToArray();
+
+    private static object[] DecisionCounts(IEnumerable<DecisionFact> rounds) =>
+        rounds.GroupBy(d => d.Block).Select(at =>
+        {
+            var inOrder = at.OrderBy(d => d.EndedAt).ToList();
+            var latest = inOrder[^1].Port;
+            return new
+            {
+                block = at.Key, decisions = inOrder.Count, ports = Count(inOrder, d => d.Port), withNote = inOrder.Count(d => d.HadNote),
+                by = Count(inOrder, d => d.DecidedBy ?? "unknown"),
+                // How often the latest choice was made without another one in between.
+                latest, latestInARow = inOrder.AsEnumerable().Reverse().TakeWhile(d => d.Port == latest).Count(),
+                medianWaitedMinutes = Median(inOrder.Select(d => d.WaitedSeconds / 60))
+            };
         }).ToArray();
 
     private static Dictionary<string, int> Count<T>(IEnumerable<T> items, Func<T, string?> key) =>
@@ -433,19 +457,7 @@ public static class Stats
                         is { Length: > 0 } problems ? problems : null
                 }).OrderByDescending(b => b.rounds).ToList();
             var checks = CheckCounts(rounds.SelectMany(x => (x.Block.Checks ?? []).Select(check => (x.Block.Block, FirstRound(x.Run, x.Block) ? 0 : 1, check))));
-            var decisions = rounds.Where(x => x.Block.Type == "wait" && x.Block.Status == BlockStatus.Done).GroupBy(x => x.Block.Block).Select(at =>
-            {
-                var inOrder = at.OrderBy(x => x.Block.EndedAt).ToList();
-                var latest = inOrder[^1].Block.Port;
-                return new
-                {
-                    block = at.Key, decisions = inOrder.Count, ports = Count(inOrder, x => x.Block.Port), withNote = inOrder.Count(x => x.Block.HadNote),
-                    by = Count(inOrder, x => x.Block.DecidedBy ?? "unknown"),
-                    // How often the latest choice was made without another one in between.
-                    latest, latestInARow = inOrder.AsEnumerable().Reverse().TakeWhile(x => x.Block.Port == latest).Count(),
-                    medianWaitedMinutes = Median(inOrder.Select(x => x.Block.WaitedSeconds / 60))
-                };
-            }).ToList();
+            var decisions = DecisionCounts(rounds.Where(x => x.Block.Type == "wait" && x.Block.Status == BlockStatus.Done).Select(x => Facts.DecisionOf(x.Block)));
             var versions = runs.GroupBy(r => r.Fingerprint).OrderBy(v => v.Min(r => r.CreatedAt)).Select(version => new { fingerprint = version.Key, counts = Summary(version.ToList()) }).ToList();
             var every = groupsOf[group.Key];
             var groups = every.SelectMany(r => GroupsOf(r).Select(key => (Key: key, Run: r)))
@@ -470,7 +482,8 @@ public static class Stats
                 medianHumanWaitSeconds = Median(g.Where(i => i.Ended).Select(i => i.Measure.HumanWaitSeconds)),
                 medianLockWaitSeconds = Median(g.Where(i => i.Ended).Select(i => i.Measure.LockWaitSeconds)),
                 usage = Usage(g.Select(i => i.LocalUsage).OfType<BlockUsage>()),
-                checks = CheckCounts(g.SelectMany(i => i.Checks ?? []).SelectMany(r => r.Checks.Select(c => (r.Block, r.Round, c)))) is { Length: > 0 } checks ? checks : null
+                checks = CheckCounts(g.SelectMany(i => i.Checks ?? []).SelectMany(r => r.Checks.Select(c => (r.Block, r.Round, c)))) is { Length: > 0 } checks ? checks : null,
+                decisions = DecisionCounts(g.SelectMany(i => i.Decisions ?? [])) is { Length: > 0 } decisions ? decisions : null
             }).ToArray();
         return JsonSerializer.Serialize(new { days, from, to, group, run, runs = chosen.Count, workflows,
             invocations = invocations.Length == 0 ? null : invocations }, Facts.Json);

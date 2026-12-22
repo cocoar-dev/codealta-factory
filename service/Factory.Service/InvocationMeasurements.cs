@@ -14,6 +14,7 @@ internal sealed class InvocationMeasurements
     private readonly Dictionary<string, Work> local = new();
     private readonly ILookup<(string Parent, string Block, int Round), FlowInvocationRow> sites;
     private readonly ILookup<string, BlockRow> byScope;
+    private readonly ILookup<string, EventRow> history;
     private readonly Dictionary<string, WorkflowDefinition> definitions;
     private readonly Dictionary<string, string> addresses = new();
     private readonly DateTime now;
@@ -30,7 +31,7 @@ internal sealed class InvocationMeasurements
         definitions.Add("", definition);
         var children = scopes.ToLookup(i => i.ParentId);
         byScope = rows.Where(r => !r.NotRun).ToLookup(r => r.InvocationId);
-        var history = events.ToLookup(e => e.InvocationId);
+        history = events.ToLookup(e => e.InvocationId);
         Build("", root.EndedAt ?? now, 0);
 
         Work Build(string id, DateTime end, int depth)
@@ -85,7 +86,7 @@ internal sealed class InvocationMeasurements
     internal InvocationFact[] Facts(IEnumerable<FlowInvocationRow> attempts) =>
         attempts.Where(i => addresses.ContainsKey(i.Id) && work.ContainsKey(i.Id))
             .Select(i => new InvocationFact(addresses[i.Id], Service.Facts.Fingerprint(definitions[i.Id]), i.Status,
-                i.EndedAt != null, ForAttempt(i)! with { Usage = null }, Usage(local[i.Id].Usage), ChecksIn(i.Id))).ToArray();
+                i.EndedAt != null, ForAttempt(i)! with { Usage = null }, Usage(local[i.Id].Usage), ChecksIn(i.Id), DecisionsIn(i.Id))).ToArray();
 
     private InvocationCheckFact[]? ChecksIn(string scope)
     {
@@ -94,6 +95,15 @@ internal sealed class InvocationMeasurements
             .Select(r => new InvocationCheckFact(r.BlockId, r.Round, Service.Facts.ReadChecks(r, blocks[r.BlockId])))
             .Where(r => r.Checks.Length > 0).ToArray();
         return checks.Length == 0 ? null : checks;
+    }
+
+    private DecisionFact[]? DecisionsIn(string scope)
+    {
+        var blocks = definitions[scope].Blocks.Where(b => b.Type == "wait").ToDictionary(b => b.Id);
+        var events = history[scope].OrderBy(e => e.Id).ToArray();
+        var decisions = byScope[scope].Where(r => blocks.ContainsKey(r.BlockId))
+            .Select(r => Service.Facts.ReadDecision(r, blocks[r.BlockId], events)).OfType<DecisionFact>().ToArray();
+        return decisions.Length == 0 ? null : decisions;
     }
 
     internal string[]? ReturnedCheckFailures(BlockRow caller, string port)

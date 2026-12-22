@@ -47,6 +47,7 @@ public sealed class InvocationFactsTests
         Assert.DoesNotContain("PRIVATE", retained);
         var old = JsonSerializer.Deserialize<InvocationFact>("""{"workflow":"old","fingerprint":"v1","status":"finished","ended":true,"measure":{"seconds":1}}""", Facts.Json);
         Assert.Null(old!.Checks);
+        Assert.Null(old.Decisions);
         var reread = JsonSerializer.Deserialize<RunFact>(retained, Facts.Json)!;
         using var stats = JsonDocument.Parse(Stats.Of([reread with { Invocations = [.. reread.Invocations!, old] }], null, 0, now));
         var document = stats.RootElement;
@@ -74,6 +75,101 @@ public sealed class InvocationFactsTests
         FlowInvocationRow Attempt(string id, int round, int attempt) => new() { Id = id, RunId = run.Id, BlockId = "call", Round = round,
             Attempt = attempt, StartedAt = now.AddMinutes(-1), EndedAt = now, Status = RunStatus.Finished,
             Definition = JsonSerializer.Serialize(leaf, WorkflowDefinition.Json) };
+    }
+
+    [Fact]
+    public async Task Decisions_of_repeated_attempts_count_by_subflow_version_apart_from_the_root_and_survive_cleanup()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("leaf", [new { id = "owner", type = "wait", ports = new[] { "good", "bad" } },
+            new { id = "delegate", type = "wait", agentDecides = true, ports = new[] { "good" } },
+            new { id = "pass", type = "exit" }, new { id = "fail", type = "exit" }],
+            ["start.next -> owner", "owner.good -> delegate", "owner.bad -> fail", "delegate.good -> pass"]);
+        // The wait of the root has the name of the one in the subflow.
+        factory.Workflow("outer", [new { id = "owner", type = "wait", ports = new[] { "go" } },
+            new { id = "call", type = "flow", flow = "leaf", ports = new[] { "pass", "fail" } }],
+            ["start.next -> owner", "owner.go -> call", "call.fail -> call", "call.pass -> end"]);
+        var root = factory.Load("outer");
+        var leaf = root.ResolvedFlows!["call"].Definition;
+        var start = new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc);
+        const string id = "decided";
+        await using (var db = factory.Core.Store.Open())
+        {
+            db.Runs.Add(new RunRow { Id = id, Connection = "alta-1", Project = factory.Request("outer").Project, ProjectDirectory = factory.Project,
+                Workflow = factory.Request("outer").Workflow, Task = "Decide", Definition = JsonSerializer.Serialize(root, WorkflowDefinition.Json),
+                CreatedAt = start, EndedAt = start.AddMinutes(40), Status = RunStatus.Finished, Outcome = "success", Language = "en" });
+            db.Invocations.AddRange(Attempt("first", 0, 0, 10), Attempt("again", 1, 10, 20), Attempt("last", 2, 20, 40), Attempt("open", 3, 38, 40));
+            db.Blocks.AddRange(
+                Decided("", "owner", "go", 0, 1, "canvas"),
+                Call(0, "fail", 0, 10), Call(1, "fail", 10, 20), Call(2, "pass", 20, 40),
+                Decided("first", "owner", "bad", 1, 3, "canvas", "PRIVATE NOTE"),
+                Decided("again", "owner", "bad", 11, 15, "PRIVATE ACTOR"),
+                Decided("last", "owner", "good", 21, 27, "canvas"),
+                Decided("last", "delegate", "good", 27, 37, "agent"),
+                new BlockRow { RunId = id, InvocationId = "open", BlockId = "owner", Status = BlockStatus.Waiting, StartedAt = start.AddMinutes(38) });
+            await db.SaveChangesAsync();
+        }
+
+        var before = await factory.Core.Engine.Stats(factory.Request("outer").Project, days: 0);
+        await factory.Core.Engine.DeleteRun(id, keepFacts: true);
+        var after = await factory.Core.Engine.Stats(factory.Request("outer").Project, days: 0);
+        Assert.Equal(before, after);
+        Assert.DoesNotContain("PRIVATE", after);
+
+        using var stats = JsonDocument.Parse(after);
+        var atRoot = Assert.Single(stats.RootElement.GetProperty("workflows")[0].GetProperty("decisions").EnumerateArray());
+        Assert.Equal(("owner", 1), (atRoot.GetProperty("block").GetString(), atRoot.GetProperty("decisions").GetInt32()));
+        var subflow = Assert.Single(stats.RootElement.GetProperty("invocations").EnumerateArray());
+        Assert.Equal(Facts.Fingerprint(leaf), subflow.GetProperty("fingerprint").GetString());
+        var inside = subflow.GetProperty("decisions").EnumerateArray().ToDictionary(d => d.GetProperty("block").GetString()!);
+        Assert.Equal(["delegate", "owner"], inside.Keys.Order());
+        var owner = inside["owner"];
+        // The round that still waits is no decision.
+        Assert.Equal(3, owner.GetProperty("decisions").GetInt32());
+        Assert.Equal((2, 1), (owner.GetProperty("ports").GetProperty("bad").GetInt32(), owner.GetProperty("ports").GetProperty("good").GetInt32()));
+        Assert.Equal(1, owner.GetProperty("withNote").GetInt32());
+        Assert.Equal((2, 1), (owner.GetProperty("by").GetProperty("canvas").GetInt32(), owner.GetProperty("by").GetProperty("other").GetInt32()));
+        Assert.Equal(("good", 1), (owner.GetProperty("latest").GetString(), owner.GetProperty("latestInARow").GetInt32()));
+        Assert.Equal(4, owner.GetProperty("medianWaitedMinutes").GetDouble());
+        Assert.Equal(1, inside["delegate"].GetProperty("by").GetProperty("agent").GetInt32());
+
+        FlowInvocationRow Attempt(string scope, int round, int from, int end) =>
+            new() { Id = scope, RunId = id, BlockId = "call", Round = round, Definition = JsonSerializer.Serialize(leaf, WorkflowDefinition.Json),
+                StartedAt = start.AddMinutes(from), EndedAt = start.AddMinutes(end), Status = RunStatus.Finished };
+
+        BlockRow Call(int round, string port, int from, int end) =>
+            new() { RunId = id, BlockId = "call", Round = round, Status = BlockStatus.Done, Port = port,
+                StartedAt = start.AddMinutes(from), EndedAt = start.AddMinutes(end), Output = "{}" };
+
+        BlockRow Decided(string scope, string block, string port, int from, int end, string by, string? note = null) =>
+            new() { RunId = id, InvocationId = scope, BlockId = block, Status = BlockStatus.Done, Port = port,
+                StartedAt = start.AddMinutes(from), EndedAt = start.AddMinutes(end),
+                Output = JsonSerializer.Serialize(new { note, by = new { kind = by } }) };
+    }
+
+    // The decision as the engine itself saves it, not a row written by the test.
+    [Fact]
+    public async Task A_decision_taken_in_a_subflow_is_counted_with_who_took_it()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("leaf", [new { id = "owner", type = "wait", ports = new[] { "good" } }, new { id = "pass", type = "exit" }],
+            ["start.next -> owner", "owner.good -> pass"]);
+        factory.Workflow("outer", [new { id = "call", type = "flow", flow = "leaf", ports = new[] { "pass" } }], ["start.next -> call", "call.pass -> end"]);
+        var run = await factory.Start("outer");
+        BlockRow? row = null;
+        await factory.Until(() =>
+        {
+            using var db = factory.Core.Store.Open();
+            row = db.Blocks.AsNoTracking().SingleOrDefault(b => b.RunId == run.Id && b.BlockId == "owner" && b.Status == BlockStatus.Waiting);
+            return row != null;
+        }, "the owner is asked");
+        await factory.Core.Engine.DecideInvocation(BlockExecution.Of(row!), "good");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run ends");
+        using var stats = JsonDocument.Parse(await factory.Core.Engine.Stats(run.Project, days: 0));
+        Assert.Empty(stats.RootElement.GetProperty("workflows")[0].GetProperty("decisions").EnumerateArray());
+        var decision = Assert.Single(Assert.Single(stats.RootElement.GetProperty("invocations").EnumerateArray()).GetProperty("decisions").EnumerateArray());
+        Assert.Equal(1, decision.GetProperty("ports").GetProperty("good").GetInt32());
+        Assert.Equal(1, decision.GetProperty("by").GetProperty("canvas").GetInt32());
     }
 
     [Fact]
