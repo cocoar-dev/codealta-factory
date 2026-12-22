@@ -1,0 +1,16 @@
+{
+  "version": 3,
+  "displayName": "Worker trial: choose the result",
+  "sources": ["issue"],
+  "blocks": [
+    { "id": "decision", "type": "wait", "ports": ["pass", "fail", "stop"], "prompt": "Leave this open to test the worker limit. Choose the result to send to the worker. No implementation or pull request is made." },
+    { "id": "failed", "type": "end", "outcome": "failed" },
+    { "id": "stopped", "type": "end", "outcome": "stopped" }
+  ],
+  "connections": [
+    { "from": "start", "port": "next", "to": "decision" },
+    { "from": "decision", "port": "pass", "to": "end" },
+    { "from": "decision", "port": "fail", "to": "failed" },
+    { "from": "decision", "port": "stop", "to": "stopped" }
+  ]
+}

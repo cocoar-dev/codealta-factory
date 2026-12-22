@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CodeAlta.Plugins.Abstractions;
@@ -114,7 +115,7 @@ internal sealed record Output(int ExitCode, string Stdout, string Stderr)
 internal sealed class Bridge : IAsyncDisposable
 {
     private readonly string home;
-    private readonly WebApplication app;
+    private WebApplication app;
     private TestServices services;
     public readonly FakeCodeAlta Alta = new();
     private readonly TestState state = new();
@@ -154,6 +155,29 @@ internal sealed class Bridge : IAsyncDisposable
         var project = new FakeCodeAlta.Project(id, slug, path);
         Alta.Projects.Add(project);
         return project;
+    }
+
+    // Only the test process sees this SSH command. git remote get-url must report a GitHub
+    // URL, but no fetch, even with a custom SSH command in the environment, may reach GitHub.
+    private readonly string? originalSsh = Environment.GetEnvironmentVariable("GIT_SSH_COMMAND");
+
+    public void IssueRepository(string branch)
+    {
+        Git(Here.Path, "init", "-q", "-b", branch);
+        Git(Here.Path, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "first");
+        Git(Here.Path, "clone", "-q", "--bare", ".", Path.Combine(Here.Path, ".git", "remote"));
+        Git(Here.Path, "remote", "add", "origin", "git@github.com:acme/shop.git");
+        File.WriteAllText(Path.Combine(Here.Path, ".git", "ssh.sh"), "#!/bin/sh\nexec git-upload-pack .git/remote\n");
+        Environment.SetEnvironmentVariable("GIT_SSH_COMMAND", "sh .git/ssh.sh");
+    }
+
+    public static void Git(string directory, params string[] args)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        using var git = Process.Start(start)!;
+        git.WaitForExit();
+        Assert.True(git.ExitCode == 0, "git " + string.Join(' ', args) + ": " + git.StandardError.ReadToEnd());
     }
 
     private (TestServices, FactoryPlugin) Load()
@@ -203,6 +227,19 @@ internal sealed class Bridge : IAsyncDisposable
             await loaded.TaskService.Unload();
             await Until(() => connections.Count == before, "the service knows that the second CodeAlta is gone");
         });
+    }
+
+    // Keep the plugin and its pending calls alive, but let a run end while nobody
+    // can deliver its RunChanged. The next registration must recover that state.
+    public async Task RestartService(Func<RunEngine, Task> offline)
+    {
+        Plugin.AutoStartEnabled = false;
+        await app.StopAsync();
+        await app.DisposeAsync();
+        app = FactoryApp.Create(home, 0);
+        await offline(app.Services.GetRequiredService<FactoryCore>().Engine);
+        await app.StartAsync();
+        await Connected();
     }
 
     public async Task Reload()
@@ -277,6 +314,7 @@ internal sealed class Bridge : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        Environment.SetEnvironmentVariable("GIT_SSH_COMMAND", originalSsh);
         foreach (var second in beside) await second.TaskService.Unload();
         await services.TaskService.Unload();
         await app.StopAsync();

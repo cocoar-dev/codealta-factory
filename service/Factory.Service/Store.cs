@@ -43,6 +43,9 @@ public sealed class RunRow
     public string? Inputs { get; set; }
     // The run this one replaced (alta factory restart).
     public string? RestartOf { get; set; }
+    // A worker must not confuse a request to stop with proof that the work ended.
+    public string? Cancellation { get; set; }
+    public string? RestartedBy { get; set; }
     // How the result of the run was judged afterwards: a RunVerdict as JSON.
     public string? Verdict { get; set; }
     // The run this one continues, in its worktree and with the workflow as it was then, and the run that continues this
@@ -322,7 +325,9 @@ public sealed class FactoryStore
                 + "OR NOT EXISTS (SELECT 1 FROM runs AS next WHERE next.Id = (SELECT ContinuedBy FROM runs WHERE runs.Id = run_repos.RunId)))"
         ],
         // A run is paused: no new round of it begins, and a round it held may never begin.
-        ["ALTER TABLE runs ADD COLUMN Pause TEXT NULL", "ALTER TABLE outputs ADD COLUMN NeverBegan INTEGER NOT NULL DEFAULT 0"]
+        ["ALTER TABLE runs ADD COLUMN Pause TEXT NULL", "ALTER TABLE outputs ADD COLUMN NeverBegan INTEGER NOT NULL DEFAULT 0"],
+        // Older cancellations carry no proof of termination or handover.
+        ["ALTER TABLE runs ADD COLUMN Cancellation TEXT NULL", "ALTER TABLE runs ADD COLUMN RestartedBy TEXT NULL"]
     ];
 
     // The copies of the database kept before an upgrade (KeepCopy): the newest ones stay.
