@@ -23,6 +23,8 @@ internal sealed class FakeCodeAlta : IPluginAltaService
         public bool SubSessions { get; set; } = true;
         public bool Busy { get; set; }
         public bool Archived { get; set; }
+        // The session that started it.
+        public string? Parent { get; set; }
         // runId, prompt, status, final answer
         public List<(string Run, string Prompt, string Status, string? Answer)> Turns { get; } = [];
     }
@@ -158,6 +160,17 @@ internal sealed class FakeCodeAlta : IPluginAltaService
                     startedAt = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero).AddHours(i),
                     endedAt = t.Status == "running" ? (DateTimeOffset?)null : new DateTimeOffset(2026, 12, 1, 8, 0, 1, 500, TimeSpan.Zero).AddHours(i)
                 }));
+
+            case ["session", "children", var id, "--recursive"]:
+                SessionOf(id);
+                IEnumerable<Session> Below(string parent) => Sessions.Where(s => s.Parent == parent).SelectMany(s => Below(s.Id).Prepend(s));
+                return Below(id).Select(s => Row("alta.session.item", new { sessionId = s.Id, title = s.Title, parentSessionId = s.Parent })).Append(Row("alta.session.children.summary", new { })).ToArray();
+
+            case ["session", "report", _, var second, ..] when !second.StartsWith("--", StringComparison.Ordinal):
+                // Several sessions: one that is gone has a row that says so.
+                var ids = args.Skip(2).TakeWhile(a => !a.StartsWith("--", StringComparison.Ordinal)).ToArray();
+                return ids.SelectMany(each => Sessions.Any(s => s.Id == each) ? Handle(["session", "report", each, .. args.Skip(2 + ids.Length)], null)
+                    : [Row("alta.session.report.item", new { sessionId = each, status = "not_found" })]).ToArray();
 
             case ["session", "report", var id, ..]:
                 var last = SessionOf(id).Turns.LastOrDefault(t => t.Status == "completed");

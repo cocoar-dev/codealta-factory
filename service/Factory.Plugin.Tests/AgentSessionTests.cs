@@ -83,6 +83,31 @@ public class AgentSessionTests
     }
 
     [Fact]
+    public async Task The_sessions_an_agent_starts_count_in_what_its_round_cost()
+    {
+        var (bridge, run) = await Running(_ => null);
+        await using var _ = bridge;
+        await Bridge.Until(() => bridge.Alta.Sessions.Count == 1 && bridge.Alta.Sessions[0].Turns.Count == 1, "the prompt is sent");
+        var session = bridge.Alta.Sessions[0];
+        // One it starts, which starts another one, and one of somebody else.
+        var child = bridge.Alta.Add(session.Project, "Read the code");
+        var grandchild = bridge.Alta.Add(session.Project, "Read the tests");
+        var other = bridge.Alta.Add(session.Project, "Something else");
+        (child.Parent, grandchild.Parent, child.Archived) = (session.Id, child.Id, true);
+        bridge.Alta.Say(child, "Read it.", "Read.");
+        bridge.Alta.Say(child, "And that.", "Read too.");
+        bridge.Alta.Say(grandchild, "Read them.", "Read.");
+        bridge.Alta.Say(other, "Hello.", "Hello.");
+        bridge.Alta.Finish(session, Result("next", "Touch-Handler"));
+        var usage = (await Until(bridge, run, "finished"))["blocks"]!.AsArray().Single()!["usage"]!;
+
+        // The tokens, the cost and the calls of four turns; the turns and how long they took are those of the agent.
+        Assert.Equal((4800L, 1200L, 0.08, 16), (usage["inputTokens"]!.GetValue<long>(), usage["outputTokens"]!.GetValue<long>(),
+            Math.Round(usage["cost"]!.GetValue<double>(), 6), usage["toolCalls"]!.GetValue<int>()));
+        Assert.Equal((1, 1500L), (usage["turns"]!.GetValue<int>(), usage["durationMs"]!.GetValue<long>()));
+    }
+
+    [Fact]
     public async Task A_delegated_human_decision_uses_its_own_model_and_the_implementation_worktree()
     {
         await using var bridge = await Start();

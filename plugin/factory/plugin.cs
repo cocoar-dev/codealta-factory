@@ -661,7 +661,7 @@ public sealed partial class FactoryPlugin : PluginBase
                         await Alta(request.Project, "alta.session.turn", ["session", "turns", session], null, stop.Token));
                     var began = Field(last, "prompt");
                     var from = canvasAnswers.TryGetValue(session, out var sent) && began?.Trim() == sent ? "canvas" : null;
-                    var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status, began, from, worktree, usage);
+                    var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status, began, from, worktree, usage, await SubSessions(request.Project, session, stop.Token));
                     if (await Tell(factory => factory.AgentTurnEnded(turn))) watch.Reported = id;
                 }
                 await Task.Delay(TimeSpan.FromSeconds(2), stop.Token);
@@ -707,6 +707,22 @@ public sealed partial class FactoryPlugin : PluginBase
             Part(operations, "cost") is { ValueKind: JsonValueKind.Number } cost ? cost.GetDouble() : null, Field(operations, "costUnit"),
             (int)Number(metrics, "toolCallCount"),
             (long)turns.Sum(turn => Time(turn, "endedAt") - Time(turn, "startedAt") is { } took ? took.TotalMilliseconds : 0), turns.Length);
+    }
+
+    // What each session below this one cost so far, also one in the archive or one a sub-session started. CodeAlta reports
+    // a session without them. When that fails, the turn still counts, and the next one brings what is missing.
+    private async Task<Dictionary<string, SessionUsage>?> SubSessions(string project, string session, CancellationToken token)
+    {
+        try
+        {
+            var below = (await Alta(project, "alta.session.item", ["session", "children", session, "--recursive"], null, token)).Select(row => Field(row, "sessionId")).OfType<string>().ToArray();
+            if (below.Length == 0) return null;
+            var costs = new Dictionary<string, SessionUsage>();
+            foreach (var report in await Alta(project, "alta.session.report.item", ["session", "report", .. below, "--scope", "session", "--include", "metrics"], null, token))
+                if (Field(report, "sessionId") is { } id && UsageOf(report, []) is { } usage) costs[id] = usage;
+            return costs;
+        }
+        catch (IOException) { return null; }
     }
 
     private async Task<JsonElement[]> Turns(string project, string session, CancellationToken token) =>

@@ -175,7 +175,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             // short prompt of a later round, or the whole prompt. A turn a person began in the session was sent nothing.
             if (turn.Session != null)
                 await block.Results.Usage(block.Execution, turn.Session, turn.Turn, turn.Usage,
-                    request.After != null ? request.Reply?.Length ?? 0 : (request.Followup ?? request.Prompt).Length);
+                    request.After != null ? request.Reply?.Length ?? 0 : (request.Followup ?? request.Prompt).Length, turn.SubSessions);
             return turn;
         }
         catch (OperationCanceledException)

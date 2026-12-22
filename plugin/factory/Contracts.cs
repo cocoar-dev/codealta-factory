@@ -59,8 +59,10 @@ public sealed record AgentSession(string Id, string Session, string? Worktree);
 // Worktree: the worktree of the session, again with every turn, so that the service knows it even when the message
 // that the session started was lost.
 // Usage: what the session has cost up to the end of this turn, as CodeAlta reports it; null when it reports none.
+// SubSessions: the same of each session the agent started, and of those these started, by id; their turns and how long
+// they took are left out, as they run beside those of the agent.
 public sealed record AgentTurn(string Id, string? Session, string? Turn, bool Ok, string? Text, string? Error, string? Prompt = null, string? PromptFrom = null,
-    string? Worktree = null, SessionUsage? Usage = null);
+    string? Worktree = null, SessionUsage? Usage = null, Dictionary<string, SessionUsage>? SubSessions = null);
 
 // What all turns of a session cost together so far: the model that answered last, the tokens, the cost the provider
 // reported (null when it reports none) with its unit, the calls of tools, and how long the turns took. The whole
@@ -79,8 +81,9 @@ public sealed record SessionUsage(string? Model, long InputTokens, long OutputTo
     };
 }
 
-// What the agents of one round of a block cost together, over its turns. PromptChars: the size of what the Factory
-// sent them. Models: every model that answered, such as a second one of a tier that took over.
+// What the agents of one round of a block cost together, over its turns, with the sessions they started. Turns and
+// DurationMs are those of the agents alone. PromptChars: the size of what the Factory sent them. Models: every model
+// that answered, such as a second one of a tier that took over, or that of a session an agent started.
 // LastTurn: the turn counted last, so that a turn reported again after a restart is not counted twice.
 // Sessions: what each session had cost when it was counted last, so that the next turn, also one of a later round in
 // the same session, adds only what came since. Kept with the round, and not shown.

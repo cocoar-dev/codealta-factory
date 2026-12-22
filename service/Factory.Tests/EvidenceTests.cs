@@ -433,6 +433,34 @@ public class EvidenceTests
     }
 
     [Fact]
+    public async Task The_sessions_an_agent_started_count_each_for_itself()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("hold", [Wait("hold", "go")], ["start.next -> hold", "hold.go -> end"]);
+        var run = await factory.Start("hold");
+        BlockExecution execution;
+        await using (var db = factory.Core.Store.Open())
+            execution = BlockExecution.Of(await db.Blocks.SingleAsync(b => b.RunId == run.Id && b.BlockId == "hold"));
+        async Task<BlockUsage> Counted(string turn, SessionUsage? own, params (string Id, SessionUsage Usage)[] below)
+        {
+            await factory.Core.Engine.Usage(execution, "session-1", turn, own, 0, below.ToDictionary(b => b.Id, b => b.Usage));
+            return (await factory.Core.Engine.Get(run.Id, false)).Blocks.Single().Usage!;
+        }
+        static SessionUsage SoFar(string model, long input, double cost, string unit = "USD", int turns = 0) => new(model, input, 0, 0, 0, cost, unit, 1, 500 * turns, turns);
+
+        var usage = await Counted("turn-1", SoFar("model-a", 100, 0.5, turns: 1), ("sub-1", SoFar("model-b", 1000, 0.25)), ("sub-2", SoFar("model-a", 500, 0.25)));
+        Assert.Equal((1, 1600L, 1.0, "USD", 3, 500L), (usage.Turns, usage.InputTokens, usage.Cost, usage.CostUnit, usage.ToolCalls, usage.DurationMs));
+        Assert.Equal(["model-a", "model-b"], usage.Models);
+        // The first is gone since: what it cost stays, and takes nothing from what the others cost on top.
+        usage = await Counted("turn-2", SoFar("model-a", 200, 0.75, turns: 2), ("sub-2", SoFar("model-a", 700, 0.5)));
+        Assert.Equal((2, 1900L, 1.5), (usage.Turns, usage.InputTokens, usage.Cost));
+        // Without a report of the agent itself, what its sessions cost still counts; and another unit is not added up.
+        usage = await Counted("turn-3", null, ("sub-2", SoFar("model-a", 700, 0.5)), ("sub-3", SoFar("model-c", 50, 2, "EUR")));
+        Assert.Equal((3, 1950L, null), (usage.Turns, usage.InputTokens, usage.Cost));
+        Assert.Equal(new Dictionary<string, double> { ["EUR"] = 2, ["USD"] = 1.5 }, usage.Costs);
+    }
+
+    [Fact]
     public async Task What_people_and_agents_wrote_does_not_come_into_the_facts()
     {
         await using var factory = new TestFactory();

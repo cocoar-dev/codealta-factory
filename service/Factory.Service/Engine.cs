@@ -90,7 +90,7 @@ public interface IBlockResults
     // A turn of an agent of the block ended. usage: what its session has cost so far; the round gets what came since
     // the session was counted last, in this round or in an earlier one of the block. promptChars: the size of what the
     // Factory sent the agent for the turn. turn: its id; one that was counted last is not counted again.
-    Task Usage(BlockExecution execution, string session, string? turn, SessionUsage? usage, long promptChars);
+    Task Usage(BlockExecution execution, string session, string? turn, SessionUsage? usage, long promptChars, IReadOnlyDictionary<string, SessionUsage>? subSessions = null);
     // The counts of the runs of a project, as JSON (Stats.cs).
     // from, to: only the runs that began between them (Stats.Between). run: only this one.
     Task<string> Stats(string project, string? workflow = null, int days = 0, string? group = null, string? from = null, string? to = null, string? run = null);
@@ -845,33 +845,35 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         if (!execution.IsRoot || await IsScopedRun(execution.RunId)) Background(async () => await Checkpoint(execution.RunId, "wait"));
     }
 
-    public Task Usage(BlockExecution execution, string session, string? turn, SessionUsage? usage, long promptChars) => Change(execution, (db, _, row) =>
+    public Task Usage(BlockExecution execution, string session, string? turn, SessionUsage? usage, long promptChars, IReadOnlyDictionary<string, SessionUsage>? subSessions = null) => Change(execution, (db, _, row) =>
     {
         var so = row.Usage == null ? new BlockUsage(0, [], 0, 0, 0, 0, null, null, 0, 0, 0) : JsonSerializer.Deserialize<BlockUsage>(row.Usage, WorkflowDefinition.Json)!;
         // After a restart of the service the last turn of a session is reported again: it was counted.
         var last = session + "/" + turn;
         if (last == so.LastTurn) return;
         var sessions = new Dictionary<string, SessionUsage>(so.Sessions ?? []);
-        if (usage != null)
+        var counted = db.RoundsIn(execution.RunId, execution.InvocationId).Where(b => b.BlockId == execution.BlockId && b.Usage != null)
+            .OrderByDescending(b => b.Id).Select(b => b.Usage!).AsEnumerable()
+            .Select(kept => JsonSerializer.Deserialize<BlockUsage>(kept, WorkflowDefinition.Json)!.Sessions).OfType<Dictionary<string, SessionUsage>>().ToList();
+        // Each session counts for itself, so that one that was deleted since takes nothing from the others.
+        SessionUsage Added(string id, SessionUsage soFar)
         {
-            if (usage.Cost is { } reported && !double.IsFinite(reported)) usage = usage with { Cost = null };
-            var before = db.RoundsIn(execution.RunId, execution.InvocationId).Where(b => b.BlockId == execution.BlockId && b.Usage != null)
-                .OrderByDescending(b => b.Id).Select(b => b.Usage!).AsEnumerable()
-                .Select(kept => JsonSerializer.Deserialize<BlockUsage>(kept, WorkflowDefinition.Json)!.Sessions?.GetValueOrDefault(session)).FirstOrDefault(counted => counted != null);
-            sessions[session] = usage;
-            usage = usage.Since(before);
+            if (soFar.Cost is { } reported && !double.IsFinite(reported)) soFar = soFar with { Cost = null };
+            var before = counted.Select(round => round.GetValueOrDefault(id)).FirstOrDefault(known => known != null);
+            if (soFar != before) sessions[id] = soFar;
+            return soFar.Since(before);
         }
-        var models = usage?.Model is { Length: > 0 } model && !so.Models.Contains(model) ? [.. so.Models, model] : so.Models;
+        var own = usage == null ? null : Added(session, usage);
+        SessionUsage[] added = [.. own == null ? [] : new[] { own }, .. (subSessions ?? new Dictionary<string, SessionUsage>()).Select(sub => Added(sub.Key, sub.Value))];
+        string[] models = [.. so.Models.Concat(added.Select(a => a.Model).OfType<string>().Where(model => model.Length > 0)).Distinct()];
         var costs = InvocationMeasurements.Costs([so]);
-        if (usage?.Cost is { } cost && InvocationMeasurements.CostUnit(usage.CostUnit) is { } unit)
-        {
-            var total = costs.GetValueOrDefault(unit) + cost;
-            if (double.IsFinite(total)) costs[unit] = total;
-        }
-        row.Usage = JsonSerializer.Serialize(new BlockUsage(so.Turns + Math.Max(1, usage?.Turns ?? 1), models, so.InputTokens + (usage?.InputTokens ?? 0), so.OutputTokens + (usage?.OutputTokens ?? 0),
-            so.CachedInputTokens + (usage?.CachedInputTokens ?? 0), so.ReasoningTokens + (usage?.ReasoningTokens ?? 0),
+        foreach (var part in added)
+            if (part.Cost is { } cost && InvocationMeasurements.CostUnit(part.CostUnit) is { } unit && costs.GetValueOrDefault(unit) + cost is var total && double.IsFinite(total))
+                costs[unit] = total;
+        row.Usage = JsonSerializer.Serialize(new BlockUsage(so.Turns + Math.Max(1, own?.Turns ?? 1), models, so.InputTokens + added.Sum(a => a.InputTokens), so.OutputTokens + added.Sum(a => a.OutputTokens),
+            so.CachedInputTokens + added.Sum(a => a.CachedInputTokens), so.ReasoningTokens + added.Sum(a => a.ReasoningTokens),
             costs.Count == 1 ? costs.Values.Single() : null, costs.Count == 1 ? costs.Keys.Single() : null,
-            so.ToolCalls + (usage?.ToolCalls ?? 0), so.DurationMs + (usage?.DurationMs ?? 0), so.PromptChars + promptChars, last,
+            so.ToolCalls + added.Sum(a => a.ToolCalls), so.DurationMs + (own?.DurationMs ?? 0), so.PromptChars + promptChars, last,
             costs.Count > 1 ? costs : null, sessions), WorkflowDefinition.Json);
     });
 
