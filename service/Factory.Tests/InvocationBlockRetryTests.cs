@@ -115,7 +115,7 @@ public sealed class InvocationBlockRetryTests
         factory.Workflow("child", [Script("step"), new { id = "done", type = "exit" }],
             ["start.next -> step", "step.next -> done"], ("step.ts", $$"""
                 import * as cli from 'cli';
-                await cli.Run("echo once >> effects");
+                await cli.Run("{{TestShell.Of("echo once >> effects", "echo once>>effects")}}");
                 const check = await cli.Run("{{TestShell.Exists("ready")}}");
                 if (check.ExitCode !== 0) throw new Error("not ready");
                 export const result = {port: "next", output: {summary: "ready"} };
