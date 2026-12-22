@@ -465,6 +465,18 @@ public sealed class FactoryStore
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         connection = $"Data Source={path}";
         options = new DbContextOptionsBuilder<FactoryDb>().UseSqlite(connection).Options;
+        try { Prepare(path); }
+        catch
+        {
+            // Nobody gets this store to release it, and the file it refused must stay free to be replaced.
+            Release();
+            throw;
+        }
+    }
+
+    // Creates the database, or brings its schema up to date.
+    private void Prepare(string path)
+    {
         using var db = Open();
         var created = db.Database.EnsureCreated();
         if (created) db.Database.ExecuteSqlRaw("PRAGMA user_version = 22");
