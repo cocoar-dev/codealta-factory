@@ -61,12 +61,12 @@ internal sealed class FakeCodeAlta : IPluginAltaService
     }
 
     // A turn of the session that has not ended, ends with this answer.
-    public void Finish(Session session, string answer)
+    public void Finish(Session session, string? answer, string status = "completed")
     {
         lock (gate)
         {
             var open = session.Turns.FindLastIndex(t => t.Status == "running");
-            session.Turns[open] = session.Turns[open] with { Status = "completed", Answer = answer };
+            session.Turns[open] = session.Turns[open] with { Status = status, Answer = answer };
         }
     }
 
@@ -164,7 +164,7 @@ internal sealed class FakeCodeAlta : IPluginAltaService
             case ["session", "children", var id, "--recursive"]:
                 SessionOf(id);
                 IEnumerable<Session> Below(string parent) => Sessions.Where(s => s.Parent == parent).SelectMany(s => Below(s.Id).Prepend(s));
-                return Below(id).Select(s => Row("alta.session.item", new { sessionId = s.Id, title = s.Title, parentSessionId = s.Parent })).Append(Row("alta.session.children.summary", new { })).ToArray();
+                return Below(id).Select(s => Row("alta.session.item", new { sessionId = s.Id, title = s.Title, parentSessionId = s.Parent, isRunning = s.Busy || s.Turns.Any(t => t.Status == "running") })).Append(Row("alta.session.children.summary", new { })).ToArray();
 
             case ["session", "report", _, var second, ..] when !second.StartsWith("--", StringComparison.Ordinal):
                 // Several sessions: one that is gone has a row that says so.
@@ -187,6 +187,9 @@ internal sealed class FakeCodeAlta : IPluginAltaService
                         providerOperations = new { operationCount = 2 * of, inputTokens = 1200 * of, outputTokens = 300 * of, cachedInputTokens = 1000 * of, reasoningTokens = 40 * of, cost = 0.02 * of, costUnit = "USD" }
                     } : null
                 })];
+
+            case ["job", "list", "--all"]:
+                return Jobs.Keys.Select(of => Row("alta.job", new { id = "job-1", state = "running", sessionId = of })).ToArray();
 
             case ["job", "list", ..]:
                 return Jobs.ContainsKey(Option(args, "--session")!) ? [Row("alta.job", new { id = "job-1", state = "running" })] : [];

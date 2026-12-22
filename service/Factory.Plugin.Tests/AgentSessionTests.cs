@@ -83,6 +83,57 @@ public class AgentSessionTests
     }
 
     [Fact]
+    public async Task A_turn_that_failed_after_a_while_still_leaves_another_model_time_to_take_over()
+    {
+        var (bridge, run) = await Running(_ => null);
+        await using var _ = bridge;
+        await Bridge.Until(() => bridge.Alta.Sessions.Count == 1 && bridge.Alta.Sessions[0].Turns.Count == 1, "the prompt is sent");
+        bridge.Plugin.TakesOver = TimeSpan.FromSeconds(6);
+        int Looked() => bridge.Alta.Calls.Count(c => c.Args is ["session", "turns", ..]);
+        await Task.Delay(bridge.Plugin.TakesOver + TimeSpan.FromSeconds(1));
+        var session = bridge.Alta.Sessions[0];
+        bridge.Alta.Finish(session, null, "failed");
+        var looked = Looked();
+        await Bridge.Until(() => Looked() > looked + 1, "the plugin sees the turn that failed");
+        bridge.Alta.Say(session, "Go on.", Result("next", "Touch-Handler"));
+        var block = (await Until(bridge, run, "finished"))["blocks"]!.AsArray().Single()!;
+        Assert.Equal("done", block["status"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task An_agent_that_waits_for_a_session_it_started_asks_nothing()
+    {
+        var (bridge, run) = await Running(_ => null);
+        await using var _ = bridge;
+        await Bridge.Until(() => bridge.Alta.Sessions.Count == 1 && bridge.Alta.Sessions[0].Turns.Count == 1, "the prompt is sent");
+        var session = bridge.Alta.Sessions[0];
+        var child = bridge.Alta.Add(session.Project, "Read the code");
+        (child.Parent, child.Busy) = (session.Id, true);
+        bridge.Alta.Finish(session, "I handed that on and wait for the answer.");
+        int Looked(string what) => bridge.Alta.Calls.Count(c => what == "session" ? c.Args is ["session", "children", ..] : c.Args is ["job", "list", "--all"]);
+        async Task Stands() => Assert.Equal("running", (await bridge.Show(run))["blocks"]!.AsArray().Single()!["status"]!.GetValue<string>());
+        await Bridge.Until(() => Looked("session") > 1, "the plugin sees that the session below works");
+        await Stands();
+        // The session below waits for a command of its own.
+        (bridge.Alta.Jobs[child.Id], child.Busy) = (true, false);
+        await Bridge.Until(() => Looked("job") > 1, "the plugin sees that the command of the session below runs");
+        await Stands();
+        // It is done, and its answer has not started the next turn of the agent yet.
+        bridge.Alta.Jobs.Clear();
+        var looked = Looked("job");
+        await Bridge.Until(() => Looked("job") > looked + 1, "the plugin sees that nothing runs any more");
+        await Stands();
+        bridge.Alta.Say(session, "[CodeAlta child-session answer update]", "One question: which one?");
+        // Nothing follows this one: then it is a question.
+        await Bridge.Until(async () => (await bridge.Show(run))["blocks"]!.AsArray().Single()!["status"]!.GetValue<string>() == "asking", "the agent asks");
+        // A result counts at once, also when a session below still works.
+        child.Busy = true;
+        bridge.Alta.Say(session, "The first one.", Result("next", "Touch-Handler"));
+        var block = (await Until(bridge, run, "finished"))["blocks"]!.AsArray().Single()!;
+        Assert.Equal("One question: which one?", block["dialog"]!.AsArray().Single()!["question"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task The_sessions_an_agent_starts_count_in_what_its_round_cost()
     {
         var (bridge, run) = await Running(_ => null);

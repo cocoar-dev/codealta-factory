@@ -570,6 +570,9 @@ public sealed partial class FactoryPlugin : PluginBase
     private static bool Busy(JsonElement status) =>
         status.GetProperty("isRunning").GetBoolean() || status.GetProperty("queuedPromptCount").GetInt32() > 0;
 
+    // How long after a turn that did not complete another model can take over.
+    internal TimeSpan TakesOver { get; set; } = TimeSpan.FromSeconds(30);
+
     // The session of a request is found by its title, or created. The prompt goes into it once: its first line
     // names the request, which is how a prompt that was sent is found again after a reload. A reply goes into it
     // once in the same way. From then on every turn that ends in the session is reported, until the service says
@@ -618,7 +621,7 @@ public sealed partial class FactoryPlugin : PluginBase
             await Tell(factory => factory.AgentStarted(new AgentSession(request.Id, session, worktree)));
 
             var marker = "Factory " + request.Id + "\n";
-            string? unfinished = null;
+            (string? Turn, string? Status) seen = default;
             var since = DateTime.MinValue;
             var turns = await Turns(request.Project, session, stop.Token);
             bool Sent(string first) => turns.Any(turn => Field(turn, "prompt")?.StartsWith(first, StringComparison.Ordinal) == true);
@@ -638,26 +641,37 @@ public sealed partial class FactoryPlugin : PluginBase
                 var last = turns.LastOrDefault();
                 var status = Field(last, "status");
                 var id = Field(last, "runId");
-                // A session that ended its turn to wait for a command of its own has not answered yet:
-                // when that job ends, CodeAlta gives it another turn, and that one counts.
-                var waits = status == "completed" && id != watch.Reported &&
-                    (await Alta(request.Project, "alta.job", ["job", "list", "--session", session], null, stop.Token)).Any(job => Field(job, "state") == "running");
-                // When a provider fails (a quota, an outage), CodeAlta takes the session on with the next model of its
-                // tier in a turn of its own. A turn that did not complete counts only when nothing follows it.
-                if (status != "completed" && id != unfinished) (unfinished, since) = (id, DateTime.UtcNow);
-                waits |= status != "completed" && DateTime.UtcNow - since < TimeSpan.FromSeconds(30);
-                if (prompt >= 0 && id != null && id != watch.Reported && !waits && status is "completed" or "failed" or "cancelled" or "unfinished")
+                // Since when the last turn stands as it does: another one can follow it.
+                if ((id, status) != seen) (seen, since) = ((id, status), DateTime.UtcNow);
+                string? text = null;
+                var waits = false;
+                if (status == "completed" && id != watch.Reported)
                 {
-                    string? text = null;
-                    SessionUsage? usage = null;
-                    if (status == "completed")
+                    // A session that ended its turn to wait for a command of its own has not answered yet:
+                    // when that job ends, CodeAlta gives it another turn, and that one counts.
+                    waits = (await Alta(request.Project, "alta.job", ["job", "list", "--session", session], null, stop.Token)).Any(job => Field(job, "state") == "running");
+                    if (!waits)
                     {
                         var report = (await Alta(request.Project, "alta.session.report.item", ["session", "report", session, "--include", "result"], null, stop.Token)).Single();
                         text = report.TryGetProperty("finalAnswer", out var answer) ? Field(answer, "text") : null;
+                        // The same holds while it waits for sessions it started, unless it gave a result: then one it
+                        // left at work holds nothing up. The answer of a sub-session starts the next turn a moment
+                        // after the sub-session ended, a few seconds at most.
+                        if (text?.Contains("\"port\"", StringComparison.Ordinal) != true && await Below(request.Project, session, stop.Token) is { Length: > 0 } below)
+                        {
+                            if (await Working(request.Project, below, stop.Token)) since = DateTime.UtcNow;
+                            waits = DateTime.UtcNow - since < TimeSpan.FromSeconds(10);
+                        }
                     }
+                }
+                // When a provider fails (a quota, an outage), CodeAlta takes the session on with the next model of its
+                // tier in a turn of its own. A turn that did not complete counts only when nothing follows it.
+                else if (status != "completed") waits = DateTime.UtcNow - since < TakesOver;
+                if (prompt >= 0 && id != null && id != watch.Reported && !waits && status is "completed" or "failed" or "cancelled" or "unfinished")
+                {
                     // A turn that failed cost something too. CodeAlta reports the last turn or the whole session, and
                     // the turns before this one that were not told are only in the whole.
-                    usage = UsageOf((await Alta(request.Project, "alta.session.report.item", ["session", "report", session, "--scope", "session", "--include", "metrics"], null, stop.Token)).Single(),
+                    var usage = UsageOf((await Alta(request.Project, "alta.session.report.item", ["session", "report", session, "--scope", "session", "--include", "metrics"], null, stop.Token)).Single(),
                         await Alta(request.Project, "alta.session.turn", ["session", "turns", session], null, stop.Token));
                     var began = Field(last, "prompt");
                     var from = canvasAnswers.TryGetValue(session, out var sent) && began?.Trim() == sent ? "canvas" : null;
@@ -709,13 +723,25 @@ public sealed partial class FactoryPlugin : PluginBase
             (long)turns.Sum(turn => Time(turn, "endedAt") - Time(turn, "startedAt") is { } took ? took.TotalMilliseconds : 0), turns.Length);
     }
 
+    // The sessions an agent started in its session, and those these started.
+    private Task<JsonElement[]> Below(string project, string session, CancellationToken token) =>
+        Alta(project, "alta.session.item", ["session", "children", session, "--recursive"], null, token);
+
+    // Whether one of these sessions works, or waits for a command of its own, which goes on in a turn after it.
+    private async Task<bool> Working(string project, JsonElement[] sessions, CancellationToken token)
+    {
+        if (sessions.Any(row => row.GetProperty("isRunning").GetBoolean())) return true;
+        var ids = sessions.Select(row => Field(row, "sessionId")).ToHashSet();
+        return (await Alta(project, "alta.job", ["job", "list", "--all"], null, token)).Any(job => Field(job, "state") == "running" && ids.Contains(Field(job, "sessionId")));
+    }
+
     // What each session below this one cost so far, also one in the archive or one a sub-session started. CodeAlta reports
     // a session without them. When that fails, the turn still counts, and the next one brings what is missing.
     private async Task<Dictionary<string, SessionUsage>?> SubSessions(string project, string session, CancellationToken token)
     {
         try
         {
-            var below = (await Alta(project, "alta.session.item", ["session", "children", session, "--recursive"], null, token)).Select(row => Field(row, "sessionId")).OfType<string>().ToArray();
+            var below = (await Below(project, session, token)).Select(row => Field(row, "sessionId")).OfType<string>().ToArray();
             if (below.Length == 0) return null;
             var costs = new Dictionary<string, SessionUsage>();
             foreach (var report in await Alta(project, "alta.session.report.item", ["session", "report", .. below, "--scope", "session", "--include", "metrics"], null, token))
