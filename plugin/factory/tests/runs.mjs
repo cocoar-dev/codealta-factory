@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {actionOf, versionsApart, cancelNote, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, givenTo, resetEach, resetSaid, runStanding,
+import {actionOf, versionsApart, cancelNote, cancelOf, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, givenTo, resetEach, resetSaid, runStanding,
     heldOf, manipulation, needsYou, filters, groupOf, placeOf, placesNamed, placesEditable, putAt, stands, addAt, takeAway, dropCounts, pointsOf, placeChoices, countersOf, resetsOffered, resetsShown, resetAnswered, resetAsked, mapRows, mappedTo, decisionActor, decisionOf, escalationOf, manualSummary, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
     worktreesOf} from "../ui/runs.js";
 import {announcement, flowsOf, massesOf, newTokens, pointBefore, pointMeant, standsAt, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
@@ -214,7 +214,13 @@ assert.equal(inputsOf([version, channel], {}), null);
     assert.deepEqual(happenings(noted).map(e => e.kind), ["start", "cancel"]);
     assert.equal(cancelNote(noted), "Wrong issue.");
     assert.equal(cancelNote(old), null);
-    assert.equal(cancelNote({...old, events: [{kind: "cancel", detail: "restart"}]}), null);
+    // Only the mark of the service makes a cancel a restart: a person may give "restart" as the reason.
+    const typed = {kind: "cancel", detail: "restart"}, replaced = {kind: "cancel", restart: true};
+    assert.equal(cancelNote({...old, events: [typed]}), "restart");
+    assert.deepEqual(cancelOf(typed), {restart: false, note: "restart"});
+    assert.equal(cancelNote({...old, events: [replaced]}), null);
+    assert.deepEqual(cancelOf(replaced), {restart: true, note: null});
+    assert.deepEqual(cancelOf(happenings(old)[1]), {restart: false, note: null});
 }
 console.log("PASS the runs of a project");
 

@@ -6,7 +6,7 @@ import {Callout, InputGroup, NonIdealState, Spinner, Tag, TextArea} from "@bluep
 import {Code, Markdown, html} from "codealta";
 import {checksOf} from "./outputs.js";
 import {ChecksResult, Output, PlainOutput} from "./step-output.js";
-import {actionOf, at, cancelNote, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, escalationOf, flowOf, groupRuns, happenings, headline, heldOf, invocationNeedingInput, kindOfSource, manualSummary, outcomeOf, ranHere, roundType, runState, sentBack, stands, usageOf, waitedOf, worktreesOf} from "./runs.js";
+import {actionOf, at, cancelNote, cancelOf, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, escalationOf, flowOf, groupRuns, happenings, headline, heldOf, invocationNeedingInput, kindOfSource, manualSummary, outcomeOf, ranHere, roundType, runState, sentBack, stands, usageOf, waitedOf, worktreesOf} from "./runs.js";
 import {faultName, spent, tokens, whyName} from "./stats.js";
 import {Action, Chip, Field, Segmented, Select, Text, arrowTo, icon, rich, useDialog} from "./controls.js";
 import {intents, outcomeIntents, outcomes, StateTag, live, span} from "./catalog.js";
@@ -463,7 +463,10 @@ function eventLine(event, run) {
         case "decide": return html`${rich("Decided {port} at {block}", {port: html`<b>${event.detail}</b>`, block})}${round}${by}`;
         case "pause": return html`${t("Paused")}${by}${event.detail && ": “" + event.detail + "”"}`;
         case "resume": return html`${t("Pause lifted")}${by}`;
-        case "cancel": return html`${t("Cancelled")}${by}${event.detail === "restart" ? ", " + t("to start again with the workflow as it is now") : event.detail && ": “" + event.detail + "”"}`;
+        case "cancel": {
+            const {restart, note} = cancelOf(event);
+            return html`${t("Cancelled")}${by}${restart ? ", " + t("to start again with the workflow as it is now") : note && ": “" + note + "”"}`;
+        }
         case "verdict": return html`${rich("Verdict {value}", {value: html`<b>${verdictName(event.detail)}</b>`})}${by}`;
         case "checkpoint": return html`${rich("Checkpoint {number}", {number: html`<b>#${event.detail.number}</b>`})} · ${t(checkpointKinds[event.detail.kind] ?? "kept by hand")} · ${t(checkpointStates[event.detail.state ?? "complete"] ?? event.detail.state)}${by}`;
         case "continue": return event.detail.to

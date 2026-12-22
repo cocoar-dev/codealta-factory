@@ -638,7 +638,19 @@ public class CommandTests
         var again = await bridge.Flow(bridge.Here.Id, "restart", id);
         Assert.Equal(0, again.ExitCode);
         Assert.Equal(id, again.Result["restartOf"]!.GetValue<string>());
-        Assert.Equal("restart", (await bridge.Show(id))["events"]!.AsArray().Single(e => e!["kind"]!.GetValue<string>() == "cancel")!["detail"]!.GetValue<string>());
+        var replaced = await Cancelled(id);
+        Assert.True(replaced["restart"]!.GetValue<bool>());
+        Assert.Null(replaced["detail"]);
+
+        // "restart" as the note of a cancel is a reason like any other.
+        var next = again.Result["id"]!.GetValue<string>();
+        Assert.Equal(0, (await bridge.Flow(bridge.Here.Id, "cancel", next, "--note", "restart")).ExitCode);
+        var noted = await Cancelled(next);
+        Assert.Equal("restart", noted["detail"]!.GetValue<string>());
+        Assert.Null(noted["restart"]);
+
+        async Task<JsonNode> Cancelled(string run) =>
+            (await bridge.Show(run))["events"]!.AsArray().Single(e => e!["kind"]!.GetValue<string>() == "cancel")!;
     }
 
     [Fact]

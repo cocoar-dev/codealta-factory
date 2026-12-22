@@ -534,8 +534,12 @@ export function happenings(run) {
     return [{at: run.createdAt, kind: "start", by: run.origin ?? null}, ...events, ...ended].sort((a, b) => at(a.at) - at(b.at));
 }
 
+// What a cancel says: restart, that the run was cancelled to start it again, as the service marks it, or the note of the
+// person, which may be any text, "restart" too.
+export const cancelOf = event => ({restart: event.restart === true, note: event.detail || null});
+
 // Why a run was cancelled, as the person said it; null without a note, and for a run cancelled to start it again.
 export function cancelNote(run) {
-    const note = run.events?.findLast(e => e.kind === "cancel")?.detail;
-    return note && note !== "restart" ? note : null;
+    const event = run.events?.findLast(e => e.kind === "cancel");
+    return event ? cancelOf(event).note : null;
 }

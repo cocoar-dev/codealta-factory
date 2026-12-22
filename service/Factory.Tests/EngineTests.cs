@@ -248,7 +248,7 @@ public class EngineTests
 
         new FactoryStore(path).Release();
 
-        Assert.Equal(22, Read<long>(path, "PRAGMA user_version"));
+        Assert.Equal(23, Read<long>(path, "PRAGMA user_version"));
         var kept = Directory.GetFiles(copies).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray();
         Assert.Equal(3, kept.Length);
         Assert.Equal(earlier[1..], kept[..2]);
@@ -265,6 +265,45 @@ public class EngineTests
         // The service that starts on it again finds nothing to upgrade, and keeps no copy more.
         new FactoryStore(path).Release();
         Assert.Equal(3, Directory.GetFiles(copies).Length);
+    }
+
+    [Theory]
+    [InlineData(16)]
+    [InlineData(22)]
+    public async Task An_upgrade_marks_the_cancels_that_were_restarts(int version)
+    {
+        // Until schema 22 the note "restart" was the mark of a restart. No successor is recorded for this run.
+        const string events = "INSERT INTO run_events (RunId, At, Kind, Detail) VALUES ('replaced', '2026-12-09', 'cancel', 'restart'), "
+            + "('noted', '2026-12-09', 'cancel', 'Wrong issue.'), ('silent', '2026-12-09', 'cancel', NULL), ('next', '2026-12-09', 'restart', 'replaced')";
+        string path;
+        if (version == 16) path = await DatabaseOfSchema16();
+        else
+        {
+            path = Path.Combine(TestFolders.New("home"), "factory.db");
+            new FactoryStore(path).Release();
+        }
+        await using (var db = new FactoryDb(new DbContextOptionsBuilder<FactoryDb>().UseSqlite($"Data Source={path};Pooling=False").Options))
+        {
+            if (version == 22)
+            {
+                await InvocationStoreTests.DropMergedLine(db);
+                await db.Database.ExecuteSqlRawAsync("PRAGMA user_version = 22");
+            }
+            await db.Database.ExecuteSqlRawAsync(events);
+        }
+
+        var store = new FactoryStore(path);
+        try
+        {
+            await using var db = store.Open();
+            var after = await db.Events.ToDictionaryAsync(e => e.RunId);
+            Assert.Equal((true, null), (after["replaced"].Restart, after["replaced"].Detail));
+            Assert.Equal((false, "Wrong issue."), (after["noted"].Restart, after["noted"].Detail));
+            Assert.Equal((false, null), (after["silent"].Restart, after["silent"].Detail));
+            Assert.Equal((false, "replaced"), (after["next"].Restart, after["next"].Detail));
+        }
+        finally { store.Release(); }
+        Assert.Equal(23, Read<long>(path, "PRAGMA user_version"));
     }
 
     [Fact]
