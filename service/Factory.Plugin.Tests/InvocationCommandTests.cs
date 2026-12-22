@@ -140,6 +140,26 @@ public sealed class InvocationCommandTests
         Assert.Equal(other, await Scope(bridge, run.Id, "second", "ask", "asking"));
     }
 
+    [Fact]
+    public async Task The_questions_of_a_card_in_a_subflow_are_answered_on_the_card_alone()
+    {
+        await using var bridge = await Bridge.Start();
+        WriteTrial(bridge, """{"id":"ask","type":"agent","prompt":"Ask in this invocation."}""", "next", parallel: false);
+        var run = await bridge.StartInvocationTrial("outer");
+        await Bridge.Until(() => bridge.Alta.Sessions.Count == 1 && bridge.Alta.Sessions[0].Turns.Count == 1, "the prompt is sent");
+        var session = bridge.Alta.Sessions[0];
+        bridge.Alta.Runs(session, ["ask", "--stdin"], """{"questions":[{"title":"Target","question":"Which target?","choices":[{"title":"A"},{"title":"B"}]}]}""");
+        bridge.Alta.Finish(session, "I wait for the answer.");
+        var scope = await Scope(bridge, run.Id, "first", "ask", "asking");
+        await using (var db = bridge.Core.Store.Open())
+            Assert.Equal("**Target**\n\nWhich target?\n\n- A\n- B", (await db.Blocks.SingleAsync(b => b.RunId == run.Id && b.InvocationId == scope && b.BlockId == "ask")).Question);
+
+        var beside = await bridge.Session(bridge.Here.Id, "A", null, "answer", run.Id, "--invocation", scope, "--block", "ask", "--round", "0", "--attempt", "0", "--generation", "0", "--stdin");
+        Assert.Equal(1, beside.ExitCode);
+        Assert.Contains("on a card in the session", beside.Error);
+        Assert.Single(bridge.Alta.Sent(session.Id));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

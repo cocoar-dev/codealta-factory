@@ -713,6 +713,34 @@ public class AgentTests
         Assert.Empty(factory.Alta.Settled);
     }
 
+    // What stays in CodeAlta stays there when the service starts again: a question on a card of the session, and an answer
+    // whose result block does not fit.
+    [Theory]
+    [InlineData("I wait for the answer.", "**BOM**\n\nWith a BOM?\n\n- Yes\n- No", "on a card")]
+    [InlineData("I wait for the answer.", "", "on a card")]
+    [InlineData("```json\n{\"port\": \"nowhere\"}\n```", null, "names the port 'nowhere'")]
+    public async Task A_question_for_the_session_alone_is_not_put_to_the_issue_also_after_a_restart(string text, string? card, string reason)
+    {
+        await using var factory = new TestFactory();
+        factory.Alta.Issue = Issue;
+        var run = await StartFromIssue(factory);
+        await factory.Until(() => factory.Alta.Sent.Count == 1, "the agent is asked");
+        factory.Alta.Say(factory.Alta.Ids.Single(), text, card: card);
+        run = await factory.Until(run.Id, r => r.Blocks.Single().Status == BlockStatus.Asking, "the agent asks");
+        await factory.Restart();
+        await factory.Until(() => factory.Alta.Sent.Count == 3, "the open request is sent again");
+
+        var block = (await factory.Core.Engine.Get(run.Id, true)).Blocks.Single();
+        Assert.Equal((BlockStatus.Asking, string.IsNullOrEmpty(card) ? text : card), (block.Status, block.Question));
+        Assert.Contains(reason, block.Reason!.En);
+        Assert.Equal(card != null, Assert.Single(block.Dialog!).WaitsOnCard);
+        Assert.Empty(factory.Alta.Posted);
+
+        factory.Alta.Say(factory.Alta.Ids.First(), Result("next"), prompt: "# Ask response\n\nYes");
+        run = await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the run finishes");
+        Assert.Equal(("session", false), (Assert.Single(run.Blocks.Single().Dialog!).AnsweredIn, run.Blocks.Single().Dialog![0].WaitsOnCard));
+    }
+
     [Fact]
     public async Task An_answer_in_the_session_settles_the_question_in_the_issue()
     {

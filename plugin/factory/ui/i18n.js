@@ -452,6 +452,7 @@ export const german = {
     "A run of another source is refused, in the canvas, the CLI and automations.": "Ein Lauf von einer anderen Quelle wird abgelehnt, im Canvas, in der CLI und in Automationen.",
     "Seconds, or hh:mm:ss. Past it the command is ended and the block fails; a check of a Quality gates block gets it each.": "Sekunden oder hh:mm:ss. Danach wird der Befehl beendet und der Baustein scheitert; bei Quality Gates gilt es für jede Prüfung.",
     "Answer in the session": "Antwort in der Session",
+    "Answer on the card": "Auf der Karte antworten",
     "Answer in the canvas": "Antwort in der Canvas",
     "Marked as answered without a comment.": "Ohne Kommentar als beantwortet markiert.",
     "Your answer": "Deine Antwort",

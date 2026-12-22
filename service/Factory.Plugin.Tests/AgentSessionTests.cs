@@ -353,6 +353,92 @@ public class AgentSessionTests
             (said["question"]!.GetValue<string>(), said["answer"]!.GetValue<string>(), said["answeredIn"]!.GetValue<string>()));
     }
 
+    private const string Card = """
+        {"questions":[
+          {"title":"Formulas","question":"How are formulas made safe?","description":"Excel runs them.","choices":[{"title":"Quote them","description":"They stay readable."},{"title":"Drop them"}]},
+          {"title":"BOM","question":"Does the file start with a BOM?","choices":[{"title":"Yes"},{"title":"No"}],"freeform":{"title":"Notes"}}]}
+        """;
+
+    [Fact]
+    public async Task The_questions_of_a_card_in_the_session_are_shown_with_their_choices_and_answered_on_the_card_alone()
+    {
+        var (bridge, run) = await Running(prompt => prompt.StartsWith("Factory ") ? null : Result("next", "from the canvas: " + prompt));
+        await using var _ = bridge;
+        await Bridge.Until(() => bridge.Alta.Sessions.Count == 1 && bridge.Alta.Sessions[0].Turns.Count == 1, "the prompt is sent");
+        var session = bridge.Alta.Sessions[0];
+        // The agent puts the card into its session, and ends its turn a while later: a session it started worked on.
+        bridge.Alta.Runs(session, ["ask", "--help"]);
+        bridge.Alta.Runs(session, ["ask", "--stdin"], Card);
+        bridge.Alta.Runs(session, ["session", "list"]);
+        var child = bridge.Alta.Add(session.Project, "Read the code");
+        (child.Parent, child.Busy) = (session.Id, true);
+        bridge.Alta.Finish(session, "I wait for the answer to the two open questions.");
+        await Bridge.Until(() => bridge.Alta.Calls.Any(c => c.Args is ["session", "children", ..]), "the plugin sees that the session below works");
+        bridge.Alta.Say(session, "[CodeAlta child-session answer update]", "I still wait for the answer.");
+        child.Busy = false;
+
+        async Task<System.Text.Json.Nodes.JsonNode> Block() => (await bridge.Show(run))["blocks"]!.AsArray().Single()!;
+        await Bridge.Until(async () => (await Block())["status"]!.GetValue<string>() == "asking", "the agent asks");
+        const string Questions = """
+            **Formulas**
+
+            How are formulas made safe?
+
+            Excel runs them.
+
+            - Quote them: They stay readable.
+            - Drop them
+
+            **BOM**
+
+            Does the file start with a BOM?
+
+            - Yes
+            - No
+            """;
+        var asked = await Block();
+        Assert.Equal(Questions.ReplaceLineEndings("\n"), asked["question"]!.GetValue<string>());
+        Assert.True(Assert.Single(asked["dialog"]!.AsArray())!["card"]!.GetValue<bool>());
+        Assert.Contains("on a card in the session", asked["reason"]!.GetValue<string>());
+
+        // An answer beside the card would leave the card open: it goes nowhere.
+        var beside = await bridge.Session(bridge.Here.Id, "Quote them", null, "answer", run, "--block", "triage", "--stdin");
+        Assert.Equal((1, "The questions are on a card in the session of the agent. Answer them there."), (beside.ExitCode, beside.Error));
+        Assert.Single(bridge.Alta.Sent(session.Id));
+
+        // The answer of the card is a prompt of the session. What the agent asks after it is a question as any other.
+        bridge.Alta.Say(session, "# Ask response\n\n## Answers\n\n1. How are formulas made safe?\n\nQuote them", "And which separator?");
+        await Bridge.Until(async () => (await Block())["question"]?.GetValue<string>() == "And which separator?", "the agent asks again");
+        var answered = await bridge.Session(bridge.Here.Id, "A comma", null, "answer", run, "--block", "triage", "--stdin");
+        Assert.Equal(0, answered.ExitCode);
+        var dialog = (await Until(bridge, run, "finished"))["blocks"]!.AsArray().Single()!["dialog"]!.AsArray();
+        Assert.Equal(["session", "canvas"], dialog.Select(d => d!["answeredIn"]!.GetValue<string>()));
+        Assert.Contains("Quote them", dialog[0]!["answer"]!.GetValue<string>());
+        Assert.Null(dialog[1]!["card"]);
+    }
+
+    [Fact]
+    public async Task A_result_counts_also_when_a_card_is_left_in_the_session()
+    {
+        var (bridge, run) = await Running(_ => null);
+        await using var _ = bridge;
+        await Bridge.Until(() => bridge.Alta.Sessions.Count == 1 && bridge.Alta.Sessions[0].Turns.Count == 1, "the prompt is sent");
+        var session = bridge.Alta.Sessions[0];
+        bridge.Alta.Runs(session, ["ask", "--stdin"], Card);
+        bridge.Alta.Finish(session, Result("next", "Touch-Handler"));
+        Assert.Null((await Until(bridge, run, "finished"))["blocks"]!.AsArray().Single()!["dialog"]);
+    }
+
+    [Theory]
+    [InlineData("""{"args":["ask","--help"]}""", null)]
+    [InlineData("""{"args":["ask","--session=other","--stdin"],"stdin":"{\"questions\":[{\"title\":\"A\",\"question\":\"B?\"}]}"}""", null)]
+    [InlineData("""{"args":["ask","--session","mine","--stdin"],"stdin":"{\"questions\":[{\"title\":\"A\",\"question\":\"B?\"}]}"}""", "**A**\n\nB?")]
+    [InlineData("""{"args":["ask","--stdin"],"stdin":"{\"questions\":[{\"title\":\"cut o"}""", "")]
+    [InlineData("""{"args":["ask","--stdin"],"stdin":"{\"questions\":[{\"ti""", "")]
+    [InlineData(null, "")]
+    public void A_card_counts_only_in_its_own_session_and_also_when_its_questions_cannot_be_read(string? arguments, string? questions) =>
+        Assert.Equal(questions, FactoryPlugin.Asked(arguments, "mine"));
+
     [Fact]
     public async Task The_session_gets_the_agent_prompt_the_model_and_a_worktree_of_its_own()
     {

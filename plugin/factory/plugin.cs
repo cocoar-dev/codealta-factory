@@ -675,7 +675,10 @@ public sealed partial class FactoryPlugin : PluginBase
                         await Alta(request.Project, "alta.session.turn", ["session", "turns", session], null, stop.Token));
                     var began = Field(last, "prompt");
                     var from = canvasAnswers.TryGetValue(session, out var sent) && began?.Trim() == sent ? "canvas" : null;
-                    var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status, began, from, worktree, usage, await SubSessions(request.Project, session, stop.Token));
+                    // The turns since the last one that was told: one that ended to wait for something can hold the card too.
+                    var card = status == "completed" && text?.Contains("\"port\"", StringComparison.Ordinal) != true
+                        ? await Card(request.Project, session, turns[Math.Max(prompt, Array.FindIndex(turns, turn => Field(turn, "runId") == watch.Reported) + 1)..], stop.Token) : null;
+                    var turn = new AgentTurn(request.Id, session, id, status == "completed", text, status == "completed" ? null : "the turn ended as " + status, began, from, worktree, usage, await SubSessions(request.Project, session, stop.Token), card);
                     if (await Tell(factory => factory.AgentTurnEnded(turn))) watch.Reported = id;
                 }
                 await Task.Delay(TimeSpan.FromSeconds(2), stop.Token);
@@ -749,6 +752,51 @@ public sealed partial class FactoryPlugin : PluginBase
             return costs;
         }
         catch (IOException) { return null; }
+    }
+
+    // The questions of the cards the agent put into its session (alta ask) in these turns that still wait for their
+    // answer, as Markdown: CodeAlta gives the answer as a prompt, so a card of a turn before that is answered. When the
+    // calls of the session cannot be read, the turn counts as one without a card.
+    private async Task<string?> Card(string project, string session, JsonElement[] turns, CancellationToken token)
+    {
+        var answered = Array.FindLastIndex(turns, turn => Field(turn, "prompt")?.StartsWith("# Ask response", StringComparison.Ordinal) == true);
+        var open = turns[Math.Max(answered, 0)..].Select(turn => Field(turn, "runId")).ToHashSet();
+        var questions = new List<string>();
+        try
+        {
+            foreach (var call in await Alta(project, "alta.session.event", ["session", "tail", session, "--last", "200", "--kind", "activity.toolcall.completed", "--fields", "source,metadata"], null, token))
+            {
+                if (!call.TryGetProperty("source", out var source) || !open.Contains(Field(source, "runId")) || !call.TryGetProperty("metadata", out var metadata)
+                    || Field(metadata, "subject")?.StartsWith("alta ask ", StringComparison.Ordinal) != true || Field(metadata, "activityId") is not { } activity) continue;
+                var tool = (await Alta(project, "alta.session.tool", ["session", "tool", session, activity, "--max-text", "100000"], null, token)).FirstOrDefault();
+                if (Asked(Field(tool, "arguments"), session) is { } asked) questions.Add(asked);
+            }
+        }
+        catch (IOException) { }
+        return questions.Count == 0 ? null : string.Join("\n\n", questions.Where(q => q.Length > 0));
+    }
+
+    // The questions of a call of alta ask, with their choices: empty when they cannot be read, null for a call that put
+    // no card into this session, such as its help.
+    internal static string? Asked(string? arguments, string session)
+    {
+        try
+        {
+            using var call = JsonDocument.Parse(arguments ?? "null");
+            if (call.RootElement.ValueKind != JsonValueKind.Object || !call.RootElement.TryGetProperty("args", out var args) || args.ValueKind != JsonValueKind.Array) return "";
+            var given = args.EnumerateArray().Select(a => a.ToString()).ToArray();
+            var other = Array.FindIndex(given, a => a.StartsWith("--session", StringComparison.Ordinal));
+            if (!given.Contains("--stdin") || other >= 0 && !given[other].EndsWith("=" + session, StringComparison.Ordinal) && given.ElementAtOrDefault(other + 1) != session) return null;
+            using var card = JsonDocument.Parse(Field(call.RootElement, "stdin") ?? "null");
+            if (card.RootElement.ValueKind != JsonValueKind.Object || !card.RootElement.TryGetProperty("questions", out var questions) || questions.ValueKind != JsonValueKind.Array) return "";
+            return string.Join("\n\n", questions.EnumerateArray().Select(question => string.Join("\n\n", new[]
+            {
+                Field(question, "title") is { Length: > 0 } title ? "**" + title + "**" : null, Field(question, "question"), Field(question, "description"),
+                question.TryGetProperty("choices", out var choices) && choices.ValueKind == JsonValueKind.Array
+                    ? string.Join('\n', choices.EnumerateArray().Select(choice => "- " + Field(choice, "title") + (Field(choice, "description") is { Length: > 0 } more ? ": " + more : ""))) : null
+            }.Where(part => !string.IsNullOrWhiteSpace(part)))));
+        }
+        catch (JsonException) { return ""; }
     }
 
     private async Task<JsonElement[]> Turns(string project, string session, CancellationToken token) =>
@@ -878,8 +926,16 @@ public sealed partial class FactoryPlugin : PluginBase
                 $"The question of round {round + 1} of '{block}' is no longer open. Load the run again.");
         if (asking.Session is not { } session)
             throw Refused($"Der Baustein '{block}' hat keine Session für die Antwort.", $"The block '{block}' has no session for the answer.");
-        canvasAnswers[session] = text.Trim();
-        try { await Alta(run.Project, "alta.session.submitted", ["session", "send", session, "--stdin", "--no-wait"], text.Trim(), token); }
+        var card = asking.Dialog?.LastOrDefault()?.WaitsOnCard == true;
+        try
+        {
+            if (card) await Alta(run.Project, "alta.session.status", ["session", "status", session], null, token);
+            else
+            {
+                canvasAnswers[session] = text.Trim();
+                await Alta(run.Project, "alta.session.submitted", ["session", "send", session, "--stdin", "--no-wait"], text.Trim(), token);
+            }
+        }
         catch (IOException error) when (error.Message.StartsWith("session.notFound:", StringComparison.Ordinal))
         {
             // The session is gone, as when a person deleted it: the block starts again in a new one, and asks anew
@@ -889,6 +945,7 @@ public sealed partial class FactoryPlugin : PluginBase
             throw Refused($"Die Session des Bausteins '{block}' gibt es nicht mehr. Der Baustein startet in einer neuen Session und fragt, falls nötig, erneut.",
                 $"The session of the block '{block}' is gone. The block starts again in a new session and asks again if it needs to.");
         }
+        if (card) throw new InvalidOperationException(DialogEntry.AnswerOnCard.ToWire());
         return await factory.GetRun(runId, false);
     }
 

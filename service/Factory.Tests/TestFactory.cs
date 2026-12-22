@@ -213,8 +213,8 @@ internal sealed class FakeCodeAlta : IClientTransport
     }
 
     // A turn ends in the session of a request: the answer to its prompt, or what the agent says after the person
-    // wrote there (prompt; from "canvas" when the plugin sent it from the canvas).
-    public void Say(string request, string text, bool ok = true, string? prompt = null, string? from = null)
+    // wrote there (prompt; from "canvas" when the plugin sent it from the canvas). card: the questions of a card it left.
+    public void Say(string request, string text, bool ok = true, string? prompt = null, string? from = null, string? card = null)
     {
         Session session;
         Turn turn;
@@ -226,7 +226,7 @@ internal sealed class FakeCodeAlta : IClientTransport
             turn = new Turn("turn-" + ++counter, first ? request : null, ok, text, first ? asked.Prompt : prompt, first ? null : from);
             session.Turns.Add(turn);
         }
-        Gateway.Deliver(new AgentTurn(request, session.Id, turn.Id, ok, ok ? text : null, ok ? null : text, turn.Prompt, turn.PromptFrom, session.Worktree, SoFar(session, turn)));
+        Gateway.Deliver(new AgentTurn(request, session.Id, turn.Id, ok, ok ? text : null, ok ? null : text, turn.Prompt, turn.PromptFrom, session.Worktree, SoFar(session, turn), Card: card));
     }
 
     // As CodeAlta reports it: what the session cost with all its turns up to this one.

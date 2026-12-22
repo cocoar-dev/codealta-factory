@@ -363,6 +363,8 @@ export function cleanupText(outcome) {
 // only one of them knows fails. Not when the service could not say its version.
 export const versionsApart = state => !!state?.serviceVersion && state.serviceVersion !== state.pluginVersion;
 
+// The question a block asks stands on a card of its agent's session, and only that card takes the answer.
+export const asksOnCard = block => block.status === "asking" && block.dialog?.at(-1)?.card === true && block.dialog.at(-1).answer == null;
 export const needsYou = run => ["asking", "waiting", "failed", "paused"].includes(runState(run));
 export const filters = {all: () => true, needs: needsYou, running: run => ["running", "pausing"].includes(runState(run)) || run.status === "queued", failed: run => runState(run) === "failed",
     finished: run => run.status === "finished", cancelled: run => run.status === "cancelled"};

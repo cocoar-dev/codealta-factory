@@ -1,12 +1,13 @@
 import {useEffect, useMemo, useRef, useState} from "react";
 import {Callout, TextArea} from "@blueprintjs/core";
-import {html, useRpc} from "codealta";
+import {Markdown, html, useRpc} from "codealta";
 import {Action} from "./controls.js";
 import {said, t} from "./i18n.js";
 import {duration, spent} from "./stats.js";
 import {StateTag} from "./catalog.js";
 import {ChecksResult, Output, PlainOutput} from "./step-output.js";
 import {checksOf, commandOf} from "./outputs.js";
+import {asksOnCard} from "./runs.js";
 
 export function attemptName(invocation) {
     return t("{block} · round {round} · attempt {attempt}", {
@@ -106,7 +107,7 @@ export function InvocationPanel({run, invocation, open, back, invoke, busy, open
                         ${block.port ? " → " + block.port : ""}<//></header>
                     <p className="ff-hint">${t("Round {round}", {round: block.round + 1})} ${measureLine(block.invocation, block.usage)}</p>
                     ${block.reason && html`<p className="ff-reason">${said(block.reason)}</p>`}
-                    ${block.question && html`<p className="ff-prose-text">${block.question}</p>`}
+                    ${block.question && html`<div className="ff-md"><${Markdown} source=${block.question}/></div>`}
                     ${checks ? html`<${ChecksResult} result=${checks} shortened=${outputShortened}/>`
                         : block.output && html`<details><summary>${t("Output")}</summary>
                             ${spec?.type === "command" && commandOf(block.output)
@@ -122,7 +123,7 @@ export function InvocationPanel({run, invocation, open, back, invoke, busy, open
                             (spec?.type !== "flow" || block.notRun) &&
                             html`<${Action} disabled=${busy} onClick=${() => preview(step)} text=${t("Preview block retry")}/>`}
                     </div>
-                    ${scope.status === "running" && block.status === "asking" && block.session && html`
+                    ${scope.status === "running" && block.status === "asking" && block.session && !asksOnCard(block) && html`
                         <${TextArea} fill value=${replies[key] ?? ""} placeholder=${t("Answer")}
                             onChange=${event => setReplies({...replies, [key]: event.target.value})}/>
                         <div className="ff-actions">

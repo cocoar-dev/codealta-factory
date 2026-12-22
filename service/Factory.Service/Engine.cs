@@ -63,7 +63,8 @@ public interface IBlockResults
     // The agent of the block asks the person something in its session, or (null) works again.
     // hint says what was wrong with an answer that looked like a result, or why the question is only in the session.
     // questionUrl: where the question was put to the source of the run.
-    Task Asking(BlockExecution execution, string? question, Message? hint, string? questionUrl = null);
+    // card: the question stands on a card of the session (DialogEntry.Card).
+    Task Asking(BlockExecution execution, string? question, Message? hint, string? questionUrl = null, bool card = false);
     // The person answered the question the block asks: in the source of the run, the agent's session, or the canvas.
     Task Answered(BlockExecution execution, string answer, string answeredIn);
     Task Decision(BlockExecution execution, string port, string? note, RunOrigin? by);
@@ -810,7 +811,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         }
     }
 
-    public Task Asking(BlockExecution execution, string? question, Message? hint, string? questionUrl = null) => Change(execution, (_, row) =>
+    public Task Asking(BlockExecution execution, string? question, Message? hint, string? questionUrl = null, bool card = false) => Change(execution, (_, row) =>
     {
         row.Status = question == null ? BlockStatus.Running : BlockStatus.Asking;
         row.Question = question;
@@ -819,7 +820,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         if (question == null) return;
         // A question that is told again, such as after a restart, is still the open one; a new one comes after the answered ones.
         var dialog = DialogOf(row);
-        var asked = new DialogEntry(question, questionUrl, DateTime.UtcNow.ToString("O"));
+        var asked = new DialogEntry(question, questionUrl, DateTime.UtcNow.ToString("O"), Card: card ? true : null);
         if (dialog.Count > 0 && dialog[^1].Answer == null) dialog[^1] = dialog[^1] with { Question = question, QuestionUrl = questionUrl ?? dialog[^1].QuestionUrl };
         else dialog.Add(asked);
         row.Dialog = JsonSerializer.Serialize(dialog, WorkflowDefinition.Json);

@@ -6,7 +6,7 @@ import {Callout, InputGroup, NonIdealState, Spinner, Tag, TextArea} from "@bluep
 import {Code, Markdown, html} from "codealta";
 import {checksOf} from "./outputs.js";
 import {ChecksResult, Output, PlainOutput} from "./step-output.js";
-import {actionOf, at, cancelNote, cancelOf, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, escalationOf, flowOf, groupRuns, happenings, headline, heldOf, invocationNeedingInput, kindOfSource, manualSummary, outcomeOf, ranHere, roundType, runState, sentBack, stands, subflowAction, subflowsShown, usageOf, waitedOf, worktreesOf} from "./runs.js";
+import {actionOf, asksOnCard, at, cancelNote, cancelOf, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, escalationOf, flowOf, groupRuns, happenings, headline, heldOf, invocationNeedingInput, kindOfSource, manualSummary, outcomeOf, ranHere, roundType, runState, sentBack, stands, subflowAction, subflowsShown, usageOf, waitedOf, worktreesOf} from "./runs.js";
 import {faultName, spent, tokens, whyName} from "./stats.js";
 import {Action, Chip, Field, Segmented, Select, Text, arrowTo, icon, rich, useDialog} from "./controls.js";
 import {intents, outcomeIntents, outcomes, StateTag, live, span, states} from "./catalog.js";
@@ -312,8 +312,9 @@ export function RunHead({run, definition, previewing, workflows, position, count
 }
 export const answeredIn = {source: "Answer in the issue", session: "Answer in the session", canvas: "Answer in the canvas"};
 // What an agent of a block asked and what the person answered, and while it asks, the field for the answer. An
-// answer goes to the agent's session; for a run from an issue or pull request it goes there too.
-export function Dialog({run, block, source, invoke, busy, sent}) {
+// answer goes to the agent's session; for a run from an issue or pull request it goes there too. A question on a card of
+// the session is answered on that card, so here is the way to it.
+export function Dialog({run, block, source, invoke, busy, sent, openSession}) {
     const [answer, setAnswer] = useState("");
     // A run of a service before the dialog was kept has only the open question.
     const entries = block.dialog?.length ? block.dialog : block.question ? [{question: block.question}] : [];
@@ -324,7 +325,9 @@ export function Dialog({run, block, source, invoke, busy, sent}) {
             ${entry.answer != null && html`<div className="ff-a"><span className="ff-label">${t(entry.answeredIn === "source" && source?.kind === "pr" ? "Answer in the pull request" : answeredIn[entry.answeredIn] ?? "Answer in the session")}</span>
                 ${entry.answer ? html`<div className="ff-md"><${Markdown} source=${entry.answer}/></div>` : html`<p className="ff-hint">${t("Marked as answered without a comment.")}</p>`}</div>`}
         </div>`)}
-        ${block.status === "asking" && html`<div className="ff-answer ff-foot">
+        ${asksOnCard(block) ? html`<div className="ff-answer ff-foot">
+            <div className="ff-actions"><${Action} intent="primary" symbol="message-square" onClick=${() => openSession(block.session)} text=${t("Answer on the card")}/></div>
+        </div>` : block.status === "asking" && html`<div className="ff-answer ff-foot">
             <${TextArea} fill className="ff-prose" value=${answer} placeholder=${t("Your answer")} aria-label=${t("Your answer")} onChange=${e => setAnswer(e.target.value)}/>
             ${block.questionUrl && html`<p className="ff-hint">${t("The answer also goes to {source} as a comment, and the label {tag} is removed.",
                 {source: (source?.kind === "pr" ? t("pull request") : t("issue")) + " #" + (source?.id ?? ""), tag: run.questionTag || "needs-info"})}</p>`}
@@ -448,7 +451,7 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
             <${CarriedMarks} run=${run} block=${block} open=${open}/>
             ${heldText(block) && html`<p className="ff-hint">${heldText(block)}</p>`}
             <${StepReason} run=${run} block=${block}/>
-            <${Dialog} key=${"q/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy} sent=${close}/>
+            <${Dialog} key=${"q/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy} sent=${close} openSession=${openSession}/>
             ${block.status === "waiting" && (definition
                 ? html`<${Decision} key=${"d/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} definition=${definition} invoke=${invoke} busy=${busy} decided=${close}/>`
                 : html`<p className="ff-hint ff-inline"><${Spinner} size=${12}/>${t("The decision is being read…")}</p>`)}

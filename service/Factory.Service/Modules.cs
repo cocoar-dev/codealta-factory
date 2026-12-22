@@ -203,8 +203,8 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
 
     // How far agent.work has come, kept in the state of its call: the turn the agent asked in and its question,
     // where that was put to the source of the run, and the reply that answered it there. A service of the version
-    // before kept only the turn.
-    private sealed record WorkState(string? After, string? Question = null, SourceQuestion? Posted = null, string? Reply = null)
+    // before kept only the turn. Local: the question stays in CodeAlta and is not put to the source, also after a restart.
+    private sealed record WorkState(string? After, string? Question = null, SourceQuestion? Posted = null, string? Reply = null, bool Local = false)
     {
         public static WorkState Read(string? state) =>
             state == null ? new WorkState(After: null) : state.StartsWith('{') ? JsonSerializer.Deserialize<WorkState>(state, Json)! : new WorkState(After: state);
@@ -228,7 +228,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             var prompt = Prompt(block, settings, id);
             var state = WorkState.Read(await block.CallState(call));
             // A question that is not in the source yet, such as one asked before a restart, is put there once.
-            if (state is { After: not null, Posted: null, Reply: null })
+            if (state is { After: not null, Posted: null, Reply: null, Local: false })
                 state = await Ask(block, call, state with { Question = state.Question ?? await block.Question() }, null, null);
             while (true)
             {
@@ -271,19 +271,21 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
                     return new AgentOutcome(port, output, text, turn.Session);
                 }
                 // No result: the agent asks the person, and the turn after this one is read.
-                var question = text.Trim() is { Length: > QuestionLength } longer ? longer[..(QuestionLength - 1)] + "…" : text.Trim();
-                state = await Ask(block, call, new WorkState(turn.Turn, question), hint, turn.Session, toSource: hint == null);
+                // On a card of the session, the questions are those of the card, and its answer comes from there alone.
+                var card = hint == null && turn.Card != null;
+                var question = card && turn.Card!.Length > 0 ? Cut(turn.Card, TextLength) : Cut(text.Trim(), QuestionLength);
+                state = await Ask(block, call, new WorkState(turn.Turn, question, Local: card || hint != null), card ? DialogEntry.AnswerOnCard : hint, turn.Session, card);
             }
         }, resumable: true);
 
     // The agent asked something. The question waits in its session, and for a run from an issue also there: the
     // person answers in either place. session: the session to name in a notice; null for a question that was told already.
-    // toSource: false for an answer that tried a result block that does not fit; it is for the person to correct in the
-    // canvas or the session, not a question for the people of the issue.
-    private static async Task<WorkState> Ask(BlockContext block, Call call, WorkState state, Message? hint, string? session, bool toSource = true)
+    // Local is a question on a card of the session (card), or an answer that tried a result block that does not fit; it is
+    // for the person to correct in the canvas or the session, not a question for the people of the issue.
+    private static async Task<WorkState> Ask(BlockContext block, Call call, WorkState state, Message? hint, string? session, bool card = false)
     {
         if (state.Question == null) return state;
-        if (toSource && block.Definition.QuestionsOnSource != false && block.Source is { Kind: "issue" or "pr" } source)
+        if (!state.Local && block.Definition.QuestionsOnSource != false && block.Source is { Kind: "issue" or "pr" } source)
         {
             var posted = await block.Agents.PostQuestion(block.Connection, source, block.Execution.RunId, block.Execution.ScopedBlock, state.Question, block.Language, block.QuestionTag, block.Cancellation, block.WaitsForCodeAlta);
             state = state with { Posted = posted };
@@ -295,12 +297,14 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
                         "The question could not be put to the issue (is gh installed and signed in?). Answer in the session.");
         }
         await block.CallState(call, state.Write());
-        await block.Results.Asking(block.Execution, state.Question, hint, state.Posted?.Url);
+        await block.Results.Asking(block.Execution, state.Question, hint, state.Posted?.Url, card);
         if (session != null)
             block.Agents.Notify(block.Connection, new AgentNotice(session, block.Label + " · " + block.Execution.BlockId,
                 M("Klärung nötig: " + state.Question, "Needs an answer: " + state.Question)));
         return state;
     }
+
+    private static string Cut(string text, int length) => text.Length > length ? text[..(length - 1)] + "…" : text;
 
     // Waits for the next turn of the session and checks the source for the answer meanwhile. The answer, or null
     // when the turn came first.
@@ -549,8 +553,8 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             : "Add to the JSON block `\"problem\"`, one sentence that says what the problem actually was, now that you have dealt with it, and `\"fault\"`, where it lay: `work` (in the work), `check` (the check or the review itself was wrong) or `environment` (the machine, or something outside the work).\n");
         if (settings.Report) text.Append(CompletionReport.Instructions.In(block.Language)).Append('\n');
         text.Append(german
-            ? "Brauchst du vorher eine Antwort der Person, stelle deine Frage und lass den Block weg."
-            : "If you need an answer from the person first, ask your question and leave the block out.");
+            ? "Brauchst du vorher eine Antwort der Person, stelle deine Fragen mit ihren Möglichkeiten in deiner Antwort und lass den Block weg. Nimm dafür nicht `alta ask`: Die Factory legt der Person deine Antwort vor, keine Karte der Session."
+            : "If you need an answer from the person first, ask your questions with their choices in your answer and leave the block out. Do not use `alta ask` for them: the Factory shows the person your answer, not a card of the session.");
         return text.ToString();
     }
 

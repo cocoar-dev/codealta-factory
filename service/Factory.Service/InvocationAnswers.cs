@@ -24,6 +24,7 @@ public sealed partial class RunEngine
     {
         var (_, row) = await InvocationStepAt(db, root, step, BlockStatus.Asking);
         if (row.Session is not { Length: > 0 } session || row.Question == null) throw DecisionNoLongerOpen();
+        if (DialogOf(row).LastOrDefault()?.WaitsOnCard == true) throw new FactoryException(DialogEntry.AnswerOnCard);
         var execution = BlockExecution.Of(row);
         var pending = await db.CallsIn(root.Id, step.Invocation).Where(c => c.Name == "agent.work" && c.EndedAt == null).ToListAsync();
         var watches = pending.Where(c => IsCurrentCall(c, execution))

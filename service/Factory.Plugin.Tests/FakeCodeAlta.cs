@@ -27,6 +27,8 @@ internal sealed class FakeCodeAlta : IPluginAltaService
         public string? Parent { get; set; }
         // runId, prompt, status, final answer
         public List<(string Run, string Prompt, string Status, string? Answer)> Turns { get; } = [];
+        // The calls of alta its agent made: the turn, what it ran, and what it gave the command to read.
+        public List<(string Run, string[] Args, string? Stdin)> Made { get; } = [];
     }
 
     private readonly object gate = new();
@@ -58,6 +60,12 @@ internal sealed class FakeCodeAlta : IPluginAltaService
     public void Say(Session session, string prompt, string answer)
     {
         lock (gate) session.Turns.Add(("turn-" + ++turns, prompt, "completed", answer));
+    }
+
+    // The agent runs a command of alta in the last turn of its session.
+    public void Runs(Session session, string[] args, string? stdin = null)
+    {
+        lock (gate) session.Made.Add((session.Turns[^1].Run, args, stdin));
     }
 
     // A turn of the session that has not ended, ends with this answer.
@@ -160,6 +168,16 @@ internal sealed class FakeCodeAlta : IPluginAltaService
                     startedAt = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero).AddHours(i),
                     endedAt = t.Status == "running" ? (DateTimeOffset?)null : new DateTimeOffset(2026, 12, 1, 8, 0, 1, 500, TimeSpan.Zero).AddHours(i)
                 }));
+
+            case ["session", "tail", var id, ..]:
+                return SessionOf(id).Made.Select((call, i) => Row("alta.session.event", new
+                {
+                    source = new { kind = "backend", runId = call.Run }, metadata = new { activityId = "call-" + i, subject = "alta " + string.Join(' ', call.Args) }
+                })).ToArray();
+
+            case ["session", "tool", var id, var activity, ..]:
+                var made = SessionOf(id).Made[int.Parse(activity["call-".Length..])];
+                return [Row("alta.session.tool", new { sessionId = id, activityId = activity, arguments = JsonSerializer.Serialize(new { args = made.Args, stdin = made.Stdin }) })];
 
             case ["session", "children", var id, "--recursive"]:
                 SessionOf(id);

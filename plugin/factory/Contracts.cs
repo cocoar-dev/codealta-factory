@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Cocoar.SignalARRR.Contracts;
 
 namespace Factory.Contracts;
@@ -61,8 +62,10 @@ public sealed record AgentSession(string Id, string Session, string? Worktree);
 // Usage: what the session has cost up to the end of this turn, as CodeAlta reports it; null when it reports none.
 // SubSessions: the same of each session the agent started, and of those these started, by id; their turns and how long
 // they took are left out, as they run beside those of the agent.
+// Card: the questions the agent put on a card of its session with alta ask, as Markdown, while that card waits for its
+// answer; empty when they could not be read, null without a card.
 public sealed record AgentTurn(string Id, string? Session, string? Turn, bool Ok, string? Text, string? Error, string? Prompt = null, string? PromptFrom = null,
-    string? Worktree = null, SessionUsage? Usage = null, Dictionary<string, SessionUsage>? SubSessions = null);
+    string? Worktree = null, SessionUsage? Usage = null, Dictionary<string, SessionUsage>? SubSessions = null, string? Card = null);
 
 // What all turns of a session cost together so far: the model that answered last, the tokens, the cost the provider
 // reported (null when it reports none) with its unit, the calls of tools, and how long the turns took. The whole
@@ -190,7 +193,14 @@ public sealed record BlockInfo(string Block, int Round, string Status, string? P
 
 // A question an agent of a block asked the person, and its answer once there is one. AnsweredIn: source (the issue
 // or pull request of the run), session (the agent's session) or canvas (the Factory canvas or alta factory answer).
-public sealed record DialogEntry(string Question, string? QuestionUrl, string AskedAt, string? Answer = null, string? AnsweredIn = null, string? AnsweredAt = null);
+// Card: the question stands on a card of the session (alta ask), and only that card takes its answer: another prompt
+// would leave it open beside the answer.
+public sealed record DialogEntry(string Question, string? QuestionUrl, string AskedAt, string? Answer = null, string? AnsweredIn = null, string? AnsweredAt = null, bool? Card = null)
+{
+    [JsonIgnore] public bool WaitsOnCard => Card == true && Answer == null;
+    public static readonly Message AnswerOnCard = new("Die Fragen stehen auf einer Karte in der Session des Agenten. Beantworte sie dort.",
+        "The questions are on a card in the session of the agent. Answer them there.");
+}
 
 // Definition is the workflow as it was when the run started, without the text of its scripts; a list of runs leaves it out.
 // Outcome: how a finished run ended, success, stopped or failed, as its end blocks say.

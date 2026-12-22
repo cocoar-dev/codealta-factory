@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {actionOf, versionsApart, cancelNote, cancelOf, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, givenTo, resetEach, resetSaid, runStanding,
+import {actionOf, asksOnCard, versionsApart, cancelNote, cancelOf, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, givenTo, resetEach, resetSaid, runStanding,
     heldOf, manipulation, needsYou, filters, groupOf, placeOf, placesNamed, placesEditable, putAt, stands, addAt, takeAway, dropCounts, pointsOf, placeChoices, countersOf, resetsOffered, resetsShown, resetAnswered, resetAsked, mapRows, mappedTo, decisionActor, decisionOf, escalationOf, manualSummary, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, subflowAction, subflowsShown, usageOf, waitedOf,
     worktreesOf} from "../ui/runs.js";
 import {announcement, flowsOf, massesOf, newTokens, pointBefore, pointMeant, standsAt, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
@@ -167,6 +167,12 @@ assert.equal(inputError({name: "x"}, "a\nb")?.message, "{label}: a value has at 
 // A start sends what was filled in; the service takes the defaults for the rest.
 assert.deepEqual(inputsOf([version, channel], {version: " v1.2.3 ", channel: ""}), {version: "v1.2.3"});
 assert.equal(inputsOf([version, channel], {}), null);
+
+// A question on a card of the session takes its answer there, until it has one.
+assert.equal(asksOnCard(block("triage", "asking", {dialog: [{question: "Which?", answer: "This."}, {question: "And?", card: true}]})), true);
+assert.equal(asksOnCard(block("triage", "asking", {dialog: [{question: "Which?", card: true, answer: "This."}, {question: "And?"}]})), false);
+assert.equal(asksOnCard(block("triage", "running", {dialog: [{question: "Which?", card: true}]})), false);
+assert.equal(asksOnCard(block("triage", "asking")), false);
 
 // What a run cost, where its work went back, how long it waited for a person, and what happened to it.
 {
