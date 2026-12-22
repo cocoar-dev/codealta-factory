@@ -49,6 +49,10 @@ public sealed record BlockDefinition
     public bool? Summarize { get; init; }
     // A wait block: the session of an agent may decide here too. Without it only a person decides, in the canvas or a terminal.
     public bool? AgentDecides { get; init; }
+    // A wait block: the results the person decides on, shown in full: a block, or a field of its result as <block>.<field>.
+    public string[]? Shows { get; init; }
+    // A wait block: what follows from each of its ports, shown beside its button.
+    public Dictionary<string, string>? PortDescriptions { get; init; }
     [JsonIgnore] public bool AllowsAgentDecision => ManualDecision && AgentDecides == true;
     // An agent block made from a preset (Presets.cs): its name, and in a run the version of the preset it started with.
     public string? Use { get; init; }
@@ -312,6 +316,20 @@ public sealed partial record WorkflowDefinition
         }
     }
 
+    // What 'shows' names and there is not: a block of the workflow, or a field its result can have.
+    private IEnumerable<Message> Unshown(BlockDefinition block, string shown)
+    {
+        var parts = (shown ?? "").Split('.');
+        var source = Blocks.FirstOrDefault(b => b.Id == parts[0]);
+        if (source == null || source == block || parts.Length > 2 || parts.Any(string.IsNullOrWhiteSpace))
+            yield return M($"{block.Id}: 'shows' nennt '{shown}': einen anderen Baustein angeben, oder ein Feld seines Ergebnisses als <Baustein>.<Feld>.",
+                $"{block.Id}: 'shows' names '{shown}': name another block, or a field of its result as <block>.<field>.");
+        else if (source.Type == "exit") yield return ExitRead(block, "'shows'", source.Id);
+        else if (parts.Length == 2 && Placeholders.FieldsOf(source) is { } fields && !fields.Contains(parts[1]))
+            yield return M($"{block.Id}: 'shows' nennt '{shown}': Das Ergebnis von '{source.Id}' hat kein Feld '{parts[1]}' (es hat {string.Join(", ", fields)}).",
+                $"{block.Id}: 'shows' names '{shown}': the result of '{source.Id}' has no field '{parts[1]}' (it has {string.Join(", ", fields)}).");
+    }
+
     // An exit is a port of the subflow: where it runs as one, the exit is no block, so nothing of it can be read.
     private static Message ExitRead(BlockDefinition block, string where, string exit) =>
         M($"{block.Id}: {where}: Vom Ausgang '{exit}' gibt es nichts zu lesen.", $"{block.Id}: {where}: there is nothing to read of the exit '{exit}'.");
@@ -520,6 +538,9 @@ public sealed partial record WorkflowDefinition
             if (block.Type != "wait" && (block.DecisionMode != null || block.SkipPort != null || block.DecisionInstructions != null))
                 errors.Add(M($"{block.Id}: 'decisionMode', 'skipPort' und 'decisionInstructions' sind nur für Entscheidungen.",
                     $"{block.Id}: 'decisionMode', 'skipPort' and 'decisionInstructions' are only for wait blocks."));
+            if (block.Type != "wait" && (block.Shows != null || block.PortDescriptions != null))
+                errors.Add(M($"{block.Id}: 'shows' und 'portDescriptions' sind nur für Entscheidungen.",
+                    $"{block.Id}: 'shows' and 'portDescriptions' are only for wait blocks."));
             ContractMap("arguments", block.Arguments, "flow");
             ContractMap("returns", block.Returns, "exit");
             void ContractMap(string property, Dictionary<string, string>? map, string type)
@@ -556,6 +577,10 @@ public sealed partial record WorkflowDefinition
                     if (block.DecisionMode == "skip" && (string.IsNullOrWhiteSpace(block.SkipPort) || block.Ports?.Contains(block.SkipPort) != true))
                         errors.Add(M($"{block.Id}: Zum Überspringen einen der Ports als 'skipPort' wählen.",
                             $"{block.Id}: choose one of the block's ports as 'skipPort' to skip the decision."));
+                    foreach (var shown in block.Shows ?? []) errors.AddRange(Unshown(block, shown));
+                    foreach (var port in block.PortDescriptions?.Keys.Except(block.Ports ?? []) ?? [])
+                        errors.Add(M($"{block.Id}: 'portDescriptions' nennt '{port}', der kein Port des Bausteins ist.",
+                            $"{block.Id}: 'portDescriptions' names '{port}', which is no port of the block."));
                     // A skip never needs a local model, even if the previous selection is kept.
                     if (block.DecisionMode != "skip") ModelChoice(block);
                     break;

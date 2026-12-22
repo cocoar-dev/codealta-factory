@@ -383,6 +383,7 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 | `factory-run-paused` | A paused run: the line under its head, its token at the port of the gates, and the review it holds |
 | `factory-run-asking` | The question of an agent, with the field for the answer |
 | `factory-run-waiting` | The decision at the approval block, with what it is about |
+| `factory-run-decision` | A decision whose workflow names what it shows and what follows from each port |
 | `factory-run-finished` | A finished run with its verdict and its cost, at the step that ran because the review sent the work back |
 | `factory-run-step` | A step of that run opened to read: the review that sent the work back |
 | `factory-run-checks` | A failed Quality gates result inside a subflow attempt, with its diagnostic visible |
@@ -417,7 +418,7 @@ The project's `release` workflow checks the main commit and runs the quality gat
 2. **Notes** turns that inventory into a change list and, for feature releases, a public tour. Inventory IDs stay out of the tour.
 3. **Audit** checks feature coverage, claims and links independently against the diff. Corrections go back to Notes and through Audit again, subject to the workflow's round limit. Unverifiable coverage stops the run before publication.
 
-A preview ends after a successful audit. In `release`, a person reviews the inventory, draft and findings before authorizing the tag. A requested revision goes through the audit again. Only after approval does the workflow tag, wait for the release run and nuget.org, and put the tour above the generated notes. The generated list itself remains one line per PR or direct commit. By hand:
+A preview ends after a successful audit. In `release`, a person decides before the tag: the step shows the verdict of the audit, open titles and pictures, and the tour as it will be published, with the pictures of the checked commit. A requested revision goes through the audit again. Only after approval does the workflow tag, wait for the release run and nuget.org, and put the tour above the generated notes. The generated list itself remains one line per PR or direct commit. By hand:
 
 1. Before the tag: `./scripts/verify.sh`, the smoke test of the canvas with `--agent`, and `dotnet pack service/Factory.Installer -o <folder>` installed as a tool into a throwaway profile (`ALTA_PLUGINS`, `FACTORY_HOME`). A package on nuget.org cannot be deleted, only hidden.
 2. Push the tag `v<version>` on `main`. [`release.yml`](../.github/workflows/release.yml) takes the version from the tag, runs the checks of CI, publishes the package to nuget.org and, last, makes the GitHub release with the package and its notes.

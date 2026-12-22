@@ -42,6 +42,44 @@ public class DecisionTests
         Assert.Contains(decisionMode == "skip" ? "skipPort" : "decisionMode", Assert.Throws<WorkflowException>(() => factory.Load("ship")).Message);
     }
 
+    [Theory]
+    [InlineData("missing", "missing")]
+    [InlineData("approval", "approval")]
+    [InlineData("check.nothing", "no field 'nothing'")]
+    [InlineData("check.stdout.line", "check.stdout.line")]
+    public async Task What_a_decision_shows_must_exist(string shown, string fault)
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("ship", [Command("check", "echo evidence"), new { id = "approval", type = "wait", ports = new[] { "approve" }, shows = new[] { shown } }],
+            ["start.next -> check", "check.pass -> approval", "approval.approve -> end"]);
+        Assert.Contains(fault, Assert.Throws<WorkflowException>(() => factory.Load("ship")).Message);
+    }
+
+    [Fact]
+    public async Task A_port_description_belongs_to_a_port_of_a_decision()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("other", [new { id = "approval", type = "wait", ports = new[] { "approve" }, portDescriptions = new { publish = "Publishes it." } }],
+            ["start.next -> approval", "approval.approve -> end"]);
+        Assert.Contains("'publish'", Assert.Throws<WorkflowException>(() => factory.Load("other")).Message);
+        factory.Workflow("ship", [new { id = "check", type = "command", command = "true", shows = new[] { "check" } }], ["start.next -> check", "check.pass -> end"]);
+        Assert.Contains("only for wait blocks", Assert.Throws<WorkflowException>(() => factory.Load("ship")).Message);
+    }
+
+    [Fact]
+    public async Task The_texts_of_a_decision_name_the_inputs_of_the_run()
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("ship", new { inputs = new[] { new { name = "version" } } }, [new { id = "approval", type = "wait", ports = new[] { "approve", "stop" }, decisionMode = "agent",
+            prompt = "Publish v{input.version}? Leave {input.other} and {braces} alone.", portDescriptions = new { approve = "Tags v{input.version}." } }, Stopped], Paths);
+        factory.Alta.Answer = _ => """{"port":"approve","note":"Fine."}""";
+        var run = await factory.Core.Engine.Start(factory.Load("ship"), factory.Request("ship", "Ship it.") with { Inputs = new() { ["version"] = "1.2.0" } }, "alta-1");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the agent decides");
+        var prompt = factory.Alta.Sent.Single().Request.Prompt;
+        Assert.Contains("Publish v1.2.0? Leave {input.other} and {braces} alone.", prompt);
+        Assert.Contains("Tags v1.2.0.", prompt);
+    }
+
     [Fact]
     public async Task Acceptance_reads_the_request_and_incoming_evidence_and_passes_its_note_on()
     {

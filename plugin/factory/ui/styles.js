@@ -700,6 +700,13 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-decision {display:flex;flex-direction:column;gap:8px;margin-top:8px}
 .ff-md.ff-ask {padding:7px 9px;border-radius:6px;background:color-mix(in srgb,var(--amber) 14%,transparent)}
 .ff-basis,.ff-brief {padding:7px 9px;border:1px solid var(--line);border-radius:6px}
+.ff-shown .ff-md img {display:block;max-width:100%;margin:8px 0 14px;border:1px solid var(--line);border-radius:6px}
+.ff-result-row {padding:3px 0}
+.ff-result-row > summary {cursor:pointer}
+.ff-result-row > summary > * {margin-right:8px}
+.ff-result-row[open] {padding-bottom:10px}
+.ff-choices {display:grid;grid-template-columns:auto 1fr;gap:6px 12px;align-items:center;font-size:12.5px;line-height:1.4}
+.ff-choices > div {display:contents}
 .ff-decision > .bp6-button {align-self:flex-start}
 .ff-step-line {margin-top:6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .ff-app .ff-dialog.ff-stepview {top:28px;bottom:28px;width:min(1040px,calc(100% - 48px));max-height:none}

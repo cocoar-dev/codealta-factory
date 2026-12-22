@@ -13,7 +13,7 @@ the Steps tab of its run; that costs a few cents and up to a few minutes.
 Usage: scripts/canvas-smoke.py [--alta <path of alta>] [--keep] [--agent]
 Needs CodeAlta Desktop (alta on PATH, or --alta), the .NET SDK, git and python3. Takes about a minute.
 """
-import argparse, json, os, re, shlex, shutil, subprocess, sys, time
+import argparse, base64, json, os, re, shlex, shutil, subprocess, sys, time
 
 from factory_window import CONNECTED, LOST, PREVIEW_READ, CanvasLost, Instance, drag, move, open_canvas, press, release
 
@@ -116,6 +116,19 @@ RELAY = {
     "connections": [{"from": "start", "port": "next", "to": "first"}, {"from": "first", "port": "next", "to": "second"}, {"from": "second", "port": "done", "to": "end"}]}
 
 
+# A decision about the result of a block that does not lead to it: the tour, shown in full with its picture. One of the
+# blocks it names never ran.
+PUBLISH = {
+    "version": 3, "displayName": "Publish", "worktree": False, "inputs": [{"name": "version", "required": True}],
+    "blocks": [{"id": "tour", "type": "command", "command": "cat tour.md"}, {"id": "check", "type": "command", "command": "true"},
+               {"id": "skipped", "type": "command", "command": "true"},
+               {"id": "approval", "type": "wait", "ports": ["publish", "stop"], "prompt": "Publish **v{input.version}** now?", "reads": ["tour", "skipped"],
+                "shows": ["tour.stdout", "skipped"], "portDescriptions": {"publish": "Tags v{input.version}.", "stop": "Ends the run."}}],
+    "connections": [{"from": "start", "port": "next", "to": "tour"}, {"from": "tour", "port": "pass", "to": "check"}, {"from": "check", "port": "pass", "to": "approval"},
+                    {"from": "check", "port": "fail", "to": "skipped"}, {"from": "skipped", "port": "pass", "to": "end"},
+                    {"from": "approval", "port": "publish", "to": "end"}, {"from": "approval", "port": "stop", "to": "end"}]}
+
+
 # A decision that can send the work back, with a limit: the counter of that way back counts anew in the run itself.
 REWORK = {
     "version": 3, "displayName": "Rework", "worktree": True, "maxReturns": 2,
@@ -191,6 +204,14 @@ def prepare(base, agent):
     os.makedirs(os.path.join(project, ".alta", "factory", "workflows", "repos"))
     with open(os.path.join(project, ".alta", "factory", "workflows", "repos", "workflow.json"), "w") as f:
         json.dump(REPOS, f, indent=2)
+    os.makedirs(os.path.join(project, ".alta", "factory", "workflows", "publish"))
+    with open(os.path.join(project, ".alta", "factory", "workflows", "publish", "workflow.json"), "w") as f:
+        json.dump(PUBLISH, f, indent=2)
+    # The tour a decision shows, with a picture of the repository: one pixel.
+    with open(os.path.join(project, "pixel.png"), "wb") as f:
+        f.write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+    with open(os.path.join(project, "tour.md"), "w") as f:
+        f.write("# The 1.2.0 tour\n\n![One pixel](pixel.png)\n\nWhat is **new**.\n")
     if agent:
         os.makedirs(os.path.join(project, ".alta", "factory", "workflows", "ask"))
         with open(os.path.join(project, ".alta", "factory", "workflows", "ask", "workflow.json"), "w") as f:
@@ -1023,6 +1044,31 @@ def run_steps(window, project, agent):
         window.until("() => [...document.querySelectorAll('.ff-group')].some(g => g.querySelector('.ff-group-head')?.innerText.startsWith('Finished')"
                      f" && g.innerText.includes({json.dumps(TASK)}))", "the run finishes", 45)
 
+    def shows_what_is_decided():
+        # The block before the decision is not the one with the tour: the workflow names what is shown, and what follows from each port.
+        click(window, ".ff-seg button", "Runs")
+        records = [json.loads(line) for line in window.call("alta", {"args": ["factory", "start", "--workflow", "publish", "--project", project, "--input", "version=1.2.0", "--stdin"],
+                                                                     "stdin": "Publish the version"}).splitlines()]
+        run = next(r["result"]["id"] for r in records if r.get("type") == "factory.start")
+        row = "[...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes('Publish the version'))"
+        try:
+            window.until(f"() => {{ const b = [...({row}?.querySelectorAll('button') ?? [])].find(b => b.textContent.trim() === 'Decide…'); b?.click(); return !!b; }}", "the run waits for its decision", 45)
+            window.until("""() => { const d = document.querySelector('.ff-stepview .ff-decision'); if (!d) return false;
+                const picture = d.querySelector('[data-shown="tour.stdout"] img');
+                return d.querySelector('.ff-ask').innerText.includes('Publish v1.2.0 now?') && d.querySelector('[data-shown="tour.stdout"] h1')?.innerText === 'The 1.2.0 tour'
+                    && picture?.src.startsWith('data:image/png') && picture.naturalWidth === 1
+                    && d.querySelector('[data-shown="skipped"]').innerText.includes('There is no current result here')
+                    && [...d.querySelectorAll('.ff-result-row')].map(r => r.dataset.result + ':' + r.open).join() === 'tour:false,skipped:false,check:false'
+                    && d.querySelector('[data-result="skipped"]').innerText.includes('did not run')
+                    && [...d.querySelectorAll('.ff-choices > div')].map(c => c.innerText.replace(/\\s+/g, ' ').trim()).join('|') === 'publish Tags v1.2.0.|stop Ends the run.'; }""",
+                         "the decision shows its question, the tour with its picture, what is missing, the results in a line each and what follows from each port", 30)
+            click(window, ".ff-stepview .ff-choices button", "stop")
+            window.until("() => !document.querySelector('.ff-stepview')", "the step closes after the decision")
+        finally:
+            for record in window.alta("factory", "show", run):
+                if record.get("type") == "factory.show" and record["result"]["status"] == "running":
+                    window.alta("factory", "cancel", run)
+
     def reports():
         window.eval("() => { [...document.querySelectorAll('.ff-row')].find(r => r.innerText.includes(%s)).click(); return true; }" % json.dumps(TASK))
         click(window, ".ff-tabs button", "Report")
@@ -1399,6 +1445,7 @@ def run_steps(window, project, agent):
     check("The output of a command reads as text, not JSON", shows_output_to_read)
     check("A finished run takes a verdict, and its events say what happened to it", judges)
     check("Insights counts the runs: what was decided, and where", counts_the_runs)
+    check("A decision shows the results its workflow names, with their pictures, and what follows from each port", shows_what_is_decided)
     check("A run is cancelled with a reason, and its row says it", cancels_with_a_reason)
     check("Manipulate with only a counter to count anew applies it in the run itself", applies_counters_in_the_run)
     check("Manipulate offers to migrate, to another workflow while the workflow is unchanged, and the notice of a changed one leads there to Migrate to it; Move token stays on", offers_to_migrate)

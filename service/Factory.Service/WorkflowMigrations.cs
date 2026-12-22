@@ -244,7 +244,7 @@ internal sealed class WorkflowMigrations(params MigrationStep[] steps)
             {
                 var at = site + block.Id;
                 var names = Subflows.Texts(block).SelectMany(Placeholders.Names).ToArray();
-                foreach (var reference in names.Concat(block.Reads ?? []).Where(NamesFlow).Distinct())
+                foreach (var reference in names.Concat(block.Reads ?? []).Concat(block.Shows ?? []).Where(NamesFlow).Distinct())
                     yield return $"{at}: '{reference}' may depend on an inline subflow. Map it to an explicit return before migrating.";
                 if (ReadsResults(block))
                     yield return $"{at}: review the prompt's reads, trigger, inputs and report across the call boundary before migrating.";

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {checksOf, commandOf, pretty, sectionsOf} from "../ui/outputs.js";
+import {checksOf, commandOf, pretty, sectionsOf, shownSections} from "../ui/outputs.js";
 
 // An agent: its summary first as the main text, other text fields under their name, lists as Markdown lists, the rest as JSON.
 assert.deepEqual(sectionsOf(JSON.stringify({plan: "## Steps\n1. Test\n2. Fix", summary: "Plan **ready**", risks: ["iOS only", "no test yet"], files: 3})), [
@@ -24,6 +24,15 @@ assert.deepEqual(sectionsOf(JSON.stringify({summary: "Not yet", reasons: [{why: 
 assert.equal(sectionsOf(JSON.stringify({summary: "Done", reasons: [{cause: 1}]}))[1].kind, "code");
 // Empty fields say nothing.
 assert.deepEqual(sectionsOf(JSON.stringify({summary: "Done", note: "", extra: null})), [{kind: "markdown", title: null, content: "Done"}]);
+
+// One field shown for a decision: its text without its name. An empty text is a result, a field that is not there is none.
+const notes = JSON.stringify({summary: "Done", tour: "# The tour", titles: ""});
+assert.deepEqual(shownSections(notes, "tour"), {missing: false, sections: [{kind: "markdown", title: null, content: "# The tour"}]});
+assert.deepEqual(shownSections(notes, "summary").sections[0].content, "Done");
+assert.deepEqual(shownSections(notes, "titles"), {missing: false, sections: []});
+assert.deepEqual(shownSections(notes, "pictures"), {missing: true, sections: []});
+assert.equal(shownSections("{cut off", "tour").missing, true);
+assert.equal(shownSections(notes, null).sections.length, 2);
 
 // Gate diagnostics keep their literal layout, including when published under another name by a subflow.
 const log = "stderr:\n# failure\n\nstdout:\n* literal";

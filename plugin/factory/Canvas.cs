@@ -173,6 +173,47 @@ public sealed partial class FactoryPlugin
 
     private static string? Said(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
+    // The most a picture of a result may have: a message to a canvas has a size limit.
+    private const int PictureBytes = 2 * 1024 * 1024;
+
+    // A picture that a result of a run shows, as a data address, from the files of the run: one named by its path in the
+    // repository, or by its address on raw.githubusercontent.com when that is the repository of the project. Such an
+    // address may name a tag the run is still to make, so the picture is not there yet. null for any other picture.
+    internal void RegisterPictures(IPluginCanvasRpc rpc, string project) =>
+        rpc.Handle<FlowRequest, string?>("runs.picture", async (request, token) =>
+        {
+            if (service is not { } factory || string.IsNullOrEmpty(request.RunId) || string.IsNullOrWhiteSpace(request.Name)) return null;
+            var run = await factory.GetRun(request.RunId, false);
+            if (run.Project != project) return null;
+            var folder = run.Worktree is { } worktree && Directory.Exists(worktree) ? worktree : await ProjectDirectory(project, token);
+            var path = request.Name.Trim();
+            if (Uri.TryCreate(path, UriKind.Absolute, out var address) && address.Scheme is "http" or "https")
+            {
+                // /<owner>/<repository>/<ref>/<path>
+                var parts = Uri.UnescapeDataString(address.AbsolutePath).Split('/', 5);
+                if (address.Host != "raw.githubusercontent.com" || parts.Length < 5 || GithubRemote().Match(await Origin(folder, token)) is not { Success: true } origin
+                    || !parts[1].Equals(origin.Groups[1].Value, StringComparison.OrdinalIgnoreCase) || !parts[2].Equals(origin.Groups[2].Value, StringComparison.OrdinalIgnoreCase)) return null;
+                path = parts[4];
+            }
+            return await Picture(folder, path, token);
+        });
+
+    // Only a picture inside the folder, by a path without a link: a result is written by an agent, and names no other file.
+    internal static async Task<string?> Picture(string folder, string path, CancellationToken token)
+    {
+        var type = Path.GetExtension(path).ToLowerInvariant() switch { ".png" => "png", ".jpg" or ".jpeg" => "jpeg", ".gif" => "gif", ".webp" => "webp", _ => null };
+        var parts = path.Split('/', '\\');
+        if (type == null || Path.IsPathRooted(path) || parts.Any(part => part is "" or ".." or ".git" || part.Contains(':'))) return null;
+        FileSystemInfo at = new DirectoryInfo(folder);
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var next = Path.Combine(at.FullName, parts[i]);
+            at = i == parts.Length - 1 ? new FileInfo(next) : new DirectoryInfo(next);
+            if (!at.Exists || at.LinkTarget != null) return null;
+        }
+        return ((FileInfo)at).Length > PictureBytes ? null : $"data:image/{type};base64,{Convert.ToBase64String(await File.ReadAllBytesAsync(at.FullName, token))}";
+    }
+
     internal void RegisterMigration(IPluginCanvasRpc rpc, string project, string? space, CancellationToken closed)
     {
         rpc.Handle<FlowRequest, string>("migration.open", async (request, token) =>
@@ -479,6 +520,7 @@ public sealed partial class FactoryPlugin
                     await factory.GetStats(project, null, request.Days, request.Group, Said(request.From), Said(request.To), Said(request.RunId))));
                 Handle("runs.get", async (factory, _, request, _) => request.RunId == null ? null : await factory.GetRun(request.RunId, false));
                 RegisterInvocationControls(canvas.Rpc, project, canvas.Closed);
+                RegisterPictures(canvas.Rpc, project);
                 Handle("runs.output", async (factory, _, request, _) =>
                 {
                     // A message to a canvas has a size limit, and nobody reads a megabyte in a side panel.

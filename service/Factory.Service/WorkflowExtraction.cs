@@ -282,7 +282,7 @@ public static partial class WorkflowFiles
         {
             var inside = ids.Contains(b.Id);
             bool Crosses(string reference) => originalBlocks.Contains(reference) && ids.Contains(reference) != inside;
-            var reads = (b.Reads ?? []).Select(read => read.Split('.')[0]);
+            var reads = (b.Reads ?? []).Concat(b.Shows ?? []).Select(read => read.Split('.')[0]);
             var seesContext = b.Use != null || b.Type == "agent" || b.Type == "wait" && (b.Summarize == true || b.DecisionMode == "agent");
             if (reads.Any(Crosses) || SeesAcrossBoundary(b, seesContext) ||
                 Placeholders.Names(JsonSerializer.Serialize(b, WorkflowDefinition.Json)).Select(n => n.Split('.')[0])

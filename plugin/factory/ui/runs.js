@@ -1,7 +1,7 @@
 // What the Runs view makes of the runs of a project: the state each one is shown in, the counts of the tiles, the
 // filters, the groups, and what a person can do from the row of a run. No rendering: the canvas draws what these say.
 import {language, said, t} from "./i18n.js";
-import {portsOf} from "./graph.js";
+import {START, portsOf} from "./graph.js";
 
 // The times of the service are in UTC and say so only by convention.
 export const at = text => new Date(text.endsWith("Z") ? text : text + "Z").getTime();
@@ -509,6 +509,46 @@ const roundEvent = (run, block, kind) => run.events?.findLast(e => e.kind === ki
 export const decisionOf = (run, block) => roundEvent(run, block, "decide");
 export const escalationOf = (run, block) => roundEvent(run, block, "escalate");
 export const manualSummary = (spec, escalation) => spec?.summarize === true && (spec.decisionMode ?? "manual") === "manual" && !escalation;
+
+// The inputs of the run in a text of its workflow, as {input.version}; anything else in braces stays.
+export const withInputs = (text, run) => String(text ?? "").replace(/\{input\.([A-Za-z0-9_-]+)\}/g, (all, name) => run.inputs?.[name] ?? all);
+
+// What a person decides on at a wait block. shown: what its workflow names (shows), each a block or a field of its
+// result, with the latest round of the block. results: the blocks it reads and those that lead to it, once each. Their
+// row is the latest round, null where the block never ran, also when that round is not done: an older result is not
+// passed off as the current one. Without shows, only the blocks that lead there, each with its latest result.
+export function basisOf(run, definition, id) {
+    const spec = definition?.blocks.find(b => b.id === id);
+    const before = [...new Set((definition?.connections ?? []).filter(c => c.to === id && c.from !== START).map(c => c.from))];
+    if (!spec?.shows?.length) return {shown: [], results: before.map(block => ({block, row: run.blocks.findLast(b => b.block === block && b.status === "done")})).filter(r => r.row)};
+    const latest = block => run.blocks.findLast(b => b.block === block) ?? null;
+    return {shown: spec.shows.map(name => { const [block, field = null] = name.split("."); return {name, block, field, row: latest(block)}; }),
+        results: [...new Set([...(spec.reads ?? []), ...before])].map(block => ({block, row: latest(block)}))};
+}
+
+// The parts of a Markdown text: {text}, and {alt, address} for each picture on a line of its own, outside of a block of
+// code. The Markdown of the window shows only the words of a picture, so the canvas draws these itself.
+export function partsOf(text) {
+    const parts = [];
+    let fence = null;
+    for (const line of String(text ?? "").split(/\r?\n/)) {
+        const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+        const [, alt, address] = fence ? [] : /^ {0,3}!\[([^\]]*)\]\(([^\s)]+)\)\s*$/.exec(line) ?? [];
+        if (mark && !fence) fence = mark[1];
+        else if (mark && mark[1].startsWith(fence) && !mark[2].trim()) fence = null;
+        const last = parts.at(-1);
+        if (address) parts.push({alt, address, line});
+        else if (last && last.address == null) last.text += "\n" + line;
+        else parts.push({text: line});
+    }
+    return parts;
+}
+// The parts to draw, with what was found of the pictures (address → data address). One that was not found stays Markdown.
+export const drawn = (parts, found) => parts.reduce((all, part) => {
+    if (found[part.address]) return [...all, {alt: part.alt, src: found[part.address]}];
+    const text = part.line ?? part.text, last = all.at(-1);
+    return last?.text != null ? [...all.slice(0, -1), {text: last.text + "\n" + text}] : [...all, {text}];
+}, []);
 
 // How long a run waited for a person, in milliseconds: its wait blocks, and the questions of its agents until they
 // were answered. A wait block is one its workflow calls so, or one where a decision was made. What still waits, waits

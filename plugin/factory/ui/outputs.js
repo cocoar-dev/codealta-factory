@@ -62,6 +62,15 @@ export function gateResult(text) {
         isObject(check) && isText(check.name) && ["pass", "fail", "skip"].includes(check.status)) ? value : null;
 }
 
+// A result shown for a decision, whole or one field of it: missing when there is no such field, or no result to read.
+export function shownSections(text, field) {
+    if (!field) { const sections = sectionsOf(text); return {missing: sections.length === 0, sections}; }
+    let value;
+    try { value = JSON.parse(text)?.[field]; } catch { }
+    return value == null ? {missing: true, sections: []}
+        : {missing: false, sections: sectionsOf(JSON.stringify({[field]: value})).map(section => ({...section, title: null}))};
+}
+
 export function sectionsOf(text, type) {
     if (text == null || text === "") return [];
     let value;

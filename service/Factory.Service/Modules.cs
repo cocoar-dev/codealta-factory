@@ -431,12 +431,13 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             var task = new StringBuilder(german
                 ? "Du übernimmst die fachliche Abnahme für den Auftraggeber. Prüfe, ob die tatsächliche Funktion den Auftrag erfüllt, nicht nur den Code. Prüfe Ergebnisse und Nachweise selbst. Ändere nichts und löse keine Folgeaktionen aus."
                 : "Perform acceptance on behalf of the requester. Check actual behavior against the requirement, not just code quality. Inspect the result and supporting evidence yourself. Change nothing and take no follow-up actions.");
-            if (!string.IsNullOrWhiteSpace(wait.Prompt)) task.Append("\n\n").Append(wait.Prompt.Trim());
+            if (!string.IsNullOrWhiteSpace(wait.Prompt)) task.Append("\n\n").Append(Placeholders.Inputs(wait.Prompt.Trim(), block.Inputs));
             if (!string.IsNullOrWhiteSpace(wait.DecisionInstructions)) task.Append("\n\n").Append(wait.DecisionInstructions.Trim());
             var settings = new AgentSettings(task.ToString(), ports, null, wait.ModelProfile, wait.Model, wait.Tier, wait.Reasoning, false, false, "acceptance");
             var (model, tier, reasoning) = await Model(block, settings);
             await ReadSource(block);
-            var choices = block.Definition.Connections.Where(c => c.From == wait.Id).Select(c => new { c.Port, c.To });
+            var choices = block.Definition.Connections.Where(c => c.From == wait.Id).Select(c => new { c.Port, c.To,
+                Description = wait.PortDescriptions?.GetValueOrDefault(c.Port) is { } text ? Placeholders.Inputs(text, block.Inputs) : null });
             var prompt = Prompt(block, settings, call.Id, ending: false)
                 + (german ? "\nAusgänge und Ziele: " : "\nPorts and destinations: ") + JsonSerializer.Serialize(choices, Json)
                 + (german
@@ -497,7 +498,7 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
             var task = new StringBuilder(german
                 ? $"Eine Person entscheidet beim Baustein '{wait.Id}' dieses Laufs zwischen {string.Join(", ", ports)}."
                 : $"A person decides at the block '{wait.Id}' of this run, between {string.Join(", ", ports)}.");
-            if (!string.IsNullOrWhiteSpace(wait.Prompt)) task.Append(german ? " Was der Workflow dazu sagt: " : " What the workflow says about it: ").Append(wait.Prompt.Trim());
+            if (!string.IsNullOrWhiteSpace(wait.Prompt)) task.Append(german ? " Was der Workflow dazu sagt: " : " What the workflow says about it: ").Append(Placeholders.Inputs(wait.Prompt.Trim(), block.Inputs));
             task.Append("\n\n").Append(german
                 ? "Schreib für diese Person, in kurzem Markdown (höchstens 15 Zeilen), worum es bei der Entscheidung geht, was die bisherigen Ergebnisse zeigen und was sie vor der Wahl prüfen sollte. Ordne jede Aussage dem Baustein zu, von dem sie kommt: Der Exit-Code einer Prüfung ist eine Tatsache, die Zusammenfassung eines Agenten seine Behauptung. Nenne, was nicht belegt ist. Empfiehl keinen Port, entscheide nicht selbst, frag nichts, ändere keine Datei und schreib keinen JSON-Block."
                 : "Write for that person, in short Markdown (at most 15 lines), what the decision is about, what the results so far show, and what to check before choosing. Say which block each statement comes from: the exit code of a check is a fact, the summary of an agent is its claim. Name what is not backed by evidence. Recommend no port, do not decide, ask nothing, change no file, and write no JSON block.");

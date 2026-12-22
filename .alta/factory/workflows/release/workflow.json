@@ -80,14 +80,25 @@
         "rework",
         "stop"
       ],
-      "prompt": "This is the last step before the release of **v{input.version}**. Read the inventory, the latest `changes` and tour from `notes`, and the coverage and findings from `audit`. Check any evidence gaps before releasing. Titles listed under `titles` stand under Misc in the generated notes unless you change them on GitHub first; pictures listed under `pictures` are out of date.\n\n**release** tags the commit this run checked, the main of origin as it was when the run started, as `v{input.version}` and pushes the tag. The tag publishes the package to nuget.org, which cannot be taken back, only hidden. Then the run waits for the release run and for nuget.org, and puts the tour above the generated notes. **rework** sends the notes back to `notes` with your note. **stop** ends the run; nothing is released.",
-      "source": "summary",
+      "prompt": "Publish **v{input.version}** now?\n\nThe results below are of the commit this run started from. Look closer before you publish when one of them is missing, did not pass or names something open: a title listed under `titles` stands under Misc in the generated notes unless you change it on GitHub first.",
       "reads": [
+        "preflight",
+        "gates",
         "inventory",
         "notes",
-        "audit",
-        "gates"
-      ]
+        "audit"
+      ],
+      "shows": [
+        "audit.summary",
+        "notes.titles",
+        "notes.pictures",
+        "notes.tour"
+      ],
+      "portDescriptions": {
+        "release": "Tags the checked commit as v{input.version} and publishes it: the GitHub release, the package on nuget.org, and the tour above the notes. A package on nuget.org cannot be taken back, only hidden.",
+        "rework": "Sends your note to the writer of the notes. They are audited again, and you decide again.",
+        "stop": "Ends the run. Nothing is tagged or published."
+      }
     },
     {
       "id": "tag",

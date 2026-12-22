@@ -4,9 +4,9 @@ import {END, START, depthsOf, invocationNode, latestBlocks, limitsReturns, ports
 import {useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, NonIdealState, Spinner, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
-import {checksOf} from "./outputs.js";
+import {checksOf, shownSections} from "./outputs.js";
 import {ChecksResult, Output, PlainOutput} from "./step-output.js";
-import {actionOf, asksOnCard, at, cancelNote, cancelOf, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, escalationOf, flowOf, groupRuns, happenings, headline, heldOf, invocationNeedingInput, kindOfSource, manualSummary, outcomeOf, ranHere, roundType, runState, sentBack, stands, subflowAction, subflowsShown, usageOf, waitedOf, worktreesOf} from "./runs.js";
+import {actionOf, asksOnCard, at, basisOf, cancelNote, cancelOf, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, drawn, escalationOf, flowOf, groupRuns, happenings, headline, heldOf, invocationNeedingInput, kindOfSource, manualSummary, outcomeOf, partsOf, ranHere, roundType, runState, sentBack, stands, subflowAction, subflowsShown, usageOf, waitedOf, withInputs, worktreesOf} from "./runs.js";
 import {faultName, spent, tokens, whyName} from "./stats.js";
 import {Action, Chip, Field, Segmented, Select, Text, arrowTo, icon, rich, useDialog} from "./controls.js";
 import {intents, outcomeIntents, outcomes, StateTag, live, span, states} from "./catalog.js";
@@ -349,39 +349,87 @@ export function CarriedMarks({run, block, open}) {
         ${block.carriedChanged && html`<span className="ff-hint">${t("its block was changed since, or is given other values")}</span>`}
         ${block.carriedUnconfirmed && html`<span className="ff-hint">${t("a later round of its block did not end as done; a merge does not take it as a passed check")}</span>`}</p>`;
 }
-// What a person decides at a wait block: its text, the outputs of the blocks that lead to it as the basis, a note for
-// the blocks that follow, and its ports.
+// Markdown of a result with its pictures. The files of the run have a picture of its repository also before the tag its
+// address names is there; of any other picture the text shows its words.
+function ResultMarkdown({run, source, invoke}) {
+    const [found, setFound] = useState({});
+    const parts = partsOf(source);
+    const addresses = [...new Set(parts.map(part => part.address).filter(Boolean))].join("\n");
+    useEffect(() => {
+        let current = true;
+        setFound({});
+        for (const name of addresses ? addresses.split("\n") : [])
+            invoke("runs.picture", {runId: run.id, name}, false).then(data => { if (current && data) setFound(known => ({...known, [name]: data})); }, () => {});
+        return () => { current = false; };
+    }, [run.id, addresses]);
+    return html`<div className="ff-md">${drawn(parts, found).map((part, index) => part.src
+        ? html`<img key=${index} src=${part.src} alt=${part.alt}/>` : html`<${Markdown} key=${index} source=${part.text}/>`)}</div>`;
+}
+// One result the workflow shows for the decision, in full. What is not there is said, never left out.
+function Shown({run, entry, output, invoke}) {
+    const {name, block, field, row} = entry;
+    const {missing, sections} = output ? shownSections(output.text, field) : {missing: false, sections: null};
+    return html`<div className="ff-basis ff-shown" data-shown=${name}><span className="ff-label">${field ? block + " · " + field : block}</span>
+        ${row && html`<${CarriedMarks} run=${run} block=${row}/>`}
+        ${row?.status !== "done" || missing ? html`<${Callout} compact intent="warning">${t("There is no current result here. Check why before you decide.")}<//>`
+            : !sections ? html`<${Spinner} size=${16}/>`
+            : sections.length === 0 ? html`<p className="ff-hint">${t("Empty: the block noted nothing here.")}</p>`
+            : sections.map((part, index) => html`<div key=${index}>${part.title && html`<h4>${part.title}</h4>`}
+                ${part.kind === "markdown" ? html`<${ResultMarkdown} run=${run} source=${part.content} invoke=${invoke}/>` : html`<${Code} code=${part.content} language=${part.language}/>`}</div>`)}
+        ${output?.shortened && html`<p className="ff-hint">${t("The output is shortened.")}</p>`}</div>`;
+}
+// A result in one line, to open: where its block stands, in its latest round.
+function ResultRow({run, block, row, type, output}) {
+    const checks = checksOf(output?.text, type);
+    return html`<details className="ff-result-row" data-result=${block}><summary><b className="ff-mono">${block}</b>
+            ${row ? html`<${StateTag} status=${row.status} round>${row.port ? " → " + row.port : ""}<//>` : html`<${Tag} minimal round intent="warning">${t("did not run")}<//>`}
+            ${row?.round > 0 && html`<span className="ff-hint">${t("Round {round}", {round: row.round + 1})}</span>`}</summary>
+        ${row && html`<${CarriedMarks} run=${run} block=${row}/>`}
+        ${checks ? html`<${ChecksResult} result=${checks} shortened=${output.shortened}/>` : output ? html`<${Output} text=${output.text} shortened=${output.shortened} type=${type}/>`
+            : html`<p className="ff-hint">${row?.status === "done" ? t("Loading…") : t("No output")}</p>`}</details>`;
+}
+// What a person decides at a wait block: its text, what the workflow shows for it (shows) or the outputs of the blocks
+// that lead to it, a note for the blocks that follow, and its ports, each with what follows from it.
 export function Decision({run, block, definition, invoke, busy, decided}) {
     const [note, setNote] = useState("");
-    const [basis, setBasis] = useState({});
+    const [outputs, setOutputs] = useState({});
     const [showBasis, setShowBasis] = useState(false);
     const spec = definition?.blocks.find(b => b.id === block.block);
-    const sources = definition ? [...new Set(definition.connections.filter(c => c.to === block.block && c.from !== START).map(c => c.from))] : [];
-    const rows = sources.map(id => [...run.blocks].reverse().find(b => b.block === id && b.status === "done")).filter(Boolean);
-    const read = rows.map(row => row.block + "#" + row.round).join(",");
+    const {shown, results} = basisOf(run, definition, block.block);
+    const keyOf = row => row.block + "#" + row.round;
+    const rows = [...new Map([...shown, ...results].filter(({row}) => row?.status === "done").map(({row}) => [keyOf(row), row])).values()];
     useEffect(() => {
         rows.forEach(async row => {
             const output = await invoke("runs.output", {runId: run.id, block: row.block, round: row.round}, false);
-            if (output) setBasis(current => ({...current, [row.block]: output}));
+            if (output) setOutputs(current => ({...current, [keyOf(row)]: output}));
         });
-    }, [run.id, read]);
+    }, [run.id, rows.map(keyOf).join(",")]);
+    const outputOf = row => row ? outputs[keyOf(row)] : null;
     const ports = definition ? portsOf(block.block, definition) : [];
     const decide = async port => { if (await invoke("runs.decide", {runId: run.id, block: block.block, round: block.round, port, note: note || null})) decided?.(); };
     // With a brief, the outputs it was written from are folded; without one they are what the person decides on.
     const summing = manualSummary(spec, escalationOf(run, block));
     const folded = summing && !showBasis;
+    const button = (port, index) => html`<${Action} key=${port} intent=${index === 0 ? "primary" : "none"} disabled=${busy} onClick=${() => decide(port)} text=${port}/>`;
     return html`<div className="ff-decision">
-        ${spec?.prompt && html`<div className="ff-md ff-ask"><${Markdown} source=${spec.prompt}/></div>`}
+        ${spec?.prompt && html`<div className="ff-md ff-ask"><${Markdown} source=${withInputs(spec.prompt, run)}/></div>`}
         ${summing && block.brief ? html`<div className="ff-brief"><span className="ff-label">${t("What it is about")}</span><div className="ff-md"><${Markdown} source=${block.brief}/></div></div>`
             : summing && !block.reason && html`<p className="ff-hint ff-inline"><${Spinner} size=${12}/>${t("An agent sums up what the decision is about…")}</p>`}
-        ${summing && rows.length > 0 && html`<${Action} variant="minimal" symbol=${showBasis ? "chevron-down" : "chevron-right"} iconSize=${12} onClick=${() => setShowBasis(!showBasis)}
-            text=${t("The outputs it is based on: {blocks}", {blocks: rows.map(row => row.block).join(", ")})}/>`}
-        ${!folded && rows.map(row => html`<div key=${row.block} className="ff-basis"><span className="ff-label">${t("From {block}", {block: row.block})}</span>
-            <${CarriedMarks} run=${run} block=${row}/>
-            ${basis[row.block] ? html`<${Output} text=${basis[row.block].text} shortened=${basis[row.block].shortened}/>` : html`<${Spinner} size=${16}/>`}</div>`)}
+        ${shown.length > 0 ? html`
+            <div className="ff-basis ff-results"><span className="ff-label">${t("Results so far")}</span>
+                ${results.map(({block: id, row}) => html`<${ResultRow} key=${id} run=${run} block=${id} row=${row} output=${outputOf(row)}
+                    type=${definition.blocks.find(b => b.id === id)?.type}/>`)}</div>
+            ${shown.map(entry => html`<${Shown} key=${entry.name} run=${run} entry=${entry} output=${outputOf(entry.row)} invoke=${invoke}/>`)}`
+        : html`
+            ${summing && results.length > 0 && html`<${Action} variant="minimal" symbol=${showBasis ? "chevron-down" : "chevron-right"} iconSize=${12} onClick=${() => setShowBasis(!showBasis)}
+                text=${t("The outputs it is based on: {blocks}", {blocks: results.map(result => result.block).join(", ")})}/>`}
+            ${!folded && results.map(({block: id, row}) => html`<div key=${id} className="ff-basis"><span className="ff-label">${t("From {block}", {block: id})}</span>
+                <${CarriedMarks} run=${run} block=${row}/>
+                ${outputOf(row) ? html`<${Output} text=${outputOf(row).text} shortened=${outputOf(row).shortened}/>` : html`<${Spinner} size=${16}/>`}</div>`)}`}
         <div className="ff-foot"><${Field} label=${t("Note for the blocks that follow")}><${Text} value=${note} change=${setNote}/><//>
-            <div className="ff-actions">${ports.map((port, index) => html`<${Action} key=${port} intent=${index === 0 ? "primary" : "none"} disabled=${busy}
-                onClick=${() => decide(port)} text=${port}/>`)}</div></div>
+            ${ports.some(port => spec?.portDescriptions?.[port]) ? html`<div className="ff-choices">${ports.map((port, index) => html`<div key=${port}>${button(port, index)}
+                <span>${withInputs(spec.portDescriptions[port], run)}</span></div>`)}</div>`
+            : html`<div className="ff-actions">${ports.map(button)}</div>`}</div>
     </div>`;
 }
 // One step of a run to read in full, in a large dialog over the canvas like the one that starts a run: what its agent

@@ -621,6 +621,36 @@ def run_waiting(window, runs):
     time.sleep(1)
 
 
+def run_decision(window, runs):
+    """The same decision with a workflow that names what it shows and says what follows from each port."""
+    database = os.path.join(runs["home"], "factory.db")
+    run = runs["waiting"]
+    with sqlite3.connect(database, timeout=30) as db:
+        definition, = db.execute("select Definition from runs where Id = ?", (run,)).fetchone()
+        published = db.execute("select Id, Output from outputs where RunId = ? and InvocationId = '' and BlockId = 'publish'", (run,)).fetchone()
+
+    def undo():
+        with sqlite3.connect(database, timeout=30) as back:
+            back.execute("update runs set Definition = ? where Id = ?", (definition, run))
+            back.execute("update outputs set Output = ? where Id = ?", (published[1], published[0]))
+    UNDO.append(undo)
+    workflow = json.loads(definition)
+    approval = next(b for b in workflow["blocks"] if b["id"] == "approval")
+    approval.pop("summarize", None)
+    approval.update(prompt="Merge this pull request?", reads=["implement", "gates", "review", "publish"], shows=["review.summary", "publish.changes"],
+                    portDescriptions={"approve": "Merges the pull request and closes the issue.", "rework": "Sends your note to implement. The checks and the review run again.",
+                                      "stop": "Ends the run. The pull request stays open."})
+    output = {**json.loads(published[1]), "changes": "### See who has a book\n\n`Library.borrowedBy(isbn)` names the friend who has a book, or nobody.\n\n"
+              "- A book that is not in the library is an error, as in `lend`.\n- The tests cover a lent book, a free one and one that is unknown."}
+    with sqlite3.connect(database, timeout=30) as db:
+        db.execute("update runs set Definition = ? where Id = ?", (json.dumps(workflow), run))
+        db.execute("update outputs set Output = ? where Id = ?", (json.dumps(output), published[0]))
+    run_waiting(window, runs)
+    window.until("() => document.querySelector('[data-shown=\"publish.changes\"] h3')?.innerText === 'See who has a book' && document.querySelectorAll('.ff-choices > div').length === 3",
+                 "what the decision shows and what follows from each port", 20)
+    window.eval("() => { document.activeElement?.blur(); return true; }")   # no ring around a button of its head
+
+
 # What puts back what a scene changed for its picture; take() runs it after the picture, also when the scene fails.
 UNDO = []
 
@@ -972,7 +1002,7 @@ def migration_examples(project):
 # The pictures, by the name of their files (factory-<name>-dark.webp and -light.webp), in the order they are taken.
 SCENES = {"editor": editor, "editor-sides": editor_sides, "editor-line": editor_line, "editor-limit": editor_limit, "editor-appearance": editor_appearance, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-delegated": editor_delegated, "editor-skipped": editor_skipped, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective, "editor-read-only": editor_read_only,
           "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-token": run_token, "run-pausing": run_pausing, "run-paused": run_paused, "run-asking": run_asking,
-          "run-waiting": run_waiting, "run-changed": run_changed, "run-continue": run_continue, "run-token-move": run_token_move, "run-continue-map": run_continue_map, "run-carried": run_carried, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-invocation": run_invocation, "run-events": run_events, "cancel-dialog": cancel_dialog,
+          "run-waiting": run_waiting, "run-decision": run_decision, "run-changed": run_changed, "run-continue": run_continue, "run-token-move": run_token_move, "run-continue-map": run_continue_map, "run-carried": run_carried, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-invocation": run_invocation, "run-events": run_events, "cancel-dialog": cancel_dialog,
           "clean-up": clean_up, "insights": insights, "insights-more": insights_more, "insights-run": insights_run, "settings": factory_settings,
           "workflow-migration": workflow_migration}
 

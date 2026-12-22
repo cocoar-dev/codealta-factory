@@ -554,6 +554,24 @@ function Appearance({block, change}) {
         </div></details>`;
 }
 
+// The results a person sees in full at a decision, one name in a line. What is typed stays as it is while the block
+// keeps the names in it.
+function Shows({block, change}) {
+    const names = text => text.split(/[\n,]/).map(name => name.trim()).filter(Boolean);
+    const saved = block.shows ?? [];
+    const [draft, setDraft] = useState(saved.join("\n"));
+    const text = names(draft).join("\n") === saved.join("\n") ? draft : saved.join("\n");
+    return html`<${Field} label=${t("Results shown in full (optional)")}>
+            <${TextArea} fill rows=${2} className="ff-mono" value=${text} placeholder=${"review.findings"}
+                onChange=${e => { setDraft(e.target.value); const next = names(e.target.value); change({shows: next.length > 0 ? next : null}); }}/><//>
+        <p className="ff-hint">${t("One in a line: a block, or a field of its result. The results the block reads then fold into one line each.")}</p>`;
+}
+// What follows from each port, beside its button.
+const PortDescriptions = ({block, change}) => (block.ports ?? []).length > 0 && html`<${Field} group label=${t("What each port does (optional)")}>
+    ${block.ports.map(port => html`<${Text} key=${port} value=${block.portDescriptions?.[port]} aria-label=${port} placeholder=${port}
+        change=${value => { const {[port]: _, ...rest} = block.portDescriptions ?? {}; const next = value ? {...rest, [port]: value} : rest;
+            change({portDescriptions: Object.keys(next).length > 0 ? next : null}); }}/>`)}<//>`;
+
 // The summary and the deciding agent share a model and what they read. Changing mode leaves those
 // settings, the manual summary switch and the agent's instructions intact.
 function DecisionSettings({definition, block, models, catalog, change}) {
@@ -578,9 +596,11 @@ function DecisionSettings({definition, block, models, catalog, change}) {
                 <${Field} label=${t("Acceptance instructions (optional)")}>
                     <${TextArea} fill className="ff-prose" value=${block.decisionInstructions ?? ""} placeholder=${t("What should the agent verify?")}
                         onChange=${e => change({decisionInstructions: e.target.value || null})}/><//>`
-            : html`<div className="ff-switch"><${Switch} checked=${block.summarize === true} label=${t("An agent sums up what the decision is about")}
+            : html`<${Shows} key=${block.id} block=${block} change=${change}/>
+                <div className="ff-switch"><${Switch} checked=${block.summarize === true} label=${t("An agent sums up what the decision is about")}
                 onChange=${e => change({summarize: e.target.checked || null})}/>
                 <small>${t("From the task, the source and the results so far. The outputs of the blocks that lead here stay at hand.")}</small></div>`}
+            <${PortDescriptions} block=${block} change=${change}/>
             ${(agent || block.summarize === true) && html`<${Choice} label=${agent ? t("Model") : t("Model of the summary")} value=${model}
                 none=${t("As the workflow ({value})", {value: definition.defaultModelProfile ?? t("The model of CodeAlta")})}
                 options=${[...tiers.map(tier => ({value: "tier:" + tier, label: t("Tier {tier}", {tier})})),

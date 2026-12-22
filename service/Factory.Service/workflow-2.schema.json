@@ -121,6 +121,8 @@
         "decisionMode": { "enum": ["manual", "agent", "skip"], "default": "manual" },
         "decisionInstructions": { "type": "string" },
         "skipPort": { "$ref": "#/$defs/text", "description": "One of this decision's ports." },
+        "shows": { "type": "array", "items": { "$ref": "#/$defs/text" }, "description": "The results the person decides on, shown in full: a block, or a field of its result as <block>.<field>." },
+        "portDescriptions": { "type": "object", "additionalProperties": { "type": "string" }, "description": "What follows from each port of this decision, shown beside its button." },
         "use": { "$ref": "#/$defs/text", "description": "Agent preset. The agent type can be omitted." },
         "source": { "enum": ["full", "summary"] },
         "reads": { "type": "array", "items": { "type": "string" } },
@@ -143,7 +145,7 @@
       },
       "allOf": [
         {
-          "if": { "anyOf": [{ "required": ["decisionMode"] }, { "required": ["decisionInstructions"] }, { "required": ["skipPort"] }] },
+          "if": { "anyOf": [{ "required": ["decisionMode"] }, { "required": ["decisionInstructions"] }, { "required": ["skipPort"] }, { "required": ["shows"] }, { "required": ["portDescriptions"] }] },
           "then": { "required": ["type"], "properties": { "type": { "const": "wait" } } }
         },
         {

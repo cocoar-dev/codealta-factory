@@ -62,6 +62,9 @@ public class WorkflowSchemaTests
         block["decisionMode"] = "agent";
         block["decisionInstructions"] = "Verify the result.";
         Assert.True(Valid());
+        block["shows"] = new JsonArray("review.findings");
+        block["portDescriptions"] = new JsonObject { ["approve"] = "Publishes it." };
+        Assert.True(Valid());
         block["type"] = "agent";
         block["prompt"] = "Work";
         Assert.False(Valid());

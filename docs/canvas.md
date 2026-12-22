@@ -209,7 +209,7 @@ An uncertain stop can be reviewed from the affected attempt or, after the child 
 ![A question of the agent of implement, opened from its step card: what it asks, and the field for the answer](img/factory-run-asking-dark.webp)
 
 - **A question** of an agent shows on its step card, and CodeAlta sends a notification. **Answer…** opens the step with an answer field; the answer goes to the agent's session as its next prompt. For a run from an issue or pull request, it is posted there too. See [Questions](workflow-reference.md#questions).
-- **A manual decision** (also when an agent hands a decision back to you) shows what the block asks (its `prompt`), a summary of the run when the block has one, the outputs of the blocks that lead to it, a note, and a button for each port. The note goes to an agent that the chosen port leads to, such as `implement` after **rework** (see [Decisions](workflow-reference.md#decisions)).
+- **A manual decision** (also when an agent hands a decision back to you) shows what the block asks (its `prompt`), a summary of the run when the block has one, the outputs of the blocks that lead to it, a note, and a button for each port. When the workflow names [what the decision shows](workflow-reference.md#what-a-decision-shows), those results stand there in full, the others in a line each, and every button says what follows from it. The note goes to an agent that the chosen port leads to, such as `implement` after **rework** (see [Decisions](workflow-reference.md#decisions)).
 
 ## Insights
 

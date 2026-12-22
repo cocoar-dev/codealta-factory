@@ -857,6 +857,7 @@ function extractionBoundary(definition, members, incoming, outgoing) {
         if (boundary && (block.join || consumesContext(block))) return block.id;
         if (consumesContext(block) && (!block.reads?.length && definition.blocks.some(b => members.has(b.id) !== inside)
             || block.reads?.some(id => seen.has(id.split(".")[0]) && members.has(id.split(".")[0]) !== inside))) return block.id;
+        if (block.shows?.some(name => seen.has(name.split(".")[0]) && members.has(name.split(".")[0]) !== inside)) return block.id;
         if (inside && from(block.id).some((edge, index, list) => list.findIndex(c => c.port === edge.port) !== index)) return block.id;
         for (const text of strings(block)) {
             if (inside && /\bINPUT_[A-Z0-9_]+\b/i.test(text)) return block.id;
@@ -968,6 +969,11 @@ export function updateBlock(definition, id, patch) {
         if (b.type === "wait" && patch.ports && b.skipPort && !skipPortOf(next)) {
             delete next.skipPort;
             if (next.decisionMode === "skip") delete next.decisionMode;
+        }
+        // What follows from a port goes with the port.
+        if (b.type === "wait" && patch.ports && b.portDescriptions) {
+            const kept = Object.entries(b.portDescriptions).filter(([port]) => patch.ports.includes(port));
+            next.portDescriptions = kept.length > 0 ? Object.fromEntries(kept) : null;
         }
         for (const key of Object.keys(next)) if (next[key] == null) delete next[key];
         return next;

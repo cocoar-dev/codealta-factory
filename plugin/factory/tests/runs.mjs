@@ -1,9 +1,30 @@
 import assert from "node:assert/strict";
-import {actionOf, asksOnCard, versionsApart, cancelNote, cancelOf, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, givenTo, resetEach, resetSaid, runStanding,
+import {actionOf, asksOnCard, basisOf, drawn, partsOf, withInputs, versionsApart, cancelNote, cancelOf, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, givenTo, resetEach, resetSaid, runStanding,
     heldOf, manipulation, needsYou, filters, groupOf, placeOf, placesNamed, placesEditable, putAt, stands, addAt, takeAway, dropCounts, pointsOf, placeChoices, countersOf, resetsOffered, resetsShown, resetAnswered, resetAsked, mapRows, mappedTo, decisionActor, decisionOf, escalationOf, manualSummary, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, subflowAction, subflowsShown, usageOf, waitedOf,
     worktreesOf} from "../ui/runs.js";
 import {announcement, flowsOf, massesOf, newTokens, pointBefore, pointMeant, standsAt, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
 import {edgeKey, invocationNode, recordedEdge, viewOf} from "../ui/graph.js";
+
+// What a decision stands on: the latest round of what the workflow shows and reads, never an older result in its place.
+{
+    const definition = {blocks: [{id: "gates"}, {id: "notes"}, {id: "audit"}, {id: "approval", type: "wait", reads: ["gates", "notes", "audit"], shows: ["notes.tour", "audit"]}],
+        connections: [{from: "audit", port: "pass", to: "approval"}]};
+    const row = (block, round, status = "done") => ({block, round, status});
+    const run = {inputs: {version: "0.5.0"}, blocks: [row("notes", 0), row("audit", 0), row("notes", 1), row("audit", 1, "failed")]};
+    const basis = basisOf(run, definition, "approval");
+    assert.deepEqual(basis.shown, [{name: "notes.tour", block: "notes", field: "tour", row: run.blocks[2]}, {name: "audit", block: "audit", field: null, row: run.blocks[3]}]);
+    assert.deepEqual(basis.results, [{block: "gates", row: null}, {block: "notes", row: run.blocks[2]}, {block: "audit", row: run.blocks[3]}]);
+    // Without shows: the last result of each block that leads there, as before.
+    const plain = {...definition, blocks: definition.blocks.map(({shows, ...b}) => b)};
+    assert.deepEqual(basisOf(run, plain, "approval"), {shown: [], results: [{block: "audit", row: run.blocks[1]}]});
+    assert.equal(withInputs("v{input.version}, {input.other}, {notes.tour}", run), "v0.5.0, {input.other}, {notes.tour}");
+    const text = "# Tour\n\n![A](https://x/a.webp)\n\nWords with ![B](b.png) in them.\n```md\n![code](c.png)\n```\n![D](d.png)";
+    const parts = partsOf(text);
+    assert.deepEqual(parts.map(p => p.address ?? null), [null, "https://x/a.webp", null, "d.png"]);
+    assert.deepEqual(drawn(parts, {}), [{text}]);
+    assert.deepEqual(drawn(parts, {"https://x/a.webp": "data:1"}), [{text: "# Tour\n"}, {alt: "A", src: "data:1"},
+        {text: "\nWords with ![B](b.png) in them.\n```md\n![code](c.png)\n```\n![D](d.png)"}]);
+}
 
 const projected = usageOf([
     {usage: {costs: {USD: 0.35, EUR: 0.12}, cost: null}},

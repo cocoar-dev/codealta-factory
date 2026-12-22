@@ -144,6 +144,10 @@ public static partial class Placeholders
         return value(name) ?? throw MissingValue(name);
     });
 
+    // The inputs of the run in a text a person or an agent reads. Anything else in braces is text and stays as it is.
+    public static string Inputs(string text, IReadOnlyDictionary<string, string> inputs) => Token().Replace(text, match =>
+        match.Groups[1].Value.Split('.') is [WorkflowDefinition.InputPrefix, var name] && inputs.TryGetValue(name, out var value) ? value : match.Value);
+
     private static FactoryException MissingValue(string name) =>
         new(new($"Für {{{name}}} hat dieser Lauf keinen Wert.", $"This run has no value for {{{name}}}."));
 
