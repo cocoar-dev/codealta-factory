@@ -280,12 +280,40 @@ def run_steps(window, project, agent):
     def protects_formats():
         choose = SELECT.replace(".ff-dialog select", ".ff-bar select")
         window.until(f"() => ({choose})('unsupported')", "select unsupported workflow")
-        window.until("""() => document.querySelector('.ff-read-only pre')?.textContent.includes('futureField')
-            && /format versions? \\d/.test(document.querySelector('.ff-read-only').innerText)
+        schema = next(r['result'] for r in window.alta('factory', 'schema') if r.get('type') == 'factory.schema')
+        versions = ', '.join(map(str, schema['readable']))
+        window.until(f"""() => document.querySelector('.ff-read-only pre')?.textContent.includes('futureField')
+            && document.querySelector('.ff-read-only').innerText.includes('Unknown format.')
+            && /format versions? {versions}[.]/.test(document.querySelector('.ff-read-only').innerText)
             && !document.querySelector('.ff-board, .ff-panel')
             && ![...document.querySelectorAll('.ff-bar button')].some(b => ['Save','Run'].includes(b.textContent.trim()))""",
             "source without editing actions")
         window.until(f"() => ({choose})('release')", "return to format 2")
+
+    def chooses_decision_mode():
+        # This is an editor test: never start a delegated agent or change a saved approval.
+        card = ".react-flow__node[data-id=approval]"
+        window.until(f"""() => {{
+            const node = document.querySelector('{card}');
+            if (!node) return false;
+            node.click(); return true;
+        }}""", "select the human decision")
+        mode = SELECT.replace('.ff-dialog select', '.ff-panel select[aria-label="Decision mode"]')
+        port = SELECT.replace('.ff-dialog select', '.ff-panel select[aria-label="Skip to port"]')
+        window.until("""() => document.querySelector('.ff-panel select[aria-label="Decision mode"]')?.value === 'manual'""", "manual by default")
+        window.eval(f"() => ({mode})('agent')")
+        window.until(f"""() => document.querySelector('{card} .ff-mode-agent')?.textContent === 'Agent'
+            && document.querySelector('{card}').innerText.includes('Human decision')
+            && document.querySelector('.ff-panel').innerText.includes('Acceptance instructions')""", "agent badge and criteria")
+        window.eval(f"() => ({mode})('skip')")
+        window.until("""() => document.querySelector('.ff-panel select[aria-label="Skip to port"]')?.value === ''
+            && !!document.querySelector('.ff-panel [role=alert]')""", "skip has no implicit approval")
+        window.eval(f"() => ({port})('reject')")
+        window.until(f"() => document.querySelector('{card} .ff-mode-skip')?.textContent === 'Skip → reject'", "explicit skip badge")
+        window.eval(f"() => ({mode})('manual')")
+        window.until(f"() => !document.querySelector('{card} .ff-mode') && document.querySelector('{card} .ff-outputs')?.innerText.includes('approve')", "manual again")
+        window.eval(f"() => ({CLICK})('.ff-bar button', 'Discard')")
+        window.eval("() => { document.querySelector('.react-flow__pane')?.dispatchEvent(new MouseEvent('click', {bubbles: true})); return true; }")
 
     def arranges_blocks():
         window.until("() => document.querySelector('.react-flow__node[data-id=approval] .ff-outputs')?.innerText.includes('reject')", "the decision shows its outputs")
@@ -1155,6 +1183,7 @@ def run_steps(window, project, agent):
     check("The canvas opens, connects and shows the workflow", opens)
     check("Theme, undo and redo work in the open editor", theme_and_history)
     check("An unsupported workflow opens as read-only source", protects_formats)
+    check("Human decision shows Agent or the chosen Skip port and switches back to Manual", chooses_decision_mode)
     check("The editor arranges blocks and highlights a connection", arranges_blocks)
     check("A line previews, cancels, saves and resets without a modifier", edits_lines)
     check("A connected input rounds a corner and can redirect to a different block", moves_handles)

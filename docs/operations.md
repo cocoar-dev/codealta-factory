@@ -254,7 +254,7 @@ alta factory models delete fast
 - `--concurrency-key` gives a run another [concurrency key](automations.md#concurrency-keys).
 - `models` changes the [model profiles](workflow-reference.md#model-profiles) of this computer for every project; a profile that is deleted or renamed is a fault of the workflows that still name it.
 - `check` prints the name of the workflow, `ok` and its `faults`, and ends with 1 when there are faults, so that a command or a Quality gates block that runs it fails on a workflow that cannot start. `retry` takes the id of a block that failed, such as `gates.checks` for the Quality gates block inside the subflow `gates`.
-- `decide` is for a person: from the session of an agent it is refused, unless the wait block says that an agent may decide there (see [Decisions](workflow-reference.md#decisions)). So is `resume` of a run a person paused. The run keeps who decided, retried, paused, let it go on and cancelled: `canvas`, `agent` with its session, or `alta` for a terminal or a script of an automation.
+- `decide` is for a person: from the session of an agent it is refused, unless the block is manual and has `agentDecides`. A delegated decision that needs a person always waits for one (see [Decisions](workflow-reference.md#decisions)). So is `resume` of a run a person paused. The run keeps who decided, retried, paused, let it go on and cancelled: `canvas`, `agent` with its session, or `alta` for a terminal or a script of an automation. Decisions can also record `delegated` or `skip`.
 - `stats` and `verdict` are described under [What a run leaves behind](#what-a-run-leaves-behind) and [Counting the runs](#counting-the-runs).
 
 ### Workflow compatibility and migration
@@ -335,7 +335,8 @@ Like the smoke test, it starts CodeAlta Desktop on a throwaway profile with this
 | `factory-editor-appearance` | Title, description, color and icon of a selected block |
 | `factory-editor-read-only` | Original workflow source when its format is unsupported |
 | `factory-editor-gates` | The inspector of a Quality gates block, with its checks |
-| `factory-editor-decision` | The inspector of a wait block |
+| `factory-editor-decision` | The inspector of a Human decision with the choice of mode |
+| `factory-editor-delegated`, `factory-editor-skipped` | The Agent and Skip badges and the settings of each mode |
 | `factory-editor-automations` | The settings of a workflow, with the form of a new automation |
 | `factory-editor-retrospective` | The sample retrospective in the Editor |
 | `factory-model-profiles` | The model profiles of the computer |

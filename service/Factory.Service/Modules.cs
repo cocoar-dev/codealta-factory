@@ -108,6 +108,9 @@ public sealed record AgentSettings(string Prompt, string[] Ports, string? Profil
 // The port the agent chose, the rest of its result as a JSON object, its whole answer, and its session.
 public sealed record AgentOutcome(string Port, string Output, string Text, string? Session);
 
+// No port means this round needs a person, not a second turn or a guess.
+internal sealed record Acceptance(string? Port, string Note, string? Session);
+
 // What a script gets from agent.Work. Output is the result object of the agent.
 public sealed record AgentWork(string Port, object? Output, string Text, string? Session);
 
@@ -393,6 +396,71 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         return Cut(JsonNode.Parse(output))?.ToJsonString(Json) ?? "null";
     }
 
+    // One independent acceptance turn. The agent is asked to inspect, not implement.
+    // The engine records its choice or hands the decision back, never a question on the issue.
+    internal static Task<Acceptance> Decision(BlockContext block, BlockDefinition wait) =>
+        block.Recorded("wait.decision", wait.Id, async call =>
+        {
+            var ports = block.Definition.PortsOf(wait);
+            var german = block.Language == "de";
+            var task = new StringBuilder(german
+                ? "Du übernimmst die fachliche Abnahme für den Auftraggeber. Prüfe, ob die tatsächliche Funktion den Auftrag erfüllt, nicht nur den Code. Prüfe Ergebnisse und Nachweise selbst. Ändere nichts und löse keine Folgeaktionen aus."
+                : "Perform acceptance on behalf of the requester. Check actual behavior against the requirement, not just code quality. Inspect the result and supporting evidence yourself. Change nothing and take no follow-up actions.");
+            if (!string.IsNullOrWhiteSpace(wait.Prompt)) task.Append("\n\n").Append(wait.Prompt.Trim());
+            if (!string.IsNullOrWhiteSpace(wait.DecisionInstructions)) task.Append("\n\n").Append(wait.DecisionInstructions.Trim());
+            var settings = new AgentSettings(task.ToString(), ports, null, wait.ModelProfile, wait.Model, wait.Tier, wait.Reasoning, false, false, "acceptance");
+            var (model, tier, reasoning) = await Model(block, settings);
+            await ReadSource(block);
+            var choices = block.Definition.Connections.Where(c => c.From == wait.Id).Select(c => new { c.Port, c.To });
+            var prompt = Prompt(block, settings, call.Id, ending: false)
+                + (german ? "\nAusgänge und Ziele: " : "\nPorts and destinations: ") + JsonSerializer.Serialize(choices, Json)
+                + (german
+                    ? "\nAntworte nur mit einem JSON-Objekt: `port` (genau einer der Ausgänge) und `note` (konkrete Begründung auf Deutsch, bei Nacharbeit der Änderungsbedarf). Bei Unsicherheit, fehlenden Belegen oder einer offenen Produktentscheidung stattdessen: {\"escalate\":true,\"note\":\"Grund\"}."
+                    : "\nReply with just one JSON object: `port` (one exact port) and `note` (specific reasons in English, with changes needed for rework). If uncertain, missing evidence or needing a product decision, reply instead: {\"escalate\":true,\"note\":\"reason\"}.");
+            var worktree = await block.Results.Worktree(block.Execution.RunId, call.Id, block.Cancellation);
+            try
+            {
+                var request = new AgentRequest(call.Id, block.Project, block.Space, block.SessionTitle(settings.Name), prompt, null,
+                    model, tier, reasoning, worktree, block.TargetCommit, false, null);
+                var turn = await Turn(block, request);
+                if (!turn.Ok) throw new InvalidOperationException(turn.Error ?? "No response");
+                return ReadDecision(turn.Text ?? "", ports, turn.Session);
+            }
+            finally
+            {
+                block.Agents.Stop(call.Id, block.Connection);
+                if (worktree == "new" && !block.Cancellation.IsCancellationRequested)
+                    await block.Results.ReleaseWorktree(block.Execution.RunId, call.Id);
+            }
+        }, resumable: true);
+
+    // Never use an earlier example or the first option as an approval. A conflicting or
+    // incomplete answer must leave the decision with a person.
+    private static Acceptance ReadDecision(string text, string[] ports, string? session)
+    {
+        var answer = text.Trim();
+        if (Fenced().Match(answer) is { Success: true } match && match.Length == answer.Length)
+            answer = match.Groups[1].Value;
+        try
+        {
+            using var document = JsonDocument.Parse(answer, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            var result = document.RootElement;
+            if (result.ValueKind == JsonValueKind.Object && result.TryGetProperty("note", out var note)
+                && note.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(note.GetString()))
+            {
+                var why = note.GetString()!.Trim();
+                if (result.TryGetProperty("escalate", out var escalate) && escalate.ValueKind == JsonValueKind.True)
+                    return new(null, why, session);
+                if (result.TryGetProperty("port", out var port) && port.ValueKind == JsonValueKind.String
+                    && ports.Contains(port.GetString()) && result.EnumerateObject().All(p => p.Name is "port" or "note"))
+                    return new(port.GetString(), why, session);
+            }
+        }
+        catch (JsonException) { }
+        throw new FactoryException(M("Keine eindeutige Wahl eines gültigen Ports mit Begründung.",
+            "Expected one valid port and a non-empty decision note."));
+    }
+
     // What a person decides at a wait block, written for them by an agent from the run so far: what the decision is
     // about and what to check. The agent works with the model of the workflow and decides, asks and changes nothing.
     internal static Task<string> Brief(BlockContext block, BlockDefinition wait, string[] ports) =>
@@ -500,10 +568,15 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
     // the reason why this block runs holds already.
     static void Results(BlockContext block, StringBuilder text, bool german, string[] shown)
     {
-        var reads = Spec(block)?.Reads;
-        var chosen = block.Done.Where(r => !shown.Contains(r.Block)
+        var spec = Spec(block);
+        var reads = spec?.Reads;
+        // A person sees the latest output of each incoming block, even with a narrow
+        // selection of additional results. Do not lose that evidence to the history budget.
+        var basis = spec is { Type: "wait", DecisionMode: "agent" }
+            ? block.Definition.Connections.Where(c => c.To == spec.Id).Select(c => c.From).ToHashSet() : [];
+        var chosen = block.Done.Where(r => !shown.Contains(r.Block) && !basis.Contains(r.Block)
             && (reads == null || reads.Any(read => r.Block == read || r.Block.StartsWith(read + ".", StringComparison.Ordinal)))).ToList();
-        if (chosen.Count == 0) return;
+        if (chosen.Count == 0 && !block.Done.Any(r => basis.Contains(r.Block))) return;
         var lines = new List<string>();
         var left = new List<string>();
         var room = ResultsRoom;
@@ -519,6 +592,12 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         foreach (var line in lines) text.Append(line).Append('\n');
         if (left.Count > 0)
             text.Append(german ? $"Aus Platzgründen weggelassen, ältere: {string.Join(", ", left)}.\n" : $"Left out for room, older: {string.Join(", ", left)}.\n");
+        foreach (var result in block.Done.Where(r => basis.Contains(r.Block)))
+        {
+            var output = result.Output.Length <= BlockInfo.ShownOutput ? result.Output
+                : result.Output[..BlockInfo.ShownOutput] + (german ? " … (gekürzt)" : " … (shortened)");
+            text.AppendLine($"- {result.Block} ({(german ? "Runde" : "round")} {result.Round + 1}, {result.Port}): {output}");
+        }
     }
 
     // What the first prompt of a block's session holds besides the briefing: the context of the workflow, the task of
@@ -614,13 +693,20 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         if (isWait(came.Block, came.Type))
         {
             using var decision = JsonDocument.Parse(came.Output);
-            if (Note(came.Output) is not { } note) return null;
-            // Who decided, as the decision recorded it: the session of an agent where a block let one, else a person.
-            var agent = decision.RootElement.TryGetProperty("by", out var by) && by.ValueKind == JsonValueKind.Object && by.TryGetProperty("kind", out var kind)
-                && kind.ValueKind == JsonValueKind.String && kind.GetString() == "agent";
+            if (decision.RootElement.ValueKind != JsonValueKind.Object || Note(came.Output) is not { } note) return null;
+            // Delegated acceptance acted as the decision block itself; an agent session permitted to decide manually
+            // is a different origin. Keep the port, note and carried provenance for both.
+            var origin = decision.RootElement.TryGetProperty("by", out var by) && by.ValueKind == JsonValueKind.Object &&
+                by.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String ? kind.GetString() : null;
+            var who = origin switch
+            {
+                "delegated" => german ? "Ein Agent" : "An agent",
+                "agent" => german ? "Die Session eines Agenten" : "The session of an agent",
+                _ => german ? "Eine Person" : "A person"
+            };
             return (german
-                ? $"{(agent ? "Die Session eines Agenten" : "Eine Person")} hat am Baustein '{came.Block}' „{came.Port}“ gewählt, {(leads ? "das zu dir führt" : "das damals hierher führte")}, und dazu geschrieben{carried}: {note}"
-                : $"{(agent ? "The session of an agent" : "A person")} chose '{came.Port}' at the block '{came.Block}', {(leads ? "which leads to you" : "which led here then")}, and wrote{carried}: {note}", false);
+                ? $"{who} hat am Baustein '{came.Block}' „{came.Port}“ gewählt, {(leads ? "das zu dir führt" : "das damals hierher führte")}, und dazu geschrieben{carried}: {note}"
+                : $"{who} chose '{came.Port}' at the block '{came.Block}', {(leads ? "which leads to you" : "which led here then")}, and wrote{carried}: {note}", false);
         }
         if (came.Port == WorkflowDefinition.ErrorPort)
             return (german

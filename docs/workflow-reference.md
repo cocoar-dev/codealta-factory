@@ -78,7 +78,7 @@ Unknown colors and icons fall back to the block type.
 | `checks` | **Quality gates.** `checks`: `[{ "name", "command" }]`, any command lines, run in order in the worktree of the run (or the project); `runAll: true` runs all of them after one failed; `repo`: a [further repository](#repositories) to run them in instead | `pass` when every check passes, else `fail`; the block `fail` leads to gets the output of the check that failed. A check that passed keeps the last lines of what it printed (up to 1,000 characters), for the blocks that [read](#what-an-agent-reads) the gate: let a check end with what it made, such as the folder of its evidence |
 | `command` | `command`: a command line, run in the worktree of the run (or the project); `repo`: a [further repository](#repositories) to run it in instead | `pass` on exit code 0, else `fail` |
 | `script` | `file`: a `.ts` or `.js` file in the folder of the workflow; `ports` | As the script names them (see [Scripts](#scripts)) |
-| `wait` | `ports`: what a person chooses; `prompt`: what they decide, in Markdown; `summarize: true`: an agent sums up the run for them, on `tier`, `model` or `modelProfile`; `agentDecides: true`: the session of an agent may decide here too (see [Decisions](#decisions)) | `ports` |
+| `wait` (Human decision) | `prompt`: what to decide; `decisionMode`: `manual` (default), `agent` with optional `decisionInstructions`, or `skip` with an explicit `skipPort` (see [Decisions](#decisions)) | `ports` |
 | `git` | `args`: the arguments of `git`, run in the worktree of the run (or the project), with [placeholders](#placeholders); `repo`: a [further repository](#repositories) to run it in instead | `pass` on exit code 0, else `fail` |
 | `github` | `args`: the arguments of the GitHub CLI `gh`, run like `git`; with `repo`, `gh` acts on the GitHub repository of that repository's `origin` | `pass` on exit code 0, else `fail` |
 | `merge` (Merge pull request) | `pullRequest`: its number or address, such as `{publish.pullRequest}` or `{number}`; `head`: the approved commit, such as `{publish.head}` (GitHub refuses when the branch has moved past it); `method`: `merge` (default), `squash` or `rebase`; `deleteBranch`: `false` keeps the branch on GitHub; `timeout`: how long it waits for the checks, an hour by default; `repo`: a [further repository](#repositories) whose pull request it merges, as `gh` there reads it from `origin`. It waits for the checks of the pull request (for a while also when GitHub has not made them yet; a pull request that gets none merges), then merges with `gh`. Output: `pullRequest`, `head`, `mergeCommit`, `checks` (`passed` or `none`), `branchDeleted`; on `checks-failed` `failed` (name, state, link of each) and `summary`; on `refused` `reason` | `merged`, `checks-failed`, `refused`; only `merged` must be connected |
@@ -233,8 +233,8 @@ What a role needs differs: an implementer needs the acceptance criteria, the pla
 
 - **`source`:** `full` (the default) gives the source with its text, labels and comments; `summary` only what it is and where: its kind, number, title, address, labels and branches. A preset can set it too (the sample `publish` does).
 - **`reads`:** the blocks whose latest result the agent reads, such as `["publish", "approval"]`; the id of a `flow` block stands for all of its blocks. Without it the agent reads the latest result of every block that is done.
-- **The results** come as one line each, the newest last, with the block, its round and the port it chose: `- review (round 2, rework): {…}`; one a [continued](operations.md#continuing-a-run) run carried over says from which run: `- review (round 2, pass, carried over from run a9513ee22457): {…}`. A long text in a result keeps its end (8 KiB); all results together keep about 24 KiB, and what does not fit is left out from the oldest on and named. The result that is the reason the agent runs is in that reason and not repeated.
-- `reads` and `source` also hold for the summary of a `wait` block, which the samples give only the results the person decides on.
+- **The results** come as one line each, the newest last, with the block, its round and the port it chose: `- review (round 2, rework): {…}`. For a result carried into a continued run, the line names the earlier run. A long text in a result keeps its end (8 KiB); all results together keep about 24 KiB, and what does not fit is left out from the oldest on and named. The result that is the reason the agent runs is in that reason and not repeated.
+- `reads` and `source` also apply to a **Human decision**. For delegated acceptance, the direct inputs shown to the person are always included, with the same per-output display limit as in the canvas. `reads` selects additional results. Leave `source` at `full` when the requirement is in the issue body or comments.
 
 ### The result
 
@@ -281,14 +281,31 @@ Review the diff in the worktree: is the behavior correct, do the tests prove it 
 
 ## Decisions
 
-A `wait` block waits for a person to choose one of its `ports`. They decide in the canvas (see [Answering and deciding](canvas.md#answering-and-deciding)) or with `alta factory decide <run-id> --block <id> --port <port> --note "…"`.
+A **Human decision** (`wait`) marks a choice the workflow author reserves for a person. The author can delegate it or choose a fixed path without removing the block or reconnecting its ports. The choice applies to new runs. Workflows of format 2 or 3 without `decisionMode` keep their manual behavior.
 
-![The inspector of the wait block approval: what the person decides, the switch that lets an agent sum up what the decision is about, the model of the summary, and what the summary reads](img/factory-editor-decision-dark.webp)
+![The inspector of the approval block with the decision mode, the prompt and the settings of the summary](img/factory-editor-decision-dark.webp)
 
-- **What they see:** the `prompt` of the block, the outputs of the blocks that lead to it, a field for a note, and a button for each port.
-- **A summary** (`"summarize": true`, the switch **An agent sums up what the decision is about**, on for new wait blocks): while the block waits, an agent writes for the person what the decision is about, from the task, the source and the results so far. Give it a `tier`, a `model` or a `modelProfile` of its own (the samples use `quick`), or it takes the model of the workflow. The person can decide before the summary is there; a summary that fails leaves a note on the block.
-- **The note** goes with the decision into the output of the block, and to the agent the chosen port leads to (see [Agents](#agents)). A port such as `rework` or `revise` that leads back to an agent sends the work back with what is missing.
-- **Who decides:** a person, in the canvas, or with `alta factory decide` in a terminal. From the session of an agent the decision is refused, so that an agent cannot approve the work of a run, its own included. A wait block with `"agentDecides": true` takes the decision of an agent too, for a step where that is what is wanted. The output of the block keeps who decided (`by`).
+- **Manual** (`"decisionMode": "manual"` or omitted): a person chooses in the [canvas](canvas.md#answering-and-deciding) or with `alta factory decide <run-id> --block <id> --port <port> --note "…"`. They see the block's `prompt`, the latest outputs of its incoming blocks, a note field and one button per port. With `summarize: true` an agent prepares a brief while they decide. They need not wait for it. The optional `agentDecides: true` also permits an existing agent session to choose via the command; it does **not** start an agent.
+- **Agent** (`"decisionMode": "agent"`): the Factory starts a separate acceptance session. It checks the actual result against the request, rather than just reviewing the code. Give the criteria in `prompt` and any additional instructions in `decisionInstructions`. The agent gets the task, source, inputs, incoming outputs and the ports with their destinations. It can inspect the run's worktree with its session permissions. It is instructed not to change anything; this is not a read-only sandbox. No separate summary runs.
+- **Skip** (`"decisionMode": "skip"`): no session, summary or manual stop. Set `skipPort` to an existing connected port. The Factory never guesses which port means approval. Choosing a port that leads to a merge or release lets that action proceed without human inspection.
+
+For the acceptance agent or a manual summary choose a `model` (`provider:model`), a `tier` or a `modelProfile`, or inherit the workflow default. For example:
+
+```json
+{
+  "id": "approval", "type": "wait", "ports": ["approve", "rework", "stop"],
+  "prompt": "Approve only if the checkout works for members and stays unavailable to guests.",
+  "decisionMode": "agent", "modelProfile": "acceptance",
+  "decisionInstructions": "Check the mobile layout too. Say what evidence you used."
+}
+```
+
+The acceptance agent returns one JSON object such as `{"port":"rework","note":"The checkout button is hidden on mobile."}`. Its note goes to the next agent just like a person's note. If the agent needs help it returns `{"escalate":true,"note":"No mobile evidence available."}`. A failed turn or an invalid answer (including an unknown port or a missing reason) also hands **this round only** back to a person. Even `agentDecides: true` cannot authorize an agent to answer that escalation. The run keeps the reason in Events.
+
+> [!TIP]
+> To test a particular path, set **Skip** and choose its port in a test copy. To see which port an agent would choose, connect the ports to harmless end blocks in that copy and select **Agent**. This is a real decision, not a preview: the selected branch runs.
+
+The decision output keeps `port`, the optional `note` and the actor in `by`. A delegated choice has `by.kind: "delegated"` and the session id; a fixed choice has `by.kind: "skip"`. Both follow the same connections and loop limits as a manual choice. The report and Insights distinguish who decided.
 
 ## Questions
 

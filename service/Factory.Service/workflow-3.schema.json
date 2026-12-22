@@ -119,6 +119,9 @@
         "flow": { "$ref": "#/$defs/text" },
         "summarize": { "type": "boolean" },
         "agentDecides": { "type": "boolean" },
+        "decisionMode": { "enum": ["manual", "agent", "skip"], "default": "manual" },
+        "decisionInstructions": { "type": "string" },
+        "skipPort": { "$ref": "#/$defs/text", "description": "One of this decision's ports." },
         "use": { "$ref": "#/$defs/text", "description": "Agent preset. The agent type can be omitted." },
         "source": { "enum": ["full", "summary"] },
         "reads": { "type": "array", "items": { "type": "string" } },
@@ -139,6 +142,16 @@
         "timeout": { "$ref": "#/$defs/text", "description": "Seconds or hh:mm:ss." },
         "repo": { "$ref": "#/$defs/identifier" }
       },
+      "allOf": [
+        {
+          "if": { "anyOf": [{ "required": ["decisionMode"] }, { "required": ["decisionInstructions"] }, { "required": ["skipPort"] }] },
+          "then": { "required": ["type"], "properties": { "type": { "const": "wait" } } }
+        },
+        {
+          "if": { "required": ["decisionMode"], "properties": { "decisionMode": { "const": "skip" } } },
+          "then": { "required": ["skipPort"] }
+        }
+      ],
       "if": { "required": ["use"] },
       "then": { "properties": { "type": { "const": "agent" } } },
       "else": {

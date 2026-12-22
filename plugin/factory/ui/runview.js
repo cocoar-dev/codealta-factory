@@ -5,7 +5,7 @@ import {useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, NonIdealState, Spinner, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
 import {gateResult, sectionsOf} from "./outputs.js";
-import {actionOf, at, cancelNote, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, flowOf, groupRuns, happenings, headline, heldOf, kindOfSource, outcomeOf, ranHere, roundType, runState, sentBack, stands, usageOf, waitedOf, worktreesOf} from "./runs.js";
+import {actionOf, at, cancelNote, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, escalationOf, flowOf, groupRuns, happenings, headline, heldOf, kindOfSource, manualSummary, outcomeOf, ranHere, roundType, runState, sentBack, stands, usageOf, waitedOf, worktreesOf} from "./runs.js";
 import {faultName, spent, tokens} from "./stats.js";
 import {Action, Chip, Field, Segmented, Select, Text, arrowTo, icon, rich, useDialog} from "./controls.js";
 import {intents, outcomeIntents, outcomes, StateTag, live, span} from "./catalog.js";
@@ -45,7 +45,8 @@ export function ago(time, now) {
 }
 export const lasted = (run, now) => span(at(run.createdAt), run.endedAt ? at(run.endedAt) : now);
 // Who did something to a run, in words; empty where it was not kept.
-export const who = by => by?.kind === "canvas" ? t("in the canvas") : by?.kind === "agent" ? t("by an agent") : by?.kind === "alta" ? t("with an alta command") : "";
+export const who = by => by?.kind === "canvas" ? t("in the canvas") : by?.kind === "agent" ? t("by an agent") : by?.kind === "alta" ? t("with an alta command")
+    : by?.kind === "delegated" ? t("by the delegated agent") : by?.kind === "skip" ? t("automatically (Skip)") : "";
 export const verdictName = value => ({good: t("good"), acceptable: t("acceptable"), bad: t("bad")})[value] ?? value;
 // How the result of a run was judged afterwards; its note and who judged it are in the title.
 export const VerdictChip = ({verdict}) => html`<span className=${"ff-chip ff-verdict-" + verdict.value} title=${[verdict.note, who(verdict.by)].filter(Boolean).join(" · ")}>${verdictName(verdict.value)}</span>`;
@@ -325,11 +326,11 @@ export function Decision({run, block, definition, invoke, busy, decided}) {
     const ports = definition ? portsOf(block.block, definition) : [];
     const decide = async port => { if (await invoke("runs.decide", {runId: run.id, block: block.block, round: block.round, port, note: note || null})) decided?.(); };
     // With a brief, the outputs it was written from are folded; without one they are what the person decides on.
-    const summing = spec?.summarize === true;
+    const summing = manualSummary(spec, escalationOf(run, block));
     const folded = summing && !showBasis;
     return html`<div className="ff-decision">
         ${spec?.prompt && html`<div className="ff-md ff-ask"><${Markdown} source=${spec.prompt}/></div>`}
-        ${block.brief ? html`<div className="ff-brief"><span className="ff-label">${t("What it is about")}</span><div className="ff-md"><${Markdown} source=${block.brief}/></div></div>`
+        ${summing && block.brief ? html`<div className="ff-brief"><span className="ff-label">${t("What it is about")}</span><div className="ff-md"><${Markdown} source=${block.brief}/></div></div>`
             : summing && !block.reason && html`<p className="ff-hint ff-inline"><${Spinner} size=${12}/>${t("An agent sums up what the decision is about…")}</p>`}
         ${summing && rows.length > 0 && html`<${Action} variant="minimal" symbol=${showBasis ? "chevron-down" : "chevron-right"} iconSize=${12} onClick=${() => setShowBasis(!showBasis)}
             text=${t("The outputs it is based on: {blocks}", {blocks: rows.map(row => row.block).join(", ")})}/>`}
@@ -377,6 +378,14 @@ export function ChecksResult({text, run, block, definition}) {
             ${limitsReturns(definition) && returnLimit(definition, back) > 0 && " " + t("The run stops when these checks have sent the work back {limit} times.", {limit: returnLimit(definition, back)})}</span></div>`}
     </div>`;
 }
+function StepReason({run, block, compact}) {
+    const escalation = escalationOf(run, block);
+    const reason = said(block.reason ?? escalation?.detail);
+    if (!escalation && !reason) return null;
+    return html`<p className=${"ff-reason" + (compact ? " ff-step-line" : "")} title=${reason}>
+        ${escalation && html`<b>${block.status === "waiting" ? t("Escalated: only a person can decide now.") : t("Escalated to a person.")}</b> `}${reason}</p>`;
+}
+
 export function StepView({run, block, definition, invoke, busy, failure, close, go, openSession, openLink, open}) {
     const box = useRef(null);
     useDialog(box);
@@ -414,7 +423,7 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
         <div className="ff-stepview-body"><div className="ff-reading">
             <${CarriedMarks} run=${run} block=${block} open=${open}/>
             ${heldText(block) && html`<p className="ff-hint">${heldText(block)}</p>`}
-            ${block.reason && html`<p className="ff-reason">${said(block.reason)}</p>`}
+            <${StepReason} run=${run} block=${block}/>
             <${Dialog} key=${"q/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy} sent=${close}/>
             ${block.status === "waiting" && (definition
                 ? html`<${Decision} key=${"d/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} definition=${definition} invoke=${invoke} busy=${busy} decided=${close}/>`
@@ -435,7 +444,8 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
 const heldText = block => block.status === "paused" ? t("Held by the pause: it begins when the run goes on.")
     : block.neverBegan ? t("Never began: the pause held it until the run ended.") : null;
 // What the card of a step says in one or two lines, and the button that opens it to read.
-export function stepLine(block, type) {
+export function stepLine(block, type, mode) {
+    if (type === "wait" && mode === "agent" && block.status === "running") return {line: t("An agent is choosing a port."), action: null};
     const open = block.dialog?.findLast?.(entry => entry.answer == null)?.question ?? block.question;
     if (block.status === "asking") return {line: open ?? t("asks you something"), action: t("Answer…"), symbol: "message-square", primary: true};
     if (block.status === "waiting") return {line: t("waits for your decision"), action: t("Decide…"), symbol: "hand", primary: true};
@@ -451,7 +461,7 @@ const usageTitle = usage => t("Tokens read from the cache: {cached} · for reaso
 // The colour of something that happened to a run: what failed is red, what a person had to do amber.
 // When a checkpoint was taken, as its kind says it.
 const checkpointKinds = {manual: "kept by hand", wait: "when a person was asked", continue: "handed over"};
-const eventTone = event => event.kind === "failed" ? "bad" : event.kind === "round-limit" || event.kind === "retry" || event.kind === "cancel" || event.kind === "returns-reset" || event.kind === "pause" ? "warn"
+const eventTone = event => event.kind === "failed" ? "bad" : event.kind === "round-limit" || event.kind === "retry" || event.kind === "cancel" || event.kind === "returns-reset" || event.kind === "pause" || event.kind === "escalate" ? "warn"
     : event.kind === "verdict" ? {good: "ok", acceptable: "warn", bad: "bad"}[event.detail] ?? "ok"
     : event.kind === "finish" ? {failed: "bad", stopped: "warn"}[event.detail] ?? "ok" : event.kind === "decide" ? "ok" : "run";
 // Something that happened to a run, in a sentence.
@@ -465,7 +475,8 @@ function eventLine(event, run) {
         case "failed": return html`${rich("{block} failed", {block})}${round}${event.detail && ": " + said(event.detail)}`;
         case "round-limit": return html`${rich("{block} reached the limit of its workflow and did not run", {block})}${round}`;
         case "retry": return html`${rich(event.detail.fromStart ? "Retry of {block} from the start" : "Retry of {block}", {block})}${by}`;
-        case "decide": return html`${rich("Decided {port} at {block}", {port: html`<b>${event.detail}</b>`, block})}${by}`;
+        case "escalate": return html`${rich("Escalated {block} to a person", {block})}${round}${event.detail && ": " + said(event.detail)}`;
+        case "decide": return html`${rich("Decided {port} at {block}", {port: html`<b>${event.detail}</b>`, block})}${round}${by}`;
         case "pause": return html`${t("Paused")}${by}${event.detail && ": “" + event.detail + "”"}`;
         case "resume": return html`${t("Pause lifted")}${by}`;
         case "cancel": return html`${t("Cancelled")}${by}${event.detail === "restart" ? ", " + t("to start again with the workflow as it is now") : event.detail && ": “" + event.detail + "”"}`;
@@ -503,7 +514,7 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
     // block was changed since or a later round of it failed.
     const stepCard = block => {
         const key = block.block + "#" + block.round;
-        const {line, action, symbol, primary} = stepLine(block, roundType(block, definition));
+        const {line, action, symbol, primary} = stepLine(block, roundType(block, definition), definition?.blocks.find(b => b.id === block.block)?.decisionMode);
         const time = block.status === "cancelled" || block.status === "paused" ? "" : block.endedAt ? t("took {time}", {time: span(at(block.startedAt), at(block.endedAt))}) : block.status === "failed" ? "" : t("for {time}", {time: span(at(block.startedAt), now)});
         return html`<div key=${key} className=${"ff-tl ff-" + block.status + (block === pointed ? " ff-hl" : "") + (key === reading ? " ff-reading-now" : "")}>
             <section className="alta-card bp6-card ff-step">
@@ -518,7 +529,7 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
                 && html`<span className=${"ff-chip ff-fault-" + block.fault} title=${t("Where the fault lay, as the block said it")}>${t("Fault: {where}", {where: faultName(block.fault)})}</span>`}</p>`}
             ${line && html`<p className="ff-step-line">${line}</p>`}
             ${heldText(block) && html`<p className="ff-hint ff-step-line">${heldText(block)}</p>`}
-            ${block.reason && html`<p className="ff-reason ff-step-line">${said(block.reason)}</p>`}
+            <${StepReason} run=${run} block=${block} compact/>
             ${(action || block.status === "failed" || block.session) && html`<div className="ff-actions" style=${{marginTop: 8}}>
                 ${action && html`<${Action} intent=${primary ? "primary" : "none"} variant=${primary ? undefined : "minimal"} symbol=${symbol} iconSize=${13}
                     onClick=${() => view(block)} text=${action}/>`}

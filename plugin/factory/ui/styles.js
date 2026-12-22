@@ -512,6 +512,8 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-terminal .ff-symbol {height:24px;width:24px}
 .ff-node-row small {display:block;color:var(--sub);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ff-node>.ff-detail {margin-top:6px;max-width:100%;font-size:12px}
+.ff-mode {display:block;flex:none;width:fit-content;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 6px;border-radius:4px;font-size:12px;font-weight:700;line-height:1.45;color:var(--ink);background:color-mix(in srgb,var(--blue) 32%,var(--sheet))}
+.ff-mode-skip {background:color-mix(in srgb,var(--orange) 42%,var(--sheet))}
 .ff-outputs {display:flex;gap:4px;margin-top:7px}
 .ff-outputs span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--blue);background:color-mix(in srgb,currentColor 11%,transparent);font-size:11px;font-weight:600;line-height:19px;border-radius:5px;padding:0 6px}
 .ff-outputs .ff-output-back {color:var(--orange)}

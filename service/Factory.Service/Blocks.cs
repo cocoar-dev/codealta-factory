@@ -434,6 +434,8 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             var row = history.SingleOrDefault(b => b.BlockId == execution.BlockId && b.Round == execution.Round);
             if (run.Status is RunStatus.Cancelled or RunStatus.Finished || row?.Status is not (BlockStatus.Running or BlockStatus.Waiting or BlockStatus.Asking)) return;
             definition = JsonSerializer.Deserialize<WorkflowDefinition>(run.Definition, WorkflowDefinition.Json)!;
+            // An escalation is final for this round, including after a restart.
+            if (row.Status == BlockStatus.Waiting && !definition.Block(execution.BlockId).ManualDecision) return;
             var done = history.Where(b => b.Status == BlockStatus.Done && b.Output != null).ToList();
             outputs = done.GroupBy(b => b.BlockId).ToDictionary(g => g.Key, g => g.Last().Output!);
             latest = done.GroupBy(b => b.BlockId).Select(g => g.Last()).OrderBy(b => b.EndedAt ?? b.StartedAt).ThenBy(b => b.Id)
@@ -473,6 +475,12 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
         {
             switch (block.Type)
             {
+                case "wait" when block.DecisionMode == "skip":
+                    await results.Decision(execution, block.SkipPort!, null, new RunOrigin("skip"));
+                    return;
+                case "wait" when block.DecisionMode == "agent":
+                    await DelegateDecision(context, block);
+                    return;
                 case "wait":
                     // The block waits for the person from the start; the brief comes while it waits. Without one the person
                     // still decides on the outputs before the block.
@@ -557,6 +565,25 @@ public sealed class BlockRunner(FactoryStore store, ScriptHost scripts, AgentGat
             }
         }
         finally { held?.Release(); }
+    }
+
+    private async Task DelegateDecision(BlockContext context, BlockDefinition block)
+    {
+        Acceptance decision;
+        try { decision = await AgentModule.Decision(context, block); }
+        catch (Exception error) when (!context.Cancellation.IsCancellationRequested)
+        {
+            var reason = error is IHasText known ? known.Text : Message.Same(error.Message);
+            await results.Escalate(context.Execution, new Message(
+                "Bitte selbst entscheiden. Die Abnahme durch den Agenten ist gescheitert: " + reason.De,
+                "Please decide. The acceptance agent failed: " + reason.En));
+            return;
+        }
+        context.Cancellation.ThrowIfCancellationRequested();
+        if (decision.Port == null)
+            await results.Escalate(context.Execution, new Message("Bitte selbst entscheiden: " + decision.Note, "Please decide: " + decision.Note));
+        else
+            await results.Decision(context.Execution, decision.Port, decision.Note, new RunOrigin("delegated", decision.Session));
     }
 
     // Blocks of one project that name the same lock run one after the other, such as tests that need a fixed port:

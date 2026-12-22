@@ -98,7 +98,8 @@ public sealed partial class RunEngine
     public const string ContinuedOutcome = "continued";
     private static readonly string[] OutwardTypes = ["github", "merge", "comment", "labels"];
     // Blocks whose work the Factory cannot see into: any of them can act outward, and none is recognised when it does.
-    private static readonly string[] UnclearTypes = ["agent", "command", "checks", "script"];
+    private static bool Unclear(BlockDefinition block) =>
+        block.Type is "agent" or "command" or "checks" or "script" || block.DecisionMode == "agent";
 
     private static bool Outward(BlockDefinition block) =>
         OutwardTypes.Contains(block.Type) || block.Type == "git" && (block.Args ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() == "push";
@@ -811,10 +812,11 @@ public sealed partial class RunEngine
         var reach = walk == null ? null : Reachable(definition!, walk.Position.Waiting);
         var ahead = (definition?.Blocks ?? []).Where(b => reach?.Contains(b.Id) != false).ToArray();
         var possible = ahead.Where(Outward).Select(b => new OutwardEffect(b.Id, b.Type)).ToArray();
-        var unclear = ahead.Where(b => UnclearTypes.Contains(b.Type)).Select(b => b.Id).ToArray();
+        var unclear = ahead.Where(Unclear).Select(b => b.Id).ToArray();
         // Every one that began, also one that failed or was stopped on its way: what it did until then, nobody knows.
         var unclearRan = rows.Where(r => !r.NotRun && !NeverBegan(r)).OrderBy(r => r.Id).Select(r => r.BlockId).Distinct()
-            .Where(id => rows.Where(r => r.BlockId == id).Select(r => MadeOf(r, rows, old)?.Type).Any(type => type != null && UnclearTypes.Contains(type))).ToArray();
+            .Where(id => rows.Where(r => r.BlockId == id).Any(r => MadeOf(r, rows, old)?.Type is "agent" or "command" or "checks" or "script"
+                || r.CarriedFrom == null && old.Blocks.FirstOrDefault(b => b.Id == id)?.DecisionMode == "agent")).ToArray();
         var drift = Owns(run) ? await Git.Drift(run.ProjectDirectory, run.Worktree!) : null;
         var number = ((await db.Checkpoints.AsNoTracking().Where(c => c.RunId == run.Id).MaxAsync(c => (int?)c.Number, token)) ?? 0) + 1;
         var handover = HandoverOf(run, mapping.Rows, number, repos.ToArray(), state, done, fresh ? null : carried, blocksNamed.Count > 0 && !fresh ? entries : null, crossed, migrate);

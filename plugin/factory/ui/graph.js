@@ -46,6 +46,9 @@ export function portsOf(id, definition) {
     return [...new Set(definition.connections.filter(c => c.from === id && c.port !== ERROR).map(c => c.port))];
 }
 
+// A skip never picks a default, not even when there is only one port.
+export const skipPortOf = block => block.ports?.includes(block.skipPort) ? block.skipPort : null;
+
 // The ports of a block on the board: its ports, and its error port while a connection leaves by it.
 export function handlesOf(id, definition) {
     const ports = portsOf(id, definition);
@@ -899,6 +902,11 @@ export function updateBlock(definition, id, patch) {
     const blocks = definition.blocks.map(b => {
         if (b.id !== id) return b;
         const next = {...b, ...patch};
+        // Removing the chosen port restores human control. Never redirect a skip to a different port.
+        if (b.type === "wait" && patch.ports && b.skipPort && !skipPortOf(next)) {
+            delete next.skipPort;
+            if (next.decisionMode === "skip") delete next.decisionMode;
+        }
         for (const key of Object.keys(next)) if (next[key] == null) delete next[key];
         return next;
     });

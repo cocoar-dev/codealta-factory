@@ -73,6 +73,9 @@ export const Select = ({value, change, options, ...rest}) => html`<${HTMLSelect}
 // A Blueprint button with a Lucide icon of CodeAlta.
 export const Action = ({symbol, iconSize = 14, ...rest}) => html`<${Button} size="small" icon=${symbol ? icon(symbol, iconSize) : undefined} ...${rest}/>`;
 
+// Include the provider and model id even when the catalog has a display name.
+export const modelLabel = entry => entry.name ? entry.name + " (" + entry.model + ")" : entry.model;
+
 // What a model profile is, in a few words.
 export const describeModel = profile => [profile.tier ?? profile.model, profile.reasoning].filter(Boolean).join(" · ");
 
@@ -131,7 +134,7 @@ export function ModelProfilesEditor({models, catalog, invoke, busy, changed}) {
             : html`<${Field} label=${t("Model")}>
                 ${catalog.length > 0 ? html`<${Select} value=${form.model} change=${value => setForm({...form, model: value, reasoning: ""})}
                     options=${[{value: "", label: t("Choose a model")}, ...(form.model && !known ? [{value: form.model, label: form.model}] : []),
-                        ...catalog.map(entry => ({value: entry.model, label: entry.name ? entry.name + " (" + entry.model + ")" : entry.model}))]}/>`
+                        ...catalog.map(entry => ({value: entry.model, label: modelLabel(entry)}))]}/>`
                 : html`<${Text} value=${form.model} placeholder="provider:model" change=${value => setForm({...form, model: value})}/>`}<//>`}
             <${Field} label=${t("Reasoning effort")}><${Select} value=${form.reasoning} change=${value => setForm({...form, reasoning: value})}
                 options=${[{value: "", label: t("As the model has it")}, ...levels.map(level => ({value: level, label: level}))]}/><//>

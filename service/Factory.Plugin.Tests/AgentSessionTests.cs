@@ -53,6 +53,30 @@ public class AgentSessionTests
     }
 
     [Fact]
+    public async Task A_delegated_human_decision_uses_its_own_model_and_the_implementation_worktree()
+    {
+        await using var bridge = await Start();
+        bridge.Workflow(bridge.Here, "deliver", true, [
+            Agent("implement", "Build it.", "next"),
+            new { id = "gate", type = "wait", decisionMode = "agent", ports = new[] { "approve" }, model = "local:judge", reasoning = "medium" }
+        ], ["start.next -> implement", "implement.next -> gate", "gate.approve -> end"]);
+        bridge.Alta.Answer = prompt => prompt.Contains("block gate,")
+            ? """{"port":"approve","note":"The shop meets the requirement."}""" : Result("next");
+        var started = await bridge.Session(bridge.Here.Id, "Shop", null, "start", "--workflow", "deliver", "--stdin");
+        var shown = await Until(bridge, started.Result["id"]!.GetValue<string>(), "finished");
+
+        Assert.Equal(2, bridge.Alta.Sessions.Count);
+        var judge = bridge.Alta.Sessions.Last();
+        Assert.Equal(bridge.Alta.Sessions.First().Worktree, judge.Worktree);
+        Assert.Contains("--worktree-path", judge.CreatedWith);
+        Assert.Equal("local:judge@medium", judge.CreatedWith[Array.IndexOf(judge.CreatedWith, "--model-ref") + 1]);
+        var gate = shown["blocks"]!.AsArray().Single(b => b!["block"]!.GetValue<string>() == "gate")!;
+        Assert.Equal("approve", gate["port"]!.GetValue<string>());
+        Assert.Equal(judge.Id, gate["session"]!.GetValue<string>());
+        Assert.Equal("fake-answered", gate["usage"]!["models"]![0]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task The_agent_of_a_run_works_in_the_CodeAlta_of_the_run_while_the_developer_instance_runs_beside_it()
     {
         var bridge = await Start();

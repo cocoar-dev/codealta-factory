@@ -7,7 +7,7 @@ import {InputGroup, NonIdealState, Spinner} from "@blueprintjs/core";
 import {html, useRpc} from "codealta";
 import {Action, Select, icon, rich} from "./controls.js";
 import {names} from "./catalog.js";
-import {at, displayOf, headline} from "./runs.js";
+import {at, decisionActor, displayOf, headline} from "./runs.js";
 import {CUSTOM, duration, endings, enough, faultName, groupName, money, nameOf, parts, percent, periodOf, periods, pick, rangeOf, scopeOf, shareOf, spent, tokens, unplannedOf, usedTokens} from "./stats.js";
 
 const Meter = ({share, cost}) => html`<span className=${"ff-meter" + (cost ? " ff-cost" : "")} aria-hidden="true"><i style=${{width: Math.round((share ?? 0) * 100) + "%"}}></i></span>`;
@@ -152,7 +152,7 @@ export function Insights({workflows, runs, preferred, open, ask, busy}) {
                         <td>${parts(decision.ports).map(([port, count]) => html`<span key=${port} className="ff-chip">${port} <b>${count}</b></span>`)}
                             <div className="ff-ins-row">${decision.latestInARow >= 3 && html`<span className="ff-chip ff-chip-warn">${t("{port} {count} times in a row", {port: decision.latest, count: decision.latestInARow})}</span>`}
                                 ${decision.withNote > 0 && html`<span className="ff-hint">${t("{count} with a note", {count: decision.withNote})}</span>`}</div></td>
-                        <td>${parts(decision.by).map(([who, count]) => html`<div key=${who} className="ff-nowrap">${t({canvas: "in the canvas", alta: "alta command", agent: "an agent", unknown: "not recorded"}[who] ?? "someone else")} <b>${count}</b></div>`)}</td>
+                        <td>${parts(decision.by).map(([who, count]) => html`<div key=${who} className="ff-nowrap">${decisionActor(who)} <b>${count}</b></div>`)}</td>
                         <td className="ff-num">${decision.medianWaitedMinutes == null ? "–" : duration(decision.medianWaitedMinutes * 60)}</td></tr>`)}</tbody></table>`}
             <//>
         </div>

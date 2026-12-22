@@ -7,11 +7,11 @@ import {icon} from "./controls.js";
 export const names = {agent:"Agent",script:"Script",command:"Command line",wait:"Human decision",start:"Start",end:"End",flow:"Subflow",exit:"Exit",labels:"Labels",comment:"Comment",git:"Git",github:"GitHub CLI",merge:"Merge pull request",checks:"Quality gates"};
 // What a block of a type is, in the palette, and what it does, under the head of the inspector.
 // The type "end" is that of an end block and of the end of the workflow: they share name, color and symbol.
-export const hints = {agent:"With a task of your own",script:"TypeScript or JavaScript",command:"Exit code 0 passes, else fail",wait:"A person chooses the port",flow:"Runs another workflow",exit:"Ends a subflow",end:"Ends the run with an outcome",
+export const hints = {agent:"With a task of your own",script:"TypeScript or JavaScript",command:"Exit code 0 passes, else fail",wait:"Manual, Agent or Skip",flow:"Runs another workflow",exit:"Ends a subflow",end:"Ends the run with an outcome",
     labels:"Add or remove labels",comment:"Post Markdown",git:"git with arguments of your own",github:"gh with arguments of your own",merge:"Waits for the checks, merges the approved commit",
     checks:"Checks the work in order; the first that fails stops"};
 export const does = {agent:"Gives its own task to an agent; the agent chooses one of the ports in its result.",script:"Runs a script of this workflow, TypeScript or JavaScript; its result names the port.",
-    command:"Runs a command line in the worktree of the run, or of the repository it names; in the project without one.",wait:"Waits until a person chooses one of its ports.",flow:"Runs another workflow of the project; its exits are the ports of this block.",
+    command:"Runs a command line in the worktree of the run, or of the repository it names; in the project without one.",wait:"A person or an agent chooses a port, or the run takes a fixed port.",flow:"Runs another workflow of the project; its exits are the ports of this block.",
     exit:"Ends this workflow as a subflow; its id is the port of the subflow block.",start:"Where every run begins: it hands the task to the first block.",end:"A run that reaches it is finished.",
     labels:"Changes the labels of the issue or pull request of the run, on GitHub, with your sign-in.",comment:"Posts a comment on the issue or pull request of the run, on GitHub, with your sign-in.",
     git:"Runs git in the worktree of the run, or of the repository it names. Exit code 0 passes, else fail.",github:"Runs the GitHub CLI with your sign-in, in the worktree of the run or of the repository it names. Exit code 0 passes, else fail.",
@@ -25,7 +25,7 @@ export const outcomes = {success: "success", stopped: "stopped", failed: "failed
 export const outcomeIntents = {success: "success", stopped: "warning", failed: "danger", continued: "primary"};
 // What a run does when it takes a port that leads nowhere, by the type of the block.
 export const stops = {agent:"A run whose agent chooses it would stop here.",script:"A run whose script chooses it would stop here.",command:"A run whose command passes would stop here.",
-    wait:"A run where a person chooses it would stop here.",flow:"A run whose subflow ends there would stop here.",start:"A run could not begin.",
+    wait:"A run that takes this port would stop here.",flow:"A run whose subflow ends there would stop here.",start:"A run could not begin.",
     labels:"A run would stop here once the labels are changed.",comment:"A run would stop here once the comment is posted.",git:"A run whose git passes would stop here.",github:"A run whose gh passes would stop here.",merge:"A run whose pull request is merged would stop here.",checks:"A run whose checks pass would stop here."};
 // pausing, paused: the states of a run whose pause is requested or holds (runState); paused is also a round a pause
 // holds, named held (StateTag, round).

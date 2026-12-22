@@ -98,7 +98,7 @@ public static class CompletionReport
             if (type == "wait")
             {
                 var note = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("note", out var said) && said.ValueKind == JsonValueKind.String ? said.GetString() : null;
-                // Who decided, as the decision recorded it: in the canvas, from a terminal or a script (alta), or the session of an agent.
+                // The actor recorded with the port, including delegated and skipped decisions.
                 var by = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("by", out var who) && who.ValueKind == JsonValueKind.Object
                     && who.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String ? kind.GetString() : null;
                 var chosen = (by switch
@@ -106,6 +106,8 @@ public static class CompletionReport
                     "canvas" => M($"{row.Port} (im Canvas)", $"{row.Port} (in the canvas)"),
                     "alta" => M($"{row.Port} (mit alta factory decide)", $"{row.Port} (with alta factory decide)"),
                     "agent" => M($"{row.Port} (von der Session eines Agenten)", $"{row.Port} (by the session of an agent)"),
+                    "delegated" => M($"{row.Port} (Abnahme durch einen Agenten)", $"{row.Port} (delegated to an agent)"),
+                    "skip" => M($"{row.Port} (Entscheidung übersprungen)", $"{row.Port} (decision skipped)"),
                     _ => Message.Same(row.Port!)
                 }).In(run.Language);
                 Add(At(M("Entscheidung", "Decision"), row), string.IsNullOrWhiteSpace(note) ? chosen : $"{chosen}: {note}");

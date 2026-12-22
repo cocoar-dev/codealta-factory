@@ -9,7 +9,6 @@ using Factory.Contracts;
 // the work items) the plugin answers itself.
 public sealed partial class FactoryPlugin
 {
-    private const int ShownOutput = 200 * 1024;
     private static readonly TimeSpan AnswerKept = TimeSpan.FromMinutes(10);
     private readonly ConcurrentDictionary<string, PluginCanvasContext> canvases = new();
 
@@ -312,7 +311,7 @@ public sealed partial class FactoryPlugin
                 {
                     // A message to a canvas has a size limit, and nobody reads a megabyte in a side panel.
                     var text = await factory.GetBlockOutput(request.RunId ?? "", request.Block ?? "", request.Round);
-                    return text is { Length: > ShownOutput } ? new OutputText(text[..ShownOutput], true) : new OutputText(text, false);
+                    return text is { Length: > BlockInfo.ShownOutput } ? new OutputText(text[..BlockInfo.ShownOutput], true) : new OutputText(text, false);
                 });
                 Handle("runs.report", (factory, _, request, _) => factory.GetReport(request.RunId ?? ""));
                 // The sessions of the run belong to the space of this tab, and its agents are written to in the language of the window.

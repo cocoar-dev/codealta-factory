@@ -29,6 +29,14 @@ assert.deepEqual(sectionsOf(JSON.stringify({exitCode: 0, stdout: "", stderr: ""}
 // A decision: its note; the port is shown with the step.
 assert.deepEqual(sectionsOf(JSON.stringify({port: "approve", note: "Ship it **today**."})), [{kind: "markdown", title: null, content: "Ship it **today**."}]);
 assert.deepEqual(sectionsOf(JSON.stringify({port: "approve", note: null})), []);
+// Current decisions include their actor. Keep the note as Markdown and name the port even in another step's basis.
+assert.deepEqual(sectionsOf(JSON.stringify({port: "revise", note: "Tests **failed**.", by: {kind: "delegated"}})), [
+    {kind: "markdown", title: "delegated agent", content: "`revise`"},
+    {kind: "markdown", title: null, content: "Tests **failed**."},
+]);
+assert.deepEqual(sectionsOf(JSON.stringify({port: "stop", note: null, by: {kind: "skip"}})), [
+    {kind: "markdown", title: "fixed port (Skip)", content: "`stop`"},
+]);
 
 // A merge names the gate round, the decisions that led to it and the exact head, even when it could not merge.
 const verification = {head: "abc", tree: "123", matches: false,

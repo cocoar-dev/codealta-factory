@@ -41,7 +41,8 @@ The panel on the right edits the selected block: its id (click to rename), what 
 
 ![The inspector of a Quality gates block: its three checks in order, each with its name and command, Add check, and whether the first failure stops the others](img/factory-editor-gates-dark.webp)
 
-- **What it reads** of an agent, and of a human decision (`wait` block) with a summary, chooses the source in its prompt, whole or as a summary, and the blocks whose results it reads (see [What an agent reads](workflow-reference.md#what-an-agent-reads)).
+- **Human decision** keeps its name and connections in every mode. Choose **Manual**, [**Agent**](img/factory-editor-delegated-dark.webp) or [**Skip**](img/factory-editor-skipped-dark.webp) in the inspector. The block shows a badge for delegated acceptance or a skipped decision with its fixed port. Switch back to **Manual** to ask a person again. See [Decisions](workflow-reference.md#decisions).
+- **What it reads** of an agent, and of a human decision with a summary or delegated acceptance, chooses the source in its prompt, whole or as a summary, and the blocks whose results it reads (see [What an agent reads](workflow-reference.md#what-an-agent-reads)).
 - **[Sends back at most](img/factory-editor-limit-dark.webp)** under a connection that leads back, in **Ports & connections**, gives that connection a limit of its own; empty, it has the limit of the workflow (see [Loops and their limit](workflow-reference.md#loops-and-their-limit)).
 - **error** in **Ports & connections** of a block that can fail chooses where the run goes when it fails; empty, the run stops there (see [Ports and connections](workflow-reference.md#ports-and-connections)).
 - An **end** block chooses its **Outcome**: success, stopped or failed (see [How a run ends](workflow-reference.md#how-a-run-ends)).
@@ -188,7 +189,7 @@ A `flow` block shows the most urgent state inside it (such as `running · tests`
 ![A question of the agent of implement, opened from its step card: what it asks, and the field for the answer](img/factory-run-asking-dark.webp)
 
 - **A question** of an agent shows on its step card, and CodeAlta sends a notification. **Answer…** opens the step with an answer field; the answer goes to the agent's session as its next prompt. For a run from an issue or pull request, it is posted there too. See [Questions](workflow-reference.md#questions).
-- **A decision** shows what the block asks (its `prompt`), a summary of the run when the block has one, the outputs of the blocks that lead to it, a note, and a button for each port. The note goes to an agent that the chosen port leads to, such as `implement` after **rework** (see [Decisions](workflow-reference.md#decisions)).
+- **A manual decision** (also when an agent hands a decision back to you) shows what the block asks (its `prompt`), a summary of the run when the block has one, the outputs of the blocks that lead to it, a note, and a button for each port. The note goes to an agent that the chosen port leads to, such as `implement` after **rework** (see [Decisions](workflow-reference.md#decisions)).
 
 ## Insights
 

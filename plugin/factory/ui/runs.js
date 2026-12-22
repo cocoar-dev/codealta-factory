@@ -458,8 +458,15 @@ export function usageOf(blocks) {
 // that follow in the loop, such as the review after the reworked work, are not ways back, and neither is a carried round.
 export const sentBack = run => run.blocks.filter(b => b.sentBack);
 
-// The decision of a round of a wait block, as the events of its run keep it; undefined when none was made.
-export const decisionOf = (run, block) => run.events?.findLast(e => e.kind === "decide" && e.block === block.block && e.round === block.round);
+// A delegated agent belongs to the wait block itself, unlike a session using the decide command.
+export const decisionActor = kind => kind === "delegated" ? t("delegated agent") : kind === "skip" ? t("fixed port (Skip)")
+    : t({canvas: "in the canvas", alta: "alta command", agent: "an agent", unknown: "not recorded"}[kind] ?? "someone else");
+
+// An escalation hands just this round to a person. It never starts the manual summary.
+const roundEvent = (run, block, kind) => run.events?.findLast(e => e.kind === kind && e.block === block.block && e.round === block.round);
+export const decisionOf = (run, block) => roundEvent(run, block, "decide");
+export const escalationOf = (run, block) => roundEvent(run, block, "escalate");
+export const manualSummary = (spec, escalation) => spec?.summarize === true && (spec.decisionMode ?? "manual") === "manual" && !escalation;
 
 // How long a run waited for a person, in milliseconds: its wait blocks, and the questions of its agents until they
 // were answered. A wait block is one its workflow calls so, or one where a decision was made. What still waits, waits
@@ -468,14 +475,21 @@ export const decisionOf = (run, block) => run.events?.findLast(e => e.kind === "
 export function waitedOf(run, definition, now) {
     const span = (from, to) => from ? Math.max(0, (to ?? run.endedAt ? at(to ?? run.endedAt) : now) - at(from)) : 0;
     return ranHere(run.blocks).filter(b => b.status !== "paused" && !b.neverBegan).reduce((total, b) => {
-        const waits = definition?.blocks.find(d => d.id === b.block)?.type === "wait" || b.status === "waiting" || decisionOf(run, b);
-        return total + (waits ? span(b.startedAt, b.endedAt) : (b.dialog ?? []).reduce((asked, entry) => asked + span(entry.askedAt, entry.answeredAt ?? b.endedAt), 0));
+        const spec = definition?.blocks.find(d => d.id === b.block);
+        const escalation = escalationOf(run, b);
+        if (escalation) return total + span(escalation.at, b.endedAt);
+        const decision = decisionOf(run, b);
+        if (spec?.type === "wait" || b.status === "waiting" || decision) {
+            if (["agent", "skip"].includes(spec?.decisionMode) || ["delegated", "skip"].includes(decision?.by?.kind)) return total;
+            return total + span(b.startedAt, b.endedAt);
+        }
+        return total + (b.dialog ?? []).reduce((asked, entry) => asked + span(entry.askedAt, entry.answeredAt ?? b.endedAt), 0);
     }, 0);
 }
 
 // What happened to a run besides the results of its blocks, in the order it happened, with its start and its end:
 // [{at, kind, block, round, by, detail}]. kind: start, the kinds of the events of the run (failed, round-limit, retry,
-// decide, pause with its note, resume, cancel, restart, verdict, returns-reset), and finish. A retry has what it cleared as its detail: {reason, fromStart}.
+// escalate, decide, pause with its note, resume, cancel, restart, verdict, returns-reset), and finish. A retry has what it cleared as its detail: {reason, fromStart}.
 export function happenings(run) {
     const events = (run.events ?? []).map(event => {
         if (!["retry", "checkpoint", "continue", "returns-reset"].includes(event.kind)) return event;

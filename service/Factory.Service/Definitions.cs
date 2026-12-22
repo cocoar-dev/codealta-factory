@@ -38,17 +38,23 @@ public sealed record BlockDefinition
     public bool? SubSessions { get; init; }
     // A block of type "flow": the workflow of the project it runs as a subflow. Its ports are the exits of that workflow.
     public string? Flow { get; init; }
+    // A human decision is manual unless its author delegates it or explicitly chooses an exit.
+    public string? DecisionMode { get; init; }
+    public string? SkipPort { get; init; }
+    public string? DecisionInstructions { get; init; }
+    [JsonIgnore] public bool ManualDecision => Type == "wait" && DecisionMode is null or "manual";
     // A wait block: an agent sums up for the person what the decision is about, from the run so far.
     public bool? Summarize { get; init; }
     // A wait block: the session of an agent may decide here too. Without it only a person decides, in the canvas or a terminal.
     public bool? AgentDecides { get; init; }
+    [JsonIgnore] public bool AllowsAgentDecision => ManualDecision && AgentDecides == true;
     // An agent block made from a preset (Presets.cs): its name, and in a run the version of the preset it started with.
     public string? Use { get; init; }
     public string? UseVersion { get; init; }
     // The fields the result of a block from a preset has besides its summary, as the preset declares them. Taken from
     // the preset when the workflow is read, never from the file.
     public string[]? Outputs { get; init; }
-    // An agent block, or the summary of a wait block: how much of the source of the run its prompt holds, full (the
+    // An agent block or a decision's agent: how much of the source of the run its prompt holds, full (the
     // default: body, labels and comments) or summary (what it is and where: kind, number, title, address, labels,
     // branches); and the blocks whose results it reads (a subflow block names all of its blocks), all when it names none.
     public string? Source { get; init; }
@@ -502,6 +508,9 @@ public sealed partial record WorkflowDefinition
             }
             if (block.Id is Start or End) errors.Add(M($"'{block.Id}' ist ein fester Name.", $"'{block.Id}' is a reserved name."));
             if (Blocks.Count(b => b.Id == block.Id) > 1) errors.Add(M($"{block.Id}: Die ID kommt mehrfach vor.", $"{block.Id}: the id is used more than once."));
+            if (block.Type != "wait" && (block.DecisionMode != null || block.SkipPort != null || block.DecisionInstructions != null))
+                errors.Add(M($"{block.Id}: 'decisionMode', 'skipPort' und 'decisionInstructions' sind nur für Entscheidungen.",
+                    $"{block.Id}: 'decisionMode', 'skipPort' and 'decisionInstructions' are only for wait blocks."));
             switch (block.Type)
             {
                 case "script":
@@ -517,8 +526,14 @@ public sealed partial record WorkflowDefinition
                 case "wait":
                     if (block.Ports is not { Length: > 0 } ports || ports.Any(string.IsNullOrWhiteSpace) || ports.Distinct().Count() != ports.Length)
                         errors.Add(M($"{block.Id}: Die Ports benennen, zwischen denen eine Person wählt.", $"{block.Id}: name the ports a person can choose."));
-                    // The model of the agent that sums the decision up.
-                    ModelChoice(block);
+                    if (block.DecisionMode is not (null or "manual" or "agent" or "skip"))
+                        errors.Add(M($"{block.Id}: Als 'decisionMode' manual, agent oder skip wählen.",
+                            $"{block.Id}: 'decisionMode' must be manual, agent or skip."));
+                    if (block.DecisionMode == "skip" && (string.IsNullOrWhiteSpace(block.SkipPort) || block.Ports?.Contains(block.SkipPort) != true))
+                        errors.Add(M($"{block.Id}: Zum Überspringen einen der Ports als 'skipPort' wählen.",
+                            $"{block.Id}: choose one of the block's ports as 'skipPort' to skip the decision."));
+                    // A skip never needs a local model, even if the previous selection is kept.
+                    if (block.DecisionMode != "skip") ModelChoice(block);
                     break;
                 case "agent":
                     // A block from a preset has the task of the preset; a preset that is missing is a fault of its own.
