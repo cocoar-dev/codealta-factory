@@ -691,6 +691,11 @@ details.ff-crun-out>summary {cursor:pointer}
 .ff-label {display:block;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--sub);margin-bottom:2px}
 .ff-md {max-height:360px;overflow:auto}
 .ff-md > :first-child {margin-top:0}.ff-md > :last-child {margin-bottom:0}
+/* The headings of a Markdown text are its own, not the small ones of the canvas. */
+.ff-app .ff-md :is(h1,h2,h3,h4,h5,h6),.canvas-html .ff-app .ff-md :is(h1,h2,h3,h4,h5,h6) {font-size:calc(13px * var(--ui-text-scale,1));font-weight:650;color:inherit;letter-spacing:0;text-transform:none;margin:14px 0 6px}
+.ff-app .ff-md h1,.canvas-html .ff-app .ff-md h1 {font-size:calc(17px * var(--ui-text-scale,1))}
+.ff-app .ff-md h2,.canvas-html .ff-app .ff-md h2 {font-size:calc(15px * var(--ui-text-scale,1))}
+.ff-app .ff-md .markdown-content > :is(h1,h2,h3,h4,h5,h6):first-child {margin-top:0}
 .ff-answer {display:flex;flex-direction:column;gap:6px}
 .ff-decision {display:flex;flex-direction:column;gap:8px;margin-top:8px}
 .ff-md.ff-ask {padding:7px 9px;border-radius:6px;background:color-mix(in srgb,var(--amber) 14%,transparent)}
