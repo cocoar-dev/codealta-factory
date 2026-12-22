@@ -78,6 +78,10 @@ export function groupName(key) {
 // Where the fault lay when work went back, as a block said it (its output field "fault"), for a person.
 export const faultName = fault => ({work: t("work"), check: t("check"), environment: t("environment")})[fault] ?? fault;
 
+// Why an agent sent work back (an entry of its output field "reasons"), for a person.
+export const whyName = why => ({missing: t("not specified"), unclear: t("specified unclearly"), unmet: t("specified, not met"),
+    untested: t("not proven by a test"), defect: t("technical defect")})[why] ?? why;
+
 // How the runs ended, the commonest first: "19 success · 3 cancelled".
 export const endings = outcomes => Object.entries(outcomes ?? {}).sort((a, b) => b[1] - a[1]).map(([name, count]) => count + " " + t(name)).join(" · ");
 

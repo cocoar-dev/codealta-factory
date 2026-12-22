@@ -16,11 +16,12 @@ public sealed record CheckFact(string Name, string Status, double? Seconds);
 // while the way back that sent the work there counts.
 // Fault: where the agent of a later round saw the fault that sent the work back: work, check or environment. What the
 // problem was, in the agent's words, is not a fact: it stays with the run. Crossed: what led to the round is the token a
-// person put behind CauseBlock by CausePort when the run began (BlockCause.Crossed).
+// person put behind CauseBlock by CausePort when the run began (BlockCause.Crossed). Reasons: why the agent of this round
+// sent the work back (ReturnReason.Why), one for each of its findings.
 public sealed record BlockFact(string Block, string Type, string? Preset, string? PresetVersion, int Round, string Status, string? Port,
     string? CauseBlock, string? CausePort, DateTime StartedAt, DateTime? EndedAt, double? Seconds, double WaitedSeconds, int Questions, string[] AnsweredIn,
     string? DecidedBy, bool HadNote, string? Fault, string? Verdict, Dictionary<string, double>? Metrics, CheckFact[]? Checks, BlockUsage? Usage, bool NotRun,
-    int? CauseRound = null, string[]? SubflowFailedChecks = null, bool? Crossed = null, bool? NeverBegan = null);
+    int? CauseRound = null, string[]? SubflowFailedChecks = null, bool? Crossed = null, bool? NeverBegan = null, string[]? Reasons = null);
 
 public sealed record EventFact(DateTime At, string Kind, string? Block, int? Round, string? By);
 public sealed record InvocationCheckFact(string Block, int Round, CheckFact[] Checks);
@@ -43,7 +44,10 @@ public static class Facts
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
     public static readonly string[] Faults = ["work", "check", "environment"];
-    private const int MetricsLimit = 20, MetricName = 40, LabelsLimit = 20, LabelLength = 50;
+    // Why an agent sends work back: the requirement was not written down, was written so that it could be read in more
+    // than one way, or was clear and is not met; no test proves it; or a technical fault no requirement speaks of.
+    public static readonly string[] Whys = ["missing", "unclear", "unmet", "untested", "defect"];
+    private const int MetricsLimit = 20, MetricName = 40, LabelsLimit = 20, LabelLength = 50, ReasonsLimit = 20, CriterionLength = 20;
     private static readonly string[] Actors = ["canvas", "agent", "alta", "trigger", "block", "person", "delegated", "skip"];
     private static readonly string[] CheckStates = ["pass", "fail", "skip"];
 
@@ -134,6 +138,7 @@ public static class Facts
         var hadNote = false;
         Dictionary<string, double>? metrics = null;
         CheckFact[]? checks = null;
+        string[]? reasons = null;
         try
         {
             using var output = JsonDocument.Parse(row.Output ?? "null");
@@ -148,6 +153,7 @@ public static class Facts
                         .DistinctBy(n => n.Name).Take(MetricsLimit).ToDictionary(n => n.Name, n => Finite(n.Value)!.Value);
                 if (metrics is { Count: 0 }) metrics = null;
                 checks = DefinedChecks(block, result);
+                reasons = Reasons(result)?.Select(r => r.Why).ToArray();
                 if (block?.Type == "wait")
                 {
                     hadNote = !string.IsNullOrWhiteSpace(Text(result, "note"));
@@ -172,7 +178,7 @@ public static class Facts
             row.StartedAt, row.EndedAt, whole is { } all ? Math.Round(Math.Max(0, all - waited), 1) : null, Math.Round(waited, 1), dialog.Count,
             dialog.Where(d => d.AnsweredIn != null).Select(d => d.AnsweredIn!).Distinct().ToArray(), decidedBy, hadNote, fault, verdict, metrics, checks,
             row.Usage == null ? null : JsonSerializer.Deserialize<BlockUsage>(row.Usage, WorkflowDefinition.Json) is { } used ? used with { LastTurn = null } : null,
-            row.NotRun, cause?.Round, Crossed: cause?.Crossed, NeverBegan: began ? null : true);
+            row.NotRun, cause?.Round, Crossed: cause?.Crossed, NeverBegan: began ? null : true, Reasons: reasons);
     }
 
     // Neither a script's own "checks" nor a subflow's published returns are check evidence.
@@ -203,9 +209,10 @@ public static class Facts
     private const int ProblemLength = 240;
 
     // What a block said was wrong: the problem (its output field "problem") as one line of limited length, and where
-    // the fault lay (its field "fault"); null for what it did not say. The sentence is the word of an agent, read from
-    // a run that is still kept, and never part of the facts.
-    public static (string? Problem, string? Fault) Said(string? output)
+    // the fault lay (its field "fault"), and why it sent the work back (its field "reasons"); null for what it did not say.
+    // The sentence and the criterion of a reason are the words of an agent, read from a run that is still kept, and never
+    // part of the facts.
+    public static (string? Problem, string? Fault, ReturnReason[]? Reasons) Said(string? output)
     {
         try
         {
@@ -213,10 +220,18 @@ public static class Facts
             if (parsed.RootElement.ValueKind != JsonValueKind.Object) return default;
             var line = string.Join(' ', (Text(parsed.RootElement, "problem") ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
             return (line.Length == 0 ? null : line.Length <= ProblemLength ? line : line[..(ProblemLength - 1)] + "…",
-                Text(parsed.RootElement, "fault") is { } fault && Faults.Contains(fault) ? fault : null);
+                Text(parsed.RootElement, "fault") is { } fault && Faults.Contains(fault) ? fault : null, Reasons(parsed.RootElement));
         }
         catch (JsonException) { return default; }
     }
+
+    // The reasons an agent gave for sending the work back, one for each finding. One with a "why" that is not of the list
+    // is left out; a criterion that is a sentence rather than a number such as AC-2 is left out of its reason.
+    private static ReturnReason[]? Reasons(JsonElement output) =>
+        output.TryGetProperty("reasons", out var given) && given.ValueKind == JsonValueKind.Array
+            && given.EnumerateArray().Where(r => r.ValueKind == JsonValueKind.Object && Whys.Contains(Text(r, "why"))).Take(ReasonsLimit)
+                .Select(r => new ReturnReason(Text(r, "why")!, Text(r, "criterion")?.Trim() is { } criterion && IsName(criterion, CriterionLength) ? criterion : null)).ToArray()
+                is { Length: > 0 } reasons ? reasons : null;
 
     public static string? Problem(string? output) => Said(output).Problem;
 
@@ -304,6 +319,10 @@ public static class Stats
     // Whether a round began: not one its limit stopped, and not one a pause holds or held until its run ended.
     private static bool Began(BlockFact block) => !block.NotRun && block.NeverBegan != true;
 
+    // Why the agent of a round that sent work back did so, one for each of its findings.
+    private static IEnumerable<string> ReasonsOf(RunFact run, string? block, int? round) =>
+        run.Blocks.Where(b => b.Block == block && b.Round == round && b.Reasons != null).SelectMany(b => b.Reasons!);
+
     private static object Summary(IReadOnlyList<RunFact> runs)
     {
         var ended = runs.Where(r => r.EndedAt != null).ToList();
@@ -318,6 +337,9 @@ public static class Stats
             verdicts = Count(runs, r => r.Verdict) is { Count: > 0 } verdicts ? verdicts : null,
             // How often work was sent back, and in how many of the runs.
             sentBack, sentBackPerRun = Math.Round((double)sentBack / runs.Count, 2), runsWithRework = runs.Count(r => WaysBack(r).Any()),
+            // Why the agents sent it back, one for each finding; a round that sent work back to several blocks counts once.
+            reasons = Count(runs.SelectMany(r => SentBack(r).Select(b => (b.CauseBlock, b.CauseRound)).Distinct().SelectMany(from => ReasonsOf(r, from.CauseBlock, from.CauseRound))),
+                why => why) is { Count: > 0 } reasons ? reasons : null,
             // What a person had to do that the workflow did not plan: answer a question, retry, cancel, restart.
             unplanned = new
             {
@@ -396,6 +418,7 @@ public static class Stats
                 {
                     from = back.Key.From, port = back.Key.Port, to = back.Key.To, rounds = back.All.Count, runs = back.All.Select(x => x.Run.Id).Distinct().Count(),
                     faults = Count(back.Rounds, x => x.Block.Fault) is { Count: > 0 } faults ? faults : null,
+                    reasons = Count(back.Rounds.SelectMany(x => ReasonsOf(x.Run, x.Block.CauseBlock, x.Block.CauseRound)), why => why) is { Count: > 0 } reasons ? reasons : null,
                     // A subflow contributes only failures linked to the exact exit that sent this round back.
                     failedChecks = Count(back.Rounds.SelectMany(x => x.Run.Blocks.Where(b => b.Block == x.Block.CauseBlock && b.Round == x.Block.CauseRound && b.Checks != null)
                         .SelectMany(b => b.Checks!.Where(c => c.Status == "fail").Select(c => c.Name))

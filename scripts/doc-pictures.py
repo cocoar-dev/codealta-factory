@@ -135,7 +135,8 @@ def story(kind, number, title, method, minutes, model="claude-opus-5-5"):
         review(1, "pass", **after("gates", "pass", 1))
     elif kind == "rework":
         gates(0, **after("implement", "next"))
-        review(0, "rework", {"findings": f"- No test covers `{method}` for a book nobody borrowed.", "problem": f"No test covers {method} for a book nobody borrowed."}, **after("gates", "pass"))
+        review(0, "rework", {"findings": f"- No test covers `{method}` for a book nobody borrowed.", "problem": f"No test covers {method} for a book nobody borrowed.",
+            "reasons": REASONS[number % len(REASONS)]}, **after("gates", "pass"))
         implement(1, {"problem": "The test for a book nobody borrowed was missing: the task did not name the case.", "fault": "work"}, **after("review", "rework"))
         gates(1, **after("implement", "next", 1))
         review(1, "pass", **after("gates", "pass", 1))
@@ -170,6 +171,9 @@ def story(kind, number, title, method, minutes, model="claude-opus-5-5"):
     add("post", 0, "done", "next", {"url": f"https://github.com/example/bookshelf/issues/{number}#issuecomment-1"}, 0.05, **after("summarize", "next"))
     return rows, events
 
+
+# Why the review of a run sent the work back, one of these for each run of the kind "rework".
+REASONS = [[{"why": "untested", "criterion": "AC-2"}], [{"why": "missing"}], [{"why": "missing"}, {"why": "untested", "criterion": "AC-3"}]]
 
 # (kind, the number of the issue, its title, the method it asks for, minutes ago, verdict). The first six are the runs
 # the list shows at its top; the others are the history the Insights view counts, the oldest on an earlier version of

@@ -535,14 +535,14 @@ public sealed partial class AgentModule(BlockContext block, IScriptEngine engine
         text.Append(german
             ? "Schreib, was Menschen lesen (`summary`, Fragen, Texte für Kommentare), auf Deutsch; JSON-Schlüssel und Ports bleiben, wie sie sind.\n"
             : "Write what people read (`summary`, questions, text for comments) in English; JSON keys and ports stay as they are.\n");
-        // Who sends work back says what is wrong, and who dealt with it says what it was: one sentence each, so that
+        // Who sends work back says what is wrong and why it comes back, and who dealt with it says what it was, so that
         // what repeats over many runs can be told from the runs themselves.
         if (WaysBack(block.Definition, block.Execution.BlockId).Where(settings.Ports.Contains).ToArray() is { Length: > 0 } back)
         {
             var named = string.Join(german ? " oder " : " or ", back.Select(port => "`" + port + "`"));
             text.Append(german
-                ? $"Wählst du {named}, geht die Arbeit zurück: Ergänze dann im JSON-Block `\"problem\"`, einen Satz, der sagt, was nicht stimmt.\n"
-                : $"When you choose {named}, the work goes back: add `\"problem\"` to the JSON block then, one sentence that says what is wrong.\n");
+                ? $"Wählst du {named}, geht die Arbeit zurück: Ergänze dann im JSON-Block `\"problem\"`, einen Satz, der sagt, was nicht stimmt, und `\"reasons\"`, eine Liste mit einem Eintrag je Befund, etwa `[{{\"why\": \"unmet\", \"criterion\": \"AC-2\"}}]`. `why` sagt, warum die Arbeit zurückkommt: `missing` (die Anforderung stand nirgends), `unclear` (sie stand da, ließ sich aber verschieden lesen), `unmet` (sie war klar, und die Arbeit erfüllt sie nicht), `untested` (kein Test belegt es, oder ein Test prüft nicht, was sein Name sagt) oder `defect` (ein technischer Fehler, zu dem keine Anforderung etwas sagt). Urteile danach, was vor der Arbeit geschrieben stand, nicht danach, was du jetzt weißt. `criterion` ist die Nummer des Kriteriums, um das es geht; lass es weg, wenn es keine hat.\n"
+                : $"When you choose {named}, the work goes back: add `\"problem\"` to the JSON block then, one sentence that says what is wrong, and `\"reasons\"`, a list with one entry for each finding, such as `[{{\"why\": \"unmet\", \"criterion\": \"AC-2\"}}]`. `why` says why the work comes back: `missing` (the requirement was written nowhere), `unclear` (it was written, but could be read in more than one way), `unmet` (it was clear, and the work does not meet it), `untested` (no test proves it, or a test does not check what its name says) or `defect` (a technical fault no requirement speaks of). Judge by what was written before the work, not by what you know now. `criterion` is the number of the criterion it is about; leave it out when it has none.\n");
         }
         if (why?.Given.Length > 0) text.Append(german
             ? "Ergänze im JSON-Block `\"problem\"`, einen Satz, der sagt, was tatsächlich das Problem war, jetzt, wo du es bearbeitet hast, und `\"fault\"`, wo es lag: `work` (in der Arbeit), `check` (die Prüfung oder Rückgabe selbst war falsch) oder `environment` (der Rechner oder etwas außerhalb der Arbeit).\n"

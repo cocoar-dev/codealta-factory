@@ -139,12 +139,18 @@ public sealed record RunRepo(string Name, string Directory, string? TargetBranch
 // them, which the service blacks out of what it keeps.
 public sealed record EnvironmentValues(Dictionary<string, string>? Values, string[] Secrets, string? Problem = null);
 
+// Why an agent sent work back, for one of its findings. Why: missing (the requirement was written nowhere), unclear (it could
+// be read in more than one way), unmet (it was clear, and the work does not meet it), untested (no test proves it) or
+// defect (a technical fault no requirement speaks of). Criterion: the number of the acceptance criterion, such as AC-2.
+public sealed record ReturnReason(string Why, string? Criterion = null);
+
 // Status is running, asking (an agent needs an answer: Question, in its Session, and at QuestionUrl when it was put
 // to the source of the run), waiting (for a decision), failed, done, or cancelled (with its run).
 // StartedAt and EndedAt are times in UTC.
 // Cause: what led to this round. Usage: what its agents cost. NotRun: the round did not start, as the round limit was
 // reached. NeverBegan: a pause held the round, and its run ended before it began. Problem and Fault: what the block said was wrong, in a sentence, and where the fault lay (work, check or
-// environment); a list of runs leaves both out. CarriedFrom: the run this round comes from, carried over into a run
+// environment). Reasons: why its agent sent the work back, one for each finding. A list of runs leaves all three out.
+// CarriedFrom: the run this round comes from, carried over into a run
 // that continues it; it counts for no limit, cost or time of this run. CarriedChanged, CarriedUnconfirmed: as the preview
 // said them when the round was carried (CarriedResult). CarriedType: the type of the block that made the round, which
 // its output is of, whatever type the block of that id has now. SentBack: the run ran this round because work was sent
@@ -156,7 +162,7 @@ public sealed record BlockInfo(string Block, int Round, string Status, string? P
     DialogEntry[]? Dialog = null, string? Brief = null, BlockCause? Cause = null, BlockUsage? Usage = null, bool NotRun = false,
     string? Problem = null, string? Fault = null, InvocationMeasure? Invocation = null,
     string? CarriedFrom = null, bool CarriedChanged = false, bool CarriedUnconfirmed = false, string? CarriedType = null, bool SentBack = false,
-    string? CarriedWas = null, bool NeverBegan = false)
+    string? CarriedWas = null, bool NeverBegan = false, ReturnReason[]? Reasons = null)
 {
     // The same evidence for the person in the decision dialog and the delegated agent.
     public const int ShownOutput = 200 * 1024;

@@ -219,6 +219,43 @@ public class EvidenceTests
         Assert.DoesNotContain("old file", JsonSerializer.Serialize(fact, Facts.Json));
     }
 
+    [Theory]
+    [InlineData("en", "Judge by what was written before the work")]
+    [InlineData("de", "Urteile danach, was vor der Arbeit geschrieben stand")]
+    public async Task An_agent_that_sends_work_back_says_why_for_each_finding(string language, string asked)
+    {
+        await using var factory = new TestFactory();
+        factory.Workflow("review", [Agent("work", "Do it."), Agent("review", "Check it.", "pass", "rework")],
+            ["start.next -> work", "work.next -> review", "review.rework -> work", "review.pass -> end"]);
+        var rounds = 0;
+        factory.Alta.Answer = request => !request.Title.Contains("review") ? Result("next") : Interlocked.Increment(ref rounds) == 1
+            ? "Done.\n```json\n" + """{"port": "rework", "summary": "Not yet.", "reasons": [{"why": "unmet", "criterion": " AC-2 "}, {"why": "unmet", "criterion": "the one that says what happens to a book nobody lent"}, {"why": "untested"}, {"why": "bad luck"}, "defect"]}""" + "\n```"
+            // A round that passes sends nothing back, whatever it says.
+            : "Done.\n```json\n" + """{"port": "pass", "summary": "Good.", "reasons": [{"why": "missing"}]}""" + "\n```";
+        var run = await factory.Core.Engine.Start(factory.Load("review"), factory.Request("review") with { Language = language }, "alta-1");
+        await factory.Until(run.Id, r => r.Status == RunStatus.Finished, "the work passes the second review");
+
+        var prompts = factory.Alta.Sent.Select(s => s.Request).ToList();
+        var review = prompts.First(r => r.Title.Contains("review")).Prompt;
+        Assert.Contains(asked, review);
+        Assert.Contains("""[{"why": "unmet", "criterion": "AC-2"}]""", review);
+        Assert.All(Facts.Whys, why => Assert.Contains($"`{why}`", review));
+        Assert.DoesNotContain("reasons", prompts.First(r => r.Title.Contains("work")).Prompt);
+
+        var counted = Of(await Stats(factory), "review");
+        Assert.Equal("""{"unmet":2,"untested":1}""", counted["rework"]!.AsArray().Single()!["reasons"]!.ToJsonString());
+        Assert.Equal("""{"unmet":2,"untested":1}""", counted["counts"]!["reasons"]!.ToJsonString());
+        // The run says the criterion too; a sentence is no number of one. A list of runs does not read the outputs for it.
+        var sent = (await factory.Core.Engine.Get(run.Id, false)).Blocks.Single(b => b is { Block: "review", Round: 0 });
+        Assert.Equal([new("unmet", "AC-2"), new("unmet"), new("untested")], sent.Reasons!);
+        Assert.All((await factory.Core.Engine.List("project-1")).Single().Blocks, b => Assert.Null(b.Reasons));
+        // The facts that outlive the run keep why, and not which criterion.
+        await using var db = factory.Core.Store.Open();
+        var fact = JsonSerializer.Serialize(Facts.Of((await db.Runs.FindAsync(run.Id))!, db.Blocks.Where(b => b.RunId == run.Id).ToList(), db.Events.Where(e => e.RunId == run.Id).ToList()), Facts.Json);
+        Assert.Contains("""["unmet","unmet","untested"]""", fact);
+        Assert.DoesNotContain("AC-2", fact);
+    }
+
     [Fact]
     public async Task A_block_reports_a_verdict_and_numbers_and_a_person_can_judge_a_run_afterwards()
     {

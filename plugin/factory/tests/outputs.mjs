@@ -16,6 +16,12 @@ assert.deepEqual(sectionsOf(JSON.stringify({changedFiles: ["web/src/__tests__/a.
     {kind: "markdown", title: "pushed", content: "✓ yes"},
     {kind: "markdown", title: "committed", content: "✗ no"},
 ]);
+// Why an agent sent work back reads as a list; a field of that name with anything else in it stays JSON.
+assert.deepEqual(sectionsOf(JSON.stringify({summary: "Not yet", reasons: [{why: "unmet", criterion: "AC-2"}, {why: "untested"}]})), [
+    {kind: "markdown", title: null, content: "Not yet"},
+    {kind: "markdown", title: "Why it came back", content: "- specified, not met · `AC-2`\n- not proven by a test"},
+]);
+assert.equal(sectionsOf(JSON.stringify({summary: "Done", reasons: [{cause: 1}]}))[1].kind, "code");
 // Empty fields say nothing.
 assert.deepEqual(sectionsOf(JSON.stringify({summary: "Done", note: "", extra: null})), [{kind: "markdown", title: null, content: "Done"}]);
 
