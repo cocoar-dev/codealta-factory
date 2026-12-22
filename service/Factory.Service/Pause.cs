@@ -114,7 +114,7 @@ public sealed partial class RunEngine
             run.Pause = null;
             Record(db, runId, "resume", by: by);
             // The run keeps its status and its error: a round that begins changes no round that failed.
-            waits = Owns(run) && started.Any(next => definition.Block(next.BlockId).Type == "wait");
+            waits = Owns(run) && started.Any(next => definition.Block(next.BlockId).ManualDecision);
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
             attention = Attention(run, definition, started, run.Status);

@@ -40,7 +40,7 @@ public static class Facts
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
     public static readonly string[] Faults = ["work", "check", "environment"];
     private const int MetricsLimit = 20, MetricName = 40, LabelsLimit = 20, LabelLength = 50;
-    private static readonly string[] Actors = ["canvas", "agent", "alta", "trigger", "block", "person"];
+    private static readonly string[] Actors = ["canvas", "agent", "alta", "trigger", "block", "person", "delegated", "skip"];
     private static readonly string[] CheckStates = ["pass", "fail", "skip"];
 
     // A label of a tracker is written by people: it is kept when it reads as a name, not as a sentence.
@@ -72,7 +72,7 @@ public static class Facts
             .ToDictionary(input => input.Name, input => inputs[input.Name]);
         // A run that went on where another stood records every cause: one of its rounds without a cause has none.
         var walk = RunEngine.WalkOf(run);
-        var blocks = rows.OrderBy(row => row.Id).Select(row => Of(row, definition?.Blocks.FirstOrDefault(b => b.Id == row.BlockId), CauseOf(row, rows, definition, walk == null))).ToArray();
+        var blocks = rows.OrderBy(row => row.Id).Select(row => Of(row, definition?.Blocks.FirstOrDefault(b => b.Id == row.BlockId), CauseOf(row, rows, definition, walk == null), events)).ToArray();
         var given = run.Verdict == null ? null : JsonSerializer.Deserialize<RunVerdict>(run.Verdict, WorkflowDefinition.Json);
         var judged = blocks.LastOrDefault(b => b.Verdict != null);
         return new RunFact(run.Id, run.Project, run.Space, run.Workflow, definition == null ? "" : Fingerprint(definition), source?.Kind ?? "text", Hashed(run.SourceKey),
@@ -107,7 +107,7 @@ public static class Facts
                 && definition.Connections.Any(c => c.From == r.BlockId && c.Port == r.Port && c.To == row.BlockId))
             .OrderBy(r => r.EndedAt).ThenBy(r => r.Id).Select(r => new BlockCause(r.BlockId, r.Port!, r.Round)).LastOrDefault();
 
-    private static BlockFact Of(BlockRow row, BlockDefinition? block, BlockCause? cause)
+    private static BlockFact Of(BlockRow row, BlockDefinition? block, BlockCause? cause, IReadOnlyList<EventRow> events)
     {
         string? fault = null, verdict = null, decidedBy = null;
         var hadNote = false;
@@ -147,8 +147,11 @@ public static class Facts
             ? Math.Max(0, ((DateTime.TryParse(entry.AnsweredAt, null, System.Globalization.DateTimeStyles.RoundtripKind, out var to) ? to : row.EndedAt ?? from) - from).TotalSeconds) : 0);
         var began = !RunEngine.NeverBegan(row);
         var whole = began && row.EndedAt is { } ended ? Math.Max(0, (ended - row.StartedAt).TotalSeconds) : (double?)null;
-        // A wait block does nothing but wait for a person.
-        var waited = block?.Type == "wait" ? whole ?? 0 : asked;
+        // A delegated decision only waits for a person after handing the round back.
+        var waited = block?.ManualDecision == true ? whole ?? 0 : asked;
+        if (block is { Type: "wait", DecisionMode: "agent" } && row.EndedAt is { } end
+            && events.LastOrDefault(e => e.Kind == "escalate" && e.BlockId == row.BlockId && e.Round == row.Round) is { } handoff)
+            waited = Math.Max(0, (end - handoff.At).TotalSeconds);
         return new BlockFact(row.BlockId, block?.Type ?? "", block?.Use, block?.UseVersion, row.Round, row.Status, row.Port, cause?.Block, cause?.Port,
             row.StartedAt, row.EndedAt, whole is { } all ? Math.Round(Math.Max(0, all - waited), 1) : null, Math.Round(waited, 1), dialog.Count,
             dialog.Where(d => d.AnsweredIn != null).Select(d => d.AnsweredIn!).Distinct().ToArray(), decidedBy, hadNote, fault, verdict, metrics, checks,

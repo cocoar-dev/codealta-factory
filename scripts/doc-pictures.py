@@ -382,6 +382,32 @@ def editor_decision(window, runs):
     edit(window, "issue-to-merge", "approval")
 
 
+def decision_choice(window, label, value):
+    selector = json.dumps('.ff-panel select[aria-label="' + label + '"]')
+    window.until(f"""() => {{
+        const s = document.querySelector({selector});
+        if (!s) return false;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '{value}');
+        s.dispatchEvent(new Event('change', {{bubbles:true}}));
+        return true;
+    }}""", label)
+
+
+def editor_delegated(window, runs):
+    editor_decision(window, runs)
+    decision_choice(window, "Decision mode", "agent")
+    window.until("() => !!document.querySelector('.ff-mode-agent')", "delegated decision")
+    time.sleep(0.5)
+
+
+def editor_skipped(window, runs):
+    editor_decision(window, runs)
+    decision_choice(window, "Decision mode", "skip")
+    decision_choice(window, "Skip to port", "stop")
+    window.until("() => document.querySelector('.ff-mode-skip')?.innerText.includes('stop')", "fixed decision port")
+    time.sleep(0.5)
+
+
 def editor_retrospective(window, runs):
     edit(window, "retrospective")
 
@@ -807,7 +833,7 @@ def start_dialog(window, runs):
 
 
 # The pictures, by the name of their files (factory-<name>-dark.webp and -light.webp), in the order they are taken.
-SCENES = {"editor": editor, "editor-sides": editor_sides, "editor-line": editor_line, "editor-limit": editor_limit, "editor-appearance": editor_appearance, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective, "editor-read-only": editor_read_only,
+SCENES = {"editor": editor, "editor-sides": editor_sides, "editor-line": editor_line, "editor-limit": editor_limit, "editor-appearance": editor_appearance, "editor-gates": editor_gates, "editor-decision": editor_decision, "editor-delegated": editor_delegated, "editor-skipped": editor_skipped, "editor-automations": editor_automations, "editor-retrospective": editor_retrospective, "editor-read-only": editor_read_only,
           "model-profiles": model_profiles, "runs-waiting": runs_list, "start-dialog": start_dialog, "start-inputs": start_inputs, "run-running": run_running, "run-token": run_token, "run-pausing": run_pausing, "run-paused": run_paused, "run-asking": run_asking,
           "run-waiting": run_waiting, "run-changed": run_changed, "run-continue": run_continue, "run-token-move": run_token_move, "run-continue-map": run_continue_map, "run-carried": run_carried, "run-finished": run_finished, "run-step": run_step, "run-checks": run_checks, "run-events": run_events, "cancel-dialog": cancel_dialog,
           "clean-up": clean_up, "insights": insights, "insights-more": insights_more, "insights-run": insights_run, "settings": factory_settings}
@@ -909,7 +935,8 @@ def dress(window):
     """The window as the pictures show it: their size, the canvas alone, and the zoom at which its texts read well in a
     page of the docs. Nothing of it outlasts the throwaway profile."""
     window.call("resize_page", {"width": WIDTH, "height": HEIGHT})
-    press = "(title) => { const b = [...document.querySelectorAll('button')].find(b => (b.title || b.getAttribute('aria-label') || '').startsWith(title)); if (!b) return false; b.click(); return true; }"
+    # The title bar folds while we prepare the project. Target its zoom, not the canvas zoom.
+    window.alta("settings", "set", "appearance.title_bar_buttons", "always")
     # The Explorer of CodeAlta is closed, and so is its Welcome tab: the pictures show the canvas.
     window.eval("() => { const explorer = document.querySelector('button[title=\"Explorer\"]'); if (explorer?.getAttribute('aria-expanded') === 'true') explorer.click();"
                 " const welcome = [...document.querySelectorAll('.flexlayout__tab_button')].find(t => t.textContent.trim() === 'Welcome')?.querySelector('.flexlayout__tab_button_trailing');"
@@ -919,11 +946,12 @@ def dress(window):
     window.eval("() => { let s = document.getElementById('doc-pictures'); if (!s) { s = document.createElement('style'); s.id = 'doc-pictures'; document.head.append(s); }"
                 " s.textContent = '.bp6-toast-container, .bp6-overlay-toast-container, #flexlayout-tabbutton-session-draft, #flexlayout-tabbutton-session-draft + .flexlayout__tabset_tab_divider"
                 " { display: none !important } .ff-mass-breath { display: none !important }'; return true; }")
-    window.eval(f"() => ({press})('Zoom')")
+    window.until("() => !!document.querySelector('button.window-zoom')", "the zoom of the window")
+    window.eval("() => { document.querySelector('button.window-zoom').click(); return true; }")
     for _ in range(8):
         if window.eval("() => document.querySelector('button.window-zoom')?.textContent.trim()") == ZOOM:
             break
-        window.eval(f"() => ({press})('Zoom in')")
+        window.eval("""() => { document.querySelector('.window-zoom-steps button[aria-label="Zoom in"]')?.click(); return true; }""")
         time.sleep(0.4)
     else:
         raise AssertionError(f"waited in vain: the zoom of the window at {ZOOM}")
@@ -996,7 +1024,7 @@ def take(window, project, runs, names, out):
                 if name == "settings":
                     window.eval("""() => { document.querySelector('button[aria-label="Close settings"], button[title="Close settings"]')?.click(); return true; }""")
                     window.until("() => !document.querySelector('.ff-settings')", "settings closed")
-                if name == "editor-appearance":
+                if name in ("editor-appearance", "editor-delegated", "editor-skipped"):
                     click(window, ".ff-bar button", "Discard")
                 if name in OVERVIEW:
                     parts[name] = path

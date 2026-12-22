@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {actionOf, versionsApart, cancelNote, cleanupText, continueAsked, continueRequest, continuedTo, countsOf, effectsAgreed, exitsOf, gatesAgreed, freshChoice, previewAsked, previewChange, previewCurrent, previewIdle, previewRead, previewRun, givenTo, resetEach, resetSaid, runStanding,
-    heldOf, manipulation, needsYou, filters, groupOf, placeOf, placesNamed, placesEditable, putAt, stands, addAt, takeAway, dropCounts, pointsOf, placeChoices, countersOf, resetsOffered, resetsShown, resetAnswered, resetAsked, mapRows, mappedTo, decisionOf, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
+    heldOf, manipulation, needsYou, filters, groupOf, placeOf, placesNamed, placesEditable, putAt, stands, addAt, takeAway, dropCounts, pointsOf, placeChoices, countersOf, resetsOffered, resetsShown, resetAnswered, resetAsked, mapRows, mappedTo, decisionActor, decisionOf, escalationOf, manualSummary, flowOf, groupRuns, happenings, headline, inputError, inputsOf, lastRepos, outcomeOf, repoError, reposOf, runState, sentBack, sourceOf, usageOf, waitedOf,
     worktreesOf} from "../ui/runs.js";
 import {announcement, flowsOf, massesOf, newTokens, pointBefore, pointMeant, standsAt, tokenKey, tokenLine, tokenPlaces, tokenText} from "../ui/tokens.js";
 import {edgeKey, viewOf} from "../ui/graph.js";
@@ -59,6 +59,41 @@ assert.deepEqual(actionOf(asking), {kind: "answer", block: "triage"});
 const release = {blocks: [{id: "approval", type: "wait", ports: ["approve", "reject"]}], connections: []};
 assert.deepEqual(actionOf(waiting, release), {kind: "decide", block: "approval", ports: ["approve", "reject"]});
 assert.deepEqual(actionOf(waiting), {kind: "decide", block: "approval", ports: []});
+
+// Only a manual decision starts a summary. An automatic one needs no person until it escalates this round.
+{
+    const manual = {...release.blocks[0], summarize: true};
+    const agent = {...manual, decisionMode: "agent"};
+    const definition = {blocks: [agent], connections: []};
+    assert.equal(manualSummary(manual), true);
+    assert.equal(manualSummary({...manual, decisionMode: "manual"}), true);
+    assert.equal(manualSummary(agent), false);
+    assert.equal(manualSummary({...manual, decisionMode: "skip"}), false);
+    const step = block("approval", "running", {startedAt: "2026-12-09T08:01:00"});
+    const auto = run("a", "running", [step]);
+    const now = Date.parse("2026-12-09T08:05:00Z");
+    assert.equal(runState(auto), "running");
+    assert.notEqual(actionOf(auto, definition)?.kind, "decide");
+    assert.equal(waitedOf(auto, definition, now), 0);
+    const event = {at: "2026-12-09T08:03:00", kind: "escalate", block: "approval", round: 0, detail: "Missing evidence"};
+    const handed = {...auto, blocks: [{...step, status: "waiting", reason: event.detail}], events: [event]};
+    assert.equal(escalationOf(handed, step), event);
+    assert.equal(escalationOf(handed, {...step, round: 1}), undefined);
+    assert.equal(manualSummary(manual, event), false);
+    assert.deepEqual(actionOf(handed, definition), {kind: "decide", block: "approval", ports: manual.ports});
+    assert.equal(waitedOf(handed, definition, now), 120000);
+    const done = {...auto, blocks: [{...step, status: "done", endedAt: "2026-12-09T08:04:00"}]};
+    const decide = {...event, kind: "decide", at: done.blocks[0].endedAt, detail: "reject", by: {kind: "canvas"}};
+    const human = {...done, events: [event, decide]};
+    assert.equal(waitedOf(human, definition, now), 60000);
+    assert.deepEqual(happenings(human).slice(1), [event, decide]);
+    for (const kind of ["delegated", "skip"]) {
+        const automatic = {...done, events: [{...decide, by: {kind}}]};
+        assert.equal(waitedOf(automatic, null, now), 0);
+        assert.equal(decisionOf(automatic, step).by.kind, kind);
+        assert.notEqual(decisionActor(kind), decisionActor("agent"));
+    }
+}
 assert.deepEqual(actionOf(failed), {kind: "retry", block: "lint"});
 assert.deepEqual(actionOf(working), {kind: "cancel"});
 assert.equal(actionOf(done), null);

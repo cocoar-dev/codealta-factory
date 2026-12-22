@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {limitsReturns, limitReturns, returnLimit, cardSize, presentation, setSide, automationText, checksParagraph, automationWorkflows, ERROR, canFail, commandOf, repoPlaceholders, repoProblems, handlesOf, outputOf, placeholderValue, addBlock, arrange, briefingOf, checksOf, loopsOf, openPorts, pathOf, placeAfter, problemsOf, tagOf, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, pointsOf, crosses, portsOf, removeBlock, renameBlock, routesOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
+import {limitsReturns, limitReturns, returnLimit, cardSize, presentation, setSide, automationText, checksParagraph, automationWorkflows, ERROR, canFail, commandOf, repoPlaceholders, repoProblems, handlesOf, outputOf, placeholderValue, addBlock, arrange, briefingOf, checksOf, loopsOf, openPorts, pathOf, placeAfter, problemsOf, tagOf, connect, copyOf, detach, paste, presetPrompt, withPresets, disconnect, edgeKey, emptyWorkflow, extract, incoming, latestBlocks, layoutOf, pointsOf, crosses, portsOf, removeBlock, renameBlock, routesOf, skipPortOf, subflowState, updateBlock, updateWorkflow, validId, viewOf} from "../ui/graph.js";
 
 // An agent block has one port until it is given others; what the workflow says for all agents is left out when it is empty.
 const withAgent = addBlock(emptyWorkflow(), "agent");
@@ -43,6 +43,24 @@ assert.deepEqual(portsOf(lint, definition), ["pass", "fail"]);
 assert.deepEqual(portsOf(approval, definition), ["approve", "revise"]);
 // A new wait block has an agent sum up for the person what the decision is about.
 assert.equal(definition.blocks.find(b => b.id === approval).summarize, true);
+// A skip always needs a deliberate choice. Adding ports preserves it; removing that port restores Manual,
+// never another port (in particular, not the first one, "approve").
+{
+    const wait = d => d.blocks.find(b => b.id === approval);
+    const manual = updateBlock(definition, approval, {prompt: "Check it", tier: "quick", reads: [review], source: "summary"});
+    assert.equal(wait(manual).decisionMode, undefined);
+    const agent = updateBlock(manual, approval, {decisionMode: "agent", decisionInstructions: "Require passing tests."});
+    const skip = updateBlock(agent, approval, {decisionMode: "skip"});
+    assert.equal(skipPortOf(wait(skip)), null);
+    assert.equal(skipPortOf({...wait(skip), skipPort: "missing"}), null);
+    const chosen = updateBlock(skip, approval, {skipPort: "revise"});
+    const more = updateBlock(chosen, approval, {ports: ["approve", "revise", "stop"]});
+    assert.equal(skipPortOf(wait(more)), "revise");
+    assert.deepEqual(handlesOf(approval, chosen), handlesOf(approval, manual));
+    const removed = updateBlock(more, approval, {ports: ["approve"]});
+    assert.deepEqual(wait(removed), {...wait(manual), ports: ["approve"], decisionInstructions: "Require passing tests."});
+    assert.equal(skipPortOf(wait(chosen)), "revise");
+}
 assert.deepEqual(portsOf("start", definition), ["next"]);
 assert.deepEqual(portsOf("end", definition), []);
 

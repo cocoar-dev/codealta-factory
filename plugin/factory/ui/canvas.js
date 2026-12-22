@@ -8,7 +8,7 @@ import {Callout, NonIdealState, Spinner, Tag} from "@blueprintjs/core";
 import {Background, ControlButton, Controls, MarkerType, ReactFlow} from "@xyflow/react";
 import {html, useAlta, useRpc, useVisible} from "codealta";
 import {styles} from "./styles.js";
-import {at, cleanupText, continuable, continuedTo, countersOf, countsOf, flowOf, groupRuns, pointsOf, previewChange, previewRun, resetAnswered, resetSaid, roundType, stands as runStands, versionsApart} from "./runs.js";
+import {at, cleanupText, continuable, continuedTo, countersOf, countsOf, escalationOf, flowOf, groupRuns, pointsOf, previewChange, previewRun, resetAnswered, resetSaid, roundType, stands as runStands, versionsApart} from "./runs.js";
 import {gateResult} from "./outputs.js";
 import {Action, Field, Segmented, Select, Text, icon, rich} from "./controls.js";
 import {stops, workflowName, fitOptions, attempts, span} from "./catalog.js";
@@ -632,6 +632,7 @@ export default function FactoryFlow() {
                 : {reached: status != null || passed(full(id)), passed: status == null && passed(full(id)),
                     port: block?.type === "end" ? undefined : latestHere[id]?.port, round: latestHere[id]?.round ?? 0,
                     since: latestHere[id]?.status === "running" ? span(at(latestHere[id].startedAt), now) : null, carried: latestHere[id]?.carriedFrom != null,
+                    escalated: block?.decisionMode === "agent" && !!latestHere[id] && !!escalationOf(boardRun, latestHere[id]),
                     was: latestHere[id]?.carriedWas ?? null};
             const open = editable ? openPorts(drawn, id) : [];
             const wrong = editable ? problems.filter(problem => problem.block === id).length : 0;
@@ -1195,7 +1196,7 @@ export default function FactoryFlow() {
                         if (draft?.dirty) { setFailure(t("Save the workflow first.")); return; }
                         setTrail(current => [...current, name]); setName(flow); setDraft(null); select(null);
                     }}
-                    models=${models.data ?? []} profiles=${catalog.data?.profiles ?? []} openPreset=${path => { if (presetPath.test(path ?? "")) alta.host.openFile(path); }}
+                    models=${models.data ?? []} catalog=${catalog.data?.models ?? []} profiles=${catalog.data?.profiles ?? []} openPreset=${path => { if (presetPath.test(path ?? "")) alta.host.openFile(path); }}
                     canOpen=${scriptName.test(definition.blocks.find(b => b.id === selected)?.file ?? "") && files.includes(definition.blocks.find(b => b.id === selected)?.file)}
                     openScript=${file => { if (scriptName.test(file ?? "")) alta.host.openFile(name.startsWith("shared/") ? read.folder + "/" + file : ".alta/factory/workflows/" + name + "/" + file); }}/>`
                 : html`<${WorkflowSettings} name=${name} definition=${definition} edit=${edit} models=${models.data ?? []} automations=${automations} project=${projectSettings} invoke=${invoke} busy=${busy}

@@ -165,8 +165,8 @@ public static class Subflows
             PullRequest = b.PullRequest == null ? null : Placeholders.Rebase(b.PullRequest, prefix, own),
             Head = b.Head == null ? null : Placeholders.Rebase(b.Head, prefix, own),
             // What the subflow tells its agents, and the model it gives them, stay with its agents.
-            Prompt = b.Type == "agent" && !string.IsNullOrWhiteSpace(inner.Context) ? inner.Context + "\n\n" + b.Prompt : b.Prompt,
-            ModelProfile = b.Type == "agent" && b.ModelProfile == null && b.Model == null && b.Tier == null ? inner.DefaultModelProfile : b.ModelProfile,
+            Prompt = (b.Type == "agent" || b.DecisionMode == "agent") && !string.IsNullOrWhiteSpace(inner.Context) ? inner.Context + "\n\n" + b.Prompt : b.Prompt,
+            ModelProfile = (b.Type == "agent" || b.DecisionMode == "agent") && b.ModelProfile == null && b.Model == null && b.Tier == null ? inner.DefaultModelProfile : b.ModelProfile,
         }).ToArray();
 
         var shown = inner with { Blocks = inner.Blocks.Select(b => b with { Script = null }).ToArray() };

@@ -40,6 +40,31 @@ public class WorkflowSchemaTests
         }
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Only_a_wait_can_choose_a_decision_mode_and_skip_needs_a_port(int format)
+    {
+        var schema = JsonSchema.FromText(ReadSchema(format));
+        var block = new JsonObject { ["id"] = "choose", ["type"] = "wait", ["ports"] = new JsonArray("approve") };
+        var flow = new { version = format, blocks = new[] { block }, connections = new[] {
+            new { from = "start", port = "next", to = "choose" }, new { from = "choose", port = "approve", to = "end" } } };
+        bool Valid() => schema.Evaluate(JsonSerializer.SerializeToElement(flow)).IsValid;
+        Assert.True(Valid());
+        block["decisionMode"] = "auto";
+        Assert.False(Valid());
+        block["decisionMode"] = "skip";
+        Assert.False(Valid());
+        block["skipPort"] = "approve";
+        Assert.True(Valid());
+        block["decisionMode"] = "agent";
+        block["decisionInstructions"] = "Verify the result.";
+        Assert.True(Valid());
+        block["type"] = "agent";
+        block["prompt"] = "Work";
+        Assert.False(Valid());
+    }
+
     [Fact]
     public void Samples_and_released_files_match_the_embedded_schema()
     {

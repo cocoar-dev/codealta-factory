@@ -40,7 +40,7 @@ public sealed partial class RunEngine
     // Whether who does something decides at a block: at a wait block a person, and the session of an agent where the
     // block lets one (agentDecides), no other kind; at any other block anyone.
     internal static bool Decides(BlockDefinition block, RunOrigin? by) =>
-        block.Type != "wait" || IsPerson(by) || block.AgentDecides == true && by?.Kind == "agent";
+        block.Type != "wait" || IsPerson(by) || block.AllowsAgentDecision && by?.Kind == "agent";
 
     // When a run first visited a block, for what a way back is: the blocks its token passed when it continued another
     // run, in that order, come first, then the rounds it ran by the order of their rows (a retry gives a row a new start

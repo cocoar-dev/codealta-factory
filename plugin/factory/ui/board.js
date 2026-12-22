@@ -1,6 +1,6 @@
 // The board: a block and a line of the graph, their details, and the legend.
 import {t} from "./i18n.js";
-import {MIN_CARD, END, ERROR, START, pathOf, tagOf} from "./graph.js";
+import {MIN_CARD, END, ERROR, START, pathOf, skipPortOf, tagOf} from "./graph.js";
 import {useEffect} from "react";
 import {NodeResizer, BaseEdge, EdgeLabelRenderer, Handle, useUpdateNodeInternals} from "@xyflow/react";
 import {html} from "codealta";
@@ -43,6 +43,10 @@ export function Block({id, data, selected}) {
     const compact = fixed && fixed.height < 84;
     const lines = fixed ? Math.max(1, Math.floor((fixed.height - (run || outputs.length ? 92 : 66)) / 16)) : 1;
     const terminal = id === START || id === END;
+    // Use the existing detail line, or the subtitle of a compact card. No extra row or change to the handles.
+    const mode = detail.mode === "skip" ? t("Skip") + " → " + (detail.port || "?")
+        : detail.mode === "agent" ? (run?.escalated || status === "waiting" ? t("Agent → Manual") : t("Agent")) : null;
+    const badge = mode && html`<b className=${"ff-mode ff-mode-" + detail.mode} title=${mode}>${mode}</b>`;
     const updateNode = useUpdateNodeInternals();
     const handles = data.handles.map(handle => ({...handle, open: !handle.target && open.includes(handle.id)}));
     const handleTitle = handle => {
@@ -68,9 +72,11 @@ export function Block({id, data, selected}) {
         ${status === "asking" && html`<span className="ff-badge ff-ask" title=${t("The agent asks something in its session")}>?</span>`}
         <div className="ff-node-row"><span className="ff-symbol">${icon(cardIcon(data), 17)}</span>
             <div><strong title=${id}>${terminal ? t(names[type]) : label?.trim() || id}</strong>
-                ${!terminal && !compact && html`<small>${t(names[type])}${tier && " · " + tier}</small>`}</div>
+                ${compact && badge}
+                ${!terminal && !compact && html`<small>${t(names[type])}${detail.mode !== "skip" && tier && " · " + tier}</small>`}</div>
             ${join && html`<span className="ff-join" title=${t("Waits for all incoming branches")}>${icon("merge", 13)}</span>`}</div>
-        ${!compact && (description?.trim() ? html`<small className="ff-description" style=${{WebkitLineClamp: lines}}>${description}</small>` : html`<${Detail} detail=${detail}/>`)}
+        ${!compact && (badge ? html`<small className="ff-detail">${badge}${(description || detail.text) && html`<em title=${description || detail.text}>${description || detail.text}</em>`}</small>`
+            : description?.trim() ? html`<small className="ff-description" style=${{WebkitLineClamp: lines}}>${description}</small>` : html`<${Detail} detail=${detail}/>`)}
         ${!terminal && !run && (!fixed || fixed.height >= 108) && outputs.length > 0 && html`<div className="ff-outputs">
             ${outputs.map(([port, kind]) => html`<span key=${port} className=${"ff-output-" + kind} title=${port}>${port}</span>`)}</div>`}
         ${(status || run?.round > 0 || run?.passed || change) && html`<div className="ff-node-state">
@@ -178,5 +184,7 @@ export function detailOf(id, definition, ran = null) {
         return checks.length === 1 ? {gate: t("Gate"), text: checks[0].command || "…", mono: true}
             : {gate: t("{count} checks", {count: checks.length}), text: checks.map(c => c.name).join(" · ")};
     }
+    if (block.decisionMode === "skip") return {mode: "skip", port: skipPortOf(block)};
+    if (block.decisionMode === "agent") return {mode: "agent", text: line(block.prompt)};
     return {text: line(block.prompt) || t("A person decides")};
 }

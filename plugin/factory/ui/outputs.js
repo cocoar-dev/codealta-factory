@@ -2,13 +2,14 @@
 // output as JSON, in a shape that tells the kind of block (also for the blocks of a subflow, whose type the run does
 // not list):
 // - a command: {exitCode, stdout, stderr};
-// - a decision at a wait block: {port, note};
+// - a decision at a wait block: {port, note, by};
 // - an agent: the object of its result without the port, such as {summary, plan};
 // - a script or subflow: whatever it gave.
 // A section is {kind: "markdown" | "code", title, content, language}; title null for the main text. A text of one word,
 // such as a path, a name or a branch, shows as code, so that a __name__ in it is not read as bold; an address stays a
 // link. A yes or no shows as ✓ or ✗.
 import {t} from "./i18n.js";
+import {decisionActor} from "./runs.js";
 
 const markdown = (content, title = null) => ({kind: "markdown", title, content});
 const code = (content, title = null, language = "json") => ({kind: "code", title, content, language});
@@ -59,7 +60,11 @@ export function sectionsOf(text, type) {
         if (isText(value.stderr)) sections.push(code(value.stderr.trimEnd(), t("Error output"), "text"));
         return sections.length > 0 ? sections : [markdown(t("No output · exit code {code}", {code: value.exitCode}))];
     }
-    if (isObject(value) && "port" in value && hasOnly(value, ["port", "note"])) return isText(value.note) ? [markdown(value.note)] : [];
+    if (isObject(value) && isText(value.port) && hasOnly(value, ["port", "note", "by"]) && (value.by == null || value.by.kind)) {
+        const sections = value.by ? [markdown(inline(value.port), decisionActor(value.by.kind))] : [];
+        if (isText(value.note)) sections.push(markdown(value.note));
+        return sections;
+    }
     if (isText(value)) return [markdown(value)];
     if (isObject(value)) return fields(value);
     return [code(JSON.stringify(value, null, 2))];

@@ -43,6 +43,8 @@ public interface IBlockResults
     Task Asking(BlockExecution execution, string? question, Message? hint, string? questionUrl = null);
     // The person answered the question the block asks: in the source of the run, the agent's session, or the canvas.
     Task Answered(BlockExecution execution, string answer, string answeredIn);
+    Task Decision(BlockExecution execution, string port, string? note, RunOrigin? by);
+    Task Escalate(BlockExecution execution, Message reason);
     // What an agent wrote for the person who decides at a wait block.
     Task Brief(BlockExecution execution, string brief);
     // A remark about the work of the block while it runs, such as that it works with the source as it was saved, or
@@ -464,9 +466,9 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         return reached.Contains("failed") ? "failed" : reached.Contains("stopped") ? "stopped" : "success";
     }
 
-    // What a block is while it has not ended: a wait block waits for a person, the others work.
+    // A delegated decision works until it chooses a port or hands this round back to a person.
     private static string Idle(WorkflowDefinition definition, string block) =>
-        definition.Block(block).Type == "wait" ? BlockStatus.Waiting : BlockStatus.Running;
+        definition.Block(block).ManualDecision ? BlockStatus.Waiting : BlockStatus.Running;
 
     private static void SetStatus(RunRow run, List<BlockRow> rows, bool finished, string? incident)
     {
@@ -543,7 +545,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             // The output and the new state are saved together or not at all.
             var before = run.Status;
             started = Apply(db, run, definition, position, rows, await WaysOf(db, run), row.Status == BlockStatus.Done ? new BlockCause(execution.BlockId, port, execution.Round) : null);
-            waits = Owns(run) && started.Any(next => definition.Block(next.BlockId).Type == "wait");
+            waits = Owns(run) && started.Any(next => definition.Block(next.BlockId).ManualDecision);
             if (run.Status == RunStatus.Finished) finishedRun = run;
             await db.SaveChangesAsync();
             changed?.Invoke(run.Connection, run.Id, run.Project);
@@ -610,7 +612,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     // block. Once per change, after it is saved.
     private static List<(RunRow Run, string Block, Message Body)> Attention(RunRow run, WorkflowDefinition definition, List<BlockExecution> started, string before)
     {
-        var told = started.Where(s => definition.Block(s.BlockId).Type == "wait")
+        var told = started.Where(s => definition.Block(s.BlockId).ManualDecision)
             .Select(s => (run, s.BlockId, M("Wartet auf deine Entscheidung.", "Waits for your decision."))).ToList();
         if (before != RunStatus.Blocked && run.Status == RunStatus.Blocked && run.Error is { } error)
         {
@@ -633,7 +635,10 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
     }
 
     // Changes the row of a block that has not ended, and what the change means for its run.
-    private async Task Change(BlockExecution execution, Action<RunRow, BlockRow> change)
+    private Task Change(BlockExecution execution, Action<RunRow, BlockRow> change) =>
+        Change(execution, (_, run, row) => change(run, row));
+
+    private async Task Change(BlockExecution execution, Action<FactoryDb, RunRow, BlockRow> change)
     {
         var gate = gates.GetOrAdd(execution.RunId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync();
@@ -643,7 +648,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             var run = await db.Runs.FindAsync(execution.RunId);
             var row = await db.Blocks.SingleOrDefaultAsync(b => b.RunId == execution.RunId && b.BlockId == execution.BlockId && b.Round == execution.Round);
             if (run == null || row == null || row.Status is BlockStatus.Done or BlockStatus.Failed or BlockStatus.Cancelled) return;
-            change(run, row);
+            change(db, run, row);
             if (await db.SaveChangesAsync() > 0) changed?.Invoke(run.Connection, run.Id, run.Project);
         }
         finally { gate.Release(); }
@@ -826,7 +831,29 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         finally { gate.Release(); }
     }
 
-    // A person chooses the port of a block that waits for them.
+    // Every decision takes the same path through the flow and records the actor with the note.
+    public Task Decision(BlockExecution execution, string port, string? note, RunOrigin? by) =>
+        Completed(execution, port, JsonSerializer.SerializeToElement(new { port, note, by }, WorkflowDefinition.Json),
+            db => Record(db, execution.RunId, "decide", execution.BlockId, execution.Round, by, port));
+
+    // Keep the reason with the event too: completing the manual decision clears the block's reason.
+    public async Task Escalate(BlockExecution execution, Message reason)
+    {
+        RunRow? waiting = null;
+        await Change(execution, (db, run, row) =>
+        {
+            if (row.Status != BlockStatus.Running) return;
+            waiting = run;
+            row.Status = BlockStatus.Waiting;
+            row.Reason = reason.ToWire();
+            Record(db, execution.RunId, "escalate", execution.BlockId, execution.Round,
+                new RunOrigin("delegated", row.Session), reason.In(run.Language));
+        });
+        if (waiting == null) return;
+        if (Owns(waiting)) Background(async () => await Checkpoint(execution.RunId, "wait"));
+        Tell([(waiting, execution.BlockId, reason)]);
+    }
+
     // round: the round the person decides on, as they saw it; null takes the round that waits longest.
     // by: who decides. A wait block is where a person decides: it takes no decision from the session of an agent, unless
     // it says that an agent may decide there (agentDecides).
@@ -837,8 +864,8 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
         {
             var run = await db.Runs.FindAsync(runId) ?? throw NoRun(runId);
             if (Definition(run).Blocks.FirstOrDefault(b => b.Id == block) is { } wait && !Decides(wait, by))
-                throw new FactoryException(M($"Bei '{block}' entscheidet eine Person: im Canvas der Factory oder mit `alta factory decide` in einem Terminal. Die Session eines Agenten entscheidet hier nicht, solange der Baustein es nicht erlaubt (agentDecides).",
-                    $"A person decides at '{block}': in the Factory canvas, or with `alta factory decide` in a terminal. The session of an agent does not decide here unless the block allows it (agentDecides)."));
+                throw new FactoryException(M($"Bei '{block}' entscheidet eine Person: im Canvas der Factory oder mit `alta factory decide` in einem Terminal. Eine Agenten-Session darf nur bei manuellen Entscheidungen mit agentDecides wählen.",
+                    $"A person decides at '{block}': in the Factory canvas, or with `alta factory decide` in a terminal. An agent session can only choose at a manual decision with agentDecides."));
             var rounds = await db.Blocks.Where(b => b.RunId == runId && b.BlockId == block && (round == null || b.Round == round)).ToListAsync();
             var row = rounds.Where(b => b.Status == BlockStatus.Waiting).MinBy(b => b.Round)
                 ?? throw new FactoryException(HeldByPause(rounds, block) ?? (round == null
@@ -849,8 +876,7 @@ public sealed partial class RunEngine(FactoryStore store, FlowRunner flow, Actio
             if (!ports.Contains(port)) throw new FactoryException(M($"'{block}' bietet {string.Join(", ", ports)}.", $"'{block}' offers {string.Join(", ", ports)}."));
             execution = new BlockExecution(runId, block, row.Round);
         }
-        await Completed(execution, port, JsonSerializer.SerializeToElement(new { port, note, by }, WorkflowDefinition.Json),
-            db => Record(db, runId, "decide", block, execution.Round, by, port));
+        await Decision(execution, port, note, by);
         // The summary has nothing more to say once the person decided.
         Runner.Stop(execution);
         return await Get(runId, true);

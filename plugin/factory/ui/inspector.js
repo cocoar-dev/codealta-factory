@@ -1,11 +1,11 @@
 // The inspector beside the board: a block, the ends, the settings of the workflow and its automations, model profiles.
 import {language, said, t} from "./i18n.js";
-import {presentation, END, ERROR, INPUT, START, canHaveRepo, placeholderValue, repoPlaceholders, briefingOf, canFail, checksParagraph, commandOf, loopsOf, limitsReturns, limitReturns, returnLimit, DEFAULT_MAX_RETURNS, runValues, connect, reconnect, detach, disconnect, edgeKey, incoming, openPorts, portsOf, removeBlock, renameBlock, updateBlock, updateWorkflow, validId, automationText, automationWorkflows} from "./graph.js";
+import {presentation, END, ERROR, INPUT, START, canHaveRepo, placeholderValue, repoPlaceholders, briefingOf, canFail, checksParagraph, commandOf, loopsOf, limitsReturns, limitReturns, returnLimit, DEFAULT_MAX_RETURNS, runValues, connect, reconnect, detach, disconnect, edgeKey, incoming, openPorts, portsOf, skipPortOf, removeBlock, renameBlock, updateBlock, updateWorkflow, validId, automationText, automationWorkflows} from "./graph.js";
 import {Fragment, useEffect, useRef, useState} from "react";
 import {InputGroup, Switch, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
 import {at, headline, outcomeOf, runState} from "./runs.js";
-import {Action, Field, ModelProfilesEditor, Segmented, Select, Text, describeModel, icon, rich, tiers} from "./controls.js";
+import {Action, Field, ModelProfilesEditor, Segmented, Select, Text, describeModel, efforts, icon, modelLabel, rich, tiers} from "./controls.js";
 import {colors, cardIcons, names, does, endBlockDoes, outcomes, stops, tones, symbols, StateTag, workflowName, span} from "./catalog.js";
 import {when} from "./runview.js";
 
@@ -94,7 +94,7 @@ export function ProblemCallouts({problems, type, removable, removePort}) {
         : html`<b>${said(problem.message)}</b>`}</div>`);
 }
 // Switches a block rarely needs, folded, each with what it does.
-// What an agent, or the summary of a wait block, reads of the run: the source whole or as a summary (what it is and
+// What an agent, including one at a decision, reads of the run: the source whole or as a summary (what it is and
 // where), and the results of the blocks it names, all of them when it names none.
 export function Reads({definition, id, block, preset, change}) {
     const others = definition.blocks.filter(b => b.id !== id && b.type !== "exit" && b.type !== "end").map(b => b.id);
@@ -104,15 +104,17 @@ export function Reads({definition, id, block, preset, change}) {
         change({reads: next.length > 0 ? next : null});
     };
     const inherited = preset?.source;
+    const acceptance = block.decisionMode === "agent";
     return html`<section className="ff-sec"><h3 className="ff-sec-title">${t("What it reads")}</h3>
         <${Field} group label=${t("Source in the prompt")}><${Segmented} fill label=${t("Source in the prompt")} value=${block.source ?? inherited ?? "full"}
             change=${value => change({source: value === (inherited ?? "full") ? null : value})}
             options=${[{value: "full", label: t("Whole")}, {value: "summary", label: t("Summary")}]}/><//>
-        <p className="ff-hint">${t("Summary: what the source is and where (number, title, address, labels), without its text and comments. Enough to publish, merge or decide.")}</p>
+        <p className="ff-hint">${acceptance ? t("Use Whole if the requirement is in the issue description or comments. Incoming outputs are always included.")
+            : t("Summary: what the source is and where (number, title, address, labels), without its text and comments. Enough to publish, merge or decide.")}</p>
         ${others.length > 0 && html`<div className="ff-field"><span>${t("Results it reads")}</span>
             <div className="ff-chips" role="group" aria-label=${t("Results it reads")}>${others.map(other => html`<button type="button" key=${other}
                 className=${"ff-lbl ff-lbl-big ff-read" + (reads.includes(other) ? " ff-read-on" : "")} aria-pressed=${reads.includes(other)} onClick=${() => toggle(other)}>${other}</button>`)}</div></div>
-            <p className="ff-hint">${reads.length === 0 ? t("None chosen: the latest result of every block that is done.") : t("Only these; a subflow with all of its blocks.")}</p>`}</section>`;
+            <p className="ff-hint">${reads.length === 0 ? t("None chosen: the latest result of every block that is done.") : acceptance ? t("These results and the incoming outputs.") : t("Only these; a subflow with all of its blocks.")}</p>`}</section>`;
 }
 export function More({rows}) {
     const on = rows.filter(row => row.checked).length;
@@ -529,7 +531,48 @@ function Appearance({block, change}) {
         </div></details>`;
 }
 
-export function Inspector({definition, id, edit, select, openScript, canOpen, models, profiles, workflows, current, openFlow, openPreset, problems, latest, gatesOfAgents}) {
+// The summary and the deciding agent share a model and what they read. Changing mode leaves those
+// settings, the manual summary switch and the agent's instructions intact.
+function DecisionSettings({definition, block, models, catalog, change}) {
+    const mode = block.decisionMode ?? "manual";
+    const port = skipPortOf(block);
+    const agent = mode === "agent";
+    const model = block.model ? "model:" + block.model : block.tier ? "tier:" + block.tier : block.modelProfile ? "profile:" + block.modelProfile : null;
+    const profile = block.modelProfile ?? (!block.model && !block.tier ? definition.defaultModelProfile : null);
+    const levels = catalog.find(entry => entry.model === block.model)?.efforts;
+    return html`<${Field} label=${t("Decision mode")}><${Select} value=${mode} aria-label=${t("Decision mode")}
+            change=${value => change({decisionMode: value === "manual" ? null : value, skipPort: null})}
+            options=${[{value: "manual", label: t("Manual")}, {value: "agent", label: t("Agent")}, {value: "skip", label: t("Skip")}]}/><//>
+        ${mode === "skip" ? html`<${Field} label=${t("Skip to port")}><${Select} value=${port} aria-label=${t("Skip to port")} required aria-invalid=${!port}
+                change=${skipPort => change({skipPort})} options=${[{value: "", label: t("Choose a port…"), disabled: true},
+                    ...(block.ports ?? []).map(value => ({value, label: value}))]}/><//>
+            ${!port && html`<p className="ff-problem" role="alert">${t("Choose a port to skip the decision. There is no default.")}</p>`}
+            <p className="ff-hint">${t("The run takes this port without asking anyone. Removing the port switches back to Manual.")}</p>`
+        : html`<${Field} label=${agent ? t("What to decide") : t("What the person decides")}>
+                <${TextArea} fill className="ff-prose" value=${block.prompt ?? ""} placeholder=${t("Shown with the decision, as Markdown: what to check, and what each port means")}
+                    onChange=${e => change({prompt: e.target.value || null})}/><//>
+            ${agent ? html`<p className="ff-hint">${t("The agent checks the result against the task and the incoming outputs. If the evidence is unclear, you decide this round.")}</p>
+                <${Field} label=${t("Acceptance instructions (optional)")}>
+                    <${TextArea} fill className="ff-prose" value=${block.decisionInstructions ?? ""} placeholder=${t("What should the agent verify?")}
+                        onChange=${e => change({decisionInstructions: e.target.value || null})}/><//>`
+            : html`<div className="ff-switch"><${Switch} checked=${block.summarize === true} label=${t("An agent sums up what the decision is about")}
+                onChange=${e => change({summarize: e.target.checked || null})}/>
+                <small>${t("From the task, the source and the results so far. The outputs of the blocks that lead here stay at hand.")}</small></div>`}
+            ${(agent || block.summarize === true) && html`<${Choice} label=${agent ? t("Model") : t("Model of the summary")} value=${model}
+                none=${t("As the workflow ({value})", {value: definition.defaultModelProfile ?? t("The model of CodeAlta")})}
+                options=${[...tiers.map(tier => ({value: "tier:" + tier, label: t("Tier {tier}", {tier})})),
+                    ...modelChoices(models).map(o => ({value: "profile:" + o.value, label: t("Model profile") + " · " + o.label})),
+                    ...catalog.map(entry => ({value: "model:" + entry.model, label: modelLabel(entry)}))]}
+                change=${value => change({tier: value?.startsWith("tier:") ? value.slice(5) : null, modelProfile: value?.startsWith("profile:") ? value.slice(8) : null,
+                    model: value?.startsWith("model:") ? value.slice(6) : null, reasoning: null})}/>
+                ${catalog.length === 0 && !block.tier && !block.modelProfile && html`<${Field} label=${t("One model")}><${Text} value=${block.model}
+                    placeholder="provider:model" change=${value => change({model: value.trim() || null})}/><//>`}
+                ${!profile && html`<${Choice} label=${t("Reasoning effort")} value=${block.reasoning} none=${t("As the model has it")}
+                    options=${(levels?.length ? levels : efforts).map(value => ({value, label: value}))} change=${reasoning => change({reasoning})}/>`}
+                <${Reads} definition=${definition} id=${block.id} block=${block} change=${change}/>`}`}`;
+}
+
+export function Inspector({definition, id, edit, select, openScript, canOpen, models, catalog, profiles, workflows, current, openFlow, openPreset, problems, latest, gatesOfAgents}) {
     const block = definition.blocks.find(b => b.id === id);
     const [whole, setWhole] = useState(false);
     useEffect(() => { setWhole(false); }, [id]);
@@ -567,7 +610,7 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
         : block.type === "flow" ? t("The exits of the subflow are its ports.")
         : block.use ? t("The ports come from the preset. A port added or removed here applies to this block only.")
         : block.type === "agent" ? t("Name each port in the task: the agent only knows when to choose it from there.")
-        : block.type === "wait" ? t("A person chooses one of these ports; say above what each means.")
+        : block.type === "wait" && block.decisionMode !== "skip" ? t("Say above what each port means.")
         : block.type === "script" ? t("The script names the port in its result.") : null;
     return html`<aside className="ff-panel">
         <${InspectorHead} type=${block.type} eyebrow=${eyebrow} title=${id} rename=${rename}>
@@ -656,18 +699,7 @@ export function Inspector({definition, id, edit, select, openScript, canOpen, mo
             <${Text} value=${block.file} change=${value => change({file: value})} spellCheck=${false}/><//>
             <div className="ff-actions"><${Action} symbol="file-code" disabled=${!canOpen} onClick=${() => openScript(block.file)} text=${t("Open script")}/></div>
             ${!canOpen && html`<p className="ff-hint" style=${{marginTop: 4}}>${t("Save the workflow first: the service creates the file.")}</p>`}`}
-        ${block.type === "wait" && html`<${Field} label=${t("What the person decides")}>
-            <${TextArea} fill className="ff-prose" value=${block.prompt ?? ""} placeholder=${t("Shown with the decision, as Markdown: what to check, and what each port means")}
-                onChange=${e => change({prompt: e.target.value || null})}/><//>
-            <div className="ff-switch"><${Switch} checked=${block.summarize === true} label=${t("An agent sums up what the decision is about")}
-                onChange=${e => change({summarize: e.target.checked || null})}/>
-            <small>${t("From the task, the source and the results so far. The outputs of the blocks that lead here stay at hand.")}</small></div>
-            ${block.summarize === true && html`<${Choice} label=${t("Model of the summary")}
-                value=${block.tier ? "tier:" + block.tier : block.modelProfile ? "profile:" + block.modelProfile : ""}
-                none=${t("As the workflow ({value})", {value: definition.defaultModelProfile ?? t("The model of CodeAlta")})}
-                options=${[...tiers.map(tier => ({value: "tier:" + tier, label: t("Tier {tier}", {tier})})), ...modelChoices(models).map(o => ({...o, value: "profile:" + o.value}))]}
-                change=${value => change({tier: value?.startsWith("tier:") ? value.slice(5) : null, modelProfile: value?.startsWith("profile:") ? value.slice(8) : null, model: null})}/>`}
-            ${block.summarize === true && html`<${Reads} definition=${definition} id=${id} block=${block} change=${change}/>`}`}
+        ${block.type === "wait" && html`<${DecisionSettings} definition=${definition} block=${block} models=${models} catalog=${catalog} change=${change}/>`}
         ${block.type === "flow" && html`<${Field} label=${t("Workflow")}>
             <${Select} value=${block.flow} change=${value => change({flow: value || null, ports: workflows.find(w => w.name === value)?.exits ?? []})}
                 options=${[{value: "", label: t("Choose a workflow")}, ...workflows.filter(w => w.name !== current).map(w => ({value: w.name, disabled: !(w.exits?.length),

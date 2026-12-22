@@ -155,7 +155,11 @@ public sealed record BlockInfo(string Block, int Round, string Status, string? P
     string? Session = null, string? Question = null, string? StartedAt = null, string? EndedAt = null, string? QuestionUrl = null,
     DialogEntry[]? Dialog = null, string? Brief = null, BlockCause? Cause = null, BlockUsage? Usage = null, bool NotRun = false,
     string? Problem = null, string? Fault = null, string? CarriedFrom = null, bool CarriedChanged = false, bool CarriedUnconfirmed = false, string? CarriedType = null, bool SentBack = false,
-    string? CarriedWas = null, bool NeverBegan = false);
+    string? CarriedWas = null, bool NeverBegan = false)
+{
+    // The same evidence for the person in the decision dialog and the delegated agent.
+    public const int ShownOutput = 200 * 1024;
+}
 
 // A question an agent of a block asked the person, and its answer once there is one. AnsweredIn: source (the issue
 // or pull request of the run), session (the agent's session) or canvas (the Factory canvas or alta factory answer).
