@@ -900,8 +900,12 @@ def run_asking(window, runs):
 
 def cancel_dialog(window, runs):
     open_run(window, runs["running"])
+    # The ring of the field for the reason shows only while the window has the keyboard.
+    window.bring_forward()
     click(window, ".ff-detail-head button", "Cancel the run")
     window.until("() => document.querySelector('.ff-dialog h2')?.textContent === 'Cancel this run?'", "the dialog that cancels a run", 20)
+    window.until("() => document.hasFocus() && document.activeElement === document.querySelector('.ff-dialog input')",
+                 "the field for the reason with the keyboard: click the window of the pictures, or take the picture when nobody types", 60)
     time.sleep(0.5)
 
 
@@ -962,6 +966,7 @@ def insights_run(window, runs):
 
 
 def start_dialog(window, runs):
+    edit(window, "issue-to-merge")   # the dialog opens on the workflow of the editor
     view(window, "Runs")
     window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")
     click(window, ".ff-app button", "New run")
@@ -1188,6 +1193,11 @@ def take(window, project, runs, names, out):
                         UNDO.pop()()
                     for folder in folders:
                         shutil.rmtree(folder)
+                if folders:
+                    # The editor reads the list of workflows as its view opens: without this, the pictures of the next theme show the notice.
+                    view(window, "Runs")
+                    edit(window, "issue-to-merge")
+                    window.until("() => !document.querySelector('.ff-migration')", "the examples of the migration are gone", 20)
                 if name == "settings":
                     window.eval("""() => { document.querySelector('button[aria-label="Close settings"], button[title="Close settings"]')?.click(); return true; }""")
                     window.until("() => !document.querySelector('.ff-settings')", "settings closed")

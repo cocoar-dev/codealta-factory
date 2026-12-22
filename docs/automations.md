@@ -152,7 +152,7 @@ The label of questions (`questionTag`) is a setting of the workflow, **Label for
 
 ## Concurrency keys
 
-The Factory admits one active run for each project, source and key. A run holds its key while it runs or is blocked, also while it waits for an answer or a decision; finishing or cancelling it frees the key.
+The Factory admits one active run for each project, source and key. A run holds its key while it runs or is blocked, also while it waits for an answer or a decision; finishing or cancelling it frees the key. When a cancelled run with format-4 subflows cannot say whether the work of an agent has ended, the key stays held until a person [reviews the stop](operations.md#reviewing-uncertain-work).
 
 - Issues, pull requests and work items use the key `default`, unless the workflow sets `concurrencyKey` (**Concurrency key** in its settings). A start by hand can give another one, in the dialog or with `--concurrency-key`.
 - Give workflows that write to the same source the same key. Different keys, such as `analysis:opus` and `analysis:fable`, let separate analyses run at the same time. Keys are case-sensitive; spaces around them are dropped.
@@ -171,7 +171,7 @@ alta factory start --workflow review-fable --pr 42 --concurrency-key analysis:fa
 A concurrency key keeps runs of one source apart. Two more settings keep runs of a project apart where they would get in each other's way, as tests on a fixed port do:
 
 - **A lock on blocks:** `"lock": "tests"` on a command, Quality gates, script, `git`, `gh`, merge or agent block (**Lock** in its inspector). Blocks of the project with the same lock run one after the other, also in different runs; one waits for it with a note, and the rest of its run goes on. For a subflow, put the lock on its blocks.
-- **One run at a time in the project:** `{"oneRunAtATime": true}` in `.alta/factory/settings.json` of the project (**One run at a time in this project** in the settings of any workflow, under Runs). A run that starts while another one of the project is on its way, also one that waits for a decision or an answer, **waits in line** (`queued`) and starts once that one has ended; cancelling a run in line removes it. A run whose start fails when its turn comes ends as failed, with the reason, and the next one moves up. The line lasts across a restart of the service.
+- **One run at a time in the project:** `{"oneRunAtATime": true}` in `.alta/factory/settings.json` of the project (**One run at a time in this project** in the settings of any workflow, under Runs). A run that starts while another one of the project is on its way, also one that waits for a decision or an answer, **waits in line** (`queued`) and starts once that one has ended; one whose stop is [unconfirmed](operations.md#reviewing-uncertain-work) still holds the line. Cancelling a run in line removes it. A run whose start fails when its turn comes ends as failed, with the reason, and the next one moves up. The line lasts across a restart of the service.
 
 With one run at a time, a lock adds nothing. It is the coarser of the two: a run that waits for your decision holds up every other run of the project.
 
