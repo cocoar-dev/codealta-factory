@@ -416,6 +416,45 @@ def run_steps(window, project, agent):
         click(window, ".ff-bar button", "Save")
         window.until("() => !document.querySelector('.ff-unsaved')", "reset saved")
 
+    def shares_the_keyboard():
+        # The prompt of CodeAlta is a textbox React Flow does not know as a field; a stand-in for it is there in every
+        # build, whatever tab is beside the canvas.
+        window.until("() => !document.querySelector('.ff-unsaved') && !!document.querySelector('.react-flow__node[data-id=changes]')", "clean editor")
+        window.eval("""() => {
+            const prompt = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'smoke-prompt', tabIndex: 0}));
+            prompt.setAttribute('role', 'textbox');
+            // True when nothing took the key.
+            window.typeKey = (target, type, key) => target.dispatchEvent(new KeyboardEvent(type, {key, code: {' ': 'Space', Shift: 'ShiftLeft'}[key] ?? key,
+                shiftKey: key === 'Shift' && type === 'keydown', bubbles: true, cancelable: true}));
+            window.boardBlock = () => document.querySelector('.react-flow__node[data-id=changes]');
+            boardBlock().click(); return true;
+        }""")
+        prompt, board = "document.querySelector('#smoke-prompt')", "document.querySelector('.ff-board')"
+        framing = "document.querySelector('.ff-board .react-flow__pane').classList.contains('selection')"
+        window.until("() => boardBlock().classList.contains('selected')", "the block is selected")
+        window.eval(f"() => {{ {prompt}.focus(); return true; }}")
+        time.sleep(.2)
+        for key in (" ", "Backspace"):
+            assert window.eval(f"() => {{ const free = typeKey({prompt}, 'keydown', '{key}'); typeKey({prompt}, 'keyup', '{key}'); return free; }}"), f"the board took {key!r} from the prompt"
+        time.sleep(.2)
+        assert window.eval("() => !!boardBlock()"), "Backspace in the prompt deleted the selected block"
+        # Shift with a frame marks blocks, also right after typing in the prompt.
+        window.eval(f"() => {{ typeKey({prompt}, 'keydown', 'Shift'); return true; }}")
+        window.until(f"() => {framing}", "Shift held in the prompt draws a frame on the board", 5)
+        window.eval(f"() => {{ typeKey({prompt}, 'keyup', 'Shift'); {prompt}.blur(); return true; }}")
+        window.until(f"() => !{framing}", "Shift let go in the prompt", 5)
+        # A key that goes down on the board and up in the prompt is up, as with a capital letter typed on the board.
+        window.eval(f"() => {{ typeKey({board}, 'keydown', 'Shift'); return true; }}")
+        window.until(f"() => {framing}", "Shift held on the board", 5)
+        window.eval(f"() => {{ {prompt}.focus(); return true; }}")
+        time.sleep(.2)
+        window.eval(f"() => {{ typeKey({prompt}, 'keyup', 'Shift'); {prompt}.blur(); return true; }}")
+        window.until(f"() => !{framing}", "Shift pressed on the board and let go in the prompt is up", 5)
+        window.eval(f"() => {{ {prompt}.remove(); typeKey({board}, 'keydown', 'Backspace'); typeKey({board}, 'keyup', 'Backspace'); return true; }}")
+        window.until("() => !boardBlock() && !!document.querySelector('.ff-unsaved')", "Backspace on the board deletes the selected block", 5)
+        click(window, ".ff-app button", "Discard")
+        window.until("() => !!boardBlock() && !document.querySelector('.ff-unsaved')", "the block is back")
+
     def edits_lines():
         # Synthetic DOM events have no OS pointer to capture. Dispatch move/up to the
         # board ourselves; only the browser's capture call is replaced for this test.
@@ -1432,6 +1471,7 @@ def run_steps(window, project, agent):
     check("An unsupported workflow opens as read-only source", protects_formats)
     check("Human decision shows Agent or the chosen Skip port and switches back to Manual", chooses_decision_mode)
     check("The editor arranges blocks and highlights a connection", arranges_blocks)
+    check("The prompt keeps Space and Backspace, Shift marks blocks from there and is never stuck, and Backspace on the board deletes", shares_the_keyboard)
     check("A line previews, cancels, saves and resets without a modifier", edits_lines)
     check("A connected input rounds a corner and can redirect to a different block", moves_handles)
     check("A block resizes, saves, reloads and resets without changing its id", styles_block)
