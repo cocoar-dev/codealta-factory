@@ -28,6 +28,13 @@ import {Insights} from "./insights.js";
 const scriptName = /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.(ts|js)$/;
 const presetPath = /[\\/]agents[\\/][^\\/]+\.md$/;
 
+// React Flow hears its keys in the whole window, also while the tab is hidden, and its guard for fields does not know an
+// editor that is a textbox, such as the prompt of CodeAlta. So it gets neither Space (dragging pans the board) nor
+// Backspace, which the keys of the canvas take. It keeps Shift and Cmd/Ctrl: a textbox types the same with them heard here,
+// and they mark blocks while the prompt has the focus. A key code must not come and go with the focus or the tab: when it
+// goes while its key is down, React Flow takes the key for pressed from then on.
+const boardKeys = {panActivationKeyCode: null, deleteKeyCode: null};
+
 // Where the canvas of a project was, kept on this computer.
 const viewKey = alta => "factory.view." + (alta.context?.projectId ?? "");
 // What is wrong with the workflow, in a list under the bar: a click shows the block.
@@ -852,7 +859,10 @@ export default function FactoryFlow() {
         setMarked([]); setPending(null); setPopup(null); setManaging(false);
         if (autoFit.current) fit();
     };
-    // Leave clipboard and history shortcuts to the browser in editable fields.
+    // The blocks and connections selected on the board; its onDelete takes them out of the workflow.
+    const removeSelected = () => board.current?.deleteElements({
+        nodes: board.current.getNodes().filter(node => node.selected), edges: board.current.getEdges().filter(edge => edge.selected)});
+    // Leave Backspace and the clipboard and history shortcuts to the browser in editable fields.
     const keys = useRef(null);
     keys.current = e => {
         if (gesture.active.current || tokenGesture.active.current) {
@@ -869,10 +879,14 @@ export default function FactoryFlow() {
             else if (!continuation.sending) endPreview();
             return;
         }
-        if (!editing || !(e.metaKey || e.ctrlKey) || e.altKey || e.target.closest?.("input, textarea, select, [contenteditable=true]")) return;
+        if (!editing || e.altKey || e.target.editContext || e.target.closest?.("input, textarea, select, [contenteditable=true], [role=textbox]")) return;
         if (!app.current || !(app.current.contains(e.target) || e.target.contains?.(app.current))) return;
         // A dialog over the canvas keeps the keys of the graph to itself.
         if (app.current.hasAttribute("data-dialog")) return;
+        if (!e.metaKey && !e.ctrlKey) {
+            if (e.key === "Backspace" && !e.shiftKey && !overlay) { e.preventDefault(); removeSelected(); }
+            return;
+        }
         const key = e.key.toLowerCase();
         if (key === "z" || (key === "y" && e.ctrlKey)) {
             e.preventDefault();
@@ -1193,7 +1207,7 @@ export default function FactoryFlow() {
                     const at = board.current.screenToFlowPosition({x: e.clientX, y: e.clientY});
                     addTo(type, found, [Math.round(at.x - BLOCK.w / 2), Math.round(at.y - BLOCK.h / 2)], null, fields);
                 }}>
-                ${below ? html`<${ReactFlow} nodes=${below.nodes} edges=${below.edges} nodeTypes=${types} edgeTypes=${lines} minZoom=${fitOptions.minZoom} fitView fitViewOptions=${standingFit ?? fitOptions} onInit=${instance => { board.current = instance; }} ...${heldStill}
+                ${below ? html`<${ReactFlow} nodes=${below.nodes} edges=${below.edges} nodeTypes=${types} edgeTypes=${lines} minZoom=${fitOptions.minZoom} fitView fitViewOptions=${standingFit ?? fitOptions} onInit=${instance => { board.current = instance; }} ...${heldStill} ...${boardKeys}
                     onMoveStart=${event => { if (event) autoFit.current = false; }}
                     nodesDraggable=${editing && !overlay} nodesConnectable=${editing && !overlay} edgesReconnectable=${editing && !overlay} reconnectRadius=${5} elementsSelectable=${true}
                     ...${hoverEvents("")}
@@ -1246,7 +1260,7 @@ export default function FactoryFlow() {
                             <span className="ff-grow"></span>
                             <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${() => setLayers([])}/></header>
                         <div className="ff-overlay-board">
-                            <${ReactFlow} key=${layers.join("/")} nodes=${above.nodes} edges=${above.edges} ...${hoverEvents(overlay.prefix)} nodeTypes=${types} edgeTypes=${lines} minZoom=${fitOptions.minZoom} fitView fitViewOptions=${fitOptions} ...${heldStill}
+                            <${ReactFlow} key=${layers.join("/")} nodes=${above.nodes} edges=${above.edges} ...${hoverEvents(overlay.prefix)} nodeTypes=${types} edgeTypes=${lines} minZoom=${fitOptions.minZoom} fitView fitViewOptions=${fitOptions} ...${heldStill} ...${boardKeys}
                                 nodesDraggable=${false} nodesConnectable=${false} elementsSelectable=${true}
                                 onNodesChange=${moved(overlay.prefix)} onPaneClick=${() => select(null)} onNodeClick=${(_, node) => clicked(overlay, node)}>
                                 <${Masses} masses=${above.masses} routes=${above.routes} stacked=${above.stacked} board=${above.board} still=${above.still} holding=${above.holding} id="ff-merge-above"/>
