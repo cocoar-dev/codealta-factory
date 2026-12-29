@@ -18,6 +18,7 @@ import {Masses} from "./mass.js";
 import {WorkflowSettings, ModelProfiles, SubflowMaker, EndsPanel, Inspector} from "./inspector.js";
 import {Palette} from "./palette.js";
 import {RunsOverview, RunHead, StepView, RunPanel} from "./runview.js";
+import {AttemptDecision} from "./invocations.js";
 import {invocationNode, recordedEdge} from "./graph.js";
 import {StartDialog, CancelDialog, CleanupDialog} from "./dialogs.js";
 import {ContinuePanel, PreviewBand, counterLine, counterText, placeName, useContinuePreview} from "./continue.js";
@@ -162,6 +163,9 @@ export default function FactoryFlow() {
     const [continuing, setContinuing] = useState(null);
     // The step read over the board of its run: {id, block, round}; round null for the newest of the block.
     const [viewing, setViewing] = useState(null);
+    // The decision inside a subflow of the run shown that is read: {run, invocation, block, round}, without block and round
+    // the first that waits in that attempt.
+    const [deciding, setDeciding] = useState(null);
     // The definitions of the runs the overview shows that are not over, read once each: a run keeps its definition.
     const [plans, setPlans] = useState({});
     // The palette and the inspector of the editor can make room for the graph, as the panes of an artifact.
@@ -322,13 +326,16 @@ export default function FactoryFlow() {
     };
 
     // A run is shown on the board in place of the editor.
-    // path: the attempt of a subflow to open in it, after those around it.
-    const openRun = (id, path = null) => {
-        setRunId(id); setAttemptView(path ? {run: id, path} : null);
+    // path: the attempt of a subflow to open in it, after those around it; deciding: with the decision that waits there.
+    const openRun = (id, path = null, deciding = false) => {
+        setRunId(id); setAttemptView(path ? {run: id, path} : null); setDeciding(deciding ? {run: id, invocation: path.at(-1)} : null);
         setView("runs"); select(null); setMarked([]); setManaging(false);
     };
     // The step of a run closes when another run is shown.
-    useEffect(() => { if (viewing && runId && viewing.id !== runId) setViewing(null); }, [runId]);
+    useEffect(() => {
+        if (viewing && runId && viewing.id !== runId) setViewing(null);
+        if (deciding && deciding.run !== runId) setDeciding(null);
+    }, [runId]);
     const readStep = (id, block) => setViewing({id, block, round: null});
     const showRuns = () => { if (view === "runs") setRunId(null); setView("runs"); select(null); setMarked([]); };
     const showInsights = () => { setView("insights"); select(null); setMarked([]); setManaging(false); };
@@ -1270,6 +1277,7 @@ export default function FactoryFlow() {
             ${previewing ? html`<${ContinuePanel} preview=${continuation} workflows=${workflows}/>`
                 : shown ? html`<${RunPanel} run=${shown} definition=${own} workflows=${workflows} highlight=${selected} invoke=${invoke} busy=${busy} back=${() => setRunId(null)} view=${block => setViewing({id: shown.id, block: block.block, round: block.round})}
                 invocations=${invocationPath} openInvocation=${openAttempt} closeInvocation=${() => setAttemptView({run: shown.id, path: invocationPath.slice(0, -1)})}
+                decide=${({block, round}) => setDeciding({run: shown.id, invocation: invocationPath.at(-1), block, round})}
                 reading=${step ? step.block + "#" + step.round : null} now=${now} openSession=${openSession} open=${openRun}/>`
                 : !editing || !sides.panel ? null
                 : managing === "models" ? html`<${ModelProfiles} models=${models.data ?? []} catalog=${catalog.data?.models ?? []} invoke=${invoke} busy=${busy} close=${() => setManaging(false)}
@@ -1295,6 +1303,8 @@ export default function FactoryFlow() {
         ${step && html`<${StepView} run=${viewed} block=${step} definition=${viewed === shown ? own : plans[viewed.id]} invoke=${invoke} busy=${busy} failure=${failure}
             close=${() => setViewing(null)} go=${b => setViewing({id: viewed.id, block: b.block, round: b.round})}
             openSession=${openSession} openLink=${url => alta.host.openLink(url)} open=${id => { setViewing(null); openRun(id); }}/>`}
+        ${deciding && deciding.run === shown?.id && html`<${AttemptDecision} key=${deciding.invocation} run=${shown} invocation=${deciding.invocation} block=${deciding.block} round=${deciding.round}
+            invoke=${invoke} busy=${busy} failure=${failure} close=${() => setDeciding(null)}/>`}
         ${starting && (editing || view === "runs") && html`<${StartDialog} workflows=${workflows} runs=${runs.data ?? []} name=${view === "editor" ? name : shown ? flowOf(shown, workflows) : listing.workflow || name}
             fixed=${view === "editor"} readyOf=${readyOf} keyOf=${keyOf} invoke=${invoke} busy=${busy}
             failure=${failure} started=${started => { setStarting(false); runs.reload(); openRun(started.id); }} close=${() => setStarting(false)}/>`}

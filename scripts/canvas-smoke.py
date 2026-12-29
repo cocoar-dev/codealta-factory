@@ -1368,6 +1368,57 @@ def run_steps(window, project, agent):
         click(window, ".ff-app button", "All runs")
         return run
 
+    def decides_inside_a_subflow():
+        # The decision of a subflow is read as one of the run itself: its question with the input of the call, the results
+        # it names in full, what follows from each port, and a note. agentDecides: no native approval is asked here.
+        child = {**PUBLISH, "version": 4, "blocks": [{**b, "agentDecides": True} if b["id"] == "approval" else b for b in PUBLISH["blocks"]]
+                 + [{"id": "published", "type": "exit"}, {"id": "stopped", "type": "exit"}],
+                 "connections": [{**c, "to": "stopped" if c["port"] == "stop" else "published"} if c["to"] == "end" else c for c in PUBLISH["connections"]]}
+        caller = {"version": 4, "worktree": False,
+                  "blocks": [{"id": "release", "type": "flow", "flow": "publish-inside", "ports": ["published", "stopped"], "arguments": {"version": "3.4.5"}}],
+                  "connections": [{"from": "start", "port": "next", "to": "release"}, {"from": "release", "port": "published", "to": "end"}, {"from": "release", "port": "stopped", "to": "end"}]}
+        for key in ("worktree", "displayName"):
+            child.pop(key)
+        for name, definition in {"publish-inside": child, "publish-caller": caller}.items():
+            folder = os.path.join(project, ".alta", "factory", "workflows", name)
+            os.makedirs(folder)
+            with open(os.path.join(folder, "workflow.json"), "w") as f:
+                json.dump(definition, f)
+        text = window.call("alta", {"args": ["factory", "start", "--workflow", "publish-caller", "--project", project, "--stdin"], "stdin": "Decide inside a subflow"})
+        run = next(json.loads(line)["result"]["id"] for line in text.splitlines() if line.startswith('{"type":"factory.start"'))
+        shown = """() => { const d = document.querySelector('.ff-stepview .ff-decision'); if (!d) return false;
+            const picture = d.querySelector('[data-shown="tour.stdout"] img');
+            return document.querySelector('.ff-stepview-title').innerText.includes('approval') && d.querySelector('.ff-ask').innerText.includes('Publish v3.4.5 now?')
+                && d.querySelector('[data-shown="tour.stdout"] h1')?.innerText === 'The 1.2.0 tour' && picture?.src.startsWith('data:image/png')
+                && d.querySelector('[data-shown="skipped"]').innerText.includes('There is no current result here')
+                && [...d.querySelectorAll('.ff-result-row')].map(r => r.dataset.result).join() === 'tour,skipped,check'
+                && [...d.querySelectorAll('.ff-choices > div')].map(c => c.innerText.replace(/\\s+/g, ' ').trim()).join('|') === 'publish Tags v3.4.5.|stop Ends the run.'; }"""
+        try:
+            click(window, ".ff-seg button", "Runs")
+            window.eval(f"() => ({CLICK})('.ff-app button', 'All runs')")
+            window.until(f"""() => {{ const rows = [...document.querySelectorAll('.ff-run-rows')].find(item => item.innerText.includes('{run}'));
+                const b = [...(rows?.querySelectorAll('.ff-subflow-row button') ?? [])].find(b => b.textContent.trim() === 'Decide…'); b?.click(); return !!b; }}""",
+                         "the subflow waits for its decision in its row", 45)
+            window.until(shown, "Decide… of its row opens the decision with everything it is about", 30)
+            click(window, ".ff-stepview-head button[aria-label=\"Close\"]", "", "the close button of the decision")
+            window.until("() => !document.querySelector('.ff-stepview') && document.querySelector('[data-invocation]')?.innerText.includes('approval')", "the attempt stands behind it")
+            click(window, "[data-invocation] .ff-step button", "Decide…")
+            window.until(shown, "Decide… of the step opens it again", 30)
+            window.eval(f"() => ({TYPE.replace('HTMLTextAreaElement', 'HTMLInputElement')})('.ff-stepview .ff-foot input', 'Good to go.')")
+            click(window, ".ff-stepview .ff-choices button", "publish")
+            window.until("() => !document.querySelector('.ff-stepview') && document.querySelector('[data-invocation]')?.innerText.includes('→ publish')",
+                         "the decision closes and the attempt says its port", 20)
+            invocation = window.eval("() => document.querySelector('[data-invocation]').dataset.invocation")
+            detail = next(r["result"] for r in window.alta("factory", "show", run, "--invocation", invocation) if r.get("type") == "factory.show")
+            output = json.loads(next(s["block"]["output"] for s in detail["steps"] if s["block"]["block"] == "approval"))
+            assert output["port"] == "publish" and output["note"] == "Good to go.", output
+            click(window, "[data-invocation] button", "Back")
+            click(window, ".ff-app button", "All runs")
+        finally:
+            for record in window.alta("factory", "show", run):
+                if record.get("type") == "factory.show" and record["result"]["status"] == "running":
+                    window.alta("factory", "cancel", run)
+
     def counts_checks_at_their_own_level():
         click(window, ".ff-seg button", "Insights")
         window.until(f"""() => {{
@@ -1698,6 +1749,7 @@ def run_steps(window, project, agent):
 
     check("The caller card and CLI show the same invocation and decision, with structured check output", invocation_details)
     check("Insights separates root checks and decisions from those of its subflows", counts_checks_at_their_own_level)
+    check("A decision inside a subflow shows what it is about and takes a note, from its row and from its step", decides_inside_a_subflow)
     check("Factory detects a legacy child, offers the migration skill and refreshes after migration", suggests_migration_without_running_an_agent)
     check("The canvas works in a window of its own, in the view it was in", moves_to_its_own_window)
     check("The canvas works again when moved back to the main window", moves_back)

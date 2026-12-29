@@ -104,6 +104,15 @@ public sealed class InvocationCommandTests
         Assert.Equal(["pass", "fail", "skip"], checks.EnumerateArray().Select(c => c.GetProperty("status").GetString()));
         Assert.EndsWith("last-diagnostic", checks[1].GetProperty("output").GetString());
         Assert.DoesNotContain("last-diagnostic", (await bridge.Show(run.Id)).ToJsonString());
+
+        // A decision inside the attempt shows it in full, of the exact execution named.
+        async Task<JsonElement> Output(string scope, int attempt) => await rpc.Invoke("runs.invocation.output",
+            new { runId = run.Id, invocation, step = new InvocationBlockRef(scope, "gate", 0, attempt) });
+        var full = await Output(invocation, 0);
+        Assert.False(full.GetProperty("shortened").GetBoolean());
+        Assert.Contains(noise, full.GetProperty("text").GetString());
+        Assert.Equal(JsonValueKind.Null, (await Output(invocation, 1)).GetProperty("text").ValueKind);
+        await Assert.ThrowsAsync<PluginRpcException>(() => Output("another", 0));
     }
 
     internal sealed class CanvasRpc : IPluginCanvasRpc

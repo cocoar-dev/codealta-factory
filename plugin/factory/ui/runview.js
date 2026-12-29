@@ -1,16 +1,17 @@
 // The runs: the list of all runs, the head and panel of one run, and a step read over the board.
 import {language, said, t} from "./i18n.js";
-import {END, START, depthsOf, invocationNode, latestBlocks, limitsReturns, portsOf, returnLimit, subflowState, viewOf} from "./graph.js";
+import {END, depthsOf, invocationNode, latestBlocks, limitsReturns, returnLimit, subflowState, viewOf} from "./graph.js";
 import {useEffect, useRef, useState} from "react";
 import {Callout, InputGroup, NonIdealState, Spinner, Tag, TextArea} from "@blueprintjs/core";
 import {Code, Markdown, html} from "codealta";
-import {checksOf, shownSections} from "./outputs.js";
+import {checksOf} from "./outputs.js";
 import {ChecksResult, Output, PlainOutput} from "./step-output.js";
-import {actionOf, asksOnCard, at, basisOf, cancelNote, cancelOf, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, drawn, escalationOf, flowOf, groupRuns, happenings, headline, heldOf, invocationNeedingInput, kindOfSource, manualSummary, outcomeOf, partsOf, ranHere, roundType, runState, sentBack, stands, subflowAction, subflowsShown, usageOf, waitedOf, withInputs, worktreesOf} from "./runs.js";
+import {actionOf, asksOnCard, at, cancelNote, cancelOf, changedFiles, checkpointStates, continuable, countsOf, decisionOf, displayOf, flowOf, groupRuns, happenings, headline, heldOf, invocationNeedingInput, kindOfSource, outcomeOf, ranHere, roundType, runState, sentBack, stands, subflowAction, subflowsShown, usageOf, waitedOf, worktreesOf} from "./runs.js";
 import {faultName, spent, tokens, whyName} from "./stats.js";
-import {Action, Chip, Field, Segmented, Select, Text, arrowTo, icon, rich, useDialog} from "./controls.js";
+import {Action, Chip, Segmented, Select, Text, arrowTo, icon, rich} from "./controls.js";
 import {intents, outcomeIntents, outcomes, StateTag, live, span, states} from "./catalog.js";
 import {Attempts, InvocationPanel, measureLine, MergeReviews} from "./invocations.js";
+import {CarriedMarks, Decision, StepFrame, StepReason} from "./step-dialog.js";
 
 export function reportMarkdown(report) {
     return "# " + report.title + "\n" + report.sections.map(section =>
@@ -122,7 +123,7 @@ function SubflowRows({run, workflows, open}) {
             <div role="cell" className="ff-cell"></div>
             <div role="cell" className="ff-cell" title=${t("Over all rounds")}><div className="ff-inline">${icon("clock", 12)}${span(0, subflow.seconds * 1000)}</div></div>
             <div role="cell" className="ff-row-actions" onClick=${e => e.stopPropagation()}>${action && html`<${Action} intent=${action === "failed" ? undefined : "primary"}
-                symbol=${{answer: "message-square", decide: "hand", failed: "workflow"}[action]} iconSize=${13} onClick=${() => open(subflow.path)} text=${labels[action]}/>`}</div>
+                symbol=${{answer: "message-square", decide: "hand", failed: "workflow"}[action]} iconSize=${13} onClick=${() => open(subflow.path, action === "decide")} text=${labels[action]}/>`}</div>
         </div>`;
     });
 }
@@ -196,7 +197,7 @@ export function RunsOverview({runs, workflows, plans, listing, change, open, now
                 ${expanded && group.runs.map(run => {
                     const subflows = turned[run.id] ?? subflowsShown(run, listing.subflows);
                     return html`<${RunRow} key=${run.id} run=${run} definition=${plans[run.id]} workflows=${workflows} now=${now} subflows=${subflows}
-                        toggle=${() => setTurned({...turned, [run.id]: !subflows})} open=${() => open(run.id)} openInvocation=${path => open(run.id, path)} ...${acts}/>`;
+                        toggle=${() => setTurned({...turned, [run.id]: !subflows})} open=${() => open(run.id)} openInvocation=${(path, deciding) => open(run.id, path, deciding)} ...${acts}/>`;
                 })}
             </section>`;
         })}
@@ -335,107 +336,6 @@ export function Dialog({run, block, source, invoke, busy, sent, openSession}) {
         </div>`}
     </div>`;
 }
-// What a round carried over from the run before is, wherever it is shown: carried, the id its block had when that was
-// another (a person gave the result to the block it is now), the run that made it when that is not the run this one
-// continues (after two continues), and what the preview said of it when it was carried.
-// open: goes to a run; without it the run is named.
-export function CarriedMarks({run, block, open}) {
-    if (!block.carriedFrom) return null;
-    const made = block.carriedFrom;
-    return html`<p className="ff-carried-marks"><${Chip} symbol="redo-2" title=${t("Carried over from run {id}: a result of that run, as this run's own.", {id: made})}>${t("carried")}<//>
-        ${block.carriedWas && html`<span className="ff-hint" title=${t("Made by the block {block}, whose id changed since: the result was given to this block when the run was continued.", {block: block.carriedWas})}>${rich("was {block}", {block: html`<span className="ff-mono">${block.carriedWas}</span>`})}</span>`}
-        ${made !== run.continues && html`<span className="ff-hint">${rich("made in run {id}", {id: open
-            ? html`<button type="button" className="ff-link ff-mono" title=${made} onClick=${() => open(made)}>${made.slice(0, 6)}</button>` : html`<span className="ff-mono">${made.slice(0, 6)}</span>`})}</span>`}
-        ${block.carriedChanged && html`<span className="ff-hint">${t("its block was changed since, or is given other values")}</span>`}
-        ${block.carriedUnconfirmed && html`<span className="ff-hint">${t("a later round of its block did not end as done; a merge does not take it as a passed check")}</span>`}</p>`;
-}
-// Markdown of a result with its pictures. The files of the run have a picture of its repository also before the tag its
-// address names is there; of any other picture the text shows its words.
-function ResultMarkdown({run, source, invoke}) {
-    const [found, setFound] = useState({});
-    const parts = partsOf(source);
-    const addresses = [...new Set(parts.map(part => part.address).filter(Boolean))].join("\n");
-    useEffect(() => {
-        let current = true;
-        setFound({});
-        for (const name of addresses ? addresses.split("\n") : [])
-            invoke("runs.picture", {runId: run.id, name}, false).then(data => { if (current && data) setFound(known => ({...known, [name]: data})); }, () => {});
-        return () => { current = false; };
-    }, [run.id, addresses]);
-    return html`<div className="ff-md">${drawn(parts, found).map((part, index) => part.src
-        ? html`<img key=${index} src=${part.src} alt=${part.alt}/>` : html`<${Markdown} key=${index} source=${part.text}/>`)}</div>`;
-}
-// One result the workflow shows for the decision, in full. What is not there is said, never left out.
-function Shown({run, entry, output, invoke}) {
-    const {name, block, field, row} = entry;
-    const {missing, sections} = output ? shownSections(output.text, field) : {missing: false, sections: null};
-    return html`<div className="ff-basis ff-shown" data-shown=${name}><span className="ff-label">${field ? block + " · " + field : block}</span>
-        ${row && html`<${CarriedMarks} run=${run} block=${row}/>`}
-        ${row?.status !== "done" || missing ? html`<${Callout} compact intent="warning">${t("There is no current result here. Check why before you decide.")}<//>`
-            : !sections ? html`<${Spinner} size=${16}/>`
-            : sections.length === 0 ? html`<p className="ff-hint">${t("Empty: the block noted nothing here.")}</p>`
-            : sections.map((part, index) => html`<div key=${index}>${part.title && html`<h4>${part.title}</h4>`}
-                ${part.kind === "markdown" ? html`<${ResultMarkdown} run=${run} source=${part.content} invoke=${invoke}/>` : html`<${Code} code=${part.content} language=${part.language}/>`}</div>`)}
-        ${output?.shortened && html`<p className="ff-hint">${t("The output is shortened.")}</p>`}</div>`;
-}
-// A result in one line, to open: where its block stands, in its latest round.
-function ResultRow({run, block, row, type, output}) {
-    const checks = checksOf(output?.text, type);
-    return html`<details className="ff-result-row" data-result=${block}><summary><b className="ff-mono">${block}</b>
-            ${row ? html`<${StateTag} status=${row.status} round>${row.port ? " → " + row.port : ""}<//>` : html`<${Tag} minimal round intent="warning">${t("did not run")}<//>`}
-            ${row?.round > 0 && html`<span className="ff-hint">${t("Round {round}", {round: row.round + 1})}</span>`}</summary>
-        ${row && html`<${CarriedMarks} run=${run} block=${row}/>`}
-        ${checks ? html`<${ChecksResult} result=${checks} shortened=${output.shortened}/>` : output ? html`<${Output} text=${output.text} shortened=${output.shortened} type=${type}/>`
-            : html`<p className="ff-hint">${row?.status === "done" ? t("Loading…") : t("No output")}</p>`}</details>`;
-}
-// What a person decides at a wait block: its text, what the workflow shows for it (shows) or the outputs of the blocks
-// that lead to it, a note for the blocks that follow, and its ports, each with what follows from it.
-export function Decision({run, block, definition, invoke, busy, decided}) {
-    const [note, setNote] = useState("");
-    const [outputs, setOutputs] = useState({});
-    const [showBasis, setShowBasis] = useState(false);
-    const spec = definition?.blocks.find(b => b.id === block.block);
-    const {shown, results} = basisOf(run, definition, block.block);
-    const keyOf = row => row.block + "#" + row.round;
-    const rows = [...new Map([...shown, ...results].filter(({row}) => row?.status === "done").map(({row}) => [keyOf(row), row])).values()];
-    useEffect(() => {
-        rows.forEach(async row => {
-            const output = await invoke("runs.output", {runId: run.id, block: row.block, round: row.round}, false);
-            if (output) setOutputs(current => ({...current, [keyOf(row)]: output}));
-        });
-    }, [run.id, rows.map(keyOf).join(",")]);
-    const outputOf = row => row ? outputs[keyOf(row)] : null;
-    const ports = definition ? portsOf(block.block, definition) : [];
-    const decide = async port => { if (await invoke("runs.decide", {runId: run.id, block: block.block, round: block.round, port, note: note || null})) decided?.(); };
-    // With a brief, the outputs it was written from are folded; without one they are what the person decides on.
-    const summing = manualSummary(spec, escalationOf(run, block));
-    const folded = summing && !showBasis;
-    const button = (port, index) => html`<${Action} key=${port} intent=${index === 0 ? "primary" : "none"} disabled=${busy} onClick=${() => decide(port)} text=${port}/>`;
-    return html`<div className="ff-decision">
-        ${spec?.prompt && html`<div className="ff-md ff-ask"><${Markdown} source=${withInputs(spec.prompt, run)}/></div>`}
-        ${summing && block.brief ? html`<div className="ff-brief"><span className="ff-label">${t("What it is about")}</span><div className="ff-md"><${Markdown} source=${block.brief}/></div></div>`
-            : summing && !block.reason && html`<p className="ff-hint ff-inline"><${Spinner} size=${12}/>${t("An agent sums up what the decision is about…")}</p>`}
-        ${shown.length > 0 ? html`
-            <div className="ff-basis ff-results"><span className="ff-label">${t("Results so far")}</span>
-                ${results.map(({block: id, row}) => html`<${ResultRow} key=${id} run=${run} block=${id} row=${row} output=${outputOf(row)}
-                    type=${definition.blocks.find(b => b.id === id)?.type}/>`)}</div>
-            ${shown.map(entry => html`<${Shown} key=${entry.name} run=${run} entry=${entry} output=${outputOf(entry.row)} invoke=${invoke}/>`)}`
-        : html`
-            ${summing && results.length > 0 && html`<${Action} variant="minimal" symbol=${showBasis ? "chevron-down" : "chevron-right"} iconSize=${12} onClick=${() => setShowBasis(!showBasis)}
-                text=${t("The outputs it is based on: {blocks}", {blocks: results.map(result => result.block).join(", ")})}/>`}
-            ${!folded && results.map(({block: id, row}) => html`<div key=${id} className="ff-basis"><span className="ff-label">${t("From {block}", {block: id})}</span>
-                <${CarriedMarks} run=${run} block=${row}/>
-                ${outputOf(row) ? html`<${Output} text=${outputOf(row).text} shortened=${outputOf(row).shortened}/>` : html`<${Spinner} size=${16}/>`}</div>`)}`}
-        <div className="ff-foot"><${Field} label=${t("Note for the blocks that follow")}><${Text} value=${note} change=${setNote}/><//>
-            ${ports.some(port => spec?.portDescriptions?.[port]) ? html`<div className="ff-choices">${ports.map((port, index) => html`<div key=${port}>${button(port, index)}
-                <span>${withInputs(spec.portDescriptions[port], run)}</span></div>`)}</div>`
-            : html`<div className="ff-actions">${ports.map(button)}</div>`}</div>
-    </div>`;
-}
-// One step of a run to read in full, in a large dialog over the canvas like the one that starts a run: what its agent
-// asked and was answered, its result or the output of its command, or what a person decides there, with the answer
-// field or the decision at its foot. The arrows go to the step before or after it. Not aria-modal: CodeAlta holds every
-// tab of the window while a modal dialog is open.
 // Where the root workflow goes on after failed checks. An invocation may exit instead of taking this path.
 function ChecksFollowup({failed, run, block, definition}) {
     if (!failed || block.carriedFrom) return null;
@@ -453,16 +353,10 @@ function ChecksFollowup({failed, run, block, definition}) {
                 {block: html`<b>${next}</b>`, round: String(round), check: html`<b>${failed}</b>`, limit: String(definition?.maxRounds || 3)})}
             ${limitsReturns(definition) && returnLimit(definition, back) > 0 && " " + t("The run stops when these checks have sent the work back {limit} times.", {limit: returnLimit(definition, back)})}</span></div>`;
 }
-function StepReason({run, block, compact}) {
-    const escalation = escalationOf(run, block);
-    const reason = said(block.reason ?? escalation?.detail);
-    if (!escalation && !reason) return null;
-    return html`<p className=${"ff-reason" + (compact ? " ff-step-line" : "")} title=${reason}>
-        ${escalation && html`<b>${block.status === "waiting" ? t("Escalated: only a person can decide now.") : t("Escalated to a person.")}</b> `}${reason}</p>`;
-}
+// One step of a run to read in full: what its agent asked and was answered, its result or the output of its command, or
+// what a person decides there, with the answer field or the decision at its foot. The arrows go to the step before or
+// after it.
 export function StepView({run, block, definition, invoke, busy, failure, close, go, openSession, openLink, open}) {
-    const box = useRef(null);
-    useDialog(box);
     const [output, setOutput] = useState(null);
     const spec = definition?.blocks.find(b => b.id === block.block);
     // What the output is of: the block that made the round, which for one carried over may be another type than now.
@@ -480,43 +374,39 @@ export function StepView({run, block, definition, invoke, busy, failure, close, 
     const order = [...run.blocks].reverse();
     const place = order.findIndex(b => b.block === block.block && b.round === block.round);
     const neighbour = delta => order[place + delta] && go(order[place + delta]);
-    return html`<div className="ff-backdrop" onClick=${close}></div>
-        <section ref=${box} className="ff-dialog ff-stepview" role="dialog" aria-label=${block.block} onKeyDown=${e => { if (e.key === "Escape") close(); }}>
-        <header className="ff-stepview-head">
-            <div className="ff-stepview-title"><h2>${block.block}</h2><${StateTag} status=${block.status} round>${block.port && type !== "end" ? " → " + block.port : ""}<//>
-                ${spec?.use && html`<${Chip} symbol="bot" title=${t("The version of the preset this run started with")}>${t("Preset {name}", {name: spec.use})}${spec.useVersion ? " · " + spec.useVersion : ""}<//>`}
-                <span className="ff-hint">${headline(run)}${block.round > 0 ? " · " + t("Round {round}", {round: block.round + 1}) : ""}</span></div>
-            <div className="ff-actions">
-                ${block.questionUrl && html`<${Action} variant="minimal" symbol="external-link" iconSize=${13} title=${block.questionUrl} onClick=${() => openLink(block.questionUrl)}
-                    text=${t(source?.kind === "pr" ? "Question in pull request #{number}" : "Question in issue #{number}", {number: source?.id ?? ""})}/>`}
-                ${block.session && html`<${Action} variant="minimal" symbol="message-square" iconSize=${13} title=${t("The whole conversation of the agent")}
-                    onClick=${() => openSession(block.session)} text=${t("View in session")}/>`}
-                <${Action} variant="minimal" symbol="chevron-up" disabled=${place <= 0} title=${t("Newer step")} aria-label=${t("Newer step")} onClick=${() => neighbour(-1)}/>
-                <${Action} variant="minimal" symbol="chevron-down" disabled=${place < 0 || place >= order.length - 1} title=${t("Older step")} aria-label=${t("Older step")} onClick=${() => neighbour(1)}/>
-                <${Action} variant="minimal" symbol="x" title=${t("Close")} aria-label=${t("Close")} onClick=${close}/></div>
-        </header>
-        <div className="ff-stepview-body"><div className="ff-reading">
-            <${CarriedMarks} run=${run} block=${block} open=${open}/>
-            ${heldText(block) && html`<p className="ff-hint">${heldText(block)}</p>`}
-            <${StepReason} run=${run} block=${block}/>
-            <${Dialog} key=${"q/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy} sent=${close} openSession=${openSession}/>
-            ${block.status === "waiting" && (definition
-                ? html`<${Decision} key=${"d/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} definition=${definition} invoke=${invoke} busy=${busy} decided=${close}/>`
-                : html`<p className="ff-hint ff-inline"><${Spinner} size=${12}/>${t("The decision is being read…")}</p>`)}
-            ${failure && html`<${Callout} compact intent="danger" role="alert" style=${{marginTop: 12}}>${failure}<//>`}
-            ${gates && (block.status === "done" || block.status === "failed") && output?.text ? checks
-                ? html`<${ChecksResult} result=${checks} shortened=${output.shortened}><${ChecksFollowup} failed=${checks.failed} run=${run} block=${block} definition=${definition}/><//>`
-                : html`<${PlainOutput} text=${output.text}/>`
-                : (block.status === "done" || type === "merge" && block.status === "failed") && (output ? html`<${Output} text=${output.text} shortened=${output.shortened} type=${type}/>` : html`<${Spinner} size=${20}/>`)}
-            ${block.status === "failed" && (type !== "flow" || block.notRun &&
-                !run.invocations?.some(i => i.block === block.block && i.round === block.round)) && html`<div className="ff-foot"><div className="ff-actions"><${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
-                title=${t("Goes on from the failure: what the block did before, such as a comment it posted, is not done again.")}
-                onClick=${async () => { if (await invoke("runs.retry", {runId: run.id, block: block.block, retryRound: block.round})) close(); }} text=${t("Retry")}/>
-                ${!block.notRun && html`<${Action} variant="minimal" symbol="skip-back" iconSize=${13} disabled=${busy}
-                title=${t("Runs every step of the block again, also those that had a result.")}
-                onClick=${async () => { if (await invoke("runs.retry", {runId: run.id, block: block.block, fromStart: true, retryRound: block.round})) close(); }} text=${t("Run again from the start")}/>`}</div></div>`}
-        </div></div>
-    </section>`;
+    return html`<${StepFrame} block=${block} port=${type !== "end" && block.port} close=${close}
+        marks=${spec?.use && html`<${Chip} symbol="bot" title=${t("The version of the preset this run started with")}>${t("Preset {name}", {name: spec.use})}${spec.useVersion ? " · " + spec.useVersion : ""}<//>`}
+        hint=${headline(run) + (block.round > 0 ? " · " + t("Round {round}", {round: block.round + 1}) : "")}
+        actions=${html`
+            ${block.questionUrl && html`<${Action} variant="minimal" symbol="external-link" iconSize=${13} title=${block.questionUrl} onClick=${() => openLink(block.questionUrl)}
+                text=${t(source?.kind === "pr" ? "Question in pull request #{number}" : "Question in issue #{number}", {number: source?.id ?? ""})}/>`}
+            ${block.session && html`<${Action} variant="minimal" symbol="message-square" iconSize=${13} title=${t("The whole conversation of the agent")}
+                onClick=${() => openSession(block.session)} text=${t("View in session")}/>`}
+            <${Action} variant="minimal" symbol="chevron-up" disabled=${place <= 0} title=${t("Newer step")} aria-label=${t("Newer step")} onClick=${() => neighbour(-1)}/>
+            <${Action} variant="minimal" symbol="chevron-down" disabled=${place < 0 || place >= order.length - 1} title=${t("Older step")} aria-label=${t("Older step")} onClick=${() => neighbour(1)}/>`}>
+        <${CarriedMarks} run=${run} block=${block} open=${open}/>
+        ${heldText(block) && html`<p className="ff-hint">${heldText(block)}</p>`}
+        <${StepReason} run=${run} block=${block}/>
+        <${Dialog} key=${"q/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} source=${source} invoke=${invoke} busy=${busy} sent=${close} openSession=${openSession}/>
+        ${block.status === "waiting" && (definition
+            ? html`<${Decision} key=${"d/" + run.id + "/" + block.block + "/" + block.round} run=${run} block=${block} definition=${definition} busy=${busy}
+                read=${row => invoke("runs.output", {runId: run.id, block: row.block, round: row.round}, false)}
+                picture=${name => invoke("runs.picture", {runId: run.id, name}, false)}
+                decide=${async (port, note) => { if (await invoke("runs.decide", {runId: run.id, block: block.block, round: block.round, port, note})) close(); }}/>`
+            : html`<p className="ff-hint ff-inline"><${Spinner} size=${12}/>${t("The decision is being read…")}</p>`)}
+        ${failure && html`<${Callout} compact intent="danger" role="alert" style=${{marginTop: 12}}>${failure}<//>`}
+        ${gates && (block.status === "done" || block.status === "failed") && output?.text ? checks
+            ? html`<${ChecksResult} result=${checks} shortened=${output.shortened}><${ChecksFollowup} failed=${checks.failed} run=${run} block=${block} definition=${definition}/><//>`
+            : html`<${PlainOutput} text=${output.text}/>`
+            : (block.status === "done" || type === "merge" && block.status === "failed") && (output ? html`<${Output} text=${output.text} shortened=${output.shortened} type=${type}/>` : html`<${Spinner} size=${20}/>`)}
+        ${block.status === "failed" && (type !== "flow" || block.notRun &&
+            !run.invocations?.some(i => i.block === block.block && i.round === block.round)) && html`<div className="ff-foot"><div className="ff-actions"><${Action} symbol="rotate-cw" iconSize=${13} disabled=${busy}
+            title=${t("Goes on from the failure: what the block did before, such as a comment it posted, is not done again.")}
+            onClick=${async () => { if (await invoke("runs.retry", {runId: run.id, block: block.block, retryRound: block.round})) close(); }} text=${t("Retry")}/>
+            ${!block.notRun && html`<${Action} variant="minimal" symbol="skip-back" iconSize=${13} disabled=${busy}
+            title=${t("Runs every step of the block again, also those that had a result.")}
+            onClick=${async () => { if (await invoke("runs.retry", {runId: run.id, block: block.block, fromStart: true, retryRound: block.round})) close(); }} text=${t("Run again from the start")}/>`}</div></div>`}
+    <//>`;
 }
 // What a round a pause held says: it waits for the run to go on, or it never began, as the run ended before.
 const heldText = block => block.status === "paused" ? t("Held by the pause: it begins when the run goes on.")
@@ -573,7 +463,7 @@ function eventLine(event, run) {
 }
 // The run beside its board: its steps as a timeline, its details, what happened to it, and the completion report.
 export function RunPanel({run, definition, workflows, invoke, busy, back, view, reading, now, highlight, openSession, open,
-    invocations = [], openInvocation, closeInvocation}) {
+    invocations = [], openInvocation, closeInvocation, decide}) {
     const [tab, setTab] = useState("steps");
     const [report, setReport] = useState(null);
     const [deleting, setDeleting] = useState(false);
@@ -587,7 +477,7 @@ export function RunPanel({run, definition, workflows, invoke, busy, back, view, 
     }, [tab, run.id, run.status]);
     useEffect(() => { list.current?.querySelector(".ff-hl")?.scrollIntoView({block: "nearest"}); }, [highlight, tab]);
     if (invocations.length > 0) return html`<${InvocationPanel} key=${run.id + "/" + invocations.at(-1)} run=${run} invocation=${invocations.at(-1)}
-        open=${openInvocation} back=${closeInvocation} busy=${busy} invoke=${invoke} openSession=${openSession}/>`;
+        open=${openInvocation} back=${closeInvocation} decide=${decide} busy=${busy} invoke=${invoke} openSession=${openSession}/>`;
     const source = run.source && run.source.kind !== "text" ? run.source : null;
     const state = runState(run);
     const outcome = outcomeOf(run);

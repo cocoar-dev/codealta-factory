@@ -8,6 +8,7 @@ import {StateTag} from "./catalog.js";
 import {ChecksResult, Output, PlainOutput} from "./step-output.js";
 import {checksOf, commandOf} from "./outputs.js";
 import {asksOnCard} from "./runs.js";
+import {Decision, StepFrame, StepReason} from "./step-dialog.js";
 
 export function attemptName(invocation) {
     return t("{block} · round {round} · attempt {attempt}", {
@@ -42,20 +43,50 @@ export function MergeReviews({items, review, busy}) {
     <//>`;
 }
 
-export function InvocationPanel({run, invocation, open, back, invoke, busy, openSession}) {
-    const runId = run.id;
-    const target = useMemo(() => ({runId, invocation}), [runId, invocation]);
+// One attempt with its steps, read again with each change of its run.
+function useAttempt(run, invocation) {
+    const target = useMemo(() => ({runId: run.id, invocation}), [run.id, invocation]);
     const detail = useRpc("runs.invocation", target);
     const last = useRef(run);
     useEffect(() => {
         if (last.current !== run) { last.current = run; detail.reload(); }
     }, [run]);
+    return [detail, target];
+}
+
+const definitionOf = data => data?.definition ? JSON.parse(data.definition) : null;
+const stepKey = ({block, generation}) => block.block + "/" + block.round + "/" + generation;
+const stepIn = (scope, {block, generation}) => ({invocation: scope.id, block: block.block, round: block.round, attempt: scope.attempt, generation});
+
+// What a person decides at a wait block inside an attempt, read over the board as a decision of the run itself is: with
+// the blocks, events and inputs of the attempt. block, round: the step; without them the first decision that waits there.
+export function AttemptDecision({run, invocation, block, round, invoke, busy, failure, close}) {
+    const [{data}, target] = useAttempt(run, invocation);
+    const scope = data?.invocation;
+    const entry = scope?.status === "running" && data.steps.find(step => step.block.status === "waiting"
+        && (block == null || step.block.block === block && step.block.round === round));
+    // Decided elsewhere, or ended, while it was read.
+    useEffect(() => { if (data && !entry) close(); }, [data]);
+    if (!entry) return null;
+    const step = entry.block;
+    const own = {id: run.id, blocks: data.steps.map(({block}) => block), events: data.events, inputs: data.inputs};
+    return html`<${StepFrame} block=${step} hint=${attemptName(scope) + (step.round > 0 ? " · " + t("Round {round}", {round: step.round + 1}) : "")} close=${close}>
+        <${StepReason} run=${own} block=${step}/>
+        <${Decision} key=${stepKey(entry)} run=${own} block=${step} definition=${definitionOf(data)} busy=${busy}
+            read=${row => invoke("runs.invocation.output", {...target, step: stepIn(scope, data.steps.find(({block}) => block === row))}, false)}
+            picture=${name => invoke("runs.picture", {runId: run.id, name}, false)}
+            decide=${async (port, note) => { if (await invoke("runs.invocation.decide", {...target, step: stepIn(scope, entry), port, note})) close(); }}/>
+        ${failure && html`<${Callout} compact intent="danger" role="alert">${failure}<//>`}
+    <//>`;
+}
+
+// decide: opens the decision of a step.
+export function InvocationPanel({run, invocation, open, back, decide, invoke, busy, openSession}) {
+    const [detail, target] = useAttempt(run, invocation);
     const [review, setReview] = useState(null);
     const [replies, setReplies] = useState({});
     const data = detail.data;
     const scope = data?.invocation;
-    const keyOf = ({block, generation}) => block.block + "/" + block.round + "/" + generation;
-    const stepOf = ({block, generation}) => ({invocation, block: block.block, round: block.round, attempt: scope.attempt, generation});
     const act = async (method, input) => {
         const result = await invoke(method, {...target, ...input});
         detail.reload();
@@ -66,7 +97,7 @@ export function InvocationPanel({run, invocation, open, back, invoke, busy, open
         if (result) setReview({step, ...result});
     };
     const stopping = review?.endedAt != null;
-    const definition = scope && data.definition ? JSON.parse(data.definition) : null;
+    const definition = definitionOf(data);
     return html`<aside className="ff-panel ff-run-panel" data-invocation=${invocation}>
         <div className="ff-actions">
             <${Action} symbol="arrow-left" variant="minimal" onClick=${back} text=${t("Back")}/>
@@ -96,11 +127,10 @@ export function InvocationPanel({run, invocation, open, back, invoke, busy, open
             <//>`}
             ${data.steps.map(entry => {
                 const {block, outputShortened} = entry;
-                const key = keyOf(entry);
+                const key = stepKey(entry);
                 const childAttempts = data.children.filter(child => child.block === block.block && child.round === block.round);
-                const step = stepOf(entry);
+                const step = stepIn(scope, entry);
                 const spec = definition?.blocks?.find(b => b.id === block.block);
-                const ports = spec?.ports ?? [];
                 const checks = checksOf(block.output, spec?.type);
                 return html`<section className="alta-card bp6-card ff-step" key=${key}>
                     <header><b>${block.block}</b> <${StateTag} status=${childAttempts.some(i => i.needsInput) ? "asking" : block.status}>
@@ -117,8 +147,8 @@ export function InvocationPanel({run, invocation, open, back, invoke, busy, open
                     <div className="ff-actions">
                         <${Attempts} attempts=${childAttempts} open=${open}/>
                         ${block.session && html`<${Action} variant="minimal" symbol="message-square" onClick=${() => openSession(block.session)} text=${t("Open session")}/>`}
-                        ${scope.status === "running" && block.status === "waiting" && ports.map(port =>
-                            html`<${Action} key=${port} disabled=${busy} onClick=${() => act("runs.invocation.decide", {step, port})} text=${port}/>`)}
+                        ${scope.status === "running" && block.status === "waiting" && html`<${Action} intent="primary" symbol="hand" iconSize=${13}
+                            onClick=${() => decide(block)} text=${t("Decide…")}/>`}
                         ${scope.status === "blocked" && scope.stopState === "confirmed" && block.status === "failed" && childAttempts.length === 0 &&
                             (spec?.type !== "flow" || block.notRun) &&
                             html`<${Action} disabled=${busy} onClick=${() => preview(step)} text=${t("Preview block retry")}/>`}

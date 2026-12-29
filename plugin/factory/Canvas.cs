@@ -80,6 +80,14 @@ public sealed partial class FactoryPlugin
                 ? step with { Block = step.Block with { Output = InvocationOutput(output, types?.GetValueOrDefault(step.Block.Block), limit) },
                     OutputShortened = true } : step).ToArray() };
         });
+        // What a decision inside the attempt shows in full.
+        Route("runs.invocation.output", async (factory, request) =>
+        {
+            var at = InvocationTarget(request);
+            var detail = await factory.GetInvocation(request.RunId!, at.Invocation);
+            return OutputText.Of(detail.Steps.SingleOrDefault(step => step.Block.Block == at.Block && step.Block.Round == at.Round
+                && step.Generation == at.Generation && detail.Invocation.Attempt == at.Attempt)?.Block.Output);
+        });
         Route("runs.invocation.decide", (factory, request) =>
             LocalInvocationDecision(factory, request.RunId!, InvocationTarget(request), request.Port ?? "", request.Note, closed));
         Route("runs.invocation.answer", (factory, request) =>
@@ -325,7 +333,11 @@ public sealed partial class FactoryPlugin
         static string[] Cells(string line) => line.Trim().Trim('|').Split('|').Select(c => c.Trim()).ToArray();
     }
 
-    private sealed record OutputText(string? Text, bool Shortened);
+    private sealed record OutputText(string? Text, bool Shortened)
+    {
+        // A message to a canvas has a size limit, and nobody reads a megabyte there.
+        public static OutputText Of(string? text) => text is { Length: > BlockInfo.ShownOutput } ? new(text[..BlockInfo.ShownOutput], true) : new(text, false);
+    }
 
     private sealed record AgentProfile(string Id, string? Name, string? Description);
 
@@ -521,12 +533,7 @@ public sealed partial class FactoryPlugin
                 Handle("runs.get", async (factory, _, request, _) => request.RunId == null ? null : await factory.GetRun(request.RunId, false));
                 RegisterInvocationControls(canvas.Rpc, project, canvas.Closed);
                 RegisterPictures(canvas.Rpc, project);
-                Handle("runs.output", async (factory, _, request, _) =>
-                {
-                    // A message to a canvas has a size limit, and nobody reads a megabyte in a side panel.
-                    var text = await factory.GetBlockOutput(request.RunId ?? "", request.Block ?? "", request.Round);
-                    return text is { Length: > BlockInfo.ShownOutput } ? new OutputText(text[..BlockInfo.ShownOutput], true) : new OutputText(text, false);
-                });
+                Handle("runs.output", async (factory, _, request, _) => OutputText.Of(await factory.GetBlockOutput(request.RunId ?? "", request.Block ?? "", request.Round)));
                 Handle("runs.report", (factory, _, request, _) => factory.GetReport(request.RunId ?? ""));
                 // The sessions of the run belong to the space of this tab, and its agents are written to in the language of the window.
                 Handle("runs.start", (factory, _, request, token) => StartRun(factory, project, canvas.SpaceId, request.Language == "de" ? "de" : "en",
